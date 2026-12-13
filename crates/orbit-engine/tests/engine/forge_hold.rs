@@ -307,10 +307,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for ForgeHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ForgeHost {}
-}
-
 fn git(dir: &Path, args: &[&str]) -> String {
     super::git_fixture::run(dir, args)
 }

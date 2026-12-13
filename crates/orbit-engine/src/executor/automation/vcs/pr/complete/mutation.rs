@@ -9,7 +9,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::merge_quota::record_unsent_merge;
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::handoff::load_handoff_context;
@@ -197,9 +197,7 @@ pub(super) fn append_completion_history<H: RunLifecycle + ?Sized>(
     Ok(())
 }
 
-pub(super) fn request_merge<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     workspace_path: &str,

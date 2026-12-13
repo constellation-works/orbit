@@ -10,6 +10,7 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::{
     required_string, valid_expected_remote_sha,
@@ -32,7 +33,7 @@ const COMMIT_CHECK_RUNS_FIELDS: &str = concat!(
 /// Latest check runs on `commit` in one REST call (paginating only when
 /// `total_count` exceeds 100).
 pub(in crate::executor::automation::vcs::operations) fn ci_commit_check_runs(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let commit = required_string(input, "commit")?;
@@ -113,7 +114,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_commit_check_runs(
 }
 
 fn run_gh(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace_path: &Path,
     args: Vec<String>,

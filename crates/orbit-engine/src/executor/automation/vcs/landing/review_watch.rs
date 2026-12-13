@@ -36,7 +36,7 @@ use std::time::Duration;
 use super::poll_cadence::{PendingPollCadence, PendingPollObservation};
 use super::run::transport_failure;
 use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+    HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
@@ -80,7 +80,7 @@ enum NextPoll {
 }
 
 pub(in crate::executor::automation) fn pr_checks_watch<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -570,7 +570,7 @@ fn observation(
 /// The `failed` observation: the failed checks by name, and the landing's
 /// classification of them against the pull request's fork point and the
 /// base branch's current tip.
-fn failed_observation<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn failed_observation<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     workspace: &Path,
@@ -588,7 +588,12 @@ fn failed_observation<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Size
         .collect::<Vec<_>>();
     let classified = match (
         status.head_sha.as_deref(),
-        fork_point(&host.process_env(), input, workspace, status),
+        fork_point(
+            &host.run_settings().execution.delivery,
+            input,
+            workspace,
+            status,
+        ),
     ) {
         (None, _) => (
             "inconclusive",
@@ -628,7 +633,7 @@ fn failed_observation<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Size
 /// The pull request's fork point from its base branch, that branch's name,
 /// and the branch's current tip in the owner checkout.
 fn fork_point(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     status: &PullRequestStatus,

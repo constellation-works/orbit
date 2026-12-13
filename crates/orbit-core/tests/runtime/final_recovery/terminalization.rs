@@ -168,10 +168,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for FailingPipeline<'_> {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for FailingPipeline<'_> {}
-}
-
 fn failing_job() -> JobV2 {
     let step =
         |id: &str| json!({"id": id, "spec": {"type": "deterministic", "action": id, "config": {}}});

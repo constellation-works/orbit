@@ -107,10 +107,6 @@ impl_test_host! { impl Recovery for GateHost {} }
 
 impl_test_host! { impl ReviewGate for GateHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for GateHost {}
-}
-
 fn shipped_gate() -> orbit_types::workflow::JobV2 {
     let assets = workspace_root().join("crates/orbit-core/assets");
     let mut job = load_job_asset(

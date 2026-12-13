@@ -88,10 +88,6 @@ esac
 
     impl_test_host! { impl RunLifecycle for Host {} }
 
-    impl_test_host! {
-        impl RuntimeHostProcessEnvironment for Host {}
-    }
-
     for (identity, budget) in [
         (Value::Null, 0),
         (Value::Null, 6),

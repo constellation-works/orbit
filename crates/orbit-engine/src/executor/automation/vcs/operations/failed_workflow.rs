@@ -9,6 +9,7 @@ use std::path::Path;
 
 use super::input::{number, same, text};
 use super::prerequisite::{self, Snapshot, api, complete_list, unreadable};
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 
 fn workflow_path(run: &Value) -> Result<&str, OrbitError> {
@@ -29,7 +30,7 @@ fn workflow_path(run: &Value) -> Result<&str, OrbitError> {
 /// A failed workflow can have no PR linkage or check runs at all. Authenticate
 /// its repository, branch, head, workflow and latest attempt directly instead.
 fn verified_run(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     snapshot: &Snapshot,
@@ -87,7 +88,7 @@ fn verified_run(
 }
 
 fn git_read(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     args: &[&str],
@@ -106,7 +107,7 @@ fn git_read(
 /// Only the newest execution of each workflow can diagnose an absent context.
 /// A successful or unfinished run with zero jobs is never failure evidence.
 pub(super) fn failed_workflow_evidence(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     snapshot: &Snapshot,
@@ -294,7 +295,7 @@ pub(super) fn failed_workflow_evidence(
 
 /// Observe the same reserved run after its single full-workflow rerun.
 pub(super) fn observe_failed_workflow(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     evidence: &PrInfrastructureEvidence,

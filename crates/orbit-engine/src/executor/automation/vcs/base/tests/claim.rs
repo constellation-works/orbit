@@ -60,11 +60,6 @@ impl_test_host! { impl HostEnvironment for Host {} }
 impl_test_host! { impl RuntimeHostRunSettings for Host {} }
 
 #[cfg(unix)]
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Host {}
-}
-
-#[cfg(unix)]
 fn cut_ready_process<T>(ready: PathBuf, operation: impl FnOnce() -> T) -> T {
     let offset = Rc::new(Cell::new(Duration::ZERO));
     let clock_offset = Rc::clone(&offset);

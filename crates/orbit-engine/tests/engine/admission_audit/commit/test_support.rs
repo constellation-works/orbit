@@ -204,6 +204,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for CommitTestHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 repo_root: Some(self.repo_root.to_string_lossy().to_string()),
                 data_root: self.data_root.clone(),
                 pr_config: self.pr_config.clone(),
@@ -390,10 +391,6 @@ impl_test_host! {
 impl_test_host! { impl Recovery for CommitTestHost {} }
 
 impl_test_host! { impl ReviewGate for CommitTestHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CommitTestHost {}
-}
 
 /// Detach a fixture repo from any machine-global `core.hooksPath`.
 ///

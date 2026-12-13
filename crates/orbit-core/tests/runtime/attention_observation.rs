@@ -43,8 +43,6 @@ struct PausingHost {
     release: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
-impl_test_host! { impl RuntimeHostProcessEnvironment for PausingHost {} }
-
 impl_test_host! { impl RuntimeHostRunSettings for PausingHost {} }
 
 impl_test_host! { impl HostEnvironment for PausingHost {} }

@@ -6,7 +6,7 @@
 use orbit_types::workflow::{PR_BASE_INHERITED_REFRESH_CAUSE, pr_base_update_reservations};
 
 use super::poll_state::{DriveScope, RefreshState};
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{RunLifecycle, RuntimeHostRunSettings};
 use crate::executor::automation::vcs::checks::verify_refreshed_head_from_base;
 use crate::executor::automation::vcs::pr::auto_fix::AutoFix;
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
@@ -23,7 +23,7 @@ pub(super) fn adopt_inherited_refresh<H>(
     refresh: &mut RefreshState,
     status: &PullRequestStatus,
 ) where
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 {
     if refresh.base_adopted {
         return;
@@ -39,7 +39,7 @@ pub(super) fn adopt_inherited_refresh<H>(
         return;
     }
     if let Err(why) = verify_refreshed_head_from_base(
-        &scope.host.process_env(),
+        &scope.host.run_settings().execution.delivery,
         scope.workspace(),
         candidate,
         head,

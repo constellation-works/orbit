@@ -16,7 +16,7 @@ pub(crate) fn record_direct_landing_intent(
 ) -> Result<(), OrbitError> {
     let source = Source::new(
         &runtime.base().paths().repo_root,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
     // Recording an intent is a local fact about the checkout's branch. The
     // delivery pass, not this write, fetches origin.

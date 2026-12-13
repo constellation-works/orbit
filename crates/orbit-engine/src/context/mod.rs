@@ -12,11 +12,16 @@
 
 pub(crate) mod dispatch_contract;
 mod env;
+mod execution_environment;
 mod hosts;
 mod outcome;
 mod run_config;
 
 pub(crate) use env::{ProvenanceEnv, default_python_cache_prefix, provenance_env};
+pub(crate) use execution_environment::LauncherSettings;
+pub use execution_environment::{
+    DeliverySettings, ExecutionSettings, SUPERVISION_VARIABLES, VcsEnvironment,
+};
 pub use hosts::{
     AGENT_STALL_MINUTES, AutoTaskAdmission, AutoTaskObservation, AutoTaskReadiness,
     AutoTaskStepRequest, ClaimExecutionContext, CompletionObservationAdmission,
@@ -27,14 +32,13 @@ pub use hosts::{
     PrConfig, PublishedCompletionObservation, RebaseRecoveryAttemptScope, Recovery,
     ResolvedActivityTools, ReviewGate, ReviewLandingRequest, ReviewReleaseRequest,
     ReviewReportCorrectionRequest, ReviewerInvocationRequest, RunLifecycle, RuntimeHost,
-    RuntimeHostProcessEnvironment, RuntimeHostRunSettings, STEP_RECOVERY_DECISION_SCHEMA_VERSION,
-    ScratchGcEntry, ScratchGcReport, ScriptActEnd, ScriptActLoaded, ScriptActRefusal,
-    ScriptStepEnd, ScriptStepLine, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest,
-    ScriptStepRun, SteeringGateReading, SteeringRoundAdmission, StepRecoveryDecisionRead,
-    StepRecoveryDecisionRequest, StepRecoveryDecisionSlot, StepRecoveryVerdict, TaskActivityUpdate,
-    TaskAutomationUpdate, UnlockedPathValidation, ValidatedTree,
-    WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorktreeGcTaskLookup,
-    admit_published_completion_observation,
+    RuntimeHostRunSettings, STEP_RECOVERY_DECISION_SCHEMA_VERSION, ScratchGcEntry, ScratchGcReport,
+    ScriptActEnd, ScriptActLoaded, ScriptActRefusal, ScriptStepEnd, ScriptStepLine,
+    ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun, SteeringGateReading,
+    SteeringRoundAdmission, StepRecoveryDecisionRead, StepRecoveryDecisionRequest,
+    StepRecoveryDecisionSlot, StepRecoveryVerdict, TaskActivityUpdate, TaskAutomationUpdate,
+    UnlockedPathValidation, ValidatedTree, WORKTREE_PARKED_RECLAIM_AFTER_HOURS,
+    WorktreeGcTaskLookup, admit_published_completion_observation,
 };
 pub use outcome::{
     WORKFLOW_RUN_FAILED_EVENT, WORKFLOW_RUN_INTERRUPTED_EVENT, baseline_red_hold_update,

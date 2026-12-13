@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::activity_job::workspace::DispatchError;
 use crate::activity_job::workspace::fingerprint::git_stdout;
 use crate::activity_job::workspace::rebase_repairs::auto_merge_tree;
+use crate::context::VcsEnvironment;
 
 /// In-memory host evidence, never loaded from provider output or scratch.
 /// Hold directory handles so inode reuse cannot authenticate a replacement.
@@ -20,7 +21,7 @@ pub(super) struct RecoveryMetadata {
 
 impl RecoveryMetadata {
     pub(super) fn capture(
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         root: &Path,
         rebase_root: &Path,
     ) -> Result<Self, DispatchError> {
@@ -47,7 +48,7 @@ impl RecoveryMetadata {
 
     pub(super) fn verify(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         root: &Path,
     ) -> Result<(), DispatchError> {
         let invalid = || {

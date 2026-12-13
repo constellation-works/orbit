@@ -50,6 +50,7 @@ use super::git::{
     direct_remote_target, git_failure_error, git_run, timeout_recovery_error,
     verify_direct_remote_target,
 };
+use crate::context::VcsEnvironment;
 
 #[cfg(feature = "test-support")]
 pub use fixed_wait_fixture::with_vcs_retry_wait;
@@ -118,7 +119,7 @@ pub(crate) fn fixed_wait(duration: Duration) {
 /// a direct remote target so `insteadOf` is not applied to the
 /// already-resolved URL a second time [ORB-17686].
 pub(super) fn pre_push_remote_branch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
     remote: &str,
@@ -168,7 +169,7 @@ pub(super) fn exact_remote_branch_sha(stdout: &str, branch: &str) -> Option<Stri
 /// supply only read-only `ls-remote` arguments and parse refs through
 /// [`exact_remote_ref_sha`].
 pub(super) fn remote_ref_output(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     args: &[&str],
     stage: &str,

@@ -5,12 +5,13 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::{reject_option_like, required_string};
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 pub(in crate::executor::automation::vcs::operations) fn add_labels(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace_path = Path::new(required_string(input, "workspace_path")?);

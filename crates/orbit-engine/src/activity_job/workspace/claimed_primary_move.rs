@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 
 use super::WorktreeBoundaryGuard;
 use super::fingerprint::{GitWorktreeFingerprint, git_stdout_bytes, nul_paths};
+use crate::context::VcsEnvironment;
 
 impl WorktreeBoundaryGuard {
     /// Compute overlaps against the admitted selectors and the candidate's
     /// committed and dirty paths. An unreadable diff cannot prove disjointness.
     pub(super) fn claimed_primary_move_conflicts(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         primary_after: &GitWorktreeFingerprint,
         primary_dirt_paths: &[String],
     ) -> Option<Vec<String>> {
@@ -65,7 +66,7 @@ pub(super) fn task_paths(task_ctx: Option<&Value>) -> Option<Vec<PathBuf>> {
 }
 
 fn revision_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     range: &str,
 ) -> Option<Vec<String>> {

@@ -489,7 +489,7 @@ pub(crate) fn after_landing_health(
     health.branch_error = inspect::branch_unavailable(
         &Source::new(
             &runtime.base().paths().repo_root,
-            runtime.base().execution_env_policy().process_env(),
+            runtime.base().environment().delivery_environment(),
         ),
         &declared.branch,
     );
@@ -678,7 +678,7 @@ pub(crate) fn after_landing_health(
             .as_ref()
             .map(|state| state.observed.commit.as_str()),
         now,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
 
     Ok(Some(health))

@@ -45,7 +45,7 @@ pub(super) fn resolve_executor_sandbox_on(
 ) -> Result<Option<ResolvedSandbox>, DispatchError> {
     resolve_executor_sandbox_on_with_env(
         runtime,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().env(),
         provider,
         fs_profile,
         subprocess_cwd,

@@ -94,15 +94,12 @@ impl_test_host! {
     impl RuntimeHostRunSettings for RootHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 repo_root: Some(self.root.clone()),
                 ..orbit_engine::RunSettings::default()
             })
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for RootHost {}
 }
 
 impl_test_host! { impl RunLifecycle for RootHost {} }

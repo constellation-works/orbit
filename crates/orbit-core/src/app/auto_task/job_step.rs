@@ -65,7 +65,7 @@ pub(crate) fn freeze_auto_task_run(
         let branch = runtime.base().workflow_base_branch().to_string();
         let revision = crate::app::automation::source::Source::new(
             &runtime.base().paths().repo_root,
-            runtime.base().execution_env_policy().process_env(),
+            runtime.base().environment().delivery_environment(),
         )
         .verify_branch(&branch)
         .map_err(|error| {

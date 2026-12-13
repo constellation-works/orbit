@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use std::path::Path;
 
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     git_failure_error, git_run, git_success, git_timeout_error,
 };
@@ -17,7 +18,7 @@ use crate::executor::automation::vcs::git::{
 /// is not resolved here: the merge is aborted so the base is left as it was,
 /// and the typed error names why the base was not published.
 pub(in crate::executor::automation::vcs) fn merge_remote_head_into_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
     remote_sha: &str,

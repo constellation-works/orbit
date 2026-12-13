@@ -5,6 +5,7 @@ use crate::activity_job::dispatcher::DispatchError;
 use crate::activity_job::workspace::WorktreeBoundaryGuard;
 use crate::activity_job::workspace::boundary_guard::PrimaryBaseline;
 use crate::activity_job::workspace::fingerprint::git_fingerprint;
+use crate::context::VcsEnvironment;
 
 /// ORB-23736: a stationary primary whose only dirt is Orbit's own generation
 /// records must not fail as `primary_checkout_drift`, while a stationary
@@ -36,7 +37,7 @@ fn stationary_primary_generation_records_are_benign() {
     .expect("participant record");
 
     let guard = WorktreeBoundaryGuard {
-        process_env: orbit_common::Env::capture(),
+        process_env: orbit_common::Env::capture().delivery_settings(),
         task_id: "ORB-23736".to_string(),
         run_id: "jrun-test".to_string(),
         provider: "test".to_string(),

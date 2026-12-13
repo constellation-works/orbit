@@ -893,10 +893,6 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
 
     impl_test_host! { impl ReviewGate for CompletionDeadlineHost {} }
 
-    impl_test_host! {
-        impl RuntimeHostProcessEnvironment for CompletionDeadlineHost {}
-    }
-
     for (fail_read, expected_failure) in [(false, false), (true, true)] {
         let clock = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000));
         let host = CompletionDeadlineHost {

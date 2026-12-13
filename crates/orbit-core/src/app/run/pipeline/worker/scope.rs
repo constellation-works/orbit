@@ -313,11 +313,11 @@ pub(crate) fn contain_worker_command(
     run_id: &str,
     limits: Option<&WorkerLimits>,
     strict: bool,
-    env: &orbit_common::Env,
+    scope_environment: &[(OsString, OsString)],
 ) -> Result<Command, orbit_common::OrbitError> {
     static WARNED: Once = Once::new();
     let availability = limits
-        .map(|_| user_scope_availability(env))
+        .map(|_| user_scope_availability_in_os_env(scope_environment))
         .unwrap_or(Ok(()));
     contain_worker_command_with_availability(
         base,
@@ -623,22 +623,6 @@ pub(crate) fn script_containment_is_strict(
 ) -> bool {
     let inherited = env.orbit_worker_containment_strict();
     super::start::effective_strict_containment(settings.is_strict(), false, inherited)
-}
-
-/// Whether this process can create transient scopes in a user manager, probed
-/// with the same properties a worker scope uses.
-#[cfg(target_os = "linux")]
-fn user_scope_availability(env: &orbit_common::Env) -> Result<(), String> {
-    let parent: Vec<(OsString, OsString)> = env
-        .vars()
-        .map(|(name, value)| (name.to_os_string(), value.to_os_string()))
-        .collect();
-    user_scope_availability_in_os_env(&parent)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn user_scope_availability(_env: &orbit_common::Env) -> Result<(), String> {
-    Err("worker scopes need Linux with a systemd user manager".to_string())
 }
 
 /// Whether transient user scopes are reachable from `env` — the environment

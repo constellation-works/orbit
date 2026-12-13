@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::mutation::observation_failure;
 use super::poll_state::{DriveScope, MergeState, RedBaseStep, WaitBudget};
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::DeferredLogRead;
 use crate::executor::automation::vcs::pr::auto_fix::{
@@ -85,7 +85,7 @@ impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
         failed: &[(Option<String>, String)],
     ) -> Result<RedBaseStep, OrbitError>
     where
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + HostEnvironment,
     {
         let scope = self.scope;
         let reason = match red_base_wait(

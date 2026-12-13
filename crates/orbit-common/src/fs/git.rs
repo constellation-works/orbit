@@ -164,6 +164,49 @@ pub struct GitCommandOutput {
     pub stderr: String,
 }
 
+/// The native child environment admitted for common Git commands.
+///
+/// The child receives the existing passthrough policy, including non-Unicode
+/// entries and settings used by Git itself. Consumers can run the repository
+/// operation without taking ownership of the launching process's environment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitCommandEnvironment(crate::Env);
+
+impl GitCommandEnvironment {
+    /// Resolve the child environment from the startup snapshot.
+    pub fn from_startup(env: &crate::Env) -> Self {
+        Self(crate::Env::from_vars(
+            env.vars()
+                .filter(|(name, _)| git_child_inherits(name))
+                .chain([
+                    (
+                        std::ffi::OsStr::new(env_vars::LC_ALL),
+                        std::ffi::OsStr::new("C"),
+                    ),
+                    (
+                        std::ffi::OsStr::new("GIT_TERMINAL_PROMPT"),
+                        std::ffi::OsStr::new("0"),
+                    ),
+                ]),
+        ))
+    }
+
+    /// Find the common directory using this command environment.
+    pub fn common_dir(&self, workspace: &Path) -> Result<PathBuf, OrbitError> {
+        git_common_dir(&self.0, workspace)
+    }
+
+    /// Run a bounded child with this command environment.
+    pub fn run_git_within(
+        &self,
+        workspace: &Path,
+        args: &[&str],
+        deadline: Duration,
+    ) -> Result<GitCommandOutput, OrbitError> {
+        run_git_within(&self.0, workspace, args, deadline)
+    }
+}
+
 /// Read symbolic HEAD first, then probe the commit to distinguish a detached checkout.
 pub fn current_branch(
     env: &crate::Env,
@@ -286,6 +329,13 @@ fn local_branches(env: &crate::Env, workspace_path: &Path) -> Result<Vec<String>
         .filter(|line| !line.is_empty())
         .map(ToOwned::to_owned)
         .collect())
+}
+
+fn git_child_inherits(name: &std::ffi::OsStr) -> bool {
+    name != env_vars::GIT_DIR
+        && name != "GIT_CONFIG"
+        && !name.to_string_lossy().starts_with("GIT_CONFIG_")
+        && name != "LANGUAGE"
 }
 
 /// Resolve Git's absolute common directory, shared by every linked worktree.
@@ -499,10 +549,7 @@ pub fn git_command(
         .env_remove("LANGUAGE")
         .env("GIT_TERMINAL_PROMPT", "0");
     for (name, _) in env.vars() {
-        if name == env_vars::GIT_DIR
-            || name == "GIT_CONFIG"
-            || name.to_string_lossy().starts_with("GIT_CONFIG_")
-        {
+        if !git_child_inherits(name) {
             command.env_remove(name);
         }
     }

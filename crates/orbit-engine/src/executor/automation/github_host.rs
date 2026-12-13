@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use super::input::{canonicalize_existing_dir, input_string_field};
 use super::vcs::git::gh_environment;
-use crate::context::HostEnvironment;
+use crate::context::{HostEnvironment, VcsEnvironment};
 
 /// A GitHub client was absent or unauthenticated on this host, so no
 /// evidence was gathered. Never a clean bill of health.
@@ -62,14 +62,15 @@ pub(super) fn query_root<H: HostEnvironment + ?Sized>(
 /// are background spenders of the host's GitHub quota: a read the guard
 /// refuses returns its typed throttle and runs nothing.
 pub(super) fn run_gh_process(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     mut request: ExecRequest,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     request.current_dir = Some(repo_root.to_string_lossy().into_owned());
-    request.environment_mode = EnvironmentMode::ClearAndSet(gh_environment(process_env));
+    request.environment_mode =
+        EnvironmentMode::ClearAndSet(gh_environment(process_env.command_inputs()));
     github_quota::run_gh_request(
-        process_env,
+        process_env.command_inputs(),
         github_quota::GithubCaller::Background,
         &request,
     )
@@ -81,17 +82,18 @@ pub(super) fn run_gh_process(
 /// only the timeout budget left after admission; an exhausted budget is the
 /// typed timeout and the read never starts.
 pub(super) fn clear_gh_environment(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     request: &ExecRequest,
     caller: github_quota::GithubCaller,
 ) -> Result<ExecRequest, OrbitError> {
     let mut request = request.clone();
-    request.environment_mode = EnvironmentMode::ClearAndSet(gh_environment(process_env));
-    github_quota::admit_gh_request_within_budget(process_env, caller, &request)
+    request.environment_mode =
+        EnvironmentMode::ClearAndSet(gh_environment(process_env.command_inputs()));
+    github_quota::admit_gh_request_within_budget(process_env.command_inputs(), caller, &request)
 }
 
 pub(super) fn run_gh(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     request: ExecRequest,
     label: &str,
@@ -104,7 +106,7 @@ pub(super) fn run_gh(
 
 /// Probe host authentication, preserving each sweep's unavailable-detail prefix.
 pub(super) fn auth_status(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     unavailable_prefix: &str,
 ) -> AuthStatus {

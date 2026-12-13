@@ -12,7 +12,7 @@ use std::path::Path;
 use super::input::{refused, required_workspace};
 use super::no_diff;
 use super::observe::{observe, require_clean_candidate};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::git::{git_output, git_output_raw};
 use crate::executor::automation::vcs::handoff::reports_failure;
@@ -51,14 +51,19 @@ enum HandoffChecks {
 
 /// Build the typed handoff and record it as this claim's durable settlement.
 pub(in crate::executor::automation) fn claim_handoff<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let context = host.claim_execution_context()?;
     let workspace_path = required_workspace(input)?;
-    let candidate = observe(&host.process_env(), &workspace_path, &context, input)?;
+    let candidate = observe(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &context,
+        input,
+    )?;
     let no_diff_expected = match &candidate.delivery {
         HandoffDelivery::NoDiff { evidence } => {
             no_diff::verify_leaf(host, &context, &workspace_path, evidence)?
@@ -82,7 +87,11 @@ pub(in crate::executor::automation) fn claim_handoff<
              evidence pins the candidate that is still checked out",
         ));
     }
-    require_clean_candidate(&host.process_env(), &workspace_path, &candidate)?;
+    require_clean_candidate(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &candidate,
+    )?;
     let validation: Vec<HandoffArtifactRef> = input
         .get("validation")
         .cloned()
@@ -222,7 +231,7 @@ pub(in crate::executor::automation) fn claim_handoff<
         execution_summary,
         validation,
         footprint_widening: crate::executor::automation::vcs::commit::validate_claim_new_paths(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &workspace_path,
             &context.footprint,
             &candidate.base.commit,
@@ -489,7 +498,7 @@ fn bounded_summary(text: &str) -> String {
 /// the named branch still points there and no tracked or untracked input
 /// differs from it. Ignored build output is intentionally outside this check.
 pub(in crate::executor::automation::vcs) fn require_clean_checkout(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     branch: &str,
     commit: &str,

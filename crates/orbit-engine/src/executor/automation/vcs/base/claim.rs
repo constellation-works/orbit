@@ -25,7 +25,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, VcsEnvironment};
 use crate::executor::automation::vcs::baseline::{
     BaseCommandResult, FAILING_TESTS_KEY, cached_base_check, compare_claimed_with_base_until,
     compare_with_base_until, hold_failures, known_red, run_validation_command_until,
@@ -258,7 +258,7 @@ impl KnownRedUnconfirmed {
 ///
 /// Only call this with a command the host itself trusts: it runs on the host,
 /// outside any agent sandbox.
-pub fn verify_base_failure<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn verify_base_failure<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     base_sha: &str,
@@ -533,7 +533,7 @@ pub fn verify_base_failure<H: HostEnvironment + RuntimeHostProcessEnvironment + 
 ///
 /// Only call this with a command the owner itself requires: it runs on the
 /// owner's host, outside any agent sandbox.
-pub fn verify_claimed_known_red<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn verify_claimed_known_red<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     report: &ClaimedKnownRed<'_>,
@@ -560,7 +560,7 @@ pub fn verify_claimed_known_red<H: HostEnvironment + RuntimeHostProcessEnvironme
         ));
     }
     verify_claimed_known_red_base(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         base_branch,
         base_sync,
@@ -636,7 +636,7 @@ pub fn verify_claimed_known_red<H: HostEnvironment + RuntimeHostProcessEnvironme
 /// This check runs no validation command and applies even when the follower's
 /// OS prevents comparison with an owner-side base run.
 pub fn verify_claimed_known_red_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     base_branch: &str,
     base_sync: BaseSyncMode,

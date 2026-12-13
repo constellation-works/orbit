@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::PipelineFailure;
+use crate::context::VcsEnvironment;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::git::git_output;
 
@@ -36,7 +37,7 @@ pub(super) fn checkpoint_base_sha(input: &Value, step: &str) -> Option<String> {
 }
 
 pub(super) fn unmerged_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<Vec<String>, OrbitError> {
     Ok(git_output(

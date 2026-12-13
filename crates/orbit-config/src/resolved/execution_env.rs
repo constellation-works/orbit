@@ -168,7 +168,8 @@ impl ExecutionEnvPolicy {
     }
 
     /// The parent process snapshot before runtime-supplied child defaults.
-    pub fn process_env(&self) -> &orbit_common::Env {
+    #[cfg(test)]
+    pub(super) fn process_env(&self) -> &orbit_common::Env {
         &self.env
     }
 

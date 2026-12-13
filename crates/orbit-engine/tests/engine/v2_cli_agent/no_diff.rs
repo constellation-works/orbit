@@ -60,10 +60,6 @@ impl_test_host! { impl Recovery for NoDiffHost {} }
 
 impl_test_host! { impl ReviewGate for NoDiffHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for NoDiffHost {}
-}
-
 struct SummaryDeliveryHost {
     cli: ScriptHost,
     artifacts: Vec<TaskArtifact>,
@@ -230,10 +226,6 @@ impl_test_host! {
 }
 
 impl_test_host! { impl ReviewGate for SummaryDeliveryHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for SummaryDeliveryHost {}
-}
 
 /// A claimed unchanged base needs response artifacts at implement_one, while
 /// an edited implementation keeps the best-effort default (ORB-15386).

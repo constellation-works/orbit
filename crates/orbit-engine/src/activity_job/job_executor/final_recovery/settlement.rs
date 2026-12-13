@@ -2,7 +2,9 @@ use orbit_types::workflow::{FaultAttribution, FinalRecoveryDecision, FinalRecove
 
 use super::types;
 use crate::activity_job::job_executor::*;
-use crate::context::{FinalRecoveryApplication, FinalRecoveryApplied, TaskAutomationUpdate};
+use crate::context::{
+    FinalRecoveryApplication, FinalRecoveryApplied, TaskAutomationUpdate, VcsEnvironment,
+};
 use crate::executor::automation::vcs::absorbed::AbsorbedCandidate;
 use crate::executor::automation::vcs::git::{git_output, is_ancestor};
 
@@ -48,7 +50,7 @@ pub(super) fn settle_absorbed(
 }
 
 pub(super) fn observe_repair_commit(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &str,
     head_before: Option<&str>,
 ) -> Option<FinalRecoveryRepairCommit> {

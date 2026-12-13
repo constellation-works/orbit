@@ -14,7 +14,7 @@ use super::rescue::{delete_run_branch, rescue_dirty_worktree};
 use super::sweep::{
     NOT_REGISTERED_REMEDY, WorktreeGcOptions, WorktreeGcReport, task_status_permits_deletion,
 };
-use crate::context::{HostEnvironment, WorktreeGcTaskLookup};
+use crate::context::{HostEnvironment, VcsEnvironment, WorktreeGcTaskLookup};
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::worktree::cleanup::remove_worktree;
 use crate::executor::automation::vcs::worktree::path_is_registered;
@@ -73,7 +73,7 @@ impl<'a, H: HostEnvironment + ?Sized> SweepTaskLookups<'a, H> {
 }
 
 pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     path: &Path,
     run: &JobRun,

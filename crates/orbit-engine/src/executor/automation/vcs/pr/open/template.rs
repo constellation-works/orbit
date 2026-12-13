@@ -6,7 +6,7 @@ use orbit_types::workflow::{
 };
 use std::collections::BTreeMap;
 
-use crate::context::{PrConfig, RunLifecycle, TaskAutomationUpdate};
+use crate::context::{PrConfig, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::git::git_output_raw;
 use crate::executor::automation::vcs::handoff::HandoffContext;
 use crate::executor::automation::vcs::pr::body::BODY_TEMPLATE_KEY;
@@ -16,7 +16,7 @@ use crate::executor::automation::vcs::pr::body::BODY_TEMPLATE_KEY;
 /// published with. `None` keeps Orbit's layout: no template is configured,
 /// the delivery carries several tasks, or `"repo"` finds no template.
 pub(super) fn body_template_text(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &std::path::Path,
     tasks: &[Task],
     pr_config: &PrConfig,
@@ -58,7 +58,7 @@ pub(super) fn body_template_text(
 /// [`REPO_PR_TEMPLATE_LOCATIONS`] that names a file there, matched
 /// case-insensitively as GitHub does.
 fn repository_template_path(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &std::path::Path,
     base_sha: &str,
 ) -> Result<Option<String>, OrbitError> {

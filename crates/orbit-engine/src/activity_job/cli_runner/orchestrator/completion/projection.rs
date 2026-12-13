@@ -25,9 +25,7 @@ use crate::activity_job::cli_runner::stdout_preview::{
 };
 use crate::activity_job::dispatcher::{DispatchError, DispatchInvocationTrace, DispatchOutcome};
 use crate::context::dispatch_contract::DECLARED_FAILURE_EVIDENCE_KEY;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 
 /// Names this projection writes into step output.
 ///
@@ -150,12 +148,7 @@ pub(in crate::activity_job::cli_runner::orchestrator) fn project_completion<H>(
     exit: ProviderExit<'_, H>,
 ) -> Result<DispatchOutcome, DispatchError>
 where
-    H: HostEnvironment
-        + Recovery
-        + ReviewGate
-        + RunLifecycle
-        + RuntimeHostProcessEnvironment
-        + ?Sized,
+    H: HostEnvironment + Recovery + ReviewGate + RunLifecycle + ?Sized,
 {
     let ProviderExit {
         audit,
@@ -377,7 +370,13 @@ where
         declared_failure_evidence,
         observed_limit,
     } = failure::completion_failure(failure::CompletionFailureInput {
-        home: host.process_env().home(),
+        home: host
+            .run_settings()
+            .execution
+            .launcher
+            .home
+            .as_deref()
+            .map(std::path::Path::as_os_str),
         provider: provider_enum,
         spec,
         input,

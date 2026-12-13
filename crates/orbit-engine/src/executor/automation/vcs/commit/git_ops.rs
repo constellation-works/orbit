@@ -3,6 +3,7 @@ use std::path::Path;
 
 use super::author::GitAuthor;
 use super::scope::exact_delivery_paths;
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::forge_text;
 use crate::executor::automation::vcs::git::{
     git_output, git_output_bytes_with_env_and_stdin, git_output_raw_with_env,
@@ -10,7 +11,7 @@ use crate::executor::automation::vcs::git::{
 };
 
 pub(super) fn git_commit_with_identity(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     message: &str,
     resolved_model: Option<&str>,
@@ -35,7 +36,7 @@ pub(super) fn git_commit_with_identity(
 /// Commit only the explicitly supplied paths while preserving other staged
 /// candidates for their owning task.
 pub(super) fn git_commit_paths_with_identity(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     message: &str,
     resolved_model: Option<&str>,
@@ -60,7 +61,7 @@ pub(super) fn git_commit_paths_with_identity(
 
 /// Commit with an explicit author; the workflow committer stays Orbit.
 pub(super) fn git_commit_as(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     message: &str,
     author: &GitAuthor,
@@ -77,7 +78,7 @@ pub(super) fn git_commit_as(
 }
 
 pub(super) fn stage_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     files: &[String],
 ) -> Result<(), OrbitError> {
@@ -141,7 +142,7 @@ pub(super) fn stage_paths(
 /// ignored pathspecs. The recovery patch capture uses the same operation on
 /// its isolated index, preserving the rule for byte paths as well as UTF-8.
 pub(super) fn git_rm_cached_nul(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     paths: &[Vec<u8>],
     env: &[(&str, &str)],
@@ -185,7 +186,7 @@ pub(super) fn literal_pathspec(path: &str) -> String {
 }
 
 pub(super) fn staged_changed_files(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<Vec<String>, OrbitError> {
     exact_delivery_paths(
@@ -196,7 +197,7 @@ pub(super) fn staged_changed_files(
 }
 
 fn git_success_dynamic(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[String],
 ) -> Result<(), OrbitError> {
@@ -205,7 +206,7 @@ fn git_success_dynamic(
 }
 
 fn git_success_dynamic_with_identity(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     current_dir: &Path,
     args: &[String],
     author: &GitAuthor,
@@ -222,7 +223,7 @@ fn git_success_dynamic_with_identity(
 }
 
 pub(super) fn ensure_named_branch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
     let actual_branch = git_output(
@@ -243,7 +244,7 @@ pub(super) fn ensure_named_branch(
 /// Reads `git status --porcelain=v1 -z` through the shared parser, so a
 /// conflict is found from either column of a rename or copy record too.
 pub(super) fn ensure_no_unmerged_changes(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
     let status = git_status_porcelain_z(process_env, workspace_path)?;

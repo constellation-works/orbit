@@ -181,10 +181,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for TestHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for TestHost {}
-}
-
 pub(in crate::activity_job::cli_runner) fn sh_args(script: &str) -> Vec<String> {
     vec!["-c".to_string(), script.to_string()]
 }

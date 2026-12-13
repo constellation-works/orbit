@@ -18,7 +18,8 @@ use std::path::{Component, Path};
 
 use super::FAILURE_HANDOFF_EVENT;
 use super::preserve::{candidate_head, recorded_spec_digest};
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::commit::persist_uncommitted_diff_artifact;
 use crate::executor::automation::vcs::git::{git_command_success, git_output_bytes};
 use crate::executor::automation::vcs::handoff::rebase_in_progress;
@@ -120,7 +121,7 @@ fn worktree_bytes(workspace_path: &Path, path: &str) -> Result<Option<Vec<u8>>, 
 /// Whether `path` in `workspace_path` is a regular file holding more conflict
 /// marker blocks than its committed `HEAD` version.
 fn path_has_unresolved_conflict(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     path: &str,
 ) -> Result<bool, OrbitError> {
@@ -149,7 +150,7 @@ fn path_has_unresolved_conflict(
 /// `workspace_path` with more complete conflict marker blocks than its
 /// committed `HEAD` version, and no rebase is in progress.
 pub fn paths_have_unresolved_adoption_conflicts(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     paths: &[&str],
 ) -> Result<bool, OrbitError> {
@@ -173,7 +174,7 @@ pub fn paths_have_unresolved_adoption_conflicts(
 /// not an adoption conflict, so a genuinely resolved repair is untouched. A
 /// rebase in progress is another handoff's evidence and is left to it.
 fn unresolved_adoption_conflicts(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace_path: &Path,
 ) -> Result<Vec<String>, OrbitError> {
@@ -198,9 +199,9 @@ fn unresolved_adoption_conflicts(
 /// a task artifact. The task blocks naming the unresolved paths; a later
 /// authorized repair recovers the work from that checkout or patch under the
 /// task's ordinary lease and review checks.
-fn preserve_adoption_conflict<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
+fn preserve_adoption_conflict<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     task: &orbit_types::task::Task,
     run_id: &str,
     failed_step_id: &str,
@@ -287,7 +288,7 @@ fn preserve_adoption_conflict<H: RunLifecycle + RuntimeHostProcessEnvironment + 
 /// Keep the worktree out of publication when the adoption's conflict is still
 /// in it: the handoff output, or `None` when nothing is unresolved.
 pub(super) fn hold_unresolved_adoption_conflict<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -296,7 +297,7 @@ pub(super) fn hold_unresolved_adoption_conflict<
     failed_step_id: &str,
     workspace_path: &Path,
 ) -> Result<Option<Value>, OrbitError> {
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     let unresolved = unresolved_adoption_conflicts(&process_env, input, workspace_path)?;
     if unresolved.is_empty() {
         return Ok(None);

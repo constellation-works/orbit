@@ -17,7 +17,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::command::RequiredCommandRun;
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::baseline::{
     BaselineCheck, baseline_red_failure, candidate_failure, compare_candidate_with_base,
 };
@@ -67,9 +67,7 @@ impl Evaluation {
     /// before known red and the replay: shared failing tests cannot waive an
     /// unexecuted path [ORB-15548]. A failure already known red on the base
     /// skips the bounded failing-test replay, which could prove nothing new.
-    pub(in crate::executor::automation::vcs) fn judge<
-        H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
-    >(
+    pub(in crate::executor::automation::vcs) fn judge<H: HostEnvironment + ?Sized>(
         host: &H,
         lane: &Lane<'_>,
         run: &RequiredCommandRun,

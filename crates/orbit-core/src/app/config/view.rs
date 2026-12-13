@@ -2,8 +2,7 @@ use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
     CONFIG_KEY_REGISTRY, ConfigKeyDescriptor, ConfigKeyTier, ConfigScope, ConfigSnapshot,
-    ConfigStore, ConfigValueSourceKind, EffectiveConfigValue, admit_settable_config_key,
-    config_key_options, load_effective_config,
+    ConfigValueSourceKind, EffectiveConfigValue, admit_settable_config_key, config_key_options,
 };
 use serde_json::{Map, Value as JsonValue, json};
 use std::path::{Path, PathBuf};
@@ -12,8 +11,8 @@ use std::time::SystemTime;
 
 use super::path::{config_layer_file, config_roots, execution_not_inherited, path_rows_json};
 use super::row::{
-    CREW_FIELDS, FileRowContext, built_in_values, crew_rows, effective_sections, environment_hash,
-    file_sections, fnv1a_hash, not_inherited_keys, section_catalog, workspace_binding_json,
+    CREW_FIELDS, FileRowContext, built_in_values, crew_rows, effective_sections, file_sections,
+    fnv1a_hash, not_inherited_keys, section_catalog, workspace_binding_json,
 };
 use crate::runtime::Base;
 use crate::runtime::Host;
@@ -183,10 +182,11 @@ pub fn parse_config_scope(raw: &str) -> Option<ConfigScope> {
 /// The layered view: sections with their rows, the layer paths, the workspace
 /// registry binding, resolved paths, and the crew table.
 pub fn effective_view(runtime: &Run) -> Result<JsonValue, OrbitError> {
-    let effective = load_effective_config(
-        runtime.base().execution_env_policy().process_env(),
-        &config_roots(runtime.base()),
-    )?;
+    let effective = runtime
+        .base()
+        .environment()
+        .config()
+        .effective_config(&config_roots(runtime.base()))?;
     let values = effective.values();
     let global_file = config_layer_file(&runtime.base().global_root())?;
     let workspace_file = config_layer_file(&runtime.base().shared_root())?;
@@ -219,9 +219,7 @@ pub fn effective_view(runtime: &Run) -> Result<JsonValue, OrbitError> {
         // the review switches resolve from the files this view just read.
         "review": crate::app::review::review_switches_view(
             runtime,
-            &orbit_config::ResolvedConfig::load(
-                runtime.base().execution_env_policy().process_env(),
-                &config_roots(runtime.base()),
+            &runtime.base().environment().config().resolve_layers(&config_roots(runtime.base()),
             )?
             .operation,
             chrono::Utc::now(),
@@ -252,18 +250,17 @@ pub fn file_view(runtime: &Base, scope: ConfigScope) -> Result<JsonValue, OrbitE
         )),
         other => other,
     };
-    let store = ConfigStore::open(
-        runtime.execution_env_policy().process_env(),
-        scope,
-        file.path.clone(),
-    )
-    .map_err(file_error)?;
+    let store = runtime
+        .environment()
+        .config()
+        .open_config(scope, file.path.clone())
+        .map_err(file_error)?;
     // Both resolutions below re-read and re-admit the same two files on every
     // view. Their result is a pure function of the layer files, the roots,
     // the scope, the environment and the registered plugin contracts, so it
     // is cached under exactly those inputs; any edit re-resolves before it
     // can be shown.
-    let environment_hash = environment_hash(runtime.execution_env_policy().process_env());
+    let environment_hash = runtime.environment().config().config_environment_hash();
     let resolution_key = FileViewResolutionKey {
         scope: scope.label(),
         global_path: global_file.path.clone(),
@@ -280,10 +277,11 @@ pub fn file_view(runtime: &Base, scope: ConfigScope) -> Result<JsonValue, OrbitE
             let snapshot = store
                 .snapshot_with_global(&runtime.global_root())
                 .map_err(file_error)?;
-            let layered_values = match load_effective_config(
-                runtime.execution_env_policy().process_env(),
-                &config_roots(runtime),
-            ) {
+            let layered_values = match runtime
+                .environment()
+                .config()
+                .effective_config(&config_roots(runtime))
+            {
                 Ok(layered) => Some(layered.values().to_vec()),
                 Err(error) => {
                     tracing::warn!(%error, "layered config unavailable; file view omits fallback and reach");
@@ -371,11 +369,12 @@ pub fn key_catalog() -> &'static ConfigKeyCatalog {
 /// The layered value of one key before a write, so the audit record can name
 /// what the edit replaced.
 pub(super) fn effective_value(runtime: &Base, key: &str) -> Result<JsonValue, OrbitError> {
-    Ok(
-        load_effective_config(runtime.env(), &config_roots(runtime))?
-            .value_for(key)
-            .unwrap_or(JsonValue::Null),
-    )
+    Ok(runtime
+        .environment()
+        .config()
+        .effective_config(&config_roots(runtime))?
+        .value_for(key)
+        .unwrap_or(JsonValue::Null))
 }
 
 fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
@@ -405,10 +404,11 @@ fn store_resolution(key: FileViewResolutionKey, resolution: Arc<FileViewResoluti
 
 /// The layered value of one crew, as the object its row renders.
 pub(super) fn crew_value(runtime: &Host, name: &str) -> Result<JsonValue, OrbitError> {
-    let effective = load_effective_config(
-        runtime.base().execution_env_policy().process_env(),
-        &config_roots(runtime.base()),
-    )?;
+    let effective = runtime
+        .base()
+        .environment()
+        .config()
+        .effective_config(&config_roots(runtime.base()))?;
     Ok(crew_rows(runtime, effective.values())
         .into_iter()
         .find(|crew| crew["name"] == json!(name))

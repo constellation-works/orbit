@@ -10,8 +10,9 @@ use std::path::Path;
 use super::freshness::{recovered_head_checkpoint, recovery_pinned_base};
 use super::git::commit_sha;
 use super::retry_lineage::{LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage};
+use crate::context::RuntimeHostRunSettings;
 use crate::context::dispatch_contract::DispatchError;
-use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{Recovery, RunLifecycle};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
@@ -76,7 +77,7 @@ impl ResumePreparationRefresh {
 /// durable run state for the later commit gate; no historical checkpoint or
 /// repository state is rewritten.
 pub(crate) fn reconcile_resumed_failure_handoff<
-    H: RunLifecycle + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     job: &JobV2,
@@ -146,10 +147,18 @@ pub(crate) fn reconcile_resumed_failure_handoff<
 
     let workspace_path = canonicalize_existing_dir(&workspace_path, "resume workspace_path")
         .map_err(resume_preservation_error)?;
-    let base_sha = commit_sha(&host.process_env(), &workspace_path, &original_base_sha)
-        .map_err(resume_preservation_error)?;
-    let head_sha = commit_sha(&host.process_env(), &workspace_path, "HEAD")
-        .map_err(resume_preservation_error)?;
+    let base_sha = commit_sha(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &original_base_sha,
+    )
+    .map_err(resume_preservation_error)?;
+    let head_sha = commit_sha(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        "HEAD",
+    )
+    .map_err(resume_preservation_error)?;
     if head_sha == base_sha {
         return if preparation_refresh.is_some() {
             Err(resume_preservation_error(OrbitError::Execution(
@@ -332,7 +341,7 @@ fn previous_refresh_attempt(prepared: &Value) -> Result<u64, OrbitError> {
 }
 
 fn validate_preparation_refresh_identity<
-    H: RunLifecycle + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     pipeline: &HashMap<String, Value>,
@@ -413,7 +422,7 @@ fn ensure_run_is_resumable_owner<H: RunLifecycle + ?Sized>(
 /// run's immutable state. This is deliberately separate from the ordinary
 /// moved-HEAD escape hatch used by stacked local merges.
 pub(super) fn commit_head_matches_failure_handoff<
-    H: RunLifecycle + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -453,7 +462,7 @@ pub(super) fn commit_head_matches_failure_handoff<
 
 fn validate_failure_handoff_evidence<
     'a,
-    H: RunLifecycle + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     active_run_id: &str,
@@ -571,7 +580,7 @@ fn source_state_step_owns_head<H: RunLifecycle + ?Sized>(
     }))
 }
 
-fn ensure_preservation_parent_owned<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
+fn ensure_preservation_parent_owned<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     workspace_path: &Path,
     handoff_run_id: &str,
@@ -579,7 +588,11 @@ fn ensure_preservation_parent_owned<H: RunLifecycle + RuntimeHostProcessEnvironm
     head_sha: &str,
     handoff_state: &PipelineState,
 ) -> Result<(), OrbitError> {
-    let parent_sha = commit_sha(&host.process_env(), workspace_path, &format!("{head_sha}^"))?;
+    let parent_sha = commit_sha(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        &format!("{head_sha}^"),
+    )?;
     if parent_sha == base_sha
         || handoff_state.step_output_entries().any(|(_, output)| {
             output.get("commit_sha").and_then(Value::as_str) == Some(parent_sha.as_str())

@@ -247,7 +247,7 @@ pub(crate) fn dispatch_cli_invocation(
     // A shipment pipeline renders the assigned checkout twice: once as the
     // child cwd and once inside the agent contract. Validate that pair against
     // the registered primary before sandbox construction or provider spawn.
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     let declared_worktree_pair = validate_declared_worktree_pair(
         &process_env,
         input,
@@ -272,7 +272,7 @@ pub(crate) fn dispatch_cli_invocation(
         )?
     };
     super::provider::dispatch_prepared_provider(
-        &process_env,
+        &host.run_settings().execution.provider,
         context,
         PreparedCliDispatch {
             provider,

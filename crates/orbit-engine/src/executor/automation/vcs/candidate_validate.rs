@@ -83,9 +83,10 @@ use super::handoff::completed_task_ids_from_input;
 use super::light_delivery::{light_delivery_decision, record_light_delivery};
 use super::required::judgment::{Evaluation, Lane, validation_decision};
 use super::validation_scope::validation_scope;
+use crate::context::RuntimeHostRunSettings;
 use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment, TaskAutomationUpdate, ValidatedTree,
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle, TaskAutomationUpdate, ValidatedTree,
+    VcsEnvironment,
 };
 use crate::executor::automation::input::{input_string_field, required_job_run_id};
 
@@ -116,13 +117,13 @@ pub(in crate::executor::automation) fn candidate_validate<H>(
     input: &Value,
 ) -> Result<Value, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let owned_paths = match input_string_field(input, "ownership_base_sha") {
         Some(ownership_base) => Some(attribute_reviewed_paths(host, input, &ownership_base)?),
         None => None,
     };
-    let env = host.process_env();
+    let env = host.run_settings().execution.delivery.clone();
     if let Some(output) = unchanged_candidate(&env, input, owned_paths.as_deref())? {
         return Ok(output);
     }
@@ -180,11 +181,15 @@ where
                 .to_string(),
         ));
     }
-    let candidate = git_output(&host.process_env(), &workspace_path, &["rev-parse", "HEAD"])?;
+    let candidate = git_output(
+        &host.run_settings().execution.delivery,
+        &workspace_path,
+        &["rev-parse", "HEAD"],
+    )?;
     let base_sha = input_string_field(input, "base_sha");
     if let Some(base_sha) = base_sha.as_deref()
         && !crate::executor::automation::vcs::git::is_ancestor(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &workspace_path,
             base_sha,
             &candidate,
@@ -195,7 +200,7 @@ where
         )));
     }
     require_clean_checkout(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &branch,
         &candidate,
@@ -230,7 +235,7 @@ where
         }
     }
     let tree = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &["rev-parse", "--verify", &format!("{candidate}^{{tree}}")],
     )?;
@@ -321,7 +326,7 @@ where
         }
         if let Some(recovered) = judged.flaky() {
             require_clean_checkout(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &workspace_path,
                 &branch,
                 &candidate,
@@ -338,7 +343,7 @@ where
         if let Some(known) = known {
             record_known_red(host, &task_ids, &known)?;
             require_clean_checkout(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &workspace_path,
                 &branch,
                 &candidate,
@@ -348,7 +353,7 @@ where
             continue;
         }
         require_clean_checkout(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &workspace_path,
             &branch,
             &candidate,
@@ -414,7 +419,7 @@ where
 /// observed candidate, never a check. A detached HEAD records no branch, so a
 /// reader that needs one refuses.
 fn observe_unvalidated_candidate(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     input: &Value,
     output: &mut Value,
 ) -> Result<(), OrbitError> {
@@ -437,7 +442,7 @@ fn observe_unvalidated_candidate(
 /// The no-op output for a candidate that is the `ownership_base_sha` head and
 /// was not rewritten onto new base commits, `None` for any other candidate.
 fn unchanged_candidate(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     input: &Value,
     owned_paths: Option<&[String]>,
 ) -> Result<Option<Value>, OrbitError> {
@@ -493,7 +498,7 @@ fn with_post_sync_checks<H: HostEnvironment + ?Sized>(
 /// none of the tasks' selectors covers widens the first task's selectors with
 /// review provenance rather than refusing. Shared ownership is accepted: a
 /// reviewer fix may touch a path two batched tasks both declare.
-fn attribute_reviewed_paths<H: RunLifecycle + ProcessEnvironment + ?Sized>(
+fn attribute_reviewed_paths<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     input: &Value,
     ownership_base: &str,
@@ -508,7 +513,7 @@ fn attribute_reviewed_paths<H: RunLifecycle + ProcessEnvironment + ?Sized>(
         .map(std::path::PathBuf::from)
         .ok_or_else(|| OrbitError::InvalidInput("workspace_path is required".to_string()))?;
     let changed = git_output_paths(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &[
             "diff",

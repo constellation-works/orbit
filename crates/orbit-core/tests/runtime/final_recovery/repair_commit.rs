@@ -599,10 +599,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for RepairPipeline<'_> {}
-}
-
 fn job(fixture: &Fixture, repair: &str) -> JobV2 {
     let mut input = fixture.input.clone();
     input["admission"] = json!("{{ steps.review_gate_admit.output }}");

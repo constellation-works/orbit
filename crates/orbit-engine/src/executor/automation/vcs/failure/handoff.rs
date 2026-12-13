@@ -26,9 +26,7 @@ use super::{
     COMPLETION_STEPS, CONFLICT_BLOCKED_EVENT, FAILURE_HANDOFF_EVENT, PipelineFailure,
     REVIEW_GATE_STEPS,
 };
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
@@ -124,7 +122,7 @@ fn review_repair_after_merge_handoff<H: RunLifecycle + ?Sized>(
 /// Completion failures after publication preserve that exact PR and keep the
 /// task in review so an operator can fix the named merge gate and safely retry.
 pub(in crate::executor::automation) fn pr_failure_handoff<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -320,7 +318,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         );
     }
 
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     let mut conflicting_paths = unmerged_paths(&process_env, &workspace_path)?;
     // [ORB-13455] Task and run ownership do not prove this run started the
     // Git rebase. Only the rebase `sync_base` started from the prepared
@@ -443,7 +441,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     let (head_sha, committed_files) =
         commit_failure_candidate(host, run_id, &workspace_path, &task)?;
     let head = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?
@@ -470,16 +468,20 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         None => {
             let sync_mode = base_sync_mode_from_input(job_input)?;
             let target_base_ref = resolve_worktree_start_point(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 &workspace_path,
                 &base,
                 sync_mode,
             )?;
-            commit_sha(&host.process_env(), &workspace_path, &target_base_ref)?
+            commit_sha(
+                &host.run_settings().execution.delivery,
+                &workspace_path,
+                &target_base_ref,
+            )?
         }
     };
     let original_base_sha = original_base_sha(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &workspace_path,
         &head_sha,
         &target_base_sha,

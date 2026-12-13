@@ -345,10 +345,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CompletionReviewHost {}
-}
-
 /// In-memory task store for the local completion route: one `in-progress`
 /// task, a `tags = ["sensitive"]` hold rule, a real git workspace on
 /// `main`, and the real `git_merge`/`update_task` actions.
@@ -446,6 +442,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for LocalCompletionHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 completion_hold_rules: vec![
                     serde_json::from_value(json!({ "tags": ["sensitive"] }))
                         .expect("hold rule fixture"),
@@ -518,10 +515,6 @@ impl_test_host! {
 impl_test_host! { impl Recovery for LocalCompletionHost {} }
 
 impl_test_host! { impl ReviewGate for LocalCompletionHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for LocalCompletionHost {}
-}
 
 /// In-memory task store for the no-diff completion route: one review task,
 /// a `tags = ["sensitive"]` hold rule, and the real `pr_complete` action.
@@ -609,6 +602,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for NoDiffCompletionHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 completion_hold_rules: vec![
                     serde_json::from_value(json!({ "tags": ["sensitive"] }))
                         .expect("hold rule fixture"),
@@ -660,10 +654,6 @@ impl_test_host! {
 impl_test_host! { impl Recovery for NoDiffCompletionHost {} }
 
 impl_test_host! { impl ReviewGate for NoDiffCompletionHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for NoDiffCompletionHost {}
-}
 
 /// The deterministic completion stub reports that the published, reviewed
 /// head needs rebasing; the fake reviewer then fixes and certifies the new

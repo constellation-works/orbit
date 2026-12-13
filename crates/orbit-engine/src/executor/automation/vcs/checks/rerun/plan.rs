@@ -12,7 +12,7 @@ use super::unreadable_log::{
     UNREADABLE_LOG_RERUN_PENDING, UnreadableLogRetry, retry_unreadable_log,
     unreadable_log_rerun_pending,
 };
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::classify::{
     BaseComparison, LoggedJobClassification, classify_logged_job,
 };
@@ -49,7 +49,7 @@ pub(in crate::executor::automation::vcs) struct CiRerunPlanInputs<'a> {
 }
 
 pub(in crate::executor::automation::vcs) fn plan_ci_rerun<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     inputs: CiRerunPlanInputs<'_>,
@@ -78,9 +78,7 @@ pub(in crate::executor::automation::vcs) fn plan_ci_rerun<
     result
 }
 
-fn plan_ci_rerun_observed<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn plan_ci_rerun_observed<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     inputs: CiRerunPlanInputs<'_>,
     diagnostic: &mut CiRerunDiagnostic,
@@ -278,7 +276,7 @@ fn plan_ci_rerun_observed<
                     });
             if emitted_record
                 && !crate::executor::automation::vcs::checks::suspect::cites_changed_candidate(
-                    &host.process_env(),
+                    &host.run_settings().execution.delivery,
                     workspace,
                     head,
                     base,

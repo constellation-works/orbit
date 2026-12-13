@@ -109,6 +109,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for ClaimedRetry<'_> {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 repo_root: Some(self.inner.repo.to_string_lossy().into_owned()),
                 data_root: self.data_root.clone(),
                 pr_config: RuntimeHostRunSettings::run_settings(self.inner).pr_config.clone(),
@@ -174,10 +175,6 @@ impl_test_host! {
             ReviewGate::admit_ci_rerun(self.inner, tasks, handoff, plan, now_ms)
         }
     }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ClaimedRetry<'_> {}
 }
 
 pub(super) fn fixture(row: &Path) -> (Fixture, DeliveryHost, Value) {

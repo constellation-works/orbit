@@ -96,7 +96,7 @@ impl<'a> Assessor<'a> {
             runtime,
             source: Source::new(
                 &runtime.base().paths().repo_root,
-                runtime.base().execution_env_policy().process_env(),
+                runtime.base().environment().delivery_environment(),
             ),
             remaining: MAX_ASSESSMENTS,
         }

@@ -443,10 +443,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ScriptedHost {}
-}
-
 /// The failure a required command on the reviewer commit reports.
 struct DeterministicFailure;
 

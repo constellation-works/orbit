@@ -47,7 +47,7 @@ pub(crate) fn run_tool_dry_run_with_session_context(
     let name = operation;
     let admission = (|| {
         let callback = enforce_plugin_callback_allowlist(
-            rt.base().env(),
+            rt.base().environment().tool_dispatch_environment(),
             &rt.base().global_root(),
             rt.stored().stores().host_store(),
             name,
@@ -60,13 +60,13 @@ pub(crate) fn run_tool_dry_run_with_session_context(
             rt,
             call_name,
             &super::execute::tool_suggestion_context(
-                rt.base().execution_env_policy().process_env(),
+                rt.base().environment().tool_dispatch_environment(),
                 super::execute::ToolEntryPoint::Cli,
                 session_context.clone(),
             ),
         )?;
 
-        let env = rt.base().execution_env_policy().process_env();
+        let env = rt.base().environment().tool_dispatch_environment();
         let activity_policy = read_activity_tool_policy_from_env(env);
         let mut context = ToolContext {
             cwd: std::env::current_dir()

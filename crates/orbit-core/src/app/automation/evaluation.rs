@@ -321,12 +321,12 @@ fn evaluate(
                 &runtime.base().paths().repo_root,
                 cache,
                 request.now,
-                runtime.base().execution_env_policy().process_env(),
+                runtime.base().environment().delivery_environment(),
             ),
             None => source::Source::at(
                 &runtime.base().paths().repo_root,
                 request.now,
-                runtime.base().execution_env_policy().process_env(),
+                runtime.base().environment().delivery_environment(),
             ),
         },
     };
@@ -368,7 +368,7 @@ pub(super) fn auto_task_action_liveness(
         dry_run: true,
         source: source::Source::read_only(
             &runtime.base().paths().repo_root,
-            runtime.base().execution_env_policy().process_env(),
+            runtime.base().environment().delivery_environment(),
         ),
     };
 

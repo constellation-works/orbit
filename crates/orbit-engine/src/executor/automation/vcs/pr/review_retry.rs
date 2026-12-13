@@ -7,9 +7,7 @@ use std::time::Duration;
 use super::auto_fix::{
     AutoFix, AutoFixPull, CiRerunRecovery, defer_throttled_read, owed_read_wait, recover_ci_rerun,
 };
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 use crate::executor::automation::vcs::remote_probe::fixed_wait;
@@ -22,7 +20,7 @@ pub(in crate::executor::automation::vcs) enum ReviewCiRetryStep {
 
 /// Retry CI only. This does not call repair admission, merge or change status.
 pub(in crate::executor::automation::vcs) fn recover_review_ci(
-    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + ProcessEnvironment + ?Sized),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + ?Sized),
     input: &Value,
     task: &str,
     pr: &str,

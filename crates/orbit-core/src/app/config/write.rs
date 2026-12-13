@@ -6,12 +6,10 @@
 /// `test-support` compile it, so production builds ignore the variable.
 #[cfg(feature = "test-support")]
 pub(super) mod write_gate {
-    use std::path::PathBuf;
+    use std::path::Path;
 
-    use orbit_common::Env;
-
-    fn armed(env: &Env, point: &str) -> Option<PathBuf> {
-        let dir = PathBuf::from(env.orbit_test_config_write_gate()?);
+    fn armed<'a>(root: Option<&'a Path>, point: &str) -> Option<&'a Path> {
+        let dir = root?;
         dir.join(format!("{point}.armed")).exists().then_some(dir)
     }
 
@@ -19,8 +17,8 @@ pub(super) mod write_gate {
         clippy::disallowed_methods,
         reason = "test-gate marker file in a scratch directory; durability is irrelevant"
     )]
-    pub(in crate::app::config) fn wait(env: &Env, point: &str) {
-        let Some(dir) = armed(env, point) else {
+    pub(in crate::app::config) fn wait(root: Option<&Path>, point: &str) {
+        let Some(dir) = armed(root, point) else {
             return;
         };
         let _ = std::fs::write(dir.join(format!("{point}.reached")), b"reached");
@@ -35,8 +33,8 @@ pub(super) mod write_gate {
         clippy::disallowed_methods,
         reason = "test-gate marker file in a scratch directory; durability is irrelevant"
     )]
-    pub(super) fn signal(env: &Env, point: &str) {
-        if let Some(dir) = armed(env, point) {
+    pub(super) fn signal(root: Option<&Path>, point: &str) {
+        if let Some(dir) = armed(root, point) {
             let _ = std::fs::write(dir.join(format!("{point}.reached")), b"reached");
         }
     }
@@ -45,7 +43,7 @@ pub(super) mod write_gate {
 use orbit_common::{Env, OrbitError};
 use orbit_config::{
     ConfigRoots, ConfigScope, ConfigStore, ConfigValueSourceKind, WorkspaceInitMode,
-    admit_config_key, load_effective_config,
+    admit_config_key,
 };
 use orbit_types::task::DecisionRequest;
 use orbit_types::workflow::ResidentRight;
@@ -372,7 +370,7 @@ fn write_scalar_key_for_caller(
             mutate(store, &roots)?;
             finish_default_rights_edit(
                 DefaultRightsEditArgs {
-                    env: runtime.base().env(),
+                    env: runtime.base().environment().tool_dispatch_environment(),
                     roots: &roots,
                     actor: runtime.base().actor(),
                     caller,
@@ -452,10 +450,11 @@ pub fn unset_key_preserving_effective(
                     scope.label()
                 )));
             }
-            let effective = load_effective_config(
-                runtime.base().execution_env_policy().process_env(),
-                &config_roots(runtime.base()),
-            )?;
+            let effective = runtime
+                .base()
+                .environment()
+                .config()
+                .effective_config(&config_roots(runtime.base()))?;
             let Some(entry) = effective.values().iter().find(|entry| entry.key == key) else {
                 return Ok(ConditionalEdit::Abort(ConfigUnsetRefusal {
                     code: "unknown_fallback",
@@ -533,7 +532,7 @@ pub fn unset_key_preserving_effective(
             let caller = ResidentGrantCaller::default();
             match finish_default_rights_edit(
                 DefaultRightsEditArgs {
-                    env: runtime.base().env(),
+                    env: runtime.base().environment().tool_dispatch_environment(),
                     roots: &roots,
                     actor: runtime.base().actor(),
                     caller: &caller,
@@ -644,10 +643,11 @@ pub fn delete_crew(
         scope,
         ConfigWriteInit::RequireExisting,
         |store| {
-            let effective = load_effective_config(
-                runtime.base().execution_env_policy().process_env(),
-                &config_roots(runtime.base()),
-            )?;
+            let effective = runtime
+                .base()
+                .environment()
+                .config()
+                .effective_config(&config_roots(runtime.base()))?;
             let referenced_by = CREW_REFERENCE_KEYS
                 .iter()
                 .filter(|key| {
@@ -757,17 +757,15 @@ fn write_store_conditional<T, R>(
         ConfigScope::Workspace => workspace_config_path(runtime),
     };
     #[cfg(feature = "test-support")]
-    let env = runtime.execution_env_policy().process_env();
+    let write_gate = runtime.environment().config_write_gate.as_deref();
     let transaction = || {
         ConfigStore::with_write_lock(&path, || {
             let mut store = match scope {
-                ConfigScope::Global => ConfigStore::open(
-                    runtime.execution_env_policy().process_env(),
-                    ConfigScope::Global,
-                    path.clone(),
-                )?,
-                ConfigScope::Workspace => ConfigStore::open_for_workspace_set(
-                    runtime.execution_env_policy().process_env(),
+                ConfigScope::Global => runtime
+                    .environment()
+                    .config()
+                    .open_config(ConfigScope::Global, path.clone())?,
+                ConfigScope::Workspace => runtime.environment().config().open_workspace_config(
                     path.clone(),
                     &global_config_path(runtime),
                     init.mode(),
@@ -780,7 +778,7 @@ fn write_store_conditional<T, R>(
                 } => {
                     #[cfg(feature = "test-support")]
                     write_gate::wait(
-                        env,
+                        write_gate,
                         match scope {
                             ConfigScope::Global => "global-before-save",
                             ConfigScope::Workspace => "workspace-before-save",
@@ -805,7 +803,7 @@ fn write_store_conditional<T, R>(
         // takes, so two such writers never wait on each other. The lock is
         // reentrant when both scopes name one file.
         #[cfg(feature = "test-support")]
-        write_gate::signal(env, "workspace-fallback-lock");
+        write_gate::signal(write_gate, "workspace-fallback-lock");
         ConfigStore::with_write_lock(&global_config_path(runtime), transaction)
     } else {
         transaction()
@@ -822,7 +820,11 @@ fn write_outcome(
     deduplicated: bool,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
     let env = runtime.base().env();
-    let effective = load_effective_config(env, &config_roots(runtime.base()))?;
+    let effective = runtime
+        .base()
+        .environment()
+        .config()
+        .effective_config(&config_roots(runtime.base()))?;
     let values = effective.values();
     let rows = keys
         .iter()

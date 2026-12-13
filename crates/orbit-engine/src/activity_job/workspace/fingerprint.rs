@@ -8,6 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use crate::activity_job::dispatcher::DispatchError;
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{GitBytesOutcome, git_run_bytes};
 
 // Fingerprint parsing and recovery patches require uncolored a/ and b/
@@ -92,7 +93,7 @@ enum UntrackedPathKind {
 /// starts after another finished always reads Git again. If the index cannot be
 /// identified, fall back to an unshared fingerprint.
 pub(crate) fn cached_primary_before_fingerprint(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     run_id: &str,
     root: &Path,
 ) -> Result<GitWorktreeFingerprint, DispatchError> {
@@ -145,7 +146,7 @@ fn git_index_mtime(root: &Path) -> Option<SystemTime> {
 }
 
 pub(crate) fn git_fingerprint(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
 ) -> Result<GitWorktreeFingerprint, DispatchError> {
     let head = git_stdout(process_env, root, &["rev-parse", "--verify", "HEAD"])?;
@@ -153,7 +154,7 @@ pub(crate) fn git_fingerprint(
 }
 
 fn git_fingerprint_with_head(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     head: String,
 ) -> Result<GitWorktreeFingerprint, DispatchError> {
@@ -256,7 +257,7 @@ fn git_fingerprint_with_head(
 }
 
 fn untracked_file_identity(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     path: &str,
 ) -> Result<Option<String>, DispatchError> {
@@ -269,7 +270,7 @@ fn untracked_file_identity(
 }
 
 pub(crate) fn changed_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     before: &GitWorktreeFingerprint,
     after: &GitWorktreeFingerprint,
@@ -322,7 +323,7 @@ pub(crate) fn changed_paths(
 }
 
 fn git_diff_bytes_for_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     extra: &[&str],
     paths: &[String],
@@ -337,7 +338,7 @@ fn git_diff_bytes_for_paths(
 }
 
 fn git_stdout_bytes_for_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     prefix: &[&str],
     paths: &[String],
@@ -642,7 +643,7 @@ fn untracked_inspect_error(root: &Path, path: &str, error: &std::io::Error) -> D
 /// that is not a repository — is [`OPAQUE_DIRECTORY_IDENTITY`]. A path that
 /// disappears between status and this read is omitted, matching files.
 fn untracked_directory_identity(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     path: &str,
 ) -> Result<Option<String>, DispatchError> {
@@ -723,7 +724,7 @@ fn missing_or_opaque(
 }
 
 fn untracked_regular_file_identity(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     path: &str,
 ) -> Result<Option<String>, DispatchError> {
@@ -740,7 +741,7 @@ fn untracked_regular_file_identity(
 }
 
 fn untracked_symlink_identity(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     path: &str,
 ) -> Result<Option<String>, DispatchError> {
@@ -759,7 +760,7 @@ fn untracked_symlink_identity(
 }
 
 fn git_blob_identity(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     bytes: &[u8],
 ) -> Result<String, DispatchError> {
@@ -788,7 +789,7 @@ fn os_path_bytes(path: &Path) -> Vec<u8> {
 }
 
 fn untracked_content_identities(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     paths: &[String],
 ) -> Result<BTreeMap<String, String>, DispatchError> {
@@ -885,7 +886,7 @@ fn optional_sha256_identity(domain: &str, bytes: &[u8]) -> Option<String> {
 }
 
 pub(crate) fn git_stdout(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     args: &[&str],
 ) -> Result<String, DispatchError> {
@@ -894,7 +895,7 @@ pub(crate) fn git_stdout(
 }
 
 pub(crate) fn git_stdout_bytes(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     args: &[&str],
 ) -> Result<Vec<u8>, DispatchError> {
@@ -906,7 +907,7 @@ pub(crate) fn git_stdout_bytes(
 }
 
 pub(crate) fn git_output_raw(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     args: &[&str],
 ) -> Result<GitBytesOutcome, DispatchError> {
@@ -914,7 +915,7 @@ pub(crate) fn git_output_raw(
 }
 
 pub(crate) fn git_is_ancestor(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     ancestor: &str,
     descendant: &str,
@@ -934,7 +935,7 @@ pub(crate) fn git_is_ancestor(
 }
 
 fn git_output_with_stdin(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     args: &[&str],
     stdin_bytes: &[u8],
@@ -943,7 +944,7 @@ fn git_output_with_stdin(
 }
 
 fn git_output_with_optional_stdin(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     root: &Path,
     args: &[&str],
     stdin: Option<&[u8]>,

@@ -202,7 +202,15 @@ pub(super) fn prepare(
     // and authenticated process binding before handing plain values to Base.
     let paths = Stored::workspace_paths(roots, binding.as_ref(), write_free)?;
     let worker = Run::current_worker_invocation(env, global_root)?;
-    let base = Base::open(paths, binding, &runtime_config, config_loader, worker, None)?;
+    let base = Base::open(
+        paths,
+        env,
+        binding,
+        &runtime_config,
+        config_loader,
+        worker,
+        None,
+    )?;
     Ok(Opening::new(
         base,
         access,

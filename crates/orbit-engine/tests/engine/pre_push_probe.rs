@@ -63,10 +63,6 @@ impl_test_host! { impl RunLifecycle for Host {} }
 
 impl_test_host! { impl ReviewGate for Host {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Host {}
-}
-
 struct Fixture {
     root: tempfile::TempDir,
 }

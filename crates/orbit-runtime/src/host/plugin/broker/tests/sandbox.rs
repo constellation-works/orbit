@@ -248,10 +248,6 @@ impl_test_host! {
 
 impl_test_host! { impl ReviewGate for BrokerHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for BrokerHost {}
-}
-
 /// The in-sandbox half, invoked by `client_provider` with an exact test filter.
 #[test]
 #[ignore = "client half of the sandboxed broker test; runs inside the agent sandbox"]

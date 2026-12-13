@@ -15,7 +15,7 @@ use super::failure::{CheckFailureClass, FailedJob, unreadable_job_text};
 use super::jobs::{answers, commit_jobs, describe, excerpt, job_label, unsuccessful};
 use super::log::job_log;
 use super::read_wait::ThrottledRead;
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::HostEnvironment;
 use crate::executor::automation::read_throttle::{read_not_before, rfc3339_ms};
 use crate::executor::automation::vcs::completion_deadline::now_ms;
 
@@ -61,7 +61,7 @@ impl WatchedFailure {
 /// from `base_branch` is `base`; `moved_tip` is that branch's current
 /// commit when it moved past `base`.
 pub(in crate::executor::automation::vcs) fn classify_watched_failures<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: HostEnvironment + ?Sized,
 >(
     mut comparison: BaseComparison<'_, H>,
     failed: &[(Option<String>, String)],

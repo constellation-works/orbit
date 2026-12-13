@@ -12,7 +12,7 @@ use crate::activity_job::cli_runner::spawn::{PreparedSandbox, prepare_sandbox_fo
 use crate::activity_job::cli_runner::supervisor::DEFAULT_WALL_CLOCK_TIMEOUT_SECONDS;
 use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
 use crate::activity_job::workspace::resolve_subprocess_cwd;
-use crate::context::{Dispatch, Recovery};
+use crate::context::{Dispatch, Recovery, VcsEnvironment};
 
 /// The checkout a provider runs in: the assigned source cwd, or the
 /// temporary checkout of a source inspection with its rebound inputs.
@@ -91,7 +91,7 @@ pub(super) fn activity_tool_context(
 /// sandbox's `denyModify .orbit/**` rule otherwise blocks every non-codex
 /// provider from writing inside its own jrun worktree. See T20260508-17.
 pub(super) fn prepare_source_checkout(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     task_ctx: Option<&Value>,
     workspace_root: Option<&Path>,

@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::git::git_output_raw;
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, ValidatedTree};
+use crate::context::{HostEnvironment, RunLifecycle, ValidatedTree, VcsEnvironment};
 
 /// The most changed paths a scope record lists; the count is always exact.
 const MAX_RECORDED_PATHS: usize = 50;
@@ -43,9 +43,7 @@ pub(super) struct ValidationScope {
 /// command list (deferred-sandbox replays included). A host error reading
 /// the record, or a tree diff Git cannot produce, falls back to the full
 /// list: narrowing is an optimization and never a reason to fail.
-pub(super) fn validation_scope<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn validation_scope<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     run_id: &str,
@@ -94,7 +92,12 @@ pub(super) fn validation_scope<
         // since: that validation is not this one's.
         return full_scope("validated_tree_out_of_scope", compared);
     }
-    let changed = match changed_paths(&host.process_env(), workspace_path, &validated.tree, tree) {
+    let changed = match changed_paths(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        &validated.tree,
+        tree,
+    ) {
         Ok(changed) => changed,
         Err(detail) => {
             let mut extra = compared;
@@ -167,7 +170,7 @@ fn describes(
 /// Every path whose content differs between the two trees, renames as a
 /// deletion and an addition, so both sides are judged.
 fn changed_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     from: &str,
     to: &str,

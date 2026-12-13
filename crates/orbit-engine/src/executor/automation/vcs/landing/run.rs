@@ -12,9 +12,7 @@ use super::intent::{LandingView, reconcile_intent};
 use super::local::{land_already_landed, land_local_candidate, land_no_diff};
 use super::pull_request::land_pull_request;
 use super::record::{hold_pr, record_stop, stop};
-use crate::context::{
-    HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
@@ -153,9 +151,7 @@ impl Deref for LandingPass {
 }
 
 /// Land a published handoff within its configured polling and retry budget.
-pub fn handoff_land<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn handoff_land<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -430,7 +426,7 @@ pub(super) fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
     }
 }
 
-fn land<H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn land<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &LandingPass,
     input: &Value,
@@ -439,7 +435,7 @@ fn land<H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvir
     // Every containment judgement below reads the landing ref, so the owner's
     // view of it is refreshed once before any of them run.
     let view = LandingView::refresh(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         &context.candidate.landing_branch,
         &context.candidate.delivery,

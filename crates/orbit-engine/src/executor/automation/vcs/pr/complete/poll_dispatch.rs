@@ -18,9 +18,7 @@ use super::merge_quota::merge_request_failure;
 use super::mutation::{request_merge, resolved_capabilities};
 use super::poll_state::{DispatchFlow, ObservedPoll, PollDriver, RedBaseStep};
 use super::reviewed::merge_condition_sha;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::{self, CheckReadGap};
 use crate::executor::automation::vcs::operations::BASE_MODIFIED_MERGE_ATTEMPTS;
 use crate::executor::automation::vcs::pr::auto_fix::{
@@ -92,7 +90,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         failed: &[(Option<String>, String)],
     ) -> Result<DispatchFlow, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment,
     {
         match repair_failed_checks(
             self.scope.host,
@@ -120,7 +118,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         observed: ObservedPoll,
     ) -> Result<DispatchFlow, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery,
     {
         let ObservedPoll {
             status,
@@ -233,14 +231,14 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         pending_required: bool,
     ) -> Result<DispatchFlow, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery,
     {
         let scope = &self.scope;
         let pr_number = scope.pr_number;
         let Some(auto_fix) = scope.auto_fix.filter(|_| is_blocked_merge_state(&status)) else {
             let diagnosis = base_advance_note(
                 &self.pin,
-                &scope.host.process_env(),
+                &scope.host.run_settings().execution.delivery,
                 scope.input,
                 scope.workspace_path,
             )
@@ -296,7 +294,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         failed: &[(Option<String>, String)],
     ) -> Result<DispatchFlow, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery,
     {
         let scope = &self.scope;
         let base_evidence = match base_tip_checks(
@@ -367,7 +365,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
 
     fn dispatch_conflict(&mut self, status: PullRequestStatus) -> Result<DispatchFlow, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery,
     {
         let scope = &self.scope;
         let (host, input, pr_number) = (scope.host, scope.input, scope.pr_number);
@@ -445,7 +443,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
 
     fn dispatch_mergeable(&mut self, status: PullRequestStatus) -> Result<DispatchFlow, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery,
     {
         // [ORB-23445] Evaluate the actual candidate before any merge
         // request: it may be an adopted/published repair or refreshed
@@ -568,7 +566,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         diagnostic: &str,
     ) -> Result<DispatchFlow, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery,
     {
         let pr_number = self.scope.pr_number;
         let refused = |observed: String| {
@@ -624,7 +622,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
 
     fn dispatch_pending(&mut self, status: PullRequestStatus) -> Result<DispatchFlow, OrbitError>
     where
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + HostEnvironment,
     {
         if self.scope.watch_only {
             return Ok(DispatchFlow::WaitPoll(None));

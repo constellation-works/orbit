@@ -61,7 +61,7 @@ impl<'a> OperatorCovers<'a> {
             runtime,
             source: Source::new(
                 &runtime.base().paths().repo_root,
-                runtime.base().execution_env_policy().process_env(),
+                runtime.base().environment().delivery_environment(),
             ),
             now: runtime.base().ci_failure_time().unwrap_or_else(Utc::now),
             suppression: Duration::hours(OPERATOR_SUPPRESSION_HOURS),

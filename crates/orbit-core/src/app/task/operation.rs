@@ -37,9 +37,7 @@ pub(super) fn dispatch(
     let input = verb.spec().parse_input(input)?;
     let resident_cycle_admitted = call.resident_action_key.is_some();
     // A managed agent's declared context, read once for the verbs that refuse it.
-    let managed_agent = orbit_common::governance::authorization::agent_context_declared(
-        runtime.base().execution_env_policy().process_env(),
-    );
+    let managed_agent = runtime.base().environment().agent_context_declared;
     let read = |value: Result<Value, OrbitError>| value.map(|value| (value, None));
     let written = |output: Result<TaskWriteOutput, OrbitError>| {
         output.map(|output| (output.response, Some(output.persisted_id)))

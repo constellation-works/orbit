@@ -28,9 +28,7 @@ use crate::activity_job::cli_runner::supervisor::{
 use crate::activity_job::dispatcher::DispatchError;
 use crate::activity_job::dispatcher::{ResolvedCliExecutor, ResolvedSandbox};
 use crate::activity_job::workspace::WorktreeBoundaryGuard;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 
 /// How often a running provider's stdout is sampled for progress. Bounds the
 /// staleness of `last_activity_at` and the progress rows one invocation writes.
@@ -73,12 +71,7 @@ pub(super) fn invoke_cli_provider<H>(
     invocation: CliProviderInvocation<'_, H>,
 ) -> Result<ProviderProcessExit, DispatchError>
 where
-    H: HostEnvironment
-        + Recovery
-        + ReviewGate
-        + RunLifecycle
-        + RuntimeHostProcessEnvironment
-        + ?Sized,
+    H: HostEnvironment + Recovery + ReviewGate + RunLifecycle + ?Sized,
 {
     let CliProviderInvocation {
         context,
@@ -200,7 +193,7 @@ where
     // mounts cannot cover while compiling those mounts; take that snapshot off
     // the spawned child rather than walking the worktree a second time.
     let mut linux_post_run_guard = None;
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.provider.clone();
     let spawn_result = spawn_for_supervision(
         &process_env,
         resolved_program,

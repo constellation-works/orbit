@@ -86,7 +86,7 @@ pub fn reset_auto_task(
     // successful remote-first reset.
     let source = Source::new(
         &runtime.base().paths().repo_root,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
     let local = source.local_head(&trigger.branch);
     let baseline = match source.head(&trigger.branch) {
@@ -144,7 +144,7 @@ pub fn reset_auto_task(
     // even a successful fetch may have spent the baseline source's deadline.
     let source = Source::new(
         &runtime.base().paths().repo_root,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
     let retained = source
         .retained_refs(&consumer)
@@ -212,7 +212,7 @@ pub(crate) fn tear_down_auto_task_consumer(
     };
     let source = Source::new(
         &runtime.base().paths().repo_root,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
     let pinned = source
         .retained_refs(&consumer)
@@ -236,7 +236,7 @@ pub(crate) fn tear_down_auto_task_consumer(
     // Reset may have exhausted a fetch deadline since the initial pin read.
     let source = Source::new(
         &runtime.base().paths().repo_root,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
     let retained = source
         .retained_refs(&consumer)

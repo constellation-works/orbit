@@ -6,6 +6,7 @@ use std::path::Path;
 use super::snapshot::{PullRequestSelector, checked_run, poll_interval_ms, snapshot};
 use super::support::{api, complete_list, unreadable};
 use super::workflow::{gate_present, workflow};
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::CI_PREREQUISITE_EVIDENCE;
 use crate::executor::automation::vcs::operations::ci::ci_job_log;
@@ -18,7 +19,7 @@ use crate::executor::automation::vcs::operations::workflow_dependency::dependenc
 /// waits for the provider's reset within the deadline and reads the evidence
 /// again; nothing here mutates.
 pub(in crate::executor::automation::vcs::operations) fn evidence(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
@@ -45,7 +46,7 @@ fn throttled_prerequisite_log(diagnostic: &str, throttle: &ProviderReadThrottle)
 }
 
 fn evidence_once(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     pass: &crate::executor::automation::vcs::operations::read_reset::SnapshotWaits,
 ) -> Result<Value, OrbitError> {

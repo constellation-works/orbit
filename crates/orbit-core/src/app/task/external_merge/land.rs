@@ -10,7 +10,7 @@
 //! so a retry whose first settlement read failed still settles that merge with
 //! its checks proven.
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{ObservedEvidence, PostHandoffEvidence, UnmetCriteriaReport};
 use serde::Serialize;
@@ -421,8 +421,9 @@ pub(super) fn merge_delivery_pull_request(
 ) -> Result<DeliveryMergeOutcome, OrbitError> {
     let repo_root = rt.base().paths().repo_root.clone();
     let forge = rt.host().task_pr_forge();
-    let env = rt.base().execution_env_policy().process_env();
-    let blockers = match await_known_merge_blockers(number, forge, &repo_root, env)? {
+    let virtual_wait = cfg!(all(debug_assertions, any(test, feature = "test-support")))
+        && rt.base().environment().virtual_mergeability_wait;
+    let blockers = match await_known_merge_blockers(number, forge, &repo_root, virtual_wait)? {
         KnownMergeBlockers::Ready(blockers) => *blockers,
         KnownMergeBlockers::Unavailable(reason) => {
             return Ok(DeliveryMergeOutcome::BlockersUnavailable { reason });
@@ -708,10 +709,10 @@ fn await_known_merge_blockers(
     number: u64,
     forge: &dyn TaskPrForge,
     repo_root: &std::path::Path,
-    env: &orbit_common::Env,
+    virtual_wait: bool,
 ) -> Result<KnownMergeBlockers, OrbitError> {
     let started = Instant::now();
-    let mut virtual_elapsed = mergeability_wait_is_virtual(env).then_some(Duration::ZERO);
+    let mut virtual_elapsed = virtual_wait.then_some(Duration::ZERO);
     let mut attempt = 0_u32;
     loop {
         match forge.pull_request_blockers(repo_root, number) {
@@ -761,14 +762,4 @@ fn mergeability_backoff(attempt: u32, remaining: Duration) -> Duration {
         .copied()
         .unwrap_or(40);
     Duration::from_secs(step).min(remaining)
-}
-
-#[cfg(all(debug_assertions, any(test, feature = "test-support")))]
-fn mergeability_wait_is_virtual(env: &Env) -> bool {
-    env.orbit_test_mergeability_wait() == Some(std::ffi::OsStr::new("virtual"))
-}
-
-#[cfg(not(all(debug_assertions, any(test, feature = "test-support"))))]
-fn mergeability_wait_is_virtual(_env: &Env) -> bool {
-    false
 }

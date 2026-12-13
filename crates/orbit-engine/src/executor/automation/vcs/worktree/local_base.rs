@@ -7,6 +7,7 @@ use orbit_types::workflow::DeliveryRefusal;
 use std::path::Path;
 
 use super::merge::checkout_holding_branch;
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     fetch_remote_base, git_command_success, git_output, git_output_raw, is_ancestor,
     normalize_base_branch,
@@ -14,7 +15,7 @@ use crate::executor::automation::vcs::git::{
 
 /// Select the fetched commit when it safely fast-forwards the owner base.
 pub(super) fn advance_local_base_for_admission(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
 ) -> Result<Option<String>, OrbitError> {
@@ -37,7 +38,7 @@ pub(super) fn advance_local_base_for_admission(
 }
 
 fn fast_forward_owner_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
 ) -> Result<Option<String>, OrbitError> {
@@ -94,7 +95,7 @@ fn fast_forward_owner_base(
 
 /// The commit `reference` names, or `None` when the reference does not exist.
 fn commit_of(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     reference: &str,
 ) -> Result<Option<String>, OrbitError> {

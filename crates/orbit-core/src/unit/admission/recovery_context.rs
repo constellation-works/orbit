@@ -271,7 +271,7 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
             return Ok(None);
         };
         let remote = run_git_within(
-            runtime.base().execution_env_policy().process_env(),
+            runtime.base().environment().delivery_environment(),
             &runtime.base().paths().repo_root,
             &[
                 "ls-remote",

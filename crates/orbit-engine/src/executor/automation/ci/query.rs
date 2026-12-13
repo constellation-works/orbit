@@ -253,12 +253,12 @@ impl<Q: CiQueries + ?Sized> CiQueries for RunViewMemo<'_, Q> {
 
 /// The production implementation: `gh` and `git`, run on the host.
 pub(super) struct HostCiQueries {
-    process_env: orbit_common::Env,
+    process_env: crate::context::DeliverySettings,
     repo_root: PathBuf,
 }
 
 impl HostCiQueries {
-    pub(super) fn new(process_env: orbit_common::Env, repo_root: &Path) -> Self {
+    pub(super) fn new(process_env: crate::context::DeliverySettings, repo_root: &Path) -> Self {
         Self {
             process_env,
             repo_root: repo_root.to_path_buf(),
@@ -426,7 +426,7 @@ impl CiQueries for HostCiQueries {
         )?
         .in_directory(&self.repo_root.to_string_lossy());
         let read = github_cli::read_run_log_guarded(
-            &self.process_env,
+            self.process_env.command_inputs(),
             &requests,
             github_cli::LogReadBounds::new(max_bytes),
             cached_view,

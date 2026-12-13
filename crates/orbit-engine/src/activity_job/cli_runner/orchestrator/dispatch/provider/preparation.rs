@@ -14,7 +14,8 @@ use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::orchestrator::dispatch::CliDispatchContext;
 use crate::activity_job::cli_runner::orchestrator::dispatch::preparation::PreparedCliDispatch;
 use crate::activity_job::dispatcher::DispatchError;
-use crate::context::{Dispatch, HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{Dispatch, HostEnvironment, RunLifecycle};
 
 /// The built-in provider CLI permission-denial guidance an activity with
 /// `provider_denial_guidance: true` receives on every dispatch.
@@ -235,7 +236,7 @@ pub(super) fn rebuilt_envelope_input(input: &serde_json::Value) -> serde_json::V
 
 /// Configure provider argv and native confinement before constructing its agent.
 pub(super) fn prepare_provider_agent(
-    context: CliDispatchContext<'_, impl Dispatch + RuntimeHostProcessEnvironment + ?Sized>,
+    context: CliDispatchContext<'_, impl Dispatch + RuntimeHostRunSettings + ?Sized>,
     provider: &str,
     sandbox: Option<&crate::activity_job::dispatcher::ResolvedSandbox>,
     resolved_sandbox: Option<&crate::activity_job::dispatcher::ResolvedSandbox>,
@@ -250,7 +251,7 @@ pub(super) fn prepare_provider_agent(
     // log lands somewhere `denyModify: .orbit/**` does not block. See
     // T20260505-22.
     apply_provider_static_arg_fixups(
-        &context.host.process_env(),
+        &context.host.run_settings().execution.provider,
         provider,
         &mut cli_executor.args,
     );

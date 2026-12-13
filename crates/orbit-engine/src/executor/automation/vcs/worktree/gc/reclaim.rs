@@ -6,10 +6,11 @@ use std::path::Path;
 use super::leftovers::worker_may_be_alive;
 use super::paths::run_worktree_paths;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
+use crate::context::VcsEnvironment;
 
 /// Reclaim only declared output, keeping committed and unmatched work.
 pub(super) fn collect_build_output(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
     run: &JobRun,
     options: &WorktreeGcOptions,
@@ -58,7 +59,7 @@ pub(super) fn reclaim_patterns(options: &WorktreeGcOptions) -> &[String] {
 /// has host validation output. A prefilter only: collection still enforces
 /// registration, worker, containment and Git gates.
 pub fn run_worktree_has_reclaim_output(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     run: &JobRun,
     patterns: &[String],

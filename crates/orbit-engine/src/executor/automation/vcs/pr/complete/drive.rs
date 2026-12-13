@@ -8,10 +8,7 @@ use super::poll_state::{
     CandidateHold, CheckRecovery, DriveScope, MergeState, PollDriver, RefreshState, WaitBudget,
 };
 use super::reviewed::reviewed_head_sha;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::completion_hold::CompletionHoldCheck;
@@ -79,7 +76,7 @@ pub(super) fn drive_pr_to_merged<H>(
     drive: CompletionDrive<'_>,
 ) -> Result<Delivery, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let mut diagnostic = None;
     let auto_fix = drive.auto_fix;
@@ -109,7 +106,7 @@ fn drive_pr_to_merged_observed<H>(
     >,
 ) -> Result<Delivery, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let CompletionDrive {
         input,
@@ -211,7 +208,7 @@ where
         pin,
         refresh: RefreshState::default(),
         checks: CheckRecovery::new(HeadLag::new(
-            host.process_env(),
+            host.run_settings().execution.delivery.clone(),
             max_wait_seconds,
             poll_interval_seconds,
         )),

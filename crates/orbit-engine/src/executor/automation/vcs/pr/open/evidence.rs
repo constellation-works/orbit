@@ -4,7 +4,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::handoff::HandoffContext;
@@ -22,7 +23,7 @@ pub(super) struct ValidationRecord<'a> {
 /// followed by a claimed leaf's handed validation output. Claimed leaves cannot
 /// write the owner's task history.
 pub(super) fn collect_validation_records<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
     T: DeserializeOwned,
 >(
     host: &H,
@@ -35,7 +36,7 @@ pub(super) fn collect_validation_records<
 ) -> Vec<T> {
     let kind = key.replace('_', "-");
     let head = match git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         &["rev-parse", "HEAD"],
     ) {
@@ -117,7 +118,7 @@ pub(super) fn with_review_fixes(body: String, input: &Value) -> String {
 /// the candidate the review gate settled. An empty `reviewed_head_sha` means
 /// no gate applied to this run.
 pub(in crate::executor::automation::vcs) fn ensure_reviewed_candidate(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &std::path::Path,
     input: &Value,
     base_sha: &str,

@@ -36,7 +36,8 @@ use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, CoverageEvidence, Del
 use serde_json::{Value, json};
 use std::path::Path;
 
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::claim::{carries_implementer_output, implementer_summary};
 use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::{
@@ -85,7 +86,7 @@ pub(super) fn commit_implementation_input<H: RunLifecycle + ?Sized>(
 /// none can be recovered, otherwise carrying the returned or derived summary
 /// just written to the record.
 pub(super) fn ensure_durable_execution_summary<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     task: Task,
@@ -121,7 +122,7 @@ pub(super) fn ensure_durable_execution_summary<
         return Ok(task);
     }
 
-    let changes = worktree_changes(&host.process_env(), workspace_path)?;
+    let changes = worktree_changes(&host.run_settings().execution.delivery, workspace_path)?;
     let (summary, note) = if !changes.is_empty() {
         (
             render_derived_summary(&task.id, run_id, &changes),
@@ -186,7 +187,7 @@ fn returned_summary<H: RunLifecycle + ?Sized>(
 /// `--untracked-files=all` matches what `git add --all` would stage, so the
 /// derived summary describes the same file set the commit contains.
 fn worktree_changes(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<Vec<WorktreeChange>, OrbitError> {
     let raw = git_status_porcelain_z(process_env, workspace_path)?;

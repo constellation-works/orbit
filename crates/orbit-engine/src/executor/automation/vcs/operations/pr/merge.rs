@@ -3,6 +3,7 @@ use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::input::{
     optional_string, required_string, valid_expected_remote_sha,
 };
@@ -39,7 +40,7 @@ struct ReviewedMergeReports {
 }
 
 pub(in crate::executor::automation::vcs::operations) fn pr_merge(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
@@ -135,7 +136,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge(
 /// decodes. That outcome permits the completion caller one read, never a
 /// second mutation.
 fn pr_merge_reviewed(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     selector: &str,
     workspace_path: &str,
     strategy: &str,

@@ -98,8 +98,7 @@ Edge rules the guard enforces beyond the table:
 - **Single environment capture and composition-only store opens.** `clippy.toml` disallows
   `std::env` readers outside `Env::capture` and `Store::open` outside composition;
   [`scripts/architecture/check-architecture-ratchet.py`](scripts/architecture/check-architecture-ratchet.py)
-  unconditionally bans global environment accessors and ratchets the two remaining non-zero counts
-  (`.process_env()` method calls and `worker_or_owner_reads`).
+  unconditionally bans global environment accessors and ratchets `worker_or_owner_reads`.
 - Dependencies declared in `[workspace.dependencies]` are inherited in member manifests with
   `workspace = true`.
 

@@ -7,6 +7,8 @@ use orbit_common::security::release::sha256_hex;
 use orbit_exec::ValidationEnvironment;
 use std::path::{Path, PathBuf};
 
+use crate::context::VcsEnvironment;
+
 /// Where host validation targets live, relative to the primary checkout.
 pub(super) const HOST_VALIDATION_TARGETS_DIR: [&str; 3] =
     [".orbit", "state", "host-validation-targets"];
@@ -25,11 +27,11 @@ pub(super) fn host_validation_target_key(source: &Path) -> String {
 /// The primary checkout holding `checkout`'s host validation target, and the
 /// canonical source path that keys it.
 pub(super) fn host_validation_source(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     checkout: &Path,
 ) -> Result<(PathBuf, PathBuf), OrbitError> {
     let source = checkout.canonicalize()?;
-    let common = orbit_common::fs::git::git_common_dir(process_env, &source)?;
+    let common = process_env.git_common_dir(&source)?;
     let primary = common
         .parent()
         .filter(|_| common.file_name().is_some_and(|name| name == ".git"))
@@ -94,7 +96,7 @@ fn host_validation_target(primary: PathBuf, source: &Path) -> Result<PathBuf, Or
 /// all bind through here. The child receives `CARGO_INCREMENTAL=0`, replacing
 /// any inherited value.
 pub(super) fn bind_host_output(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     environment: &mut ValidationEnvironment,
     checkout: &Path,
 ) -> Result<(), OrbitError> {

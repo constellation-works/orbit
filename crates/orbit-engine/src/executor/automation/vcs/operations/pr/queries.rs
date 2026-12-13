@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::{optional_string, required_string};
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
@@ -24,7 +25,7 @@ const PR_STATUS_VIEW_FIELDS: &str = concat!(
 
 /// The pull requests on one head branch in `state`.
 pub(in crate::executor::automation::vcs::operations) fn pr_list(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let head = required_string(input, "head")?;
@@ -46,7 +47,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_list(
 /// Every open pull request with its body, which is how a run finds its
 /// tasks' earlier delivery pull requests. Bounded by [`PR_LIST_OPEN_LIMIT`].
 pub(in crate::executor::automation::vcs::operations) fn pr_list_open(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     list_pull_requests(
@@ -64,7 +65,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_list_open(
 }
 
 fn list_pull_requests(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     filters: &[&str],
 ) -> Result<Value, OrbitError> {
@@ -96,7 +97,7 @@ fn list_pull_requests(
 }
 
 pub(in crate::executor::automation::vcs::operations) fn pr_view(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
@@ -133,7 +134,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_view(
 /// rule in one GraphQL snapshot. Completion resolves a method from this live
 /// state before asking GitHub to merge; it never mutates repository settings.
 pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
@@ -293,7 +294,7 @@ fn normalize_merge_capabilities(
 /// actually merged, and if not, what is holding it — so it selects the merge
 /// state fields instead of widening a shared projection.
 pub(in crate::executor::automation::vcs::operations) fn pr_status(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
@@ -358,7 +359,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
 /// the reader in `pr_answers/answers.rs` refuses one that is truncated or
 /// names another head.
 pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
@@ -460,7 +461,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
 }
 
 fn execute_gh_json(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     args: &[String],
     deadline: Option<crate::executor::automation::vcs::completion_deadline::Deadline>,

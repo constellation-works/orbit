@@ -98,14 +98,14 @@ impl CheckoutSnapshot {
         let workspace = std::path::Path::new(workspace_path);
         Self {
             head: git_output(
-                &ctx.host.process_env(),
+                &ctx.host.run_settings().execution.delivery,
                 workspace,
                 &["rev-parse", "--verify", "HEAD^{commit}"],
             )
             .ok(),
             root: workspace.canonicalize().ok(),
             branch: git_output(
-                &ctx.host.process_env(),
+                &ctx.host.run_settings().execution.delivery,
                 workspace,
                 &["symbolic-ref", "--quiet", "HEAD"],
             )
@@ -844,7 +844,7 @@ fn admit_provider_answer(
     }
     let repair_commit = resume_index.and_then(|_| {
         settlement::observe_repair_commit(
-            &attempt.ctx.host.process_env(),
+            &attempt.ctx.host.run_settings().execution.delivery,
             &attempt.worktree.workspace_path,
             snapshot.head.as_deref(),
         )

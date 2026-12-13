@@ -297,14 +297,14 @@ pub(super) fn preserved_publication_steps(
         return Vec::new();
     };
     let Ok(head) = git_output(
-        &ctx.host.process_env(),
+        &ctx.host.run_settings().execution.delivery,
         root,
         &["rev-parse", "--verify", "HEAD^{commit}"],
     ) else {
         return Vec::new();
     };
     if !published_candidate_matches(
-        &ctx.host.process_env(),
+        &ctx.host.run_settings().execution.delivery,
         &state,
         &ctx.run_id,
         task,

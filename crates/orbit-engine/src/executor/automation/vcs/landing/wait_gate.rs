@@ -5,7 +5,7 @@ use orbit_tools::github_quota::{RESOURCE_CORE, RESOURCE_GRAPHQL, SharedReset};
 use orbit_types::workflow::handoff::{HandoffDelivery, LandingWaitGate};
 use serde_json::{Value, json};
 
-use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_output};
 use crate::executor::automation::vcs::operations::process;
 use crate::executor::automation::vcs::operations::{
@@ -25,7 +25,7 @@ use crate::executor::automation::vcs::pr_answers::{
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks
 /// every gate and identity before it may merge.
-pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
     host: &H,
     context: &HandoffLandingContext,
     gate: LandingWaitGate,
@@ -35,7 +35,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironm
     };
     let workspace = &context.workspace_path;
     let pr = number.to_string();
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     // A forge hold also covers exhausted GitHub quota. While the host's
     // shared record still holds either resource landing spends, the attempt
     // would only be refused again, so the gate stays closed until the reset.

@@ -15,7 +15,7 @@ use std::path::Path;
 
 use super::leftovers::worker_may_be_alive;
 use super::paths::attributed_task_ids;
-use crate::context::HostEnvironment;
+use crate::context::{HostEnvironment, VcsEnvironment};
 use crate::executor::automation::vcs::worktree::rescue::{WorktreeGcRecovery, committed_recovery};
 
 /// When the parked task that licenses a removal entered `someday`.
@@ -47,7 +47,7 @@ pub(super) fn parked_hold<H: HostEnvironment + ?Sized>(
 /// commits survive the run branch's deletion; the error keeps the worktree
 /// and its branch.
 pub(super) fn parked_commits_survive(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     path: &Path,
     run: &JobRun,
     branch: &str,

@@ -9,7 +9,8 @@ use std::path::Path;
 
 use super::checkpoint::head_descends_from_pin;
 use super::checkpoint::pinned_object_id;
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::git::git_output;
 
@@ -35,7 +36,7 @@ fn checkpoint<'a>(state: &'a PipelineState, id: &str) -> Option<&'a Value> {
 /// ancestry alone nor observing the current HEAD creates this authority. The
 /// run's final-recovery receipt and task ownership are checked by the caller.
 pub(crate) fn published_candidate_matches(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     state: &PipelineState,
     owner: &str,
     task: &str,
@@ -146,7 +147,7 @@ pub(crate) fn published_candidate_matches(
 /// The governed alternative to comparing a published candidate against setup.
 /// Unknown HEADs still go through the unchanged immutable-pin refusal.
 pub(super) fn final_recovery_published_candidate<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -159,7 +160,7 @@ pub(super) fn final_recovery_published_candidate<
     };
     let pin = pinned_object_id(&pin)?;
     let head = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["rev-parse", "--verify", "HEAD^{commit}"],
     )?;
@@ -192,7 +193,7 @@ pub(super) fn final_recovery_published_candidate<
         return Ok(None);
     }
     Ok(published_candidate_matches(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &state,
         owner,
         task,
@@ -207,7 +208,7 @@ pub(super) fn final_recovery_published_candidate<
 /// nothing left to rewrite. Keep publication leased to the preceding host
 /// push, rather than treating that no-op as authority to overwrite a remote.
 pub(in crate::executor::automation::vcs) fn final_recovery_publication_lease<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     input: &Value,

@@ -11,10 +11,8 @@ use super::rebase_recovery::{
     recover_started_rebase_timeout, recovered_rewrite, refuse_or_recover_existing_rebase,
     unmerged_paths,
 };
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment, RuntimeHostProcessEnvironment,
-};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::absorbed::{
     AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate,
@@ -30,7 +28,7 @@ use crate::executor::automation::vcs::handoff::{
 };
 
 pub(in crate::executor::automation) fn prepare_pr_handoff<
-    H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + Recovery + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -43,7 +41,7 @@ pub(in crate::executor::automation) fn prepare_pr_handoff<
     {
         super::preparation::validate_owner(host, recovery_run_id(input, &context), &context)?;
     }
-    match prepare_pr_handoff_inner(&host.process_env(), input, &context) {
+    match prepare_pr_handoff_inner(&host.run_settings().execution.delivery, input, &context) {
         Ok(mut output) => {
             if input
                 .get("authenticate_preparation")
@@ -64,7 +62,7 @@ pub(in crate::executor::automation) fn prepare_pr_handoff<
 }
 
 pub(super) fn prepare_pr_handoff_inner(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     context: &HandoffContext,
 ) -> Result<Value, Box<(FailedHandoffPhase, OrbitError)>> {
@@ -135,7 +133,7 @@ pub(in crate::executor::automation) fn rebase_pr_branch<H>(
     input: &Value,
 ) -> Result<Value, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let context = load_handoff_context(host, input, "git_rebase")?;
     let result = {
@@ -184,7 +182,7 @@ where
     }
 }
 
-fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + ProcessEnvironment + ?Sized>(
+fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -214,13 +212,16 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + ProcessEnvironment + ?Siz
         ));
     }
     let current_branch = git_output(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?;
-    if rebase_in_progress(&host.process_env(), &context.workspace_path)? {
+    if rebase_in_progress(
+        &host.run_settings().execution.delivery,
+        &context.workspace_path,
+    )? {
         return refuse_or_recover_existing_rebase(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &context.workspace_path,
             head,
             head_sha_before,
@@ -234,21 +235,28 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + ProcessEnvironment + ?Siz
         )));
     }
     if !git_command_success(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         &["diff", "--quiet", "--diff-filter=U"],
     )? {
         return Err(rebase_conflict_error(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &context.workspace_path,
             head_sha_before,
             base_sha,
-            unmerged_paths(&host.process_env(), &context.workspace_path)?,
+            unmerged_paths(
+                &host.run_settings().execution.delivery,
+                &context.workspace_path,
+            )?,
             "unresolved merge conflicts remain",
         )?);
     }
 
-    let current_sha = commit_sha(&host.process_env(), &context.workspace_path, head)?;
+    let current_sha = commit_sha(
+        &host.run_settings().execution.delivery,
+        &context.workspace_path,
+        head,
+    )?;
     // A rewritten HEAD is judged by its host-certified recovery checkpoint,
     // looked up once here. That checkpoint also names the base the host
     // actually landed the candidate on: conflict recovery continues the
@@ -275,7 +283,11 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + ProcessEnvironment + ?Siz
         | RecoveredRewrite::Absent => base_sha,
     };
 
-    let observed_base_sha = commit_sha(&host.process_env(), &context.workspace_path, base_ref)?;
+    let observed_base_sha = commit_sha(
+        &host.run_settings().execution.delivery,
+        &context.workspace_path,
+        base_ref,
+    )?;
     if observed_base_sha != base_sha {
         *stale = true;
         return Err(OrbitError::Execution(format!(
@@ -293,7 +305,7 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + ProcessEnvironment + ?Siz
     }
 
     let current = branch_freshness_against_ref(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         &context.workspace_path,
         head,
         base_ref,
@@ -327,13 +339,13 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + ProcessEnvironment + ?Siz
                     // conflict-recovery path, which certifies fresh evidence
                     // on completion.
                     discard_rewrite(
-                        &host.process_env(),
+                        &host.run_settings().execution.delivery,
                         &context.workspace_path,
                         head_sha_before,
                         "an unauthenticated rewritten HEAD",
                     )?;
                     perform_rebase_onto_base(
-                        &host.process_env(),
+                        &host.run_settings().execution.delivery,
                         &context.workspace_path,
                         head,
                         head_sha_before,
@@ -362,7 +374,7 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + ProcessEnvironment + ?Siz
             ));
         }
         perform_rebase_onto_base(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &context.workspace_path,
             head,
             head_sha_before,
@@ -394,7 +406,7 @@ fn rebase_pr_branch_inner<H: RunLifecycle + Recovery + ProcessEnvironment + ?Siz
 /// pinned base absorbed the candidate: a typed settlement failure once
 /// [`verify_absorbed_candidate`] re-observes it, otherwise today's empty-branch
 /// refusal with the typed reason.
-fn absorbed_outcome<H: RunLifecycle + Recovery + ProcessEnvironment + ?Sized>(
+fn absorbed_outcome<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -441,7 +453,7 @@ fn absorbed_outcome<H: RunLifecycle + Recovery + ProcessEnvironment + ?Sized>(
 /// routes into the existing supported conflict-recovery path via
 /// [`rebase_conflict_error`].
 pub(in crate::executor::automation::vcs) fn perform_rebase_onto_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head: &str,
     head_sha_before: &str,
@@ -502,7 +514,7 @@ pub(in crate::executor::automation::vcs) fn perform_rebase_onto_base(
 /// whenever the worktree is not already clean, naming every dirty path so an
 /// operator can recover the state themselves before retrying.
 pub(in crate::executor::automation::vcs) fn discard_rewrite(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head_sha_before: &str,
     what: &str,

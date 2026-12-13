@@ -11,9 +11,8 @@ use super::checkpoint::{recorded_workspace_matches, recovery_run_id};
 use super::divergence::remote_branch_sha;
 use super::rebase::prepare_pr_handoff_inner;
 use super::rebase_recovery::{RecoveredRewrite, ensure_clean_for_rewrite, recovered_rewrite};
-use crate::context::{
-    RebaseRecoveryAttemptScope, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{RebaseRecoveryAttemptScope, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::required_input_string;
 use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::git::commit_sha;
@@ -170,7 +169,7 @@ fn effective_input<H: RunLifecycle + ReviewGate + Recovery + ?Sized>(
 }
 
 pub(super) fn synchronize<
-    H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + Recovery + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     input: &Value,
@@ -181,7 +180,7 @@ pub(super) fn synchronize<
         return rebase(input, &mut false);
     }
     let (mut effective, mut latest) = effective_input(host, input, context)?;
-    let process_env = host.process_env();
+    let process_env = host.run_settings().execution.delivery.clone();
     loop {
         validate_owner(host, recovery_run_id(input, context), context)?;
         if !rebase_in_progress(&process_env, &context.workspace_path)? {
@@ -289,7 +288,7 @@ fn refresh_failure(
     }
 }
 
-fn refresh<H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironment + ?Sized>(
+fn refresh<H: RunLifecycle + ReviewGate + Recovery + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -322,7 +321,7 @@ fn refresh<H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironme
     // Conflict recovery may have rewritten the prepared candidate before the
     // base moved again. Pin that exact authenticated HEAD for this refresh;
     // the initial preparation still records the pre-recovery identity.
-    let head_sha = commit_sha(&host.process_env(), workspace, "HEAD")?;
+    let head_sha = commit_sha(&host.run_settings().execution.delivery, workspace, "HEAD")?;
     if head_sha != required_input_string(effective, "head_sha")?
         && !matches!(
             recovered_rewrite(host, effective, context, &head_sha)?,
@@ -337,16 +336,16 @@ fn refresh<H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironme
     let old_base = required_input_string(effective, "base_sha")?;
     let unchanged = || -> Result<(), OrbitError> {
         validate_owner(host, run_id, context)?;
-        if rebase_in_progress(&host.process_env(), workspace)?
+        if rebase_in_progress(&host.run_settings().execution.delivery, workspace)?
             || git_output(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 workspace,
                 &["rev-parse", "--abbrev-ref", "HEAD"],
             )?
             .trim()
                 != head
-            || commit_sha(&host.process_env(), workspace, "HEAD")? != head_sha
-            || remote_branch_sha(&host.process_env(), workspace, head)?
+            || commit_sha(&host.run_settings().execution.delivery, workspace, "HEAD")? != head_sha
+            || remote_branch_sha(&host.run_settings().execution.delivery, workspace, head)?
                 != effective["remote_sha"].as_str().map(ToOwned::to_owned)
         {
             return Err(refusal(
@@ -354,7 +353,7 @@ fn refresh<H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironme
             ));
         }
         ensure_clean_for_rewrite(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace,
             &head_sha,
             "a stale prepared base",
@@ -363,13 +362,17 @@ fn refresh<H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironme
     unchanged()?;
     let mut prepare_input = input.clone();
     prepare_input["base_sync"] = input["preparation"]["preparation"]["base_sync"].clone();
-    let mut next = prepare_pr_handoff_inner(&host.process_env(), &prepare_input, context)
-        .map_err(|failure| failure.1)?;
+    let mut next = prepare_pr_handoff_inner(
+        &host.run_settings().execution.delivery,
+        &prepare_input,
+        context,
+    )
+    .map_err(|failure| failure.1)?;
     let new_base = required_input_string(&next, "base_sha")?;
     if next["base_ref"] != base_ref
         || new_base == old_base
         || !crate::executor::automation::vcs::git::is_ancestor(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace,
             old_base,
             new_base,

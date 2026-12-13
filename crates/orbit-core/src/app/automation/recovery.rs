@@ -35,7 +35,7 @@ pub(crate) fn recover_auto_task(
     // read from the configured branch rather than the executor's HEAD.
     let source = Source::new(
         &runtime.base().paths().repo_root,
-        runtime.base().execution_env_policy().process_env(),
+        runtime.base().environment().delivery_environment(),
     );
     let (repository, _) = source
         .head(&trigger.branch)

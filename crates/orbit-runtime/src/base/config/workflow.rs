@@ -48,7 +48,7 @@ impl Base {
         let base = self.execution_env_policy().agent_subprocess_env(&[]);
         let shell = orbit_exec::LoginShell::for_current_user(&base);
         orbit_exec::ValidationEnvironment::resolve(
-            self.execution_env_policy().process_env(),
+            self.environment().validation_supervision(),
             base,
             self.validation_env_policy(),
             &shell,

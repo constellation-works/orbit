@@ -236,7 +236,7 @@ Approved in [ORB-31016], declared and gated in [ORB-31022], cleaned of all wrong
 
 Lower crates call up into `orbit-core` through narrow host traits they own ([ORB-28408]–[ORB-28414]):
 
-- **`orbit-engine`'s `RuntimeHost`** is split along its five capability groups (`RunLifecycle`, `ReviewGate`, `HostEnvironment`, `Dispatch`, `Recovery`, under `crates/orbit-engine/src/context/hosts/runtime_host/`) plus `RuntimeHostRunSettings` and `RuntimeHostProcessEnvironment`, with `RuntimeHost` as their supertrait for whole-job dispatchers (`execute_action`, `execute_engine_action`, job/activity dispatch) [ORB-28408].
+- **`orbit-engine`'s `RuntimeHost`** is split along its five capability groups (`RunLifecycle`, `ReviewGate`, `HostEnvironment`, `Dispatch`, `Recovery`, under `crates/orbit-engine/src/context/hosts/runtime_host/`) with run settings supplied through `HostEnvironment`, and `RuntimeHost` as their supertrait for whole-job dispatchers (`execute_action`, `execute_engine_action`, job/activity dispatch) [ORB-28408].
 - **Values instead of getters.** `adapter::engine_host::EngineHost` resolves `RunSettings` once when constructed and exposes it through `RuntimeHostRunSettings`; `HostEnvironment` holds no settings getters [ORB-28409].
 - **Narrower bounds and adapter implementation.** Engine helpers bound only the capability traits they use ([ORB-28411]–[ORB-28413]), and `adapter::engine_host::EngineHost<'_>` holds `&Run` as the sole production implementor [ORB-28410]. Test doubles compose per-trait test-support defaults (`impl_test_host!`); the former duplicate `NullRuntimeHost` trait and its method-count ratchet are deleted [ORB-28414].
 - **`orbit-tools`' `OrbitToolHost`** is implemented by `CoreOrbitToolHost` holding a tool-entry `Core`. **`orbit-mcp`'s `McpHost`** is implemented in `orbit-cli` (`ServerMcpHost`) and dispatches through app `exec` entries.
@@ -271,11 +271,12 @@ orbit-store/src/
 
 ## 8. Environment
 
-Built in [ORB-28365]–[ORB-28371], [ORB-28646], [ORB-28647] and [ORB-36432]:
+Built in [ORB-28365]–[ORB-28371], [ORB-28646], [ORB-28647], [ORB-36432] and [ORB-36485]:
 
 - **`crates/orbit-common/src/env_vars.rs`** is the single declaration of fixed process environment variables and generates the [environment reference](../../config/01-environment.md). Local `*_ENV` constants are folded into it [ORB-28366]. Test hooks (`ORBIT_TEST_*`) are gated behind tests / `test-support` (plus debug CLI durability/fixture hooks).
 - **Single capture at startup.** Each binary's `main` calls `Env::capture()` (`crates/orbit-common/src/env.rs`) once before logging starts and passes the immutable snapshot into composition [ORB-28365], [ORB-28647], [ORB-36432]. `Base` and composition carry resolved settings down to runtime, engine and tool code.
-- **Gates.** `clippy.toml` disallows `std::env::{var, var_os, vars, vars_os, set_var, remove_var}` outside `Env::capture` [ORB-28371]. The static snapshot and its free global accessors are deleted and unconditionally banned by `scripts/architecture/check-architecture-ratchet.py` [ORB-36432]. Remaining `.process_env()` method calls on runtime/host values are ratcheted at 492 pending [ORB-36485].
+- **Resolved values flow down.** `Base` holds environment-derived settings and shares the inputs for delivery, provider launch and command supervision through `RunSettings`. Configuration and script grants resolve names against the same snapshot, and agent launches use their admitted child policy [ORB-36485].
+- **Gates.** `clippy.toml` disallows `std::env::{var, var_os, vars, vars_os, set_var, remove_var}` outside `Env::capture` [ORB-28371]. The static snapshot and its free global accessors are deleted and unconditionally banned by `scripts/architecture/check-architecture-ratchet.py` [ORB-36432].
 
 ## 9. Composition and `orbit-cmd`
 
@@ -302,9 +303,9 @@ Each architectural rule is held by the strongest mechanism available (STD-02 §R
 | Runtime layers follow one order with no extra top-level modules | `base < stored < host < run` chain and no other top-level module in `orbit-runtime/src` | `check-dependency-direction.sh` ([ORB-28388], [ORB-28389], [ORB-28456]) |
 | The process role is resolved once and worker/owner handles stay private | `Role` in `base/role.rs`, `Stored::task()`, `Run::claim_owner()`; remaining 18 engine/host reads ratcheted | visibility + ratchet `worker_or_owner_reads` (follow-up [ORB-36486]) |
 | The store is opened in composition only | `Store::open` disallowed outside composition | `clippy.toml` ([ORB-28383]) |
-| The environment is captured once at startup | `std::env` readers disallowed outside `Env::capture`; global static accessors banned; `.process_env()` method calls ratcheted | `clippy.toml` ([ORB-28371]) + `check-architecture-ratchet.py` ([ORB-36432], follow-up [ORB-36485]) |
+| The environment is captured once at startup and resolved values flow down | `std::env` readers disallowed outside `Env::capture`; global static accessors banned; the engine host exposes resolved settings | `clippy.toml` ([ORB-28371]), `check-architecture-ratchet.py` ([ORB-36432]), and Rust types ([ORB-36485]) |
 
-**Retired ratchets and remaining baseline.** [ORB-28456] retired all six counts that reached zero (`impl_orbit_runtime_files`, `orbit_runtime_ref_param_fns`, `application_port_methods`, `from_kernel_ref_uses`, `runtime_top_level_modules_outside_layers`, `app_wrong_direction_places`), adding the top-level runtime module rule to `check-dependency-direction.sh` so every retired count is held by a hard gate or the compiler. Earlier phases retired the store and surface counts ([ORB-28386], [ORB-28417]). `scripts/architecture/check-architecture-ratchet.py` now unconditionally bans global environment accessor calls ([ORB-36432]) and holds the two remaining non-zero counts in `scripts/architecture/architecture-ratchet-baseline.json`: `env_process_env_method_calls` (492, [ORB-36485]) and `worker_or_owner_reads` (18, [ORB-36486]).
+**Retired ratchets and remaining baseline.** [ORB-28456] retired all six counts that reached zero (`impl_orbit_runtime_files`, `orbit_runtime_ref_param_fns`, `application_port_methods`, `from_kernel_ref_uses`, `runtime_top_level_modules_outside_layers`, `app_wrong_direction_places`), adding the top-level runtime module rule to `check-dependency-direction.sh` so every retired count is held by a hard gate or the compiler. Earlier phases retired the store and surface counts ([ORB-28386], [ORB-28417]). `scripts/architecture/check-architecture-ratchet.py` now unconditionally bans global environment accessor calls ([ORB-36432]) and holds `worker_or_owner_reads` (18, [ORB-36486]) in `scripts/architecture/architecture-ratchet-baseline.json`. [ORB-36485] retired the process-environment method count at zero.
 
 ## 11. Delivery history
 
@@ -321,7 +322,7 @@ All eight planned phases are complete, each landing independently without changi
 | 6 | Engine host split (`RuntimeHost` five traits, `RunSettings`, `EngineHost`, delete `NullRuntimeHost`) | [ORB-28408]–[ORB-28414] | done |
 | 7 | Delete `OrbitRuntime`/`RuntimeKernel`, build layers on demand, retire ratchets to gates, mark docs shipped | [ORB-28455], [ORB-28456], [ORB-28457] | done |
 
-Open follow-ups filed from [ORB-28456] (backlog): [ORB-36485] (replace the 492 `.process_env()` method calls with resolved values), [ORB-36486] (make worker invocation and coordination owner private to `orbit-runtime` and remove the 18 remaining reads), and [ORB-36487] (make `app/exec/` the sole caller of authorization and audit functions).
+Open follow-ups filed from [ORB-28456] (backlog): [ORB-36486] (make worker invocation and coordination owner private to `orbit-runtime` and remove the 18 remaining reads), and [ORB-36487] (make `app/exec/` the sole caller of authorization and audit functions).
 
 ## 12. Concerns & Honest Limitations
 
@@ -335,7 +336,7 @@ Open follow-ups filed from [ORB-28456] (backlog): [ORB-36485] (replace the 492 `
 - **Existing SQLite tables keep plural names.** Recorded as a standing deviation from STD-12 §R1 (decision 7); new tables are singular.
 - **`orbit-core` stays one large crate.** Acyclic apps make a future split by subject possible; the restructure kept the 20-crate graph unchanged.
 - **`orbit-cmd` still holds non-construction modules (STD-02 §R2).** Beyond opening `Core` and implementing host/doctor ports, modules such as `linux_host`, `mcp_client`, `update`, `workspace_rebind` and `workspace_removal` remain in `orbit-cmd`.
-- **Captured `Env` is fixed at process start, and 492 `.process_env()` method calls remain.** Variables mutated after startup are intentionally not observed; passing resolved values instead of `.process_env()` is tracked in [ORB-36485].
+- **Captured `Env` is fixed at process start.** Values changed after startup do not affect any decision already bound to that process snapshot.
 - **Authorization and audit visibility is not yet closed.** Callers outside `app/exec/` still reach internal authorization/audit helpers pending [ORB-36487].
 
 ## Task References
@@ -400,7 +401,7 @@ Open follow-ups filed from [ORB-28456] (backlog): [ORB-36485] (replace the 492 `
 - [ORB-32779] — started the six-slice split of `orbit-store`'s task boundary (`migrate/task/`).
 - [ORB-32784] — completed the `orbit-store` boundary split (`TaskCoordination` in `claim/`).
 - [ORB-36432] — passed entry `Env` through composition and deleted static snapshot accessors.
-- [ORB-36485] — follow-up: replace remaining `.process_env()` method calls with resolved values.
+- [ORB-36485] — supplied resolved environment inputs to engine and runtime consumers and retired the method-call count.
 - [ORB-36486] — follow-up: make worker invocation and coordination owner private to `orbit-runtime`.
 - [ORB-36487] — follow-up: make `app/exec/` the sole caller of authorization and audit functions.
 

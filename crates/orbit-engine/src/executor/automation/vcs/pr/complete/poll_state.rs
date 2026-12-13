@@ -13,7 +13,7 @@ use std::time::Duration;
 use super::absent_check_runs::AbsentCheckRuns;
 use super::ci_rerun_hold::CiRerunHold;
 use super::drive::Delivery;
-use crate::context::RuntimeHostProcessEnvironment;
+use crate::context::RuntimeHostRunSettings;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::completion_deadline::now_ms;
@@ -234,7 +234,7 @@ impl CandidateHold {
         candidate: Option<&str>,
     ) -> Result<Option<Delivery>, OrbitError>
     where
-        H: RuntimeHostProcessEnvironment + ?Sized,
+        H: RuntimeHostRunSettings + ?Sized,
     {
         let Some(check) = &self.check else {
             return Ok(None);
@@ -243,7 +243,7 @@ impl CandidateHold {
             return Ok(None);
         }
         let hold = check.evaluate(
-            &scope.host.process_env(),
+            &scope.host.run_settings().execution.delivery,
             scope.workspace(),
             input_string_field(scope.input, "base").as_deref(),
             input_string_field(scope.input, "base_sync").as_deref() == Some("local"),

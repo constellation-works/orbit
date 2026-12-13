@@ -132,7 +132,7 @@ pub fn test_plugin_dir(
     // Consent decides whether the manifest's requested, unscoped profile runs.
     let (provenance, grants, program_paths) = crate::app::plugin::manifest_preview_backend_inputs(
         &plugin,
-        runtime.base().execution_env_policy().process_env().path(),
+        runtime.base().environment().search_path.as_deref(),
     );
     let fixture_secrets = Arc::new(FixtureSecrets::default());
     let backend = build_plugin_backend(

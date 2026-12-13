@@ -175,10 +175,6 @@ impl_test_host! {
     }
 }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for DeniedCheckHost {}
-}
-
 fn held() -> ReviewEvidenceHold {
     ReviewEvidenceHold {
         schema_version: 1,

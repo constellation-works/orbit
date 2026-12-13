@@ -109,9 +109,7 @@ impl TaskReviewPort for TaskPort<'_> {
             response["liveness"] = Value::from(liveness);
             Ok((response, Some(claim.claim.task_id)))
         } else {
-            if orbit_common::governance::authorization::agent_context_declared(
-                runtime.base().execution_env_policy().process_env(),
-            ) {
+            if runtime.base().environment().agent_context_declared {
                 return Err(OrbitError::CapabilityDenied(
                     "managed agents cannot recover claims".into(),
                 ));
@@ -155,9 +153,7 @@ impl TaskReviewPort for TaskPort<'_> {
         input: &OperationInput,
     ) -> Result<(Value, Option<String>), OrbitError> {
         let runtime = self.0;
-        if orbit_common::governance::authorization::agent_context_declared(
-            runtime.base().execution_env_policy().process_env(),
-        ) {
+        if runtime.base().environment().agent_context_declared {
             return Err(OrbitError::CapabilityDenied(
                 "managed agents cannot retry owner handoffs".into(),
             ));
@@ -201,9 +197,7 @@ impl TaskReviewPort for TaskPort<'_> {
         input: &OperationInput,
     ) -> Result<(Value, Option<String>), OrbitError> {
         let runtime = self.0;
-        if orbit_common::governance::authorization::agent_context_declared(
-            runtime.base().execution_env_policy().process_env(),
-        ) {
+        if runtime.base().environment().agent_context_declared {
             return Err(OrbitError::CapabilityDenied(
                 "managed agents cannot revoke handoff authority".into(),
             ));

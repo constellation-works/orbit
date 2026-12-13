@@ -530,7 +530,6 @@ esac
     crate::impl_test_host! { impl HostEnvironment for Host {} }
     crate::impl_test_host! { impl RuntimeHostRunSettings for Host {} }
     crate::impl_test_host! { impl RunLifecycle for Host {} }
-    crate::impl_test_host! { impl RuntimeHostProcessEnvironment for Host {} }
 
     let now = Utc::now();
     let time = |minutes| (now - chrono::Duration::minutes(minutes)).to_rfc3339();

@@ -191,7 +191,7 @@ impl_test_host! {
     }
 }
 
-default_host_parts!(GraphHost: ReviewGate, RuntimeHostProcessEnvironment);
+default_host_parts!(GraphHost: ReviewGate);
 
 /// A host that records every action and answers with `respond`.
 pub(super) struct StubHost<F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync> {
@@ -218,8 +218,7 @@ impl_test_host! {
 
 default_host_parts!(
     [<F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync>] StubHost<F>:
-    HostEnvironment, RuntimeHostRunSettings, RunLifecycle, Recovery, ReviewGate,
-    RuntimeHostProcessEnvironment
+    HostEnvironment, RuntimeHostRunSettings, RunLifecycle, Recovery, ReviewGate
 );
 
 pub(super) struct ScriptedHost {
@@ -282,7 +281,7 @@ impl_test_host! {
 }
 
 default_host_parts!(ScriptedHost: HostEnvironment, RuntimeHostRunSettings, RunLifecycle,
-    Recovery, ReviewGate, RuntimeHostProcessEnvironment);
+    Recovery, ReviewGate);
 
 /// Reports a terminal run at the first lifecycle check after retry backoff.
 pub(super) struct TerminalDuringRetryHost {
@@ -324,7 +323,7 @@ impl_test_host! {
     }
 }
 
-default_host_parts!(TerminalDuringRetryHost: Recovery, ReviewGate, RuntimeHostProcessEnvironment);
+default_host_parts!(TerminalDuringRetryHost: Recovery, ReviewGate);
 
 /// Serves the stub gate steps, a reviewer that fails its first `failures`
 /// dispatches like an unavailable provider, and a recovery that succeeds.
@@ -422,8 +421,6 @@ impl_test_host! {
         }
     }
 }
-
-default_host_parts!(ReviewerHost: RuntimeHostProcessEnvironment);
 
 pub(crate) fn build_writer_and_sinks(
     audit_root: &std::path::Path,

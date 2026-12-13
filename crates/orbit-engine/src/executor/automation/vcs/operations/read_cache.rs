@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 
 /// How long one worktree's repository identity is reused.
@@ -46,7 +47,7 @@ fn pinned_reads() -> &'static PinnedReads {
 /// The repository `workspace`'s `gh` resolves, as `id`, `full_name` and
 /// `url`: reused while fresh, otherwise read once and kept.
 pub(super) fn repository_identity(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
 ) -> Result<Value, OrbitError> {
@@ -74,7 +75,7 @@ pub(super) fn forget_repository_identity(workspace: &Path) {
 /// `path`'s contents at `commit`. A full commit SHA fixes them, so they are
 /// read once per worktree; any other `commit` is read every time.
 pub(super) fn contents_at_commit(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     path: &str,

@@ -9,7 +9,6 @@ use orbit_types::workflow::{
     ResidentCheckpointRefusalCode, ResidentComment, RunStateUpdate,
 };
 use serde_json::{Value, json};
-use std::ffi::OsStr;
 
 use super::cycle::live_cycle_from_history;
 use super::due::checkpoints;
@@ -223,13 +222,7 @@ fn try_append_resident_checkpoint(
                     &prior,
                     &checkpoint.cycle,
                 );
-                let env_rebuilt = rt
-                    .base()
-                    .execution_env_policy()
-                    .process_env()
-                    .orbit_activity_resident_continuity()
-                    .and_then(OsStr::to_str)
-                    == Some("rebuilt");
+                let env_rebuilt = rt.base().environment().resident_continuity_rebuilt;
                 let fell_back =
                     super::due::continuity_rebuilt(&history, &checkpoint.cycle) || env_rebuilt;
                 if fell_back || (checkpoint.continuity == "resumed" && resumable.is_err()) {

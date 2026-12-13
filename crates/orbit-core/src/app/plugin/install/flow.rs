@@ -397,7 +397,7 @@ fn install_plugin_inner(
         let (programs, warnings) = resolve_consented_programs(
             &global_root,
             &plugin,
-            runtime.base().execution_env_policy().process_env(),
+            runtime.base().environment().search_path.as_deref(),
             &[],
             None,
         )?;
@@ -465,10 +465,11 @@ fn install_plugin_inner(
         .and_then(|snapshot| snapshot.plugin().get(&name))?
         .unwrap_or(record);
     let projection = if enabled {
-        let config = orbit_config::ResolvedConfig::load(
-            runtime.base().execution_env_policy().process_env(),
-            &orbit_config::ConfigRoots::global_only(&global_root),
-        )?;
+        let config = runtime
+            .base()
+            .environment()
+            .config()
+            .resolve_layers(&orbit_config::ConfigRoots::global_only(&global_root))?;
         Some(projected_status(
             &stored,
             &plugin,
@@ -484,15 +485,7 @@ fn install_plugin_inner(
     // Held until the copy above finished, so a fetched tree is not collected
     // out from under it.
     drop(resolved);
-    let mut summary = summary_for_installed(
-        &stored,
-        Some(&plugin),
-        status,
-        &runtime.base().global_root(),
-        runtime.base().execution_env_policy().process_env(),
-        &runtime.base().paths().repo_root,
-        &runtime.base().shared_root(),
-    );
+    let mut summary = summary_for_installed(&stored, Some(&plugin), status, runtime.base());
     summary.diagnostic = if grants_reset {
         Some(permission_widening_message(
             &name,

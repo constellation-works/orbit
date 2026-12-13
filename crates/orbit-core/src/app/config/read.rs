@@ -1,7 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_config::{
     ConfigRoots, ConfigScope, ConfigSnapshot, ConfigStore, EffectiveConfigValue, admit_config_key,
-    load_effective_config,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -119,7 +118,10 @@ pub(super) fn get(
 ) -> Result<ConfigGetResult, OrbitError> {
     if scope == ConfigReadScope::Effective {
         admit_config_key(key)?;
-        let effective = load_effective_config(base.env(), &config_roots(base))?;
+        let effective = base
+            .environment()
+            .config()
+            .effective_config(&config_roots(base))?;
         let value = effective.value_for(key).unwrap_or(Value::Null);
         return Ok(ConfigGetResult::Effective { value });
     }
@@ -140,7 +142,11 @@ pub(super) fn get(
 
 pub(super) fn show(core: &Core, scope: ConfigReadScope) -> Result<ConfigShowData, OrbitError> {
     if scope == ConfigReadScope::Effective {
-        let effective = load_effective_config(core.base().env(), &config_roots(core.base()))?;
+        let effective = core
+            .base()
+            .environment()
+            .config()
+            .effective_config(&config_roots(core.base()))?;
         let values = effective.values().to_vec();
         let review = crate::app::review::review_switches_view(
             core.run()?,
@@ -202,7 +208,9 @@ fn open_store_for_scope(base: &Base, scope: ConfigReadScope) -> Result<ConfigSto
             }
         }
     };
-    ConfigStore::open(base.env(), resolved_scope, path)
+    base.environment()
+        .config()
+        .open_config(resolved_scope, path)
 }
 
 fn show_roots(base: &Base, config_path: Option<&Path>) -> ConfigShowRoots {

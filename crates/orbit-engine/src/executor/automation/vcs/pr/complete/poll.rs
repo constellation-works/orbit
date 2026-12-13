@@ -23,9 +23,7 @@ use super::poll_state::{
     DispatchFlow, ObserveFlow, ObservedPoll, PollDriver, RecoveryFlow, RedBaseStep,
 };
 use super::reviewed::{ensure_pr_head_is_reviewed, landing_owed_hosted_checks, merge_wait_timeout};
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::base::refresh::{
     self as base_refresh, BaseRefreshOwner, RefreshStep,
 };
@@ -89,7 +87,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         diagnose: bool,
     ) -> Result<RefreshStep, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment,
     {
         base_refresh::recover(
             self.scope.host,
@@ -116,7 +114,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         state: &PrMergeState,
     ) -> Result<ControlFlow<(), bool>, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment,
     {
         let unreported = &self.checks.unreported;
         let (Some(auto_fix), Some(candidate)) =
@@ -152,7 +150,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         state: &PrMergeState,
     ) -> Result<ControlFlow<(), Option<String>>, OrbitError>
     where
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + HostEnvironment,
     {
         let Some(auto_fix) = self
             .scope
@@ -178,7 +176,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
     /// workflow run or an existing reservation. Returns whether it waits.
     fn recover_plain_infrastructure(&self, status: &PullRequestStatus) -> Result<bool, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment,
     {
         let host = self.scope.host;
         let Some(primary) = self.scope.task_ids.iter().min() else {
@@ -222,7 +220,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         deadline_ms: u64,
     ) -> Result<bool, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment,
     {
         let step = infrastructure::recover(
             self.scope.host,
@@ -255,7 +253,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
     /// Phase 1: read the PR, pin its candidate and classify its merge state.
     fn observe_poll(&mut self) -> Result<ObserveFlow, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment,
     {
         let status = self.read_poll_status()?;
         let has_failures = !checks::failed_checks(&status).is_empty();
@@ -371,7 +369,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         has_failures: bool,
     ) -> Result<ControlFlow<(), bool>, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment,
     {
         let pr_number = self.scope.pr_number;
         self.pin.ensure_candidate_identity(status, pr_number)?;
@@ -401,7 +399,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         }
         if self.refresh.base_candidate.is_none() {
             self.refresh.base_candidate = base_refresh::owner_candidate(
-                &self.scope.host.process_env(),
+                &self.scope.host.run_settings().execution.delivery,
                 self.scope.workspace(),
                 self.scope.input,
                 &self.pin,
@@ -546,7 +544,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         observed: &mut ObservedPoll,
     ) -> Result<RecoveryFlow, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment,
     {
         // Phase 1 set only the base refresh's wait, which skips recovery.
         if observed.infrastructure_wait {
@@ -582,7 +580,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         observed: &ObservedPoll,
     ) -> Result<ControlFlow<(), bool>, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment,
     {
         let scope = &self.scope;
         let status = &observed.status;
@@ -749,7 +747,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
     /// Run the poll loop until a phase delivers or fails.
     pub(super) fn run(mut self) -> Result<Delivery, OrbitError>
     where
-        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery,
     {
         loop {
             if self.poll_pending_check_runs()? {

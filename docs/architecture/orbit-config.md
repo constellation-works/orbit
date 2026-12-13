@@ -13,7 +13,7 @@ Owner of `config.toml`: key registry, workspace-over-global layering, provenance
 
 ## Main modules and types
 
-`registry` (`ConfigSnapshot`), `layering`, `store` (`ConfigStore` in `crates/orbit-config/src/store/persistence.rs`), `crew`, `operation`, `provider_limit`, `pilot_note`, `document` (`paths`, `io`, `parse`), `crew_defaults`. See ``crates/orbit-config/src/lib.rs``.
+`registry` (`ConfigSnapshot`), `layering`, `reader` (`ConfigReader`, binds layered reads to the startup snapshot), `store` (`ConfigStore` in `crates/orbit-config/src/store/persistence.rs`), `crew`, `operation`, `provider_limit`, `pilot_note`, `document` (`paths`, `io`, `parse`), `crew_defaults`. See ``crates/orbit-config/src/lib.rs``.
 
 ## Dependencies
 
@@ -51,6 +51,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `plugins`: Dynamically named `[plugins.<ns>]` configuration section admission; imports `jsonschema`, `orbit-common`, and `serde_json` only.
 - `provider_limit`: Provider usage-limit admission settings (`workflow.provider_limit_*`); imports `orbit-common` and `orbit-types` only.
 - `raw`: Private serde schema for dynamic crew tables and retired keys; imports `serde` and `std` only.
+- `reader`: Configuration reads bound to the supplied environment snapshot; imports `layering`, `resolved`, `roots`, `store`, and `orbit-common`.
 - `registry`: Admission registry (`define_config_settings!`) and snapshots for fixed `config.toml` keys; imports leaf config modules, `orbit-common`, and `orbit-types`.
 - `regression_layers`: Ordered path classifier (`workflow.regression_layers`) for regression analytics; imports `orbit-common` and `serde` only.
 - `resolved`: Consumer-facing `ResolvedConfig` view over admitted settings and policies; imports `registry`, `store`, `unknown`, `orbit-common`, and `orbit-types`, and never `layering`.

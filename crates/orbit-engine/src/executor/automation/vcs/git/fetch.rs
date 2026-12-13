@@ -1,8 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{
-    GIT_FETCH_CAS_ATTEMPTS, GIT_FETCH_LOCK_HOLD_LIMIT, GIT_REMOTE_TIMEOUT, git_common_dir,
+    GIT_FETCH_CAS_ATTEMPTS, GIT_FETCH_LOCK_HOLD_LIMIT, GIT_REMOTE_TIMEOUT,
     git_fetch_cas_retry_delay, git_fetch_lock_target, should_retry_git_ref_cas,
-    with_git_fetch_lock,
 };
 use orbit_common::fs::io::{FileLockOptions, FileLockTimeout, with_exclusive_file_lock_options};
 use orbit_types::workflow::TRANSIENT_FAILURE_MARKER;
@@ -16,6 +15,7 @@ use super::timeout::{
     GIT_DEADLINE, GitTimeoutBudget, GitTimeoutBudgetGuard, git_timeout_error,
     timeout_recovery_error,
 };
+use crate::context::VcsEnvironment;
 
 const ORIGIN_AVAILABILITY_PROBE_TIMEOUT_MS: u64 = GIT_REMOTE_TIMEOUT.as_millis() as u64;
 
@@ -80,7 +80,7 @@ impl From<OrbitError> for FetchError {
 /// what is left of that limit; a raised `git_timeouts.fetch` cannot lengthen
 /// the hold.
 pub fn fetch_remote_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
 ) -> Result<(), OrbitError> {
@@ -88,7 +88,7 @@ pub fn fetch_remote_base(
 }
 
 pub(crate) fn fetch_remote_base_within(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
     hold_limit: Duration,
@@ -140,14 +140,21 @@ pub(crate) fn fetch_remote_base_within(
             }
         });
     }
-    with_git_fetch_lock(process_env, repo_root, || {
-        fetch_remote_base_locked(process_env, repo_root, &branch, hold_limit)
-            .map_err(FetchError::into_error)
-    })
+    let common = process_env
+        .git_common_dir(repo_root)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    orbit_common::fs::io::with_exclusive_file_lock(
+        &git_fetch_lock_target(&common),
+        "git fetch",
+        || {
+            fetch_remote_base_locked(process_env, repo_root, &branch, hold_limit)
+                .map_err(FetchError::into_error)
+        },
+    )
 }
 
 fn fetch_remote_base_locked(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
     hold_limit: Duration,
@@ -294,7 +301,7 @@ fn is_git_transport_failure(stderr: &str) -> bool {
 }
 
 pub(in crate::executor::automation) fn resolve_worktree_start_point(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
     sync_mode: BaseSyncMode,
@@ -313,7 +320,7 @@ pub(in crate::executor::automation) fn resolve_worktree_start_point(
 /// parks transport outages as held runs; landing and post-admission callers
 /// keep their existing failure and recovery behavior.
 pub(in crate::executor::automation) fn resolve_worktree_start_point_for_admission(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base: &str,
     sync_mode: BaseSyncMode,
@@ -371,11 +378,11 @@ fn worktree_setup_fetch_limits() -> (Duration, Duration) {
 /// Fetch origin for pre-admission setup while retaining enough lock-timeout
 /// detail to tell an origin outage from ordinary lock contention.
 fn fetch_remote_base_for_worktree_setup(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
 ) -> Result<(), OrbitError> {
-    let common_dir = git_common_dir(process_env, repo_root)?;
+    let common_dir = process_env.git_common_dir(repo_root)?;
     let lock_target = git_fetch_lock_target(&common_dir);
     let (hold_limit, lock_wait) = worktree_setup_fetch_limits();
     let mut options = FileLockOptions::default();
@@ -413,7 +420,7 @@ fn is_git_fetch_lock_timeout(error: &io::Error) -> bool {
 }
 
 fn origin_probe_confirms_transport_failure(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
 ) -> bool {
@@ -470,7 +477,7 @@ pub(in crate::executor::automation) fn normalize_base_branch(
 }
 
 fn resolve_local_base_ref(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
 ) -> Result<String, OrbitError> {
@@ -491,7 +498,7 @@ fn resolve_local_base_ref(
 }
 
 fn resolve_remote_base_ref(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     branch: &str,
 ) -> Result<String, OrbitError> {

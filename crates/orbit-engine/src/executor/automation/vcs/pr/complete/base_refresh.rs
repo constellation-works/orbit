@@ -8,9 +8,7 @@ use std::path::Path;
 
 use super::mutation::record_completion_mutation;
 use super::poll_state::{DriveScope, WaitBudget};
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::candidate_validate::candidate_validate;
 use crate::executor::automation::vcs::checks::BaseTipOutcome;
 use crate::executor::automation::vcs::claim::{
@@ -78,7 +76,7 @@ pub(super) enum LandedRefresh {
 
 /// Confirm the prepared head has exactly the two parents and tree we checked.
 fn verify_refresh(
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     refresh: &RefreshContext<'_>,
     refreshed_head: &str,
     merged_tree: &str,
@@ -118,18 +116,13 @@ fn verify_refresh(
 /// Require validation on the exact refreshed candidate and diagnosed base.
 fn validate_refreshed_candidate<H>(
     host: &H,
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     input: &Value,
     refresh: &RefreshContext<'_>,
     refreshed_head: &str,
 ) -> Result<(), OrbitError>
 where
-    H: RunLifecycle
-        + ReviewGate
-        + HostEnvironment
-        + Recovery
-        + RuntimeHostProcessEnvironment
-        + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let workspace = Path::new(refresh.workspace_path);
     if commit_sha(env, workspace, refresh.base_ref)? != refresh.base_head {
@@ -168,17 +161,12 @@ where
 /// Prepare and validate the merge locally. Conflicts go to ordinary recovery.
 fn merge_refreshed_candidate<H>(
     host: &H,
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     input: &Value,
     refresh: &RefreshContext<'_>,
 ) -> Result<BaseRefresh, OrbitError>
 where
-    H: RunLifecycle
-        + ReviewGate
-        + HostEnvironment
-        + Recovery
-        + RuntimeHostProcessEnvironment
-        + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let workspace = Path::new(refresh.workspace_path);
     require_clean_checkout(
@@ -246,14 +234,14 @@ where
 /// Publish the exact validated merge after rechecking the PR and its base.
 fn publish_refreshed_candidate<H>(
     host: &H,
-    env: &orbit_common::Env,
+    env: &dyn VcsEnvironment,
     input: &Value,
     refresh: &RefreshContext<'_>,
     refreshed_head: &str,
     deadline_ms: Option<u64>,
 ) -> Result<(), OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 {
     let workspace = Path::new(refresh.workspace_path);
     let number = refresh
@@ -310,12 +298,7 @@ pub(super) fn refresh_landed_base<H>(
     budget: &WaitBudget,
 ) -> Result<LandedRefresh, OrbitError>
 where
-    H: RunLifecycle
-        + ReviewGate
-        + HostEnvironment
-        + Recovery
-        + RuntimeHostProcessEnvironment
-        + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let (host, input, pr_number) = (scope.host, scope.input, scope.pr_number);
     let from = status
@@ -334,7 +317,7 @@ where
     let expected_base = evidence.tip();
     let base_branch = evidence.branch();
     let workspace = scope.workspace();
-    let env = host.process_env();
+    let env = host.run_settings().execution.delivery.clone();
     let base_ref = resolve_worktree_start_point(
         &env,
         workspace,

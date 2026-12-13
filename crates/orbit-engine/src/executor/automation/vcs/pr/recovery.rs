@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::{
     HeadCheckEvidence, HeadCheckRead, dependency_base, head_check_evidence,
 };
@@ -28,7 +28,7 @@ pub(crate) enum CompletionRecoveryChecks {
 /// diagnosis. Completion already spent its bounded watch waiting for settlement;
 /// recovery must not start a new watch budget after that deadline.
 pub(crate) fn completion_recovery_checks<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     workspace: &Path,

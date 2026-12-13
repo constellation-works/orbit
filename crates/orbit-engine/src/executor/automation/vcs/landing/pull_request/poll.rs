@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
 use crate::executor::automation::vcs::completion_hold::pull_request_changed_paths;
@@ -86,9 +86,7 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     pub(super) diagnostic: Value,
 }
 
-impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
-    LandingPoll<'a, H>
-{
+impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a, H> {
     fn new(
         host: &'a H,
         context: &'a LandingPass,
@@ -398,20 +396,20 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         }
         let candidate = &context.candidate;
         if git_command_success(
-            &self.host.process_env(),
+            &self.host.run_settings().execution.delivery,
             &self.workspace,
             &["remote", "get-url", "origin"],
         )
         .unwrap_or(false)
         {
             let _ = fetch_remote_base(
-                &self.host.process_env(),
+                &self.host.run_settings().execution.delivery,
                 &self.workspace,
                 &candidate.source_branch,
             );
         }
         let changed = pull_request_changed_paths(
-            &self.host.process_env(),
+            &self.host.run_settings().execution.delivery,
             &self.workspace,
             Some(&candidate.base_branch),
             false,
@@ -440,7 +438,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
 }
 
 pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
     context: &LandingPass,
@@ -480,7 +478,12 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         poll.decide_completion_hold(&state)?;
         // [ORB-15956] A branch update this landing (or an earlier attempt)
         // requested moved the head onto a verified merge with the base.
-        let updated_head = adopt_base_update(&host.process_env(), &mut poll.pin, context, &status);
+        let updated_head = adopt_base_update(
+            &host.run_settings().execution.delivery,
+            &mut poll.pin,
+            context,
+            &status,
+        );
         let refresh = poll.refresh_base(&status, false)?;
         if matches!(refresh, RefreshStep::Changed) {
             continue;
@@ -490,7 +493,11 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
             RefreshStep::Wait | RefreshStep::Adopted { waiting: true }
         );
         if let PrMergeState::Merged = state {
-            return poll.settle_merged(&host.process_env(), &status, updated_head);
+            return poll.settle_merged(
+                &host.run_settings().execution.delivery,
+                &status,
+                updated_head,
+            );
         }
         poll.ensure_pinned(&status)?;
         poll.refuse_draft(&status)?;
@@ -506,7 +513,7 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
         let owed = owed_hosted_checks(&status, &context.owed_hosted_checks);
         let mut waiting_on_recovery = refresh_wait;
         if let Step::Continue = poll.recover_failed_checks(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &status,
             &state,
             &owed,
@@ -518,7 +525,11 @@ pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
             let mergeable = matches!(state, PrMergeState::Mergeable);
             poll.stop_on_terminal_state(&status, state)?;
             if mergeable && poll.intent.is_none() && owed == OwedHostedChecks::Passed {
-                match poll.request_merge(&host.process_env(), &status, updated_head.is_some())? {
+                match poll.request_merge(
+                    &host.run_settings().execution.delivery,
+                    &status,
+                    updated_head.is_some(),
+                )? {
                     Step::Continue => continue,
                     Step::Done(completed) => return Ok(completed),
                     Step::Proceed => {}

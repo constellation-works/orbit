@@ -71,8 +71,6 @@ impl_test_host! { impl [<'a>] HostEnvironment for RecoveryHost<'a> {} }
 
 impl_test_host! { impl [<'a>] RuntimeHostRunSettings for RecoveryHost<'a> {} }
 
-impl_test_host! { impl [<'a>] RuntimeHostProcessEnvironment for RecoveryHost<'a> {} }
-
 impl_test_host! { impl [<'a>] RunLifecycle for RecoveryHost<'a> {
     fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
         Some(self.fixture.binding.clone())

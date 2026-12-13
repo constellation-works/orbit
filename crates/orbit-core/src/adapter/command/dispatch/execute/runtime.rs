@@ -125,7 +125,7 @@ pub fn execute_tool_command_dispatch_with_session_context(
     entry_point: ToolEntryPoint,
     session_context: ToolSessionContext,
 ) -> Result<ToolDispatchOutcome, OrbitError> {
-    let env = rt.base().execution_env_policy().process_env();
+    let env = rt.base().environment().tool_dispatch_environment();
     execute_tool_command_dispatch_with_session_context_and_env(
         rt,
         env,
@@ -546,7 +546,7 @@ pub fn execute_in_process_tool_dispatch<F>(
 where
     F: FnOnce(Value) -> Result<Value, OrbitError>,
 {
-    let env = rt.base().execution_env_policy().process_env();
+    let env = rt.base().environment().tool_dispatch_environment();
     execute_tool_dispatch_with(
         rt,
         env,
@@ -579,7 +579,7 @@ pub(in crate::adapter::command::dispatch) fn execute_brokered_dispatch<F>(
 where
     F: FnOnce(Value) -> Result<Value, OrbitError>,
 {
-    let env = rt.base().execution_env_policy().process_env();
+    let env = rt.base().environment().tool_dispatch_environment();
     execute_tool_dispatch_with(
         rt,
         env,

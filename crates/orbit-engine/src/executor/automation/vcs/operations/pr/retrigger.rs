@@ -13,6 +13,7 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::input::{
     required_string, valid_expected_remote_sha,
 };
@@ -31,7 +32,7 @@ struct Observed {
 }
 
 fn observe(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     number: &str,
 ) -> Result<Observed, OrbitError> {
@@ -70,7 +71,7 @@ fn observe(
 
 /// Workflow runs the forge reports for exactly `head_sha`, in any state.
 fn head_workflow_runs(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace: &Path,
     head_sha: &str,
 ) -> Result<u64, OrbitError> {
@@ -101,7 +102,7 @@ fn head_workflow_runs(
 /// when the pull request is not open and ready at that head. After the
 /// mutation it confirms the pull request is open again on the same head.
 pub(in crate::executor::automation::vcs::operations) fn pr_retrigger_checks(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let number = required_string(input, "pr")?;

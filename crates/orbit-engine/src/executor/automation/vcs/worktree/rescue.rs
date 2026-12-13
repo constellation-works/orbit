@@ -26,6 +26,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     git_output, git_output_with_env, git_run_bytes, git_success, with_scratch_index,
     working_tree_snapshot,
@@ -69,7 +70,7 @@ pub(super) struct CandidateSnapshot {
 /// snapshot: content a tree cannot carry (a nested repository, submodule
 /// changes) keeps the worktree.
 pub(super) fn candidate_snapshot(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
 ) -> Result<CandidateSnapshot, String> {
     let snapshot = (|| -> Result<CandidateSnapshot, OrbitError> {
@@ -125,7 +126,7 @@ pub(super) fn candidate_snapshot(
 /// staged set is not a conflict, and the tree is not compared: that is the
 /// short-circuit worktree GC used before this helper existed.
 pub(in crate::executor::automation::vcs) fn snapshot_drops_staged(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
     staged_against_head: &BTreeSet<Vec<u8>>,
     tree: &str,
@@ -139,7 +140,7 @@ pub(in crate::executor::automation::vcs) fn snapshot_drops_staged(
 /// Paths whose real index entries differ from a tree. NUL-delimited bytes
 /// preserve arbitrary Git path names, and disabling renames checks both ends.
 pub(in crate::executor::automation::vcs) fn index_changed_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
     tree: &str,
 ) -> Result<BTreeSet<Vec<u8>>, OrbitError> {
@@ -179,7 +180,7 @@ pub(in crate::executor::automation::vcs) fn index_changed_paths(
 /// this object store cannot be compared and does not count; neither does an
 /// unreachable `origin`.
 pub(super) fn published_recovery(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
     branch: &str,
     task_ids: &[String],
@@ -211,7 +212,7 @@ pub(super) fn published_recovery(
 /// error says how many commits only the run branch holds, and keeps the
 /// worktree.
 pub(super) fn committed_recovery(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
     branch: &str,
     task_ids: &[String],
@@ -273,7 +274,7 @@ pub(super) fn committed_recovery(
 /// The run's carry refs, then its branch, as `origin` lists them. `None`
 /// when `origin` cannot be listed.
 fn origin_run_refs(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
     branch: &str,
     task_ids: &[String],
@@ -322,7 +323,7 @@ fn origin_run_refs(
 /// checks the bounds and names the file without writing it. The error is why
 /// the candidate keeps its worktree.
 pub(super) fn write_rescue_patch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     worktree: &Path,
     run_id: &str,
@@ -428,7 +429,7 @@ pub(super) fn write_rescue_patch(
 
 /// Rebuild the candidate's tree from `HEAD` and the patch file alone.
 fn verify_patch(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     worktree: &Path,
     file: &Path,
     snapshot: &CandidateSnapshot,
@@ -557,7 +558,7 @@ fn valid_rescue_base_ref(value: &str) -> bool {
 /// the run branch are about to disappear; a commit that exists only in the
 /// worktree's private objects cannot be kept by a ref here.
 fn retain_patch_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     base_ref: &str,
     commit: &str,
@@ -606,7 +607,7 @@ fn retain_patch_base(
 /// evidence the patches were removed, so those refs stay. An unreadable or
 /// unexpected file at the patch path also keeps its ref.
 pub(super) fn release_orphan_rescue_bases(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
 ) -> Result<(), OrbitError> {
     let Some(store) = validated_rescue_store(repo_root) else {

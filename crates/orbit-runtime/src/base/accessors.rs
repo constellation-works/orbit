@@ -22,7 +22,7 @@ impl Base {
 
     /// The immutable environment supplied by composition.
     pub fn env(&self) -> &orbit_common::Env {
-        self.execution_env_policy().process_env()
+        &self.env
     }
 
     /// Whether the composition layer opened this runtime for a workspace the

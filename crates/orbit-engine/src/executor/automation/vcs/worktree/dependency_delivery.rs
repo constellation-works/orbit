@@ -16,13 +16,13 @@
 //! one are verified the same way, and the check works in a repo with no remote
 //! at all.
 
-use orbit_common::{DependencyNotDelivered, Env, OrbitError};
+use orbit_common::{DependencyNotDelivered, OrbitError};
 use orbit_types::task::{TaskStatus, archived_task_completed_before_archive};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{RunLifecycle, RuntimeHostRunSettings, VcsEnvironment};
 use crate::executor::automation::vcs::delivery_marker::{commits_matching, commits_matching_ids};
 use crate::executor::automation::vcs::git::{BaseSyncMode, git_output, normalize_base_branch};
 
@@ -65,7 +65,7 @@ impl DependencyDeliveryScan {
     /// Find completed prerequisites that have no delivery marker on the base.
     /// As in the individual check, an unresolved base supplies no evidence.
     pub fn read(
-        process_env: &Env,
+        process_env: &dyn VcsEnvironment,
         repo_root: &Path,
         base_ref: String,
         mut ids: BTreeSet<String>,
@@ -105,7 +105,7 @@ impl DependencyDeliveryScan {
     /// A prerequisite whose marker does not exist anywhere is not withheld.
     pub fn read_other_refs(
         self,
-        process_env: &Env,
+        process_env: &dyn VcsEnvironment,
         repo_root: &Path,
     ) -> Result<DependencyDeliveryEvidence, OrbitError> {
         let elsewhere = commits_matching_ids(
@@ -178,7 +178,7 @@ pub(in crate::executor::automation) fn dependency_delivery_mode_from_input(
 /// different from the one the worktree is created at. `base_ref` is carried
 /// only to name the base in the diagnostic.
 pub(in crate::executor::automation) fn ensure_dependencies_delivered_into_base<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     repo_root: &Path,
@@ -221,9 +221,12 @@ pub(in crate::executor::automation) fn ensure_dependencies_delivered_into_base<
             if !completed {
                 continue;
             }
-            if let Some(commits) =
-                undelivered_commits(&host.process_env(), repo_root, &dependency_id, base_sha)?
-            {
+            if let Some(commits) = undelivered_commits(
+                &host.run_settings().execution.delivery,
+                repo_root,
+                &dependency_id,
+                base_sha,
+            )? {
                 undelivered.push(UndeliveredDependency {
                     task_id: task_id.clone(),
                     dependency_id,
@@ -258,11 +261,9 @@ pub(in crate::executor::automation) fn ensure_dependencies_delivered_into_base<
 /// caller decides whether to refresh a stale tracking ref and ask again. A base
 /// that does not resolve yields `None`, because selection must not guess and
 /// `worktree_setup` stays the gate that refuses.
-pub fn undelivered_dependency_for_admission<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn undelivered_dependency_for_admission<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
-    process_env: &Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     task_id: &str,
     base: &str,
@@ -286,7 +287,11 @@ pub fn undelivered_dependency_for_admission<
     }
 }
 
-fn resolve_admission_base(process_env: &Env, repo_root: &Path, base_ref: &str) -> Option<String> {
+fn resolve_admission_base(
+    process_env: &dyn VcsEnvironment,
+    repo_root: &Path,
+    base_ref: &str,
+) -> Option<String> {
     git_output(
         process_env,
         repo_root,
@@ -312,7 +317,7 @@ fn resolve_admission_base(process_env: &Env, repo_root: &Path, base_ref: &str) -
 /// work delivered from another workspace) is indistinguishable from one that
 /// never needed a commit, and blocking on that would be a guess.
 fn undelivered_commits(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     dependency_id: &str,
     base_sha: &str,

@@ -276,6 +276,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for Host {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
+                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 completion_hold_rules: self.hold_rules.lock().expect("hold_rules").clone(),
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 ..orbit_engine::RunSettings::default()
@@ -329,10 +330,6 @@ impl_test_host! {
 impl_test_host! { impl Recovery for Host {} }
 
 impl_test_host! { impl ReviewGate for Host {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Host {}
-}
 
 #[test]
 fn completion_publishes_the_merged_base_when_the_remote_is_level() {

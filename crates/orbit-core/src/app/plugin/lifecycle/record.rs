@@ -81,8 +81,7 @@ pub(super) fn set_enabled(
         let plugin = load_plugin_dir(Path::new(&existing.install_path))?;
         existing.enabled = true;
         existing.grants.clone_from(&grants);
-        let config = orbit_config::ResolvedConfig::load(
-            runtime.base().execution_env_policy().process_env(),
+        let config = runtime.base().environment().config().resolve_layers(
             &orbit_config::ConfigRoots::global_only(runtime.base().global_root()),
         )?;
         Some((
@@ -133,15 +132,8 @@ pub(super) fn set_enabled(
         &page_actions,
     )?;
     if let Some((projection, plugin)) = projection {
-        let mut summary = summary_for_installed(
-            &existing,
-            Some(&plugin),
-            projection.status,
-            &runtime.base().global_root(),
-            runtime.base().execution_env_policy().process_env(),
-            &runtime.base().paths().repo_root,
-            &runtime.base().shared_root(),
-        );
+        let mut summary =
+            summary_for_installed(&existing, Some(&plugin), projection.status, runtime.base());
         summary.diagnostic = projection.diagnostic;
         apply_workspace_toggle(runtime.base(), &mut summary)?;
         return Ok(summary);

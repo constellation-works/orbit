@@ -5,10 +5,7 @@ use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
 use serde_json::{Value, json};
 
 use super::mutation::record_completion_mutation;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
+use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::freshness::{
     branch_freshness_against_ref, rebase_pr_branch, remote_branch_sha,
@@ -100,7 +97,7 @@ pub(super) fn refresh_conflicting_pr_branch<H>(
     pull_request: &PullRequestStatus,
 ) -> Result<Option<String>, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let synced =
         rebase_conflicting_pr_branch(host, input, workspace_path, pr_number, pull_request)?;
@@ -132,7 +129,7 @@ pub(super) fn rebase_conflicting_pr_branch<H>(
     pull_request: &PullRequestStatus,
 ) -> Result<Value, OrbitError>
 where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
 {
     let head =
         input_string_field(input, "head").ok_or_else(|| completion_conflict_error(pr_number))?;
@@ -159,7 +156,8 @@ where
         )));
     }
 
-    let observed_remote_sha = remote_branch_sha(&host.process_env(), workspace, &head)?;
+    let observed_remote_sha =
+        remote_branch_sha(&host.run_settings().execution.delivery, workspace, &head)?;
     if observed_remote_sha.as_deref() != Some(published_head_sha.as_str()) {
         return Err(OrbitError::DeliveryRefused {
             refusal: DeliveryRefusal::HeadChanged,
@@ -172,12 +170,16 @@ where
     }
 
     let base_ref = resolve_worktree_start_point(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &base,
         base_sync_mode_from_input(input)?,
     )?;
-    let observed_base_sha = commit_sha(&host.process_env(), workspace, &base_ref)?;
+    let observed_base_sha = commit_sha(
+        &host.run_settings().execution.delivery,
+        workspace,
+        &base_ref,
+    )?;
     if let Some(pinned) = input_string_field(input, "landed_repair_base_sha")
         && pinned != observed_base_sha
     {
@@ -188,7 +190,7 @@ where
     }
     let target_base_sha = observed_base_sha;
     let published_freshness = branch_freshness_against_ref(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &published_head_sha,
         &base_ref,

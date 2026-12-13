@@ -23,7 +23,7 @@ use super::operations;
 use super::pr_answers::{PrMergeState, classify_pr_state, read_pr_status};
 use super::remote_probe::{RemoteBranchProbe, pre_push_remote_branch};
 use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+    HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
@@ -49,9 +49,7 @@ enum PreservedRepair {
 }
 
 /// Publish candidate changes while preserving the remote head and push evidence.
-pub fn push_batch_changes<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn push_batch_changes<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -221,9 +219,7 @@ fn record_forge_hold<H: RunLifecycle + ?Sized>(
     Ok(())
 }
 
-pub(super) fn push_batch_changes_inner<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn push_batch_changes_inner<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     workspace_path: &Path,
@@ -233,7 +229,7 @@ pub(super) fn push_batch_changes_inner<
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| {
             git_output(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 workspace_path,
                 &["rev-parse", "--abbrev-ref", "HEAD"],
             )
@@ -247,9 +243,17 @@ pub(super) fn push_batch_changes_inner<
         ));
     }
 
-    let push_url = ensure_origin_publishes_elsewhere(&host.process_env(), workspace_path, &branch)?;
+    let push_url = ensure_origin_publishes_elsewhere(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        &branch,
+    )?;
 
-    let local_sha = commit_sha(&host.process_env(), workspace_path, &branch)?;
+    let local_sha = commit_sha(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        &branch,
+    )?;
     let expected_local = input_string_field(input, "expected_local_sha");
     if let Some(expected) = &expected_local
         && expected != &local_sha
@@ -258,7 +262,12 @@ pub(super) fn push_batch_changes_inner<
             "push: local branch '{branch}' moved from validated head {expected} to {local_sha}"
         )));
     }
-    let probe = pre_push_remote_branch(&host.process_env(), workspace_path, &branch, &push_url)?;
+    let probe = pre_push_remote_branch(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        &branch,
+        &push_url,
+    )?;
     let remote_sha = &probe.sha;
     let repair_admission =
         super::candidate_resume::source_repair::publication_admission(host, input)?;
@@ -273,7 +282,7 @@ pub(super) fn push_batch_changes_inner<
         let pr = read_pr_status(host, workspace_path, &binding.pull_request)?;
         if branch != binding.branch
             || git_output(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 workspace_path,
                 &["config", "--get", "remote.origin.url"],
             )? != binding.remote_url
@@ -343,7 +352,7 @@ pub(super) fn push_batch_changes_inner<
         )));
     }
     let mut decision = push_decision(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace_path,
         &push_url,
         &branch,
@@ -362,15 +371,19 @@ pub(super) fn push_batch_changes_inner<
     {
         let repo_root = canonicalize_existing_dir(host.run_settings().repo_root()?, "repo_root")?;
         super::worktree::merge_remote_head_into_base(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &repo_root,
             &branch,
             observed,
         )?;
         integrated_remote = true;
-        local_sha = commit_sha(&host.process_env(), workspace_path, &branch)?;
+        local_sha = commit_sha(
+            &host.run_settings().execution.delivery,
+            workspace_path,
+            &branch,
+        )?;
         decision = push_decision(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace_path,
             &push_url,
             &branch,
@@ -457,7 +470,7 @@ pub(super) fn push_batch_changes_inner<
 /// `ls-remote origin` observes only the fetch destination, which can be
 /// a different repository [ORB-17671].
 fn effective_push_urls(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     branch: &str,
 ) -> Result<Vec<String>, OrbitError> {
@@ -493,7 +506,7 @@ fn effective_push_urls(
 /// candidate must reach, so publication is refused rather than reported
 /// from any single destination's state.
 fn single_effective_push_url(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     branch: &str,
 ) -> Result<String, OrbitError> {
@@ -530,7 +543,7 @@ fn single_effective_push_url(
 /// self-pointing `pushurl` or `pushInsteadOf` rewrite is refused even
 /// when the fetch URL names a real remote [ORB-17671].
 pub(super) fn ensure_origin_publishes_elsewhere(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     branch: &str,
 ) -> Result<String, OrbitError> {
@@ -564,13 +577,13 @@ fn local_remote_path(workspace_path: &Path, url: &str) -> Option<PathBuf> {
 
 /// The repository a path belongs to, identified by its common Git directory so
 /// that a linked worktree and its primary checkout compare equal.
-fn repository_identity(process_env: &orbit_common::Env, path: &Path) -> Option<PathBuf> {
+fn repository_identity(process_env: &dyn VcsEnvironment, path: &Path) -> Option<PathBuf> {
     let common_dir = git_output(process_env, path, &["rev-parse", "--git-common-dir"]).ok()?;
     let resolved = path.join(common_dir);
     Some(std::fs::canonicalize(&resolved).unwrap_or(resolved))
 }
 
-fn resolve_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn resolve_workspace_path<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<PathBuf, OrbitError> {
@@ -580,7 +593,7 @@ fn resolve_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironment + ?
             let batch_id = required_job_run_id(input, "git_push")?;
             let repo_root = host.run_settings().repo_root()?.to_owned();
             super::worktree::resolve_shared_worktree_path(
-                &host.process_env(),
+                &host.run_settings().execution.delivery,
                 Path::new(&repo_root),
                 batch_id,
             )
@@ -589,7 +602,7 @@ fn resolve_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironment + ?
 }
 
 fn push_decision(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     push_url: &str,
     branch: &str,
@@ -674,7 +687,7 @@ fn validate_rewrite_checkpoint(
 /// A Git timeout is returned, so a stalled fetch is not recorded as a lost
 /// lease. `Ok(Some(_))` is the typed failure, after the repair was pushed to
 /// the evidence ref or the durable candidate ref.
-fn review_repair_after_merge<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn review_repair_after_merge<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     workspace_path: &Path,
@@ -698,7 +711,12 @@ fn review_repair_after_merge<H: HostEnvironment + RuntimeHostProcessEnvironment 
             return Ok(None);
         }
     };
-    let Some(repairs) = repair_commits(&host.process_env(), workspace_path, lease, local_sha)?
+    let Some(repairs) = repair_commits(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        lease,
+        local_sha,
+    )?
     else {
         return Ok(None);
     };
@@ -715,7 +733,12 @@ fn review_repair_after_merge<H: HostEnvironment + RuntimeHostProcessEnvironment 
             return Ok(None);
         }
     };
-    if !merge_commit_on_base(&host.process_env(), workspace_path, &base, &merged)? {
+    if !merge_commit_on_base(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        &base,
+        &merged,
+    )? {
         return Ok(None);
     }
     let preserved = preserve_review_repair(host, input, workspace_path, branch, local_sha);
@@ -728,7 +751,7 @@ fn review_repair_after_merge<H: HostEnvironment + RuntimeHostProcessEnvironment 
 /// `lease` is not an ancestor, or the range is empty: there is no repair to
 /// preserve, and the lost lease stands.
 fn repair_commits(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     lease: &str,
     local_sha: &str,
@@ -784,7 +807,7 @@ fn merged_at_lease<H: HostEnvironment + ?Sized>(
 /// A timeout propagates. Any other fetch or ancestry failure means the merge
 /// is not confirmed, so the caller keeps `push_lease_lost`.
 fn merge_commit_on_base(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     base: &str,
     merge_commit: &str,
@@ -812,7 +835,7 @@ fn merge_commit_on_base(
 /// Push `local_sha` to the evidence-hold ref, then to the durable candidate
 /// ref. A refused evidence ref does not hide the repair: the fallback is
 /// tried, and a double refusal is named rather than dropped.
-fn preserve_review_repair<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn preserve_review_repair<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     workspace_path: &Path,
@@ -822,7 +845,7 @@ fn preserve_review_repair<H: HostEnvironment + RuntimeHostProcessEnvironment + ?
     let mut evidence_failure = None;
     if let Some(target) = evidence_ref(branch) {
         match git_success(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             workspace_path,
             &[
                 "push",

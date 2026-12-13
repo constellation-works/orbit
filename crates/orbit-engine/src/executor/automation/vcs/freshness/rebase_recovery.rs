@@ -7,7 +7,7 @@ use std::path::Path;
 use super::checkpoint::{RecoveryCheckpointLookup, recovery_checkpoint_lookup, recovery_run_id};
 use super::divergence::original_base_sha;
 use crate::context::{
-    RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostProcessEnvironment,
+    RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostRunSettings, VcsEnvironment,
 };
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::absorbed::{
@@ -31,7 +31,7 @@ pub(super) enum RecoveredRewrite {
 /// the same content evidence and host authority as conflict recovery. Other
 /// steps and candidates without a covering commit retain the empty-branch
 /// refusal. Consumers re-observe this certificate before settlement.
-pub(super) fn certify_empty_rebase<H: Recovery + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn certify_empty_rebase<H: Recovery + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -49,7 +49,7 @@ pub(super) fn certify_empty_rebase<H: Recovery + RuntimeHostProcessEnvironment +
     }
     let workspace = context.workspace_path.as_path();
     if !git_output_raw(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &["status", "--porcelain", "--untracked-files=all"],
     )?
@@ -61,10 +61,14 @@ pub(super) fn certify_empty_rebase<H: Recovery + RuntimeHostProcessEnvironment +
         ));
     }
     let head_sha_before = required_input_string(input, "head_sha")?;
-    let original_base =
-        original_base_sha(&host.process_env(), workspace, head_sha_before, base_sha)?;
+    let original_base = original_base_sha(
+        &host.run_settings().execution.delivery,
+        workspace,
+        head_sha_before,
+        base_sha,
+    )?;
     let (covering, candidate_paths) = covering_commit(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         workspace,
         &original_base,
         head_sha_before,
@@ -120,7 +124,7 @@ pub(super) fn certify_empty_rebase<H: Recovery + RuntimeHostProcessEnvironment +
 }
 
 pub(in crate::executor::automation::vcs) fn ensure_clean_for_rewrite(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head_sha_before: &str,
     what: &str,
@@ -144,7 +148,7 @@ pub(in crate::executor::automation::vcs) fn ensure_clean_for_rewrite(
 /// whole output, which would eat the leading status column of a single-line
 /// result (` M path` -> `M path`) and misalign every path by one byte.
 fn dirty_worktree_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<Vec<String>, OrbitError> {
     Ok(
@@ -159,7 +163,7 @@ fn dirty_worktree_paths(
 }
 
 pub(super) fn refuse_or_recover_existing_rebase(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head: &str,
     head_sha_before: &str,
@@ -221,7 +225,7 @@ pub(super) fn refuse_or_recover_existing_rebase(
 }
 
 pub(super) fn recover_started_rebase_timeout<T>(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head: &str,
     head_sha_before: &str,
@@ -265,7 +269,7 @@ pub(super) fn recover_started_rebase_timeout<T>(
 }
 
 pub(in crate::executor::automation::vcs) fn abort_owned_rebase(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
     git_success(process_env, workspace_path, &["rebase", "--abort"]).map_err(|error| {
@@ -276,7 +280,7 @@ pub(in crate::executor::automation::vcs) fn abort_owned_rebase(
 }
 
 pub(in crate::executor::automation::vcs) fn rebase_belongs_to_attempt(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     head: &str,
     head_sha_before: &str,
@@ -294,7 +298,7 @@ pub(in crate::executor::automation::vcs) fn rebase_belongs_to_attempt(
 }
 
 pub(in crate::executor::automation::vcs) fn rebase_provenance_summary(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> String {
     let orig_head = read_rebase_state(process_env, workspace_path, "orig-head")
@@ -313,7 +317,7 @@ pub(in crate::executor::automation::vcs) fn rebase_provenance_summary(
 }
 
 fn read_rebase_state(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     name: &str,
 ) -> Result<Option<String>, OrbitError> {
@@ -352,9 +356,7 @@ fn read_rebase_state(
 ///   or refusing it [ORB-14393].
 /// - `Err`: a certified checkpoint was found whose recorded provenance does
 ///   not match this attempt. A hard refusal with no redo.
-pub(super) fn recovered_rewrite<
-    H: RunLifecycle + Recovery + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn recovered_rewrite<H: RunLifecycle + Recovery + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -390,7 +392,7 @@ pub(super) fn recovered_rewrite<
         return Ok(RecoveredRewrite::Current(checkpoint));
     }
     if base_overtook_recovery(
-        &host.process_env(),
+        &host.run_settings().execution.delivery,
         input,
         &context.workspace_path,
         &checkpoint,
@@ -403,7 +405,7 @@ pub(super) fn recovered_rewrite<
 /// Whether the prepared base strictly descends from the base `checkpoint`
 /// landed on, for the step that certified it.
 fn base_overtook_recovery(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     checkpoint: &Value,
@@ -449,7 +451,7 @@ pub(in crate::executor::automation::vcs) fn recovery_pinned_base(
 }
 
 pub(in crate::executor::automation::vcs) fn unmerged_paths(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
 ) -> Result<Vec<String>, OrbitError> {
     Ok(git_output_raw(
@@ -464,7 +466,7 @@ pub(in crate::executor::automation::vcs) fn unmerged_paths(
 }
 
 pub(super) fn rebase_conflict_error(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     head_sha_before: &str,
     target_base_sha: &str,
@@ -492,7 +494,7 @@ pub(super) fn rebase_conflict_error(
 /// renames, missing sides, and malformed index evidence remain for recovery to
 /// judge. An absent base can only prove identical add/add sides.
 fn conflicted_files(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     paths: &[String],
 ) -> Result<Vec<orbit_common::ConflictedFile>, OrbitError> {

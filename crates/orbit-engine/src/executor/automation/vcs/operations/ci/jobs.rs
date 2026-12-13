@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::log_answer::CiJobLogAnswer;
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::{
     required_string, valid_expected_remote_sha,
@@ -339,7 +340,7 @@ fn ci_job_steps(value: &Value) -> Option<Vec<CiJobObservation<String>>> {
 /// retain completed successful pushes on the accepted base or its descendants;
 /// the candidate rerun supplies the other half of attribution evidence.
 pub(in crate::executor::automation::vcs::operations) fn ci_commit_jobs(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let commit = required_string(input, "commit")?;
@@ -594,7 +595,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_commit_jobs(
 /// failure regions accompany the display with their source; callers must bind
 /// them to the provider's failed job and step before recovery.
 pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<CiJobLogAnswer, OrbitError> {
     let run_id = required_string(input, "run_id")?;
@@ -611,7 +612,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
     let last_timeout = std::cell::Cell::new(DEFAULT_TIMEOUT_MS);
     let budget_expired = std::cell::Cell::new(false);
     let read = github_cli::read_run_log_guarded(
-        process_env,
+        process_env.command_inputs(),
         &requests,
         github_cli::LogReadBounds::new(MAX_JOB_LOG_BYTES),
         None,
@@ -693,7 +694,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
 }
 
 fn projected_ci_json(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     mut args: Vec<String>,
     workspace_path: &Path,
     label: &str,

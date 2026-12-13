@@ -16,7 +16,7 @@ use crate::activity_job::workspace::rebase_repairs::{
     adopt_resolution_intents, earlier_companion_paths, unrepaired_conflict_paths,
 };
 use crate::activity_job::workspace::{DispatchError, WorktreeBoundaryGuard};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::absorbed::{ABSORBING_STEP, AbsorbedReason, covering_commit};
 
 impl WorktreeBoundaryGuard {
@@ -27,7 +27,7 @@ impl WorktreeBoundaryGuard {
         task_ids: &[String],
     ) -> Result<RebaseContinuation, DispatchError>
     where
-        H: HostEnvironment + ReviewGate + RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+        H: HostEnvironment + ReviewGate + RunLifecycle + ?Sized,
     {
         let checkpoint = self.rebase_recovery.as_ref().ok_or_else(|| {
             DispatchError::CliInvocationPermanent(
@@ -50,7 +50,8 @@ impl WorktreeBoundaryGuard {
         checkpoint
             .metadata
             .verify(&self.process_env, &self.assigned_root)?;
-        let after_agent = git_fingerprint(&host.process_env(), &self.assigned_root)?;
+        let after_agent =
+            git_fingerprint(&host.run_settings().execution.delivery, &self.assigned_root)?;
         if after_agent.head != self.assigned_before.head
             || after_agent.branch != self.assigned_before.branch
             || !index_unchanged(&self.assigned_before, &after_agent)
@@ -86,7 +87,8 @@ impl WorktreeBoundaryGuard {
             checkpoint
                 .metadata
                 .verify(&self.process_env, &self.assigned_root)?;
-            let regenerated_state = git_fingerprint(&host.process_env(), &self.assigned_root)?;
+            let regenerated_state =
+                git_fingerprint(&host.run_settings().execution.delivery, &self.assigned_root)?;
             if regenerated_state.head != self.assigned_before.head
                 || regenerated_state.branch != self.assigned_before.branch
                 || !index_unchanged(&self.assigned_before, &regenerated_state)
@@ -102,7 +104,7 @@ impl WorktreeBoundaryGuard {
             .map(|generated| generated.path.clone())
             .collect::<Vec<_>>();
         let changed = changed_paths(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &self.assigned_root,
             &self.assigned_before,
             &after_agent,
@@ -127,7 +129,7 @@ impl WorktreeBoundaryGuard {
             None => Vec::new(),
         };
         let intended = adopt_resolution_intents(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &self.assigned_root,
             &intents,
             &hand_repaired,
@@ -139,7 +141,7 @@ impl WorktreeBoundaryGuard {
             .cloned()
             .collect::<Vec<_>>();
         if !unrepaired_conflict_paths(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &self.assigned_root,
             &unintended,
             &changed,
@@ -172,7 +174,8 @@ impl WorktreeBoundaryGuard {
         );
         let companion_paths = companion_paths.into_iter().collect::<Vec<_>>();
         self.validate_rebase_checkpoint(&self.process_env, checkpoint, &invalid)?;
-        if unmerged_paths(&host.process_env(), &self.assigned_root)? != checkpoint.conflicting_paths
+        if unmerged_paths(&host.run_settings().execution.delivery, &self.assigned_root)?
+            != checkpoint.conflicting_paths
         {
             return Err(invalid(
                 "the live unmerged paths changed after provider execution",
@@ -184,7 +187,12 @@ impl WorktreeBoundaryGuard {
         let mut diff_check_args = vec!["diff", "--check", "--"];
         diff_check_args.extend(hand_repaired.iter().map(String::as_str));
         if !hand_repaired.is_empty()
-            && !git_output_raw(&host.process_env(), &self.assigned_root, &diff_check_args)?.success
+            && !git_output_raw(
+                &host.run_settings().execution.delivery,
+                &self.assigned_root,
+                &diff_check_args,
+            )?
+            .success
         {
             return Err(invalid(
                 "a repaired file still contains conflict markers or whitespace errors",
@@ -203,8 +211,13 @@ impl WorktreeBoundaryGuard {
         let mut add_args = vec!["add", "--all", "--"];
         add_args.extend(checkpoint.conflicting_paths.iter().map(String::as_str));
         add_args.extend(companion_paths.iter().map(String::as_str));
-        git_mutation(&host.process_env(), &self.assigned_root, &add_args)?;
-        if !unmerged_paths(&host.process_env(), &self.assigned_root)?.is_empty() {
+        git_mutation(
+            &host.run_settings().execution.delivery,
+            &self.assigned_root,
+            &add_args,
+        )?;
+        if !unmerged_paths(&host.run_settings().execution.delivery, &self.assigned_root)?.is_empty()
+        {
             return Err(invalid(
                 "staging the resolved conflict set left unresolved entries",
             ));
@@ -214,12 +227,13 @@ impl WorktreeBoundaryGuard {
         let mut expected_untracked = self.assigned_before.untracked_content.clone();
         expected_untracked.retain(|path, _| !companion_paths.contains(path));
         let continued = git_mutation_output(
-            &host.process_env(),
+            &host.run_settings().execution.delivery,
             &self.assigned_root,
             &["-c", "core.editor=true", "rebase", "--continue"],
         )?;
         if !continued.success {
-            let additional = unmerged_paths(&host.process_env(), &self.assigned_root)?;
+            let additional =
+                unmerged_paths(&host.run_settings().execution.delivery, &self.assigned_root)?;
             // A candidate with several commits can conflict again on a later
             // pick. The repaired pick is committed; keep that progress for
             // the next bounded recovery round instead of refusing it.
@@ -246,7 +260,8 @@ impl WorktreeBoundaryGuard {
             )));
         }
 
-        let completed = git_fingerprint(&host.process_env(), &self.assigned_root)?;
+        let completed =
+            git_fingerprint(&host.run_settings().execution.delivery, &self.assigned_root)?;
         if self.absorbed_authorized_rebase(&completed)? {
             self.require_clean_continuation(
                 &self.process_env,
@@ -285,7 +300,8 @@ impl WorktreeBoundaryGuard {
             &expected_untracked,
             &invalid,
         )?;
-        let completed = git_fingerprint(&host.process_env(), &self.assigned_root)?;
+        let completed =
+            git_fingerprint(&host.run_settings().execution.delivery, &self.assigned_root)?;
         let base_sha = match landed {
             LandedOn::Candidate(base_sha) => base_sha,
             LandedOn::Absorbed(base_sha) => {
@@ -402,7 +418,7 @@ impl WorktreeBoundaryGuard {
     /// the continuation did not commit (`expected_untracked`).
     fn require_clean_continuation(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         completed: &GitWorktreeFingerprint,
         expected_untracked: &BTreeMap<String, String>,
         invalid: &impl Fn(&str) -> DispatchError,
@@ -434,7 +450,7 @@ impl WorktreeBoundaryGuard {
     /// remaining advance instead of a lost resolution.
     fn follow_advanced_base(
         &self,
-        process_env: &orbit_common::Env,
+        process_env: &dyn VcsEnvironment,
         checkpoint: &RebaseRecoveryCheckpoint,
         expected_untracked: &BTreeMap<String, String>,
         invalid: &impl Fn(&str) -> DispatchError,

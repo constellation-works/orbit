@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::dependency_record;
 use crate::executor::automation::vcs::operations::input::{number, required_string, same, text};
@@ -17,7 +18,7 @@ use crate::executor::automation::vcs::operations::{DEFAULT_TIMEOUT_MS, recovery_
 
 /// A plan is evidence, not authority: the host must reserve it before sending.
 pub(in crate::executor::automation::vcs::operations) fn ci_rerun_plan(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
@@ -402,7 +403,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_plan(
 /// Re-read the log before authorizing a retry without command evidence.
 /// A readable log or a provider throttle keeps its ordinary route.
 fn verify_unreadable_log(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     deadline: Deadline,
     workspace: &Path,
     run_id: u64,
@@ -481,7 +482,7 @@ fn handoff_step_authenticated(root: &CiRerunRoot, job: &Value) -> bool {
 /// Rerun one workflow run's failed jobs. Single-shot: the landing reruns a
 /// failure at most once, and a retried request could queue a second rerun.
 pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let run_id = required_string(input, "run_id")?;

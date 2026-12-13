@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use super::claim::{carries_implementer_output, implementer_summary};
 use super::conventions::meaningful_execution_summary;
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate};
+use crate::context::RuntimeHostRunSettings;
+use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
@@ -280,7 +281,7 @@ pub(super) fn completed_task_ids_from_input(input: &Value) -> Option<Vec<String>
     (!ids.is_empty()).then_some(ids)
 }
 
-pub(super) fn record_failed_handoff<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn record_failed_handoff<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     context: &HandoffContext,
     input: &Value,
@@ -378,7 +379,7 @@ fn review_repair_prefix(body: &str) -> Option<&str> {
 }
 
 pub(super) fn rebase_in_progress(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
 ) -> Result<bool, OrbitError> {
     for state_dir in ["rebase-merge", "rebase-apply"] {

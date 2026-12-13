@@ -43,14 +43,19 @@ pub struct MissingLauncher {
 /// Every CLI-backed provider enters through this resolver so service, routine,
 /// dashboard, and interactive dispatches use the same lookup policy.
 pub(crate) fn resolve_provider_launcher(
-    env: &orbit_common::Env,
+    settings: &crate::context::LauncherSettings,
     provider: &str,
     program: &str,
     cwd: Option<&Path>,
 ) -> Result<String, SpawnError> {
-    let path = env.path();
-    let home = env.home().map(PathBuf::from);
-    resolve_provider_launcher_with(provider, program, path, home.as_deref(), cwd, env.pathext())
+    resolve_provider_launcher_with(
+        provider,
+        program,
+        settings.search_path.as_deref(),
+        settings.home.as_deref(),
+        cwd,
+        settings.executable_extensions.as_deref(),
+    )
 }
 
 /// Where dispatch would launch `program` from, or `None` when it would fail
@@ -63,7 +68,8 @@ pub fn locate_provider_launcher(
     program: &str,
     cwd: Option<&Path>,
 ) -> Option<PathBuf> {
-    let resolved = PathBuf::from(resolve_provider_launcher(env, program, program, cwd).ok()?);
+    let settings = crate::context::LauncherSettings::resolve(env);
+    let resolved = PathBuf::from(resolve_provider_launcher(&settings, program, program, cwd).ok()?);
     let resolved = match cwd {
         Some(cwd) if resolved.is_relative() => cwd.join(resolved),
         _ => resolved,
@@ -82,7 +88,7 @@ pub fn locate_provider_launcher(
 /// environment (`workflow.validation_env.path` first) survives; the
 /// process `PATH` stands in only when `child_env` has none. [ORB-15204]
 pub(crate) fn orbit_tool_env(
-    env: &orbit_common::Env,
+    settings: &crate::context::LauncherSettings,
     child_env: &[(String, String)],
 ) -> Result<Vec<(String, String)>, SpawnError> {
     let current_exe = std::env::current_exe().map_err(|error| {
@@ -90,15 +96,19 @@ pub(crate) fn orbit_tool_env(
             "resolve dispatching Orbit executable for agent tool environment: {error}"
         ))
     })?;
-    let configured = env.orbit_bin();
+    let configured = settings.orbit_binary.as_deref();
     let inherited_path = child_env
         .iter()
         .rev()
         .find(|(name, _)| name == env_vars::PATH)
         .map(|(_, value)| OsStr::new(value))
-        .or(env.path());
-    let home = env.home().map(PathBuf::from);
-    orbit_tool_env_with(configured, &current_exe, inherited_path, home.as_deref())
+        .or(settings.search_path.as_deref());
+    orbit_tool_env_with(
+        configured,
+        &current_exe,
+        inherited_path,
+        settings.home.as_deref(),
+    )
 }
 
 // pub(crate) widened for sibling tests under the repository's enforced test layout.

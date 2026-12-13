@@ -49,9 +49,10 @@ pub fn in_memory() -> Result<Run, OrbitError> {
     let paths = Stored::workspace_paths(&roots, Some(&binding), false)?;
     let base = Base::open(
         paths,
+        &env,
         Some(binding),
         &config,
-        runtime_config_loader(env, &roots.global_root, &roots.shared_root),
+        runtime_config_loader(env.clone(), &roots.global_root, &roots.shared_root),
         None,
         Some(temp_dir),
     )?;

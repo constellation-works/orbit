@@ -90,10 +90,6 @@ impl_test_host! { impl Recovery for ScriptedHost {} }
 
 impl_test_host! { impl ReviewGate for ScriptedHost {} }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ScriptedHost {}
-}
-
 pub(super) fn test_writer(run_id: &str) -> V2AuditWriter {
     let inner: std::sync::Arc<dyn AuditSink> = std::sync::Arc::new(NullSink);
     V2AuditWriter::new(run_id, "test-agent", inner)

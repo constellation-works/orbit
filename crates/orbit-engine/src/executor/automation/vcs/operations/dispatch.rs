@@ -13,6 +13,7 @@ use super::{
     PR_UPDATE_BRANCH, PR_VIEW, PUSH,
 };
 use super::{CI_PREREQUISITE_EVIDENCE, CI_PREREQUISITE_OBSERVE};
+use crate::context::VcsEnvironment;
 
 /// Execute the VCS operations owned by deterministic shipment automation.
 ///
@@ -20,7 +21,7 @@ use super::{CI_PREREQUISITE_EVIDENCE, CI_PREREQUISITE_OBSERVE};
 /// labels are engine-private, are never advertised to agents, and do not pass
 /// through public tool authorization or activity allowlists.
 pub(crate) fn run(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     operation: &str,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -30,7 +31,7 @@ pub(crate) fn run(
 }
 
 fn run_operation(
-    process_env: &orbit_common::Env,
+    process_env: &dyn VcsEnvironment,
     operation: &str,
     input: &Value,
 ) -> Result<Value, OrbitError> {

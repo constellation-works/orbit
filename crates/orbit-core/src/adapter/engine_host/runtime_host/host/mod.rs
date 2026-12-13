@@ -8,7 +8,7 @@ mod private_vcs;
 mod recovery;
 mod review;
 
-use orbit_engine::{RunSettings, RuntimeHostProcessEnvironment};
+use orbit_engine::RunSettings;
 use std::sync::Arc;
 
 use crate::app::task::EngineHostPort;
@@ -38,6 +38,7 @@ impl<'a> EngineHost<'a> {
     pub fn new(runtime: &'a Run) -> Self {
         let settings = runtime.base().settings();
         let run_settings = RunSettings {
+            execution: runtime.base().environment().execution().clone(),
             completion_hold_rules: runtime.base().completion_hold_rules().to_vec(),
             workspace_base_branch: runtime.base().workspace_base_branch().to_string(),
             unlocked_path_validation: orbit_engine::UnlockedPathValidation {
@@ -117,12 +118,6 @@ impl<'a> EngineHost<'a> {
             return Ok(());
         };
         crate::app::run::ensure_run_not_terminal(self.runtime.stored().stores().jobs(), run_id)
-    }
-}
-
-impl RuntimeHostProcessEnvironment for EngineHost<'_> {
-    fn process_env(&self) -> orbit_common::Env {
-        self.runtime.base().env().clone()
     }
 }
 
