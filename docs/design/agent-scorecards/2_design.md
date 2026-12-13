@@ -2,7 +2,7 @@
 title: Agent Scorecards — Design
 owner: claude
 created_date: 2026-10-18
-updated_date: 2026-12-11
+updated_date: 2026-12-13
 last_validated: 2026-12-11
 status: Draft
 feature: agent-scorecards
@@ -38,7 +38,7 @@ Every role tab has the same layout:
 4. **How the score works.** A disclosure listing every term with its weight and definition, plus the smoothing formula.
 5. **Who each problem counts against.** A collapsed disclosure: one bar across the window's problems, split by owning role plus a **Not scored** segment, with the current role highlighted and each role's legend entry linking to its tab. The retired **Orchestrators** owner has no tab and no link, and no problem counts against it now (§5.1 moves its problems to **Not scored**), so its segment and legend entry appear only if the payload counts a problem against it. This strip is how a reader sees the one-owner rule at work.
 
-Reviewers also carry a **provisional** banner above the ranking while any review in the window is younger than the inclusive 14-day miss lookback measured from the scan (§4.4). It counts those reviews against the window's total. A reviewer whose accept rate is well above its peers' carries an `accepts often` tag under its name in the ranking (§5.3). A role module supplies the banner and the row tags through optional hooks beside its panel.
+Reviewers also carry a **provisional** banner above the ranking while any review in the window is within the inclusive 14-day miss lookback measured from the scan (§4.4); a review exactly 14 days before the scan is still provisional. It counts those reviews against the window's total. A reviewer whose accept rate is well above its peers' carries an `accepts often` tag under its name in the ranking (§5.3). A role module supplies the banner and the row tags through optional hooks beside its panel.
 
 The view opens on a count window, `last 500`, and offers `last 1000` beside the calendar windows 7d and 30d. Other shared windows (1h, 24h and all) fall back to `last 500`, which stays selected while the panel follows its own count. A calendar tab hands the view back to the shared window. The panel header names the count, with the date it reaches back to behind its info hint. It is read-only and scoped to the selected workspace; the aggregate view shows the usual placeholder. It builds HTML with `el()` and the radar with inline SVG. The layout keeps its ranking table in an `overflow-x` box and stacks the detail column under the ranking at phone width.
 
@@ -299,7 +299,7 @@ Every ranked row carries `interval`: `p10` and `p90`, the 10th and 90th percenti
 
 ### 4.4 Windows and late evidence
 
-A role's **unit** decides window membership (§5). Problems count whenever they are recorded, so a regression filed after the window still counts against the work in it. For reviewers this is the expected case: a `review_missed` regression is usually filed days later. Reviews within the inclusive 14-day **miss lookback** are **provisional**, measured from scan time rather than the review window's end. This marker does not limit attribution: a later-filed regression still counts whenever it is recorded. The payload reports each row's provisional count and the window's total (`provisional` beside `rows`), and the view shows the banner from §1. Other roles report `provisional` as null.
+A role's **unit** decides window membership (§5). Problems count whenever they are recorded, so a regression filed after the window still counts against the work in it. For reviewers this is the expected case: a `review_missed` regression is usually filed days later. Reviews within the inclusive 14-day **miss lookback** are **provisional**, measured from scan time rather than the review window's end. The cutoff is scan time minus 14 days and it is inclusive: a review exactly 14 days before scan time is provisional, and one older is not. This marker does not limit attribution: a later-filed regression still counts whenever it is recorded. The payload reports each row's provisional count and the window's total (`provisional` beside `rows`), and the view shows the banner from §1. Other roles report `provisional` as null.
 
 ### 4.5 Cost is shown, never scored
 
