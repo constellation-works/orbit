@@ -159,6 +159,15 @@ impl ValidatedPost {
             .to_string()
     }
 
+    /// The expiry the request asked for, as its post event records it. A later
+    /// repost that asks for something else has changed the expiry.
+    pub(super) fn requested_expiry(&self) -> serde_json::Value {
+        serde_json::json!({
+            "expires_in_hours": self.fingerprint_request.expires_in_hours,
+            "expires_at": self.fingerprint_request.expires_at,
+        })
+    }
+
     /// Validate and resolve expiry only after ruling out an unchanged retry.
     pub(super) fn resolve_expiry(
         &self,

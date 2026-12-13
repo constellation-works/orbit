@@ -59,6 +59,15 @@ fn effective_open(row: &NoticeRow, now: DateTime<Utc>, linked_done: &LinkedDone)
             && crate::app::notice::linked_done_at(row, linked_done).is_some())
 }
 
+/// The detail of the latest event on `row`, when the snapshot holds one.
+fn latest_detail(snapshot: &NoticePostSnapshot, row: &NoticeRow) -> Option<serde_json::Value> {
+    snapshot
+        .latest_events
+        .iter()
+        .find(|event| event.notice_id == row.id)
+        .and_then(|event| serde_json::from_str(&event.detail_json).ok())
+}
+
 /// The ask a dedupe key speaks for. Only a resident's standing warn and the
 /// incident it escalated into, `resident:<mandate>:warn:<blocker>` and
 /// `resident:<mandate>:escalated:<blocker>`, share an identity. Other keys
@@ -113,11 +122,7 @@ pub(super) fn decide_post(
         }),
     );
     if let Some(matched) = matched
-        && snapshot
-            .latest_events
-            .iter()
-            .find(|event| event.notice_id == matched.id)
-            .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.detail_json).ok())
+        && latest_detail(snapshot, matched)
             .and_then(|detail| {
                 detail["request_fingerprint"]
                     .as_str()
@@ -148,7 +153,12 @@ pub(super) fn decide_post(
         && now < row.updated_at + Duration::days(1)
     {
         let notice = parse_notice_row(row)?;
-        if notice.kind == post.kind
+        // A repeat that asks for another expiry changes the standing notice,
+        // so it is written rather than returned unchanged.
+        let expiry_unchanged = latest_detail(snapshot, row)
+            .is_some_and(|detail| detail["expiry"] == post.requested_expiry());
+        if expiry_unchanged
+            && notice.kind == post.kind
             && notice.title == post.title
             && notice.scope == post.scope.unwrap_or(notice.scope)
             && (post.linked_task.is_none()
@@ -202,19 +212,24 @@ pub(super) fn decide_post(
         }
         _ => {}
     }
-    let event = |notice_id: &str, outcome: PostOutcome, revision: u32| NoticeEventRow {
-        workspace_id: workspace.id.clone(),
-        notice_id: notice_id.to_string(),
-        at: now,
-        action: outcome.as_str().to_string(),
-        poster_class: poster.class.as_str().to_string(),
-        poster_crew: poster.crew.clone(),
-        poster_task_id: poster.task_id.clone(),
-        detail_json: serde_json::json!({
-            "revision": revision, "request_fingerprint": fingerprint,
-        })
-        .to_string(),
-    };
+    // `expiry` is the expiry request the event records: the post's own for a
+    // write, the standing one for a corroboration.
+    let event =
+        |notice_id: &str, outcome: PostOutcome, revision: u32, expiry: serde_json::Value| {
+            NoticeEventRow {
+                workspace_id: workspace.id.clone(),
+                notice_id: notice_id.to_string(),
+                at: now,
+                action: outcome.as_str().to_string(),
+                poster_class: poster.class.as_str().to_string(),
+                poster_crew: poster.crew.clone(),
+                poster_task_id: poster.task_id.clone(),
+                detail_json: serde_json::json!({
+                    "revision": revision, "request_fingerprint": fingerprint, "expiry": expiry,
+                })
+                .to_string(),
+            }
+        };
     let Some(matched) = matched else {
         let scope = post.scope.unwrap_or(NoticeScope::Workspace);
         let home_open = open
@@ -294,7 +309,7 @@ pub(super) fn decide_post(
             status: EffectiveStatus::Open,
         };
         let row = notice_row(&notice)?;
-        let event = event(&notice.id, PostOutcome::Created, 1);
+        let event = event(&notice.id, PostOutcome::Created, 1, post.requested_expiry());
         return Ok((NoticePostPlan::Insert { row, event }, PostOutcome::Created));
     };
     let mut notice = parse_notice_row(matched)?;
@@ -303,7 +318,15 @@ pub(super) fn decide_post(
     notice.reports.last_at = now;
     if !poster.may_edit(&matched.author_class, matched.author_task_id.as_deref()) {
         let row = notice_row(&notice)?;
-        let event = event(&notice.id, PostOutcome::Corroborated, notice.revision);
+        // A corroboration leaves the expiry as the author set it.
+        let standing = latest_detail(snapshot, matched)
+            .map_or(serde_json::Value::Null, |detail| detail["expiry"].clone());
+        let event = event(
+            &notice.id,
+            PostOutcome::Corroborated,
+            notice.revision,
+            standing,
+        );
         return Ok((
             NoticePostPlan::Update {
                 row,
@@ -367,7 +390,12 @@ pub(super) fn decide_post(
         notice.updated_at = now;
     }
     let row = notice_row(&notice)?;
-    let event = event(&notice.id, PostOutcome::Updated, notice.revision);
+    let event = event(
+        &notice.id,
+        PostOutcome::Updated,
+        notice.revision,
+        post.requested_expiry(),
+    );
     Ok((
         NoticePostPlan::Update {
             row,
