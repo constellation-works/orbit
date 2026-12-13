@@ -1464,6 +1464,12 @@ stalled part waits at most 12 minutes. Digest checks, per-part retries, a fresh
 directory per attempt, and a failing last attempt are unchanged. The failing
 command is hosted `actions/download-artifact`; the local contract test locks the
 four-minute floor.
+The required `Check / Clippy / Test` job waits on the build and every shard, so its
+deadline must cover that chain: a 24-minute build, stalled attempts and third-attempt
+successes reach minute 50, past the former 45-minute Check cap. Check is now 85 minutes
+with a 4200-second wait (a 10-minute allowance for its checks plus the 30-minute build and
+a 45-minute shard at their caps is 75 minutes), and `test-pr-state-workflows.py` replays
+both the modeled path and the caps.
 
 ### Thirteenth count partition (2026-11-20)
 

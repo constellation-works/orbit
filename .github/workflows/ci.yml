@@ -259,7 +259,12 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.pr-state.outputs.state == 'open' || needs.pr-state.outputs.state == 'unknown')) && needs.scope.outputs.mode != 'docs' && needs.scope.outputs.mode != 'skip' }}
     name: Check / Clippy / Test
     runs-on: ubuntu-latest
-    timeout-minutes: 45 # Budget is 400 s p90 over pull request runs (docs/design-patterns/test_strategy.md); allows cold builds, slower test hosts and runner queue wait.
+    # Budget is 400 s p90 over pull request runs (docs/design-patterns/test_strategy.md). The
+    # cap is the worst case, not the budget: Test build (30 min) then a shard (45 min, whose
+    # archive download may spend four attempts' retries), awaited from the end of the checks
+    # (taken as 10 min). That is 75 min of dependency chain inside the wait's 4200 s plus
+    # those 10 min, inside this cap. scripts/ci/test-pr-state-workflows.py checks the chain.
+    timeout-minutes: 85
     permissions:
       contents: read
       # Read this run's job states while awaiting the test jobs.
@@ -492,7 +497,7 @@ jobs:
                   producer_bytes = helper.read()
               if object_id("blob", producer_bytes) != tree:
                   raise SystemExit("producer helper differs from its trusted source")
-              sys.argv = [producer, "--job", "Test build"]
+              sys.argv = [producer, "--timeout-seconds", "4200", "--job", "Test build"]
               for shard in range(1, int(os.environ["NEXTEST_SHARDS"]) + 1):
                   sys.argv += ["--job", f"Test shard {shard}/{os.environ['NEXTEST_SHARDS']}"]
               sys.argv += ["--job", "Test extra partition", "--job", "Test partition 2",
