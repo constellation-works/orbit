@@ -341,6 +341,13 @@ fn metrics_action_targets_task(kind: &str, subject: &str) -> bool {
     !(STANDING_WARN_ACTION_KINDS.contains(&kind) && subject.starts_with(RESIDENT_NOTICE_KEY_PREFIX))
 }
 
+// This test-only visibility lets the sibling unit test exercise the private
+// predicate without widening the production API.
+#[cfg(test)]
+pub(super) fn metrics_action_targets_task_for_test(kind: &str, subject: &str) -> bool {
+    metrics_action_targets_task(kind, subject)
+}
+
 fn metrics_watched_tasks(
     rt: &Run,
     task_id: &str,
@@ -805,39 +812,4 @@ fn reference_summary(references: &BTreeMap<String, MetricsReference>) -> (Vec<Va
     }
 
     (foreign_references, unreachable_references)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::metrics_action_targets_task;
-
-    #[test]
-    fn notice_actions_and_subjects_are_not_task_targets() {
-        assert!(!metrics_action_targets_task(
-            "notice.close",
-            "ntc_action_kind"
-        ));
-        assert!(!metrics_action_targets_task(
-            "promote",
-            "ntc_action_subject"
-        ));
-        assert!(metrics_action_targets_task("promote", "not-a-task-id"));
-        assert!(metrics_action_targets_task("promote", "ORB-99999999991"));
-        // A standing warn's notice key is not a task, whichever warn kind
-        // carries it; a blocked-task escalation still names its task.
-        for kind in ["warn", "warn-covered", "warn-escalation"] {
-            assert!(!metrics_action_targets_task(
-                kind,
-                "resident:orb-1:warn:pr-412"
-            ));
-        }
-        assert!(metrics_action_targets_task(
-            "warn-escalation",
-            "ORB-99999999991"
-        ));
-        assert!(metrics_action_targets_task(
-            "promote",
-            "resident:orb-1:warn:pr-412"
-        ));
-    }
 }
