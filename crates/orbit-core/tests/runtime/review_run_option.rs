@@ -60,6 +60,7 @@ pub(super) fn open(ship_mode: ShipMode, config: &str, shipped_jobs: bool) -> (Te
     std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
     if shipped_jobs {
         orbit_core::bootstrap::init::init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &global,
             orbit_core::bootstrap::init::InitOptions {
                 global_only: true,

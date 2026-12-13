@@ -5,8 +5,8 @@
 - [3. Act within authority](#3-act-within-authority)
   - [Delivery recovery](#delivery-recovery)
   - [Claim recovery](#claim-recovery)
-  - [Landing](#landing)
-  - [Jobs, auto-tasks and config](#jobs-auto-tasks-and-config)
+  - [Landing](resident-cycle-authority-operations.md#landing)
+  - [Jobs, auto-tasks and config](resident-cycle-authority-operations.md#jobs-auto-tasks-and-config)
 
 Step 3 of the resident cycle; see [resident-cycle-act.md](resident-cycle-act.md) first.
 
@@ -34,7 +34,7 @@ friction between workspaces stays with the operator and the curation pass.
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
 | `recover` | Start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task (with before-PR or before-landing review policy) or a review task whose pull request conflicts with its base (under any review policy, including `review.timing = off`); the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; read the mandate's own workspace's claims with `orbit.drain.claims` and recover an abandoned claim with `orbit.task.recover` action `recover_claim` (see below) |
 | `answer_triage` | Answer only a final-recovery `block_triage` request's recommended option with `orbit.decision.answer`. Requires no human action, request-wide and recommended-answer risk of `routine` or `reversible`, and a recommended answer that does not archive, reject or land. |
-| `jobs` | In a covered workspace on this host, invoke a directly runnable catalog job or cancel a run; see [Jobs, auto-tasks and config](#jobs-auto-tasks-and-config) |
+| `jobs` | In a covered workspace on this host, invoke a directly runnable catalog job or cancel a run; see [Jobs, auto-tasks and config](resident-cycle-authority-operations.md#jobs-auto-tasks-and-config) |
 | `config` | In a covered workspace on this host, set one configuration key in that workspace's `config.toml`; see the same section |
 | `auto_task` | In a covered workspace on this host, add or update auto-task definitions; see the same section |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
@@ -216,48 +216,4 @@ Anything else is refused as `resident_claim_live` or
 `resident_claim_recovery_refused` and stays with the operator: record it as
 `refused` and leave the claim alone.
 
-### Landing
-
-To land, call `orbit.workflow` action `land` with the mandate's own workspace and the
-`task_id` of a task in `review`. It
-merges the task's delivery pull request under the forge's branch protection and
-moves the task to `done`. Anything that holds it back answers
-`task_landing_refused` with the reason and leaves the task in `review`: record it
-as `refused`, and never merge any other way.
-
-When a call's outcome is unknown,
-repeat it: a pull request that already merged settles without merging again.
-A task whose pull request is still open cannot be moved to `done` directly; the
-update answers `resident_done_pr_open`.
-Tasks you file stay `proposed` unless you hold `promote`. Name every task you
-file or dispatch in the checkpoint's `actions[]`, so later cycles
-can find it again.
-
-### Jobs, auto-tasks and config
-
-These rights reach any covered workspace on this host. Name the covered
-workspace when it differs from your own.
-
-- `jobs`: call `orbit.pipeline.invoke` with `job_name` and explicit `input`
-  (for `store_gc_pipeline`, use `input: {}`). Using `default_input: true`
-  with `workspace` requires an operator. To cancel
-  a run, call `orbit.pipeline.cancel` with `run_id` and `confirm: true`.
-  Resident cycle and drain jobs are reserved. Invocation of `store_gc_pipeline`
-  ships on the leader approval list.
-- `auto_task`: call `orbit.auto_task` with action `add` or `update`, when the
-  cycle activity tool policy admits them. Both ship on the leader approval
-  list. Neither mints a task immediately.
-- `config`: call `orbit.config.set` with `key` as a plain dotted string, and
-  `value` and `old_value` each as JSON text such as `"main"` or `true`
-  (`old_value` is `null` when the key is unset). Every call ships on the leader
-  approval list.
-  - `old_value` is a binding: read the key first. A call whose key changed is
-    refused as `consensus_lapsed`, and a held approval lapses the same way.
-  - The write goes to the covered workspace's own `config.toml`.
-  - A resident is refused any key under `consensus`, `acts`,
-    `resident.seats`, `resident.default_rights`, `resident.keeper` or
-    credentials as `resident_config_floor`.
-
-For a held call, provide `consensus.reason`, `consensus.evidence` and
-`consensus.undo` so the broker can open the request. Record its ID and wait for
-approval.
+See [Landing, jobs, auto-tasks and config](resident-cycle-authority-operations.md) for the remaining guidance.

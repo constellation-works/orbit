@@ -240,7 +240,7 @@ fn compute_routine_health(
     include_inactive_plugins: bool,
 ) -> Result<Value, orbit_common::OrbitError> {
     let started = Instant::now();
-    let report = routine_statuses(state.global_root())?;
+    let report = routine_statuses(state.env(), state.global_root())?;
     let report_ms = started.elapsed().as_millis();
     let clock = match state.clock_status() {
         Ok(status) => clock_json(&status),
@@ -295,7 +295,8 @@ pub(super) fn unexpected_outcome(label: &str) -> Response {
 /// admitted.
 pub(super) fn statuses_read(state: &DashboardState) -> routine::Statuses {
     let global_root = state.global_root().to_path_buf();
-    Box::new(move || routine_statuses(&global_root))
+    let env = state.env().clone();
+    Box::new(move || routine_statuses(&env, &global_root))
 }
 
 /// The sweep clock's state and the routine status report a clock control
@@ -305,7 +306,7 @@ fn clock_observation(state: &DashboardState) -> routine::ClockObservation {
     let state = state.clone();
     Box::new(move || {
         let before = state.clock_status()?;
-        let report = routine_statuses(state.global_root())?;
+        let report = routine_statuses(state.env(), state.global_root())?;
         Ok((before, report))
     })
 }

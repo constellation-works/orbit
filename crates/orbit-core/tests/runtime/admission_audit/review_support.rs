@@ -254,6 +254,7 @@ impl Gated {
 fn fixture(config_toml: &str) -> Fixture {
     let (root, runtime, repo) = runtime_with_workspace_config(Some(config_toml));
     orbit_core::bootstrap::init::init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &runtime.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,

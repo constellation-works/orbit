@@ -95,6 +95,6 @@ pub fn preflight_indirect_workspace_write(
         return Ok(());
     }
     let cwd = std::env::current_dir().map_err(|err| OrbitError::Io(err.to_string()))?;
-    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&cwd, None)?;
+    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(env, &cwd, None)?;
     refuse_indirect_uninitialized_caller_orbit(env, &cwd, &roots.shared_root, false)
 }

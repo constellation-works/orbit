@@ -71,7 +71,7 @@ pub fn open_dashboard(
     env: &Env,
 ) -> Result<OpenReceipt, OrbitError> {
     let dashboard = match &args.host {
-        Some(name) => trusted_host_address(name, root_override)?,
+        Some(name) => trusted_host_address(env, name, root_override)?,
         None if root_override.is_some() => {
             return Err(OrbitError::InvalidInput(
                 "orbit web open reads --root only to check --host; the press key is this host's"
@@ -148,9 +148,13 @@ fn local_address(ip: IpAddr, port: u16) -> Result<String, OrbitError> {
 }
 
 /// `https://<name>`, when `name` is one of `machine.web.trusted_hosts`.
-fn trusted_host_address(name: &str, root_override: Option<&Path>) -> Result<String, OrbitError> {
+fn trusted_host_address(
+    env: &Env,
+    name: &str,
+    root_override: Option<&Path>,
+) -> Result<String, OrbitError> {
     let name = name.to_ascii_lowercase();
-    let global_root = orbit_cmd::registry_runtime::global_root_for(root_override)?;
+    let global_root = orbit_cmd::registry_runtime::global_root_for(env, root_override)?;
     let web = orbit_config::load_machine_web_settings(&global_root)?;
     if !web.trusted_hosts.contains(&name) {
         return Err(OrbitError::InvalidInput(format!(

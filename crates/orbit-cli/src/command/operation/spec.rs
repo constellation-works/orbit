@@ -152,7 +152,7 @@ impl<'a> DispatchContext<'a> {
 
 pub type CommandDispatch = for<'a> fn(Commands, DispatchContext<'a>) -> CommandOut;
 
-pub type DegradedReport = fn(&Commands, Option<&Path>, &OrbitError) -> Option<CommandOut>;
+pub type DegradedReport = fn(&Commands, &Env, Option<&Path>, &OrbitError) -> Option<CommandOut>;
 
 pub struct CommandOperation {
     pub rotates_jsonl_on_start: bool,
@@ -403,14 +403,18 @@ pub(super) fn dispatch_workspace(command: Commands, context: DispatchContext<'_>
         Commands::Workspace(WorkspaceCommand {
             command: WorkspaceSubcommand::Sync(args),
         }) => args.execute_without_runtime(
+            context.env,
             context.root_override,
             context.workspace_selector,
             context.resolved,
         ),
         Commands::Workspace(WorkspaceCommand {
             command: WorkspaceSubcommand::Rebind(args),
-        }) => args
-            .execute_workspace_rebind_without_runtime(context.workspace_selector, context.resolved),
+        }) => args.execute_workspace_rebind_without_runtime(
+            context.env,
+            context.workspace_selector,
+            context.resolved,
+        ),
         Commands::Workspace(WorkspaceCommand {
             command: WorkspaceSubcommand::Readiness(args),
         }) => args.execute_with_env(context.core()?, context.env),
@@ -447,7 +451,7 @@ pub(super) fn dispatch_mcp(command: Commands, context: DispatchContext<'_>) -> C
 
 pub(super) fn dispatch_host(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
-        Commands::Host(command) => command.execute_without_runtime(context.resolved),
+        Commands::Host(command) => command.execute_without_runtime(context.env, context.resolved),
         _ => dispatch_mismatch("Host"),
     }
 }
@@ -464,9 +468,11 @@ pub(super) fn dispatch_browser_kit(command: Commands, context: DispatchContext<'
 
 pub(super) fn dispatch_migrate(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
-        Commands::Migrate(command) if !command.applies() => {
-            command.execute_without_runtime(context.root_override, context.workspace_selector)
-        }
+        Commands::Migrate(command) if !command.applies() => command.execute_without_runtime(
+            context.env,
+            context.root_override,
+            context.workspace_selector,
+        ),
         Commands::Migrate(command) => ExecuteCore::execute(command, context.core()?),
         _ => dispatch_mismatch("Migrate"),
     }

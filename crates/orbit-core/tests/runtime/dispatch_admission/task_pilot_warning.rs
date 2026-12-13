@@ -112,8 +112,11 @@ fn a_drain_warns_until_a_task_pilot_is_enabled_on_this_machine() {
     write_pilot(&repo, MACHINE, true);
     assert!(
         pause_routine(
-            orbit_core::composition::store_opener(),
-            &runtime.base().global_root(),
+            orbit_core::app::routine::RoutineStore {
+                env: runtime.base().env(),
+                opener: orbit_core::composition::store_opener(),
+                global_root: &runtime.base().global_root()
+            },
             ROUTINE,
             "fixture"
         )
@@ -128,8 +131,11 @@ fn a_drain_warns_until_a_task_pilot_is_enabled_on_this_machine() {
 
     assert!(
         resume_routine(
-            orbit_core::composition::store_opener(),
-            &runtime.base().global_root(),
+            orbit_core::app::routine::RoutineStore {
+                env: runtime.base().env(),
+                opener: orbit_core::composition::store_opener(),
+                global_root: &runtime.base().global_root()
+            },
             ROUTINE
         )
         .unwrap()

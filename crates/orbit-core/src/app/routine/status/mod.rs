@@ -26,12 +26,12 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::RoutineMachineIdentity;
+use super::RoutineStore;
 use super::loader::{
     DiscoveredWorkspaces, LoadedRoutine, OwnerOnlyRoutine, RetiredRoutine, RoutineLoadError,
     RoutineWorkspaceProvider, apply_peer_name_collisions, collect_host_routines,
 };
 use crate::app::auto_task::ScheduleDisplayState;
-use crate::unit::store_opener::StoreOpener;
 use display::RoutineFailureStreak;
 use report::routine_statuses_from_store;
 

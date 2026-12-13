@@ -95,6 +95,7 @@ fn blocked_workspace_finishes_then_the_tick_reports_all_deferred_workspaces() {
     let outcome = run_sweep_pass(
         crate::composition::store_opener(),
         SweepContext {
+            env: &orbit_common::Env::capture(),
             global_root: &global,
             workspace_provider: &BlockedWorkspace(workspaces),
             host_signals: Arc::new(crate::runtime::host_signal::FixedHostSignals::none()),
@@ -192,6 +193,7 @@ fn a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires() 
         run_sweep_pass(
             crate::composition::store_opener(),
             SweepContext {
+                env: runtime.base().env(),
                 global_root: &global,
                 workspace_provider: &OneWorkspace(runtime.clone()),
                 host_signals: Arc::new(crate::runtime::host_signal::FixedHostSignals::scheduled(

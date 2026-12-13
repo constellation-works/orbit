@@ -31,11 +31,12 @@ pub use orbit_core::app::workspace::MigrateStatus;
 /// Dry-run inspection against explicit roots. Read-only: reads the layout
 /// marker and the schema ledger (read-only SQLite open), never applies.
 pub fn migrate_dry_run_at(
+    env: &orbit_common::Env,
     global_root: &Path,
     orbit_dir: &Path,
 ) -> Result<MigrateStatus, OrbitError> {
     let audit_db = orbit_config::resolved_audit_db_path(
-        &orbit_core::app::host::composition_env(),
+        env,
         &orbit_config::ConfigRoots::new(global_root, orbit_dir),
     )?;
     let ledger = read_schema_ledger_status(&audit_db)?;

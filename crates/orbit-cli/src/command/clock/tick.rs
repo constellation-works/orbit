@@ -227,12 +227,12 @@ fn run_sweep_for_selected_root(
         .and_then(OsStr::to_str)
         .is_some_and(|root| !root.trim().is_empty());
     if root_override.is_none() && !has_env_override {
-        return run_sweep(options, workspace_selector);
+        return run_sweep(env, options, workspace_selector);
     }
 
     let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
-    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&cwd, root_override)?;
-    run_sweep_at(&roots.global_root, options, workspace_selector)
+    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(env, &cwd, root_override)?;
+    run_sweep_at(env, &roots.global_root, options, workspace_selector)
 }
 
 fn outcome_json(outcome: &SweepOutcome, dry_run: bool) -> serde_json::Value {

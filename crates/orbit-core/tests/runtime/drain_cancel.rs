@@ -73,6 +73,7 @@ fn setup_runtime(init_global: bool) -> (tempfile::TempDir, Run) {
     std::fs::create_dir_all(&workspace).unwrap();
     if init_global {
         orbit_core::bootstrap::init::init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &global,
             orbit_core::bootstrap::init::InitOptions {
                 global_only: true,

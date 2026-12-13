@@ -5,7 +5,7 @@
 //! `workspaces.json`.
 
 use chrono::Utc;
-use orbit_common::OrbitError;
+use orbit_common::{Env, OrbitError};
 use orbit_core::app::routine::{
     DiscoveredWorkspaces, RoutineLoadError, RoutineMachineIdentity, RoutineStatusReport,
     RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
@@ -20,6 +20,7 @@ use std::time::Instant;
 use crate::registry_runtime::RegisteredRuntimeFactory;
 
 struct RegistryRoutineEnvironment {
+    env: Env,
     identity: MachineIdentity,
     /// Registered workspace this pass is restricted to, resolved from the
     /// caller's `--workspace` selector. `None` visits every local workspace.
@@ -31,14 +32,19 @@ impl RegistryRoutineEnvironment {
     /// An unknown, unregistered, or inactive selector fails closed here,
     /// before the sweep touches any scheduler state: an operator asking for
     /// one workspace must never silently get the whole machine.
-    fn load(global_root: &Path, workspace_selector: Option<&str>) -> Result<Self, OrbitError> {
+    fn load(
+        env: &Env,
+        global_root: &Path,
+        workspace_selector: Option<&str>,
+    ) -> Result<Self, OrbitError> {
         let workspace_filter = workspace_selector
             .map(|selector| {
-                RegisteredRuntimeFactory::resolve_workspace_selector(global_root, selector)
+                RegisteredRuntimeFactory::resolve_workspace_selector(env, global_root, selector)
                     .map(|selected| selected.workspace.id)
             })
             .transpose()?;
         Ok(Self {
+            env: env.clone(),
             identity: load_machine_identity(global_root)?,
             workspace_filter,
             read_only: false,
@@ -57,13 +63,14 @@ impl RoutineWorkspaceProvider for RegistryRoutineEnvironment {
     fn discover_workspaces(&self, global_root: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         if self.read_only {
             discover_registered_workspaces_until(
+                &self.env,
                 global_root,
                 self.workspace_filter.as_deref(),
                 None,
                 true,
             )
         } else {
-            discover_registered_workspaces(global_root, self.workspace_filter.as_deref())
+            discover_registered_workspaces(&self.env, global_root, self.workspace_filter.as_deref())
         }
     }
 
@@ -73,6 +80,7 @@ impl RoutineWorkspaceProvider for RegistryRoutineEnvironment {
         deadline: Instant,
     ) -> Result<DiscoveredWorkspaces, OrbitError> {
         discover_registered_workspaces_until(
+            &self.env,
             global_root,
             self.workspace_filter.as_deref(),
             Some(deadline),
@@ -94,6 +102,7 @@ impl RoutineWorkspaceProvider for RegistryRoutineEnvironment {
             return Ok(DiscoveredWorkspaces::default());
         }
         discover_registered_name_collision_peers(
+            &self.env,
             global_root,
             selected_id,
             discovered,
@@ -104,6 +113,7 @@ impl RoutineWorkspaceProvider for RegistryRoutineEnvironment {
 }
 
 type CheckoutOpener = fn(
+    &Env,
     &Path,
     &orbit_types::workspace::Workspace,
     &orbit_types::workspace::WorkspaceCheckout,
@@ -132,10 +142,11 @@ pub struct RoutineStoreFingerprint {
 /// [ORB-16354]. The provider delegates here so this production path can be
 /// exercised with an explicit global root.
 pub(crate) fn discover_registered_workspaces(
+    env: &Env,
     global_root: &Path,
     workspace_filter: Option<&str>,
 ) -> Result<DiscoveredWorkspaces, OrbitError> {
-    discover_registered_workspaces_until(global_root, workspace_filter, None, false)
+    discover_registered_workspaces_until(env, global_root, workspace_filter, None, false)
 }
 
 fn load_registry_and_opener(
@@ -160,6 +171,7 @@ fn load_registry_and_opener(
 }
 
 fn discover_registered_workspaces_until(
+    env: &Env,
     global_root: &Path,
     workspace_filter: Option<&str>,
     deadline: Option<Instant>,
@@ -181,7 +193,8 @@ fn discover_registered_workspaces_until(
         if checkout.role == Some(WorkspaceCheckoutRole::Replica) {
             // A replica that cannot be opened only defers its settlement
             // delivery and local GC, so it never reads as a broken workspace.
-            match open(global_root, workspace, checkout).and_then(|opening| opening.into_run()) {
+            match open(env, global_root, workspace, checkout).and_then(|opening| opening.into_run())
+            {
                 Ok(opened) => discovered.push_replica(workspace.clone(), opened),
                 Err(error) => tracing::warn!(
                     target: "orbit.cmd.sweep",
@@ -192,7 +205,7 @@ fn discover_registered_workspaces_until(
             }
             continue;
         }
-        match open(global_root, workspace, checkout).and_then(|opening| opening.into_run()) {
+        match open(env, global_root, workspace, checkout).and_then(|opening| opening.into_run()) {
             Ok(opened) => discovered.push_entry(workspace.clone(), opened),
             Err(error) => discovered.errors.push(RoutineLoadError {
                 source_workspace: workspace.name.clone(),
@@ -205,6 +218,7 @@ fn discover_registered_workspaces_until(
 }
 
 fn discover_registered_name_collision_peers(
+    env: &Env,
     global_root: &Path,
     selected_id: &str,
     discovered: &DiscoveredWorkspaces,
@@ -242,7 +256,7 @@ fn discover_registered_name_collision_peers(
         {
             continue;
         }
-        match open(global_root, workspace, checkout).and_then(|opening| opening.into_run()) {
+        match open(env, global_root, workspace, checkout).and_then(|opening| opening.into_run()) {
             Ok(opened) if checkout.role == Some(WorkspaceCheckoutRole::Replica) => {
                 peers.push_replica(workspace.clone(), opened);
             }
@@ -260,8 +274,8 @@ fn discover_registered_name_collision_peers(
     Ok(peers)
 }
 
-pub fn routine_statuses(global_root: &Path) -> Result<RoutineStatusReport, OrbitError> {
-    routine_statuses_with_workspace_filter(global_root, None)
+pub fn routine_statuses(env: &Env, global_root: &Path) -> Result<RoutineStatusReport, OrbitError> {
+    routine_statuses_with_workspace_filter(env, global_root, None)
 }
 
 /// Files and definition directories whose changes invalidate host routine
@@ -339,26 +353,31 @@ pub fn routine_status_store_fingerprint(global_root: &Path) -> Option<RoutineSto
 
 /// Read host routine status from one registered workspace.
 pub fn routine_statuses_for_workspace(
+    env: &Env,
     global_root: &Path,
     workspace_selector: &str,
 ) -> Result<RoutineStatusReport, OrbitError> {
-    routine_statuses_with_workspace_filter(global_root, Some(workspace_selector))
+    routine_statuses_with_workspace_filter(env, global_root, Some(workspace_selector))
 }
 
 fn routine_statuses_with_workspace_filter(
+    env: &Env,
     global_root: &Path,
     workspace_selector: Option<&str>,
 ) -> Result<RoutineStatusReport, OrbitError> {
     let started = Instant::now();
-    let mut environment = RegistryRoutineEnvironment::load(global_root, workspace_selector)?;
+    let mut environment = RegistryRoutineEnvironment::load(env, global_root, workspace_selector)?;
     environment.read_only = true;
     tracing::debug!(
         elapsed_ms = started.elapsed().as_millis(),
         "routine status environment loaded"
     );
     orbit_core::app::routine::routine_statuses_with_providers(
-        orbit_core::app::workspace::store_opener(),
-        global_root,
+        orbit_core::app::routine::RoutineStore {
+            env,
+            opener: orbit_core::app::workspace::store_opener(),
+            global_root,
+        },
         environment.local_machine(),
         &environment,
         Utc::now(),
@@ -368,15 +387,15 @@ fn routine_statuses_with_workspace_filter(
 /// Run one sweep pass over this host's registered workspaces, or only the one
 /// named by `workspace_selector`.
 pub fn run_sweep(
+    env: &Env,
     options: SweepOptions,
     workspace_selector: Option<&str>,
 ) -> Result<SweepOutcome, OrbitError> {
-    let env = orbit_core::app::host::composition_env();
-    let global_root = workspace_registry::global_orbit_dir(&env)?;
-    let environment = RegistryRoutineEnvironment::load(&global_root, workspace_selector)?;
+    let global_root = workspace_registry::global_orbit_dir(env)?;
+    let environment = RegistryRoutineEnvironment::load(env, &global_root, workspace_selector)?;
     orbit_core::app::routine::run_sweep(
         orbit_core::app::workspace::store_opener(),
-        &env,
+        env,
         options,
         environment.local_machine(),
         &environment,
@@ -385,14 +404,15 @@ pub fn run_sweep(
 
 /// As [`run_sweep`], against an explicit global root.
 pub fn run_sweep_at(
+    env: &Env,
     global_root: &Path,
     options: SweepOptions,
     workspace_selector: Option<&str>,
 ) -> Result<SweepOutcome, OrbitError> {
-    let environment = RegistryRoutineEnvironment::load(global_root, workspace_selector)?;
+    let environment = RegistryRoutineEnvironment::load(env, global_root, workspace_selector)?;
     orbit_core::app::routine::run_sweep_pass(
         orbit_core::app::workspace::store_opener(),
-        orbit_core::app::routine::SweepContext::production(global_root, &environment),
+        orbit_core::app::routine::SweepContext::production(env, global_root, &environment),
         options,
         environment.local_machine(),
     )

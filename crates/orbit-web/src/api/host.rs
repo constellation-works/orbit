@@ -187,7 +187,7 @@ pub(super) async fn list_hosts(
             });
         };
         let list = host::list_registered_hosts(
-            orbit_cmd::hosts::ports(),
+            orbit_cmd::hosts::HostServices(state.env()).ports(),
             &snapshot.registry,
             query.probe,
         )?;
@@ -236,8 +236,11 @@ pub(super) async fn show_host(
                 ),
             });
         };
-        let detail =
-            host::show_registered_host(orbit_cmd::hosts::ports(), &snapshot.registry, &host)?;
+        let detail = host::show_registered_host(
+            orbit_cmd::hosts::HostServices(state.env()).ports(),
+            &snapshot.registry,
+            &host,
+        )?;
         Ok(Json(to_json(&detail)?).into_response())
     })
     .await
@@ -284,7 +287,7 @@ fn audited_edit(
     edit: DashboardHostEdit<'_>,
 ) -> Result<host::HostChange, OrbitError> {
     host::dashboard_edit(
-        orbit_cmd::hosts::ports(),
+        orbit_cmd::hosts::HostServices(state.env()).ports(),
         root,
         state.env(),
         state.session(),
@@ -361,12 +364,17 @@ pub(super) async fn remove_host(
         match audited_edit(&state, &root, edit) {
             Ok(change) => Ok(Json(to_json(&change)?).into_response()),
             Err(error) if error.host_registry_code() == Some(HostRegistryCode::HostInUse) => {
-                let dependents =
-                    host::dependents_of(orbit_cmd::hosts::ports().pull_drains, &root, &host)
-                        .ok()
-                        .flatten()
-                        .map(|dependents| to_json(&dependents))
-                        .transpose()?;
+                let dependents = host::dependents_of(
+                    orbit_cmd::hosts::HostServices(state.env())
+                        .ports()
+                        .pull_drains,
+                    &root,
+                    &host,
+                )
+                .ok()
+                .flatten()
+                .map(|dependents| to_json(&dependents))
+                .transpose()?;
                 Ok(failure(
                     HostApiErrorCode::from_orbit_error(&error),
                     error.to_string(),

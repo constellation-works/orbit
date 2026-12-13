@@ -231,7 +231,7 @@ fn selected_global_root(
         .is_some_and(|root| !root.trim().is_empty());
     if root_override.is_some() || has_env_override {
         let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
-        return RegisteredRuntimeFactory::resolve_roots_for_cwd(&cwd, root_override)
+        return RegisteredRuntimeFactory::resolve_roots_for_cwd(env, &cwd, root_override)
             .map(|roots| roots.global_root);
     }
     resolved.global_orbit_dir().map(Path::to_path_buf)

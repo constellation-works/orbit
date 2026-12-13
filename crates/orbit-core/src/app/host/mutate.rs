@@ -145,6 +145,7 @@ pub fn add_host(
 /// Mark a registered remote host offline, or clear its mark when no reason is
 /// supplied. The write uses the same snapshot and lock as the other mutations.
 pub fn set_host_offline(
+    env: &orbit_common::Env,
     global_root: &Path,
     selector: &str,
     offline: Option<(&str, Option<&str>)>,
@@ -175,8 +176,7 @@ pub fn set_host_offline(
             .map(|until| until.with_timezone(&Utc));
         Some(HostOffline {
             reason: reason.trim().to_string(),
-            set_by: os_login_name(&crate::composition::composition_env())
-                .unwrap_or_else(|| local.name.clone()),
+            set_by: os_login_name(env).unwrap_or_else(|| local.name.clone()),
             since: Utc::now(),
             until,
         })

@@ -569,6 +569,7 @@ fn federated_read_with_stale_selector_via_registry_preserves_available_workspace
     save_registry_to(&registry, &registry_path_for(&global)).unwrap();
 
     let core = RegisteredRuntimeFactory::open_registered_checkout_observational_core(
+        &orbit_common::Env::capture(),
         &global,
         &ws_alpha,
         &checkout_alpha,
