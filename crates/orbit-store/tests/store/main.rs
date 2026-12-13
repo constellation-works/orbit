@@ -22,6 +22,9 @@ mod creation_grant;
 mod credentials;
 #[path = "allocation_admission/dependencies.rs"]
 mod dependencies;
+#[cfg(target_os = "linux")]
+#[path = "descriptor_bound.rs"]
+mod descriptor_bound;
 #[path = "file_store/executor.rs"]
 mod executor;
 #[path = "support/git.rs"]

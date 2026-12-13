@@ -6,10 +6,14 @@ use orbit_core::app::workspace::WorkspaceRuntimeBinding;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use super::StateInner;
 use crate::state::{Snapshot, SnapshotData, WsRejection};
+
+/// The build lock of each workspace id and snapshot generation a request is
+/// building or waiting on; see `StateInner::build_slot`.
+pub(super) type BuildSlots = HashMap<(String, u64), Weak<Mutex<()>>>;
 
 /// A built runtime plus the binding *and generation* it was constructed for.
 /// The binding lets a refresh evict a runtime whose workspace was rebound
@@ -108,8 +112,16 @@ impl StateInner {
         {
             return Ok(runtime);
         }
+        let slot = self.build_slot(id, generation);
+        let _building = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        // A request that waited on the slot finds the build it waited on.
+        if let Some(runtime) =
+            self.cached_matching(id, &workspace_name, &binding, &orbit_dir, &config_stamp)?
+        {
+            return Ok(runtime);
+        }
 
-        // Build outside the lock (no lock held across construction).
+        // Build outside the cache lock (no cache lock held across construction).
         // A broken layered config is an error here so aggregates stay
         // explicit `unavailable` rows instead of silently serving the stale
         // runtime. The config file view has its own stale-tolerant resolver
@@ -200,6 +212,13 @@ impl StateInner {
         {
             return Ok(runtime);
         }
+        let slot = self.build_slot(id, generation);
+        let _building = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(runtime) =
+            self.cached_matching(id, &workspace_name, &binding, &orbit_dir, &config_stamp)?
+        {
+            return Ok(runtime);
+        }
         match RegisteredRuntimeFactory::open_resolved_checkout_core_for(
             &self.global_root,
             &orbit_dir,
@@ -241,6 +260,25 @@ impl StateInner {
             }
             Err(error) => Err(WsRejection::build_failed(id, &error)),
         }
+    }
+
+    /// The lock one build of `id` for the snapshot `generation` holds, shared
+    /// by every request that misses the cache for that pair. A page load
+    /// fires a dozen requests per workspace at once, and each used to build
+    /// its own runtime: every build opens the store, the task registry and
+    /// their readers, so a burst across the registered workspaces ran the
+    /// server out of file descriptors. Keyed by generation as well, so a
+    /// build for a rebound workspace never waits on one for its old binding.
+    fn build_slot(&self, id: &str, generation: u64) -> Arc<Mutex<()>> {
+        let mut builds = self.builds.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = (id.to_string(), generation);
+        if let Some(slot) = builds.get(&key).and_then(Weak::upgrade) {
+            return slot;
+        }
+        builds.retain(|_, slot| slot.strong_count() > 0);
+        let slot = Arc::new(Mutex::new(()));
+        builds.insert(key, Arc::downgrade(&slot));
+        slot
     }
 
     /// Publish a freshly-built runtime under the cache lock with binding +

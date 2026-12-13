@@ -1,13 +1,29 @@
-//! Hand-rolled read-only connection pool for the WAL-backed [`Store`].
+//! Hand-rolled read-only connection pool for the WAL-backed [`Store`] and
+//! the task registry.
 //!
 //! Under WAL, readers never block the single writer and vice versa — but
 //! only if they use *separate* connections. Routing reads through the
 //! writer's `Mutex<Connection>` (the pre-ORB-10004 shape) serialized every
 //! read behind every write. This pool hands each read its own connection:
-//! checkout pops an idle connection or opens a fresh one (never blocks),
-//! check-in retains up to [`MAX_IDLE_READERS`] idle connections and drops
-//! the rest. No external pooling dependency (r2d2 etc.) is needed for this
-//! shape.
+//! checkout pops an idle connection or opens a fresh one, check-in retains
+//! up to [`MAX_IDLE_READERS`] idle connections and drops the rest. No
+//! external pooling dependency (r2d2 etc.) is needed for this shape.
+//!
+//! One pool serves every handle a process opens on the same database file
+//! ([`ReadPool::shared`]). The dashboard keeps one runtime per registered
+//! workspace, and every runtime opens the same global database and task
+//! registry; a pool per handle multiplied the readers, and with them the
+//! file descriptors, by the number of workspaces.
+//!
+//! A pool keeps at most [`MAX_OPEN_READERS`] readers open. A checkout past
+//! that waits up to [`CHECKOUT_WAIT`] for a reader to come back, then opens
+//! one anyway, so a thread that holds a reader while it waits on others
+//! still finishes. The bound matters beyond the readers themselves: SQLite's
+//! unix VFS cannot close a database descriptor while another connection in
+//! the process holds a lock on that file, so it parks the descriptor until
+//! every lock is released. Under WAL some connection almost always holds
+//! one, so every reader a burst opened stayed an open descriptor, and an
+//! unbounded burst ran a long-lived server out of descriptors.
 //!
 //! Reader connections are pinned read-only via `PRAGMA query_only=ON`, so a
 //! misrouted write fails loudly instead of racing the writer connection.
@@ -22,44 +38,148 @@
 use orbit_common::storage::sqlite::{apply_default_pragmas, pragma, sqlite_error};
 use orbit_common::{OrbitError, StorageLayer};
 use rusqlite::Connection;
+use std::collections::HashMap;
 use std::ops::Deref;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use super::connection::register_sql_functions;
 
-/// Maximum idle reader connections retained by the pool. Checkouts beyond
-/// this never block — they open extra connections that are simply dropped
-/// on check-in once the idle list is full.
+/// Maximum idle reader connections retained by the pool. Readers checked in
+/// beyond this are closed.
 const MAX_IDLE_READERS: usize = 4;
+
+/// Readers a pool keeps open at once, idle and checked out together, before
+/// a checkout waits for one to come back.
+const MAX_OPEN_READERS: usize = 16;
+
+/// How long a checkout at [`MAX_OPEN_READERS`] waits for a reader before it
+/// opens one past the bound. Bounded so that threads holding readers while
+/// they wait on each other cannot deadlock.
+const CHECKOUT_WAIT: Duration = Duration::from_secs(2);
+
+/// Pools open in this process, by database file identity.
+static SHARED_POOLS: LazyLock<Mutex<HashMap<PoolKey, Weak<ReadPool>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The identity of a database file: its resolved path and, on Unix, the
+/// device and inode, so a file replaced at the same path gets a fresh pool
+/// rather than readers left on the retired file.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct PoolKey {
+    path: PathBuf,
+    file: Option<(u64, u64)>,
+}
+
+impl PoolKey {
+    fn of(path: &Path) -> Option<Self> {
+        let path = std::fs::canonicalize(path).ok()?;
+        let metadata = std::fs::metadata(&path).ok()?;
+        #[cfg(unix)]
+        let file = {
+            use std::os::unix::fs::MetadataExt;
+            Some((metadata.dev(), metadata.ino()))
+        };
+        #[cfg(not(unix))]
+        let file = {
+            let _ = metadata;
+            None
+        };
+        Some(Self { path, file })
+    }
+}
+
+/// The pool's connection accounting, under one mutex: the idle readers and
+/// how many readers are open, idle or checked out.
+struct Readers {
+    idle: Vec<Connection>,
+    open: usize,
+}
 
 pub(crate) struct ReadPool {
     path: PathBuf,
-    idle: Mutex<Vec<Connection>>,
+    readers: Mutex<Readers>,
+    /// Signalled when a reader comes back or closes.
+    returned: Condvar,
     generation: AtomicU64,
 }
 
 impl ReadPool {
-    pub(crate) fn new(path: PathBuf) -> Self {
+    /// The pool for the database at `path`, shared with every other handle
+    /// this process holds on the same file. A file that cannot be resolved
+    /// gets a pool of its own.
+    pub(crate) fn shared(path: &Path) -> Arc<Self> {
+        let Some(key) = PoolKey::of(path) else {
+            return Arc::new(Self::new(path.to_path_buf()));
+        };
+        let mut pools = SHARED_POOLS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pool) = pools.get(&key).and_then(Weak::upgrade) {
+            return pool;
+        }
+        pools.retain(|_, pool| pool.strong_count() > 0);
+        let pool = Arc::new(Self::new(path.to_path_buf()));
+        pools.insert(key, Arc::downgrade(&pool));
+        pool
+    }
+
+    fn new(path: PathBuf) -> Self {
         Self {
             path,
-            idle: Mutex::new(Vec::new()),
+            readers: Mutex::new(Readers {
+                idle: Vec::new(),
+                open: 0,
+            }),
+            returned: Condvar::new(),
             generation: AtomicU64::new(0),
         }
     }
 
-    /// Pop an idle reader or open a fresh one. Never waits on other readers.
+    /// Pop an idle reader or open a fresh one. At [`MAX_OPEN_READERS`] it
+    /// waits up to [`CHECKOUT_WAIT`] for a reader to come back, then opens
+    /// one past the bound.
     pub(crate) fn checkout(&self) -> Result<(u64, Connection), OrbitError> {
-        let generation = self.generation.load(Ordering::Acquire);
-        let idle = orbit_common::fs::lock_wait::mutex(&self.idle)
-            .map_err(|e| OrbitError::Store(format!("read pool mutex poisoned: {e}")))?
-            .pop();
-        let connection = match idle {
-            Some(conn) => Ok(conn),
-            None => self.open_reader(),
-        }?;
-        Ok((generation, connection))
+        let started = Instant::now();
+        let deadline = started + CHECKOUT_WAIT;
+        let mut readers = self.lock_readers();
+        let generation = loop {
+            let generation = self.generation.load(Ordering::Acquire);
+            if let Some(conn) = readers.idle.pop() {
+                drop(readers);
+                orbit_common::fs::lock_wait::record(started.elapsed());
+                return Ok((generation, conn));
+            }
+            if readers.open < MAX_OPEN_READERS {
+                break generation;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                orbit_common::tracing::warn!(
+                    target: "orbit.store.sqlite",
+                    path = %self.path.display(),
+                    open = readers.open,
+                    "every pooled reader stayed busy; opening one past the pool bound"
+                );
+                break generation;
+            }
+            readers = self
+                .returned
+                .wait_timeout(readers, deadline - now)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        };
+        readers.open += 1;
+        drop(readers);
+        orbit_common::fs::lock_wait::record(started.elapsed());
+        match self.open_reader() {
+            Ok(conn) => Ok((generation, conn)),
+            Err(error) => {
+                self.lock_readers().open -= 1;
+                self.returned.notify_one();
+                Err(error)
+            }
+        }
     }
 
     /// Drop every idle reader so the next checkout resolves the database path
@@ -67,22 +187,42 @@ impl ReadPool {
     /// allowed to open the SQLite files has exited: WAL sidecars may have been
     /// retired and recreated while those cached readers were idle.
     pub(crate) fn clear_idle(&self) -> Result<(), OrbitError> {
-        let mut idle = orbit_common::fs::lock_wait::mutex(&self.idle)
-            .map_err(|e| OrbitError::Store(format!("read pool mutex poisoned: {e}")))?;
-        self.generation.fetch_add(1, Ordering::Release);
-        idle.clear();
+        let retired = {
+            let mut readers = self.lock_readers();
+            self.generation.fetch_add(1, Ordering::Release);
+            let retired = std::mem::take(&mut readers.idle);
+            readers.open -= retired.len();
+            retired
+        };
+        drop(retired);
+        self.returned.notify_all();
         Ok(())
     }
 
-    /// Return a reader to the idle list, dropping it when the list is full
-    /// (or when the pool mutex is poisoned — losing a connection is fine).
+    fn lock_readers(&self) -> MutexGuard<'_, Readers> {
+        // The accounting stays consistent under every panic point (each
+        // update is one statement), so a poisoned guard is still usable.
+        orbit_common::fs::lock_wait::mutex(&self.readers).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Return a reader to the idle list, closing it when the list is full,
+    /// the pool is over its bound or the reader predates [`Self::clear_idle`].
     fn checkin(&self, generation: u64, conn: Connection) {
-        if let Ok(mut idle) = orbit_common::fs::lock_wait::mutex(&self.idle)
-            && generation == self.generation.load(Ordering::Acquire)
-            && idle.len() < MAX_IDLE_READERS
-        {
-            idle.push(conn);
-        }
+        let retired = {
+            let mut readers = self.lock_readers();
+            if generation == self.generation.load(Ordering::Acquire)
+                && readers.idle.len() < MAX_IDLE_READERS
+                && readers.open <= MAX_OPEN_READERS
+            {
+                readers.idle.push(conn);
+                None
+            } else {
+                readers.open -= 1;
+                Some(conn)
+            }
+        };
+        drop(retired);
+        self.returned.notify_one();
     }
 
     fn open_reader(&self) -> Result<Connection, OrbitError> {
