@@ -1369,7 +1369,8 @@ fn mcp_serve_tools_list_matches_production_snapshot() {
          call the release breaking."
     );
     // The snapshot pins the text; this pins the guidance an agent needs before it
-    // calls artifact get: the bytes come back inline, and the CLI `--out` saves them.
+    // calls artifact get: the bytes come back inline, and the CLI save route names
+    // `orbit task artifact get --out`.
     let artifact = tools_array(&response)
         .iter()
         .find(|tool| tool["name"] == "orbit_task_artifact")
@@ -1379,7 +1380,8 @@ fn mcp_serve_tools_list_matches_production_snapshot() {
         .expect("artifact description");
     assert!(
         description.contains("`get` returns bytes inline")
-            && description.contains("CLI `--out` saves them"),
+            && description.contains("orbit task artifact get")
+            && description.contains("--out"),
         "advertised artifact guidance lost the inline or --out route: {description}"
     );
 }
