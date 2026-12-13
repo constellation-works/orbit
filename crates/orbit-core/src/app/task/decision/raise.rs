@@ -217,7 +217,7 @@ impl DecisionRaiseInput<'_> {
         // Each option's acts are checked and bound before anything is locked or
         // written: an act that cannot run as written refuses the raise.
         let bound = super::act::bind_option_acts(
-            rt.host(),
+            rt,
             &crate::app::port::TaskJob(rt),
             &agent_decision_options_in_answer_order(&options),
         )?;

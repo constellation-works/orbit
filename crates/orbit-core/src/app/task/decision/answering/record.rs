@@ -791,7 +791,7 @@ fn apply_decision_answer(
                 ));
             }
             let (update, effects) = if request.gate == DecisionGate::ActRequest {
-                admit_act_answer(rt.stored(), request, answer_id, note, actor_label, via)?
+                admit_act_answer(rt, request, answer_id, note, actor_label, via)?
             } else {
                 let consequence = request
                     .answer(answer_id)

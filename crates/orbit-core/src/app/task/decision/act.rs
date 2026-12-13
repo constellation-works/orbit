@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use crate::app::task;
 use crate::app::task::TaskDispatchPort;
 use crate::app::tool_call::ToolAdmission;
-use crate::runtime::{Base, Host, Stored};
+use crate::runtime::{Base, Host, Run, Stored};
 
 /// The one tool whose write is a setting.
 const CONFIG_SET_TOOL: &str = "orbit.config.set";
@@ -57,7 +57,7 @@ pub(crate) fn operator_session(rt: &Base) -> ToolSessionContext {
 /// Check and bind the acts of each proposed option, in the order given.
 /// Any act that cannot run as written refuses the whole raise, naming it.
 pub(super) fn bind_option_acts(
-    rt: &Host,
+    rt: &Run,
     jobs: &impl TaskDispatchPort,
     options: &[&AgentDecisionOptionInput],
 ) -> Result<Vec<Vec<DecisionAct>>, OrbitError> {
@@ -120,10 +120,11 @@ pub(super) fn bind_option_acts(
 
 /// One proposed act, checked and bound, or why it cannot run as written.
 fn bind_act(
-    rt: &Host,
+    rt_run: &Run,
     jobs: &impl TaskDispatchPort,
     proposed: &Value,
 ) -> Result<DecisionAct, String> {
+    let rt = rt_run.host();
     let kinds =
         format!("the kind is `{ORBIT_ACT_KIND}`, `{SCRIPT_ACT_KIND}` or `{FREE_FORM_ACT_KIND}`");
     let kind = match proposed.get("kind").and_then(Value::as_str).map(str::trim) {
@@ -185,6 +186,12 @@ fn bind_act(
         return Err(format!(
             "its target workspace `{workspace}` is not the one that holds this request; an act runs where it is raised, so omit `workspace`"
         ));
+    }
+
+    // A backlog return the task's held delivery refuses can never apply.
+    if let Some(refusal) = super::backlog_return::backlog_return_refusal(rt_run, &operation, &call)
+    {
+        return Err(refusal);
     }
 
     let mut bindings = Vec::new();
