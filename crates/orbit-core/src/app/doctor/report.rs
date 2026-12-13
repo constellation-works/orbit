@@ -73,9 +73,11 @@ const REPORT_PROBES: &[DoctorProbe] = &[
         clock_unit_row(&probe.runtime.base().global_root())
     }),
     DoctorProbe::one("hosts", |probe| {
-        probe
-            .host
-            .hosts_row(&probe.runtime.base().global_root(), None)
+        probe.host.hosts_row(
+            probe.runtime.base().env(),
+            &probe.runtime.base().global_root(),
+            None,
+        )
     }),
     DoctorProbe::many("browser-kit", browser_kit_rows).slow(),
     DoctorProbe::one("workspace-convergence", |probe| {

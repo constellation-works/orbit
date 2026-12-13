@@ -353,7 +353,7 @@ pub(in crate::api) async fn auto_drain_workflow_action(
     if body.pull.is_some() {
         let global_root = state.global_root().to_path_buf();
         return start_blocking("pull-drain workflow", move || {
-            pull_drain_start(&core, &global_root, &body, for_seconds)
+            pull_drain_start(state.env(), &core, &global_root, &body, for_seconds)
         })
         .await;
     }
@@ -409,13 +409,14 @@ where
 /// window pulls from and, like the CLI, warns when this replica's validation
 /// gates drifted from the owner's.
 fn pull_drain_start(
+    env: &orbit_common::Env,
     core: &Core,
     global_root: &std::path::Path,
     body: &AutoDrainBody,
     for_seconds: Option<u64>,
 ) -> Result<Value, orbit_common::OrbitError> {
     let pull = body.pull.as_deref().unwrap_or_default();
-    let selector = orbit_cmd::hosts::pull_selector(global_root, body.host.as_deref(), pull)?;
+    let selector = orbit_cmd::hosts::pull_selector(env, global_root, body.host.as_deref(), pull)?;
     let receipt = exec(
         core,
         drain::pull(

@@ -771,6 +771,7 @@ fn owner_checks_fingerprint_before_deserializing_an_incompatible_pull() {
 fn same_version_skew_ends_the_pull_job_failed_before_any_pull() {
     let mut pair = Pair::new(1);
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &pair.follower.base().global_root(),
         InitOptions {
             global_only: true,
@@ -2282,6 +2283,7 @@ fn a_wait_on_a_claimed_footprint_names_the_claim_and_a_starved_gate_defers() {
     // A gate whose wait budget runs out while the claim holds the footprint,
     // run from the shipped job and activities.
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &owner.base().global_root(),
         InitOptions {
             global_only: true,

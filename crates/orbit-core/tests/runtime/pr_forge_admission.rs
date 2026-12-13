@@ -321,6 +321,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     let fixture = open();
     let runtime = &fixture.runtime;
     orbit_core::bootstrap::init::init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &runtime.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,

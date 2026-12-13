@@ -33,7 +33,7 @@ pub(crate) type ClockMutationHook = Arc<dyn Fn() -> Result<(), OrbitError> + Sen
 
 pub(in crate::state) struct StateInner {
     /// Captured process environment handed in at server startup.
-    env: Env,
+    pub(super) env: Env,
     /// The served Orbit root: an explicit `--root`, else `~/.orbit`. Passed as
     /// `global_root` when building per-workspace runtimes and observing host resources.
     pub(super) global_root: PathBuf,
@@ -349,6 +349,7 @@ impl DashboardState {
                 .unwrap_or_else(PoisonError::into_inner);
             if guard.is_none() {
                 *guard = Some(Arc::new(orbit_core::app::host::host_resource_monitor(
+                    self.env(),
                     &self.inner.global_root,
                 )?));
             }

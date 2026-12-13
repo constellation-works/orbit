@@ -117,8 +117,11 @@ pub(super) fn write(
             // The request names the source workspace but not its `.orbit`
             // directory.
             control_listed_routine_breaker(
-                opener,
-                &global_root,
+                super::RoutineStore {
+                    env: core.base().env(),
+                    opener,
+                    global_root: &global_root,
+                },
                 &report,
                 &name,
                 Some((&source, None)),

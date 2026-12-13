@@ -41,6 +41,7 @@ fn published_lists_cover_initialized_defaults_and_owner_pinned_routines() {
     let global = dir.path().join("global");
     let workspace = dir.path().join("repo/.orbit");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &global,
         InitOptions {
             global_only: true,
@@ -49,6 +50,7 @@ fn published_lists_cover_initialized_defaults_and_owner_pinned_routines() {
     )
     .expect("initialize installed skills");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &workspace,
         InitOptions {
             global_root_override: Some(global.clone()),

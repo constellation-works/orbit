@@ -30,8 +30,13 @@ const VERIFIED_ABSENT: &str = "crew `fixture` env source ORBIT_FIXTURE_CREW_SOUR
 struct ServiceHost(NoHost);
 
 impl Host for ServiceHost {
-    fn hosts_row(&self, global_root: &Path, owner: Option<&str>) -> WorkspaceDoctorResult {
-        self.0.hosts_row(global_root, owner)
+    fn hosts_row(
+        &self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+        owner: Option<&str>,
+    ) -> WorkspaceDoctorResult {
+        self.0.hosts_row(env, global_root, owner)
     }
 
     fn registered_mcp_clients(
@@ -45,8 +50,12 @@ impl Host for ServiceHost {
             .registered_mcp_clients(repo_root, workspace_id, home_dir, env)
     }
 
-    fn routine_statuses(&self, global_root: &Path) -> Result<RoutineStatusReport, OrbitError> {
-        self.0.routine_statuses(global_root)
+    fn routine_statuses(
+        &self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+    ) -> Result<RoutineStatusReport, OrbitError> {
+        self.0.routine_statuses(env, global_root)
     }
 
     fn crew_source_environment_warnings(

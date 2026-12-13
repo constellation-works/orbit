@@ -47,8 +47,12 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     );
     // Bootstrap this exact root before ordinary lookup can see an ancestor's
     // .orbit when TMPDIR is inside a managed checkout.
-    init_workspace_at_root(&main.join(".orbit"), InitOptions::default())
-        .expect("initialize the fixture's main workspace");
+    init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        &main.join(".orbit"),
+        InitOptions::default(),
+    )
+    .expect("initialize the fixture's main workspace");
     git(
         &main,
         &[
@@ -65,7 +69,8 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     let malformed_pins = "schemaVersion: 1\nplugins: [\n";
     std::fs::write(shared_root.join("plugins.yaml"), malformed_pins).unwrap();
     std::env::set_current_dir(&linked).unwrap();
-    let runtime = orbit_core::composition::initialize().expect("initialize from a linked worktree");
+    let runtime = orbit_core::composition::initialize(&orbit_common::Env::capture())
+        .expect("initialize from a linked worktree");
     assert_eq!(runtime.base().shared_root(), shared_root);
     assert_eq!(runtime.base().paths().orbit_dir, shared_root);
     assert_eq!(runtime.base().paths().local_dir, local_root);
@@ -124,7 +129,8 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     .unwrap();
     std::fs::create_dir_all(&local_root).unwrap();
     std::fs::write(local_root.join("plugins.yaml"), malformed_pins).unwrap();
-    let runtime = orbit_core::composition::initialize().expect("reload with valid shared pins");
+    let runtime = orbit_core::composition::initialize(&orbit_common::Env::capture())
+        .expect("reload with valid shared pins");
     assert!(plugin_doctor(runtime.host()).unwrap().is_empty());
     assert!(sync_plugins(runtime.host(), true, &[]).unwrap().is_empty());
     assert!(list_plugins(runtime.host()).unwrap().is_empty());
@@ -187,8 +193,12 @@ fn linked_worktree_doctor_reports_faulty_routine_in_shared_catalog() {
             "fixture",
         ],
     );
-    init_workspace_at_root(&main.join(".orbit"), InitOptions::default())
-        .expect("initialize the fixture's main workspace");
+    init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        &main.join(".orbit"),
+        InitOptions::default(),
+    )
+    .expect("initialize the fixture's main workspace");
     git(
         &main,
         &[
@@ -214,7 +224,8 @@ fn linked_worktree_doctor_reports_faulty_routine_in_shared_catalog() {
     std::fs::write(local_routines.join("broken-local.yaml"), malformed).unwrap();
 
     std::env::set_current_dir(&linked).unwrap();
-    let runtime = orbit_core::composition::initialize().expect("initialize from a linked worktree");
+    let runtime = orbit_core::composition::initialize(&orbit_common::Env::capture())
+        .expect("initialize from a linked worktree");
     assert_eq!(runtime.base().shared_root(), shared_root);
     assert_eq!(runtime.base().paths().local_dir, local_root);
     assert_ne!(

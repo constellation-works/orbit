@@ -296,6 +296,7 @@ impl WorkspacePreset {
     /// `orbit config set --seed-from-global` would.
     pub fn apply_config(
         &self,
+        env: &Env,
         global_root: &Path,
         workspace_orbit_root: &Path,
     ) -> Result<(), OrbitError> {
@@ -304,12 +305,8 @@ impl WorkspacePreset {
         }
         let path = workspace_orbit_root.join("config.toml");
         ConfigStore::with_write_lock(&path, || {
-            let mut store = self.staged_store(
-                &orbit_common::Env::capture(),
-                global_root,
-                &path,
-                WorkspaceInitMode::SeedFromGlobal,
-            )?;
+            let mut store =
+                self.staged_store(env, global_root, &path, WorkspaceInitMode::SeedFromGlobal)?;
             store.save()
         })
     }

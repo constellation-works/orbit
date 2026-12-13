@@ -130,6 +130,7 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
     }
     let fx = fixture();
     orbit_core::bootstrap::init::init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &fx.global,
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,

@@ -15,7 +15,6 @@ use crate::root_check;
 pub(crate) fn run(env: orbit_common::Env) {
     // This is the production entry point for CLI, MCP, sweep clock, and the
     // dashboard (`orbit web serve`). Test harnesses never execute this main.
-    orbit_core::app::host::install_captured_env(env.clone());
     orbit_core::app::run::mark_process_as_pipeline_worker_binary();
     // Provider lines are retained for `run logs --follow`, while diagnostics
     // stay quiet on stderr. An explicit RUST_LOG still overrides both defaults.
@@ -151,6 +150,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         orbit_common::observability::logging::exit(1);
     }
     let Some(bootstrapped) = bootstrap(
+        &env,
         &runtime_need,
         route,
         root_override.as_deref(),
@@ -159,9 +159,9 @@ pub(crate) fn run(env: orbit_common::Env) {
     ) else {
         if let Some(selector) = workspace_selector.as_deref()
             && let Ok(global_root) =
-                orbit_cmd::registry_runtime::global_root_for(root_override.as_deref())
+                orbit_cmd::registry_runtime::global_root_for(&env, root_override.as_deref())
             && let Ok(selected) =
-                RegisteredRuntimeFactory::resolve_workspace_selector(&global_root, selector)
+                RegisteredRuntimeFactory::resolve_workspace_selector(&env, &global_root, selector)
             && let Some(warning) = selected.forward_warning()
         {
             eprintln!("warning: {warning}");
@@ -191,7 +191,7 @@ pub(crate) fn run(env: orbit_common::Env) {
             // that was never created, or a store that needs a writable
             // migration. Everything else fails closed.
             if let Some(degraded) = doctor_degraded
-                .and_then(|report| report(&cli.command, root_override.as_deref(), &err))
+                .and_then(|report| report(&cli.command, &env, root_override.as_deref(), &err))
             {
                 finish_command(degraded, &sink, json_error_preference, None);
                 return;
@@ -275,6 +275,7 @@ fn pin_generation(
             orbit_common::observability::logging::exit(1);
         }
         match pin_executable_generation_as(
+            env,
             root,
             matches!(
                 runtime_need,
@@ -344,6 +345,7 @@ fn guard_invocation(
 }
 
 fn bootstrap(
+    env: &orbit_common::Env,
     runtime_need: &RuntimeNeed,
     route: PreOpenRoute<'_>,
     root_override: Option<&std::path::Path>,
@@ -357,6 +359,7 @@ fn bootstrap(
         (RuntimeNeed::Forbidden, PreOpenRoute::Selected(_)) => return None,
         (RuntimeNeed::Required, PreOpenRoute::Selected(selection)) => {
             RegisteredRuntimeFactory::initialize_with_overrides(
+                env,
                 root_override,
                 selection,
                 actor.clone(),
@@ -364,6 +367,7 @@ fn bootstrap(
         }
         (RuntimeNeed::SelectedWorkspace { selector }, PreOpenRoute::Selected(_)) => {
             RegisteredRuntimeFactory::initialize_with_overrides(
+                env,
                 root_override,
                 Some(selector),
                 actor.clone(),
@@ -371,6 +375,7 @@ fn bootstrap(
         }
         (RuntimeNeed::PipelineWorker, PreOpenRoute::Selected(selection)) => {
             RegisteredRuntimeFactory::initialize_pipeline_worker_with_overrides(
+                env,
                 root_override,
                 selection,
                 actor.clone(),
@@ -378,12 +383,14 @@ fn bootstrap(
         }
         (RuntimeNeed::ReadOnly, PreOpenRoute::Selected(selection)) => match task_owner_id {
             Some(task_id) => orbit_cmd::task_owner::initialize_for_task_show(
+                env,
                 root_override,
                 selection,
                 task_id,
                 actor.clone(),
             ),
             None => RegisteredRuntimeFactory::initialize_read_only_with_overrides(
+                env,
                 root_override,
                 selection,
                 actor.clone(),
@@ -391,6 +398,7 @@ fn bootstrap(
         },
         (RuntimeNeed::Inspection, PreOpenRoute::Selected(selection)) => {
             RegisteredRuntimeFactory::initialize_observational_with_overrides(
+                env,
                 root_override,
                 selection,
                 actor.clone(),
@@ -400,12 +408,14 @@ fn bootstrap(
             RuntimeNeed::PluginReadOnly | RuntimeNeed::HostReadOnly,
             PreOpenRoute::Selected(selection),
         ) => RegisteredRuntimeFactory::initialize_host_read_only_with_overrides(
+            env,
             root_override,
             selection,
             actor.clone(),
         ),
         (RuntimeNeed::TaskOwner { task_id }, PreOpenRoute::Selected(selection)) => {
             orbit_cmd::task_owner::initialize_for_task_show(
+                env,
                 root_override,
                 selection,
                 task_id,
@@ -414,7 +424,12 @@ fn bootstrap(
         }
         (_, _) => {
             // The claimed-owner route opens the worker's bound checkout.
-            RegisteredRuntimeFactory::initialize_with_overrides(root_override, None, actor.clone())
+            RegisteredRuntimeFactory::initialize_with_overrides(
+                env,
+                root_override,
+                None,
+                actor.clone(),
+            )
         }
     })
 }

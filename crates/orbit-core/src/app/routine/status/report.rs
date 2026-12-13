@@ -94,8 +94,7 @@ impl RoutineStatusReport {
 /// Collect routine status from a caller-supplied workspace provider. Registry
 /// ownership remains outside Core.
 pub fn routine_statuses_with_providers(
-    opener: StoreOpener,
-    global_root: &Path,
+    scheduler: RoutineStore<'_>,
     local_machine: RoutineMachineIdentity,
     workspace_provider: &dyn RoutineWorkspaceProvider,
     now_utc: DateTime<Utc>,
@@ -103,7 +102,8 @@ pub fn routine_statuses_with_providers(
     let started = std::time::Instant::now();
     // Status is observation: it opens the existing store read-only and fails
     // with the setup remedy when the store is absent (STD-01 R31).
-    let store = crate::app::routine::store::open_existing_routine_store(opener, global_root)?;
+    let global_root = scheduler.global_root;
+    let store = scheduler.open_existing()?;
     tracing::debug!(
         elapsed_ms = started.elapsed().as_millis(),
         "routine status store opened"

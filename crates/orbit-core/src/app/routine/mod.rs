@@ -64,7 +64,7 @@ pub use status::{
 pub(crate) use status::{
     checkout_edit_report, checkout_routine_statuses, set_routine_enabled, toggle_checkout_routine,
 };
-pub use store::{RoutineMachineIdentity, ensure_routine_store};
+pub use store::{RoutineMachineIdentity, RoutineStore};
 pub(crate) use store::{host_routine_breakers, rename_host_routine_source};
 pub use sweep::{
     AutoTaskSweepReport, ExternalMergeSweepReport, RoutineSweepReport, SweepContext, SweepOptions,

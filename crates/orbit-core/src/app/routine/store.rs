@@ -27,17 +27,45 @@ pub struct RoutineMachineIdentity {
     pub machine_name: String,
 }
 
-/// Open the config-resolved machine-local scheduler store for a mutating route.
-/// Creates and migrates it on first use.
-pub(super) fn open_routine_store(
-    opener: StoreOpener,
-    global_root: &Path,
-) -> Result<Store, OrbitError> {
-    let database = orbit_config::resolved_audit_db_path(
-        &orbit_common::Env::capture(),
-        &orbit_config::ConfigRoots::global_only(global_root),
-    )?;
-    opener.open(&database)
+/// Inputs for opening the host scheduler store after admission.
+#[derive(Clone, Copy)]
+pub struct RoutineStore<'a> {
+    /// The snapshot the caller used for registry selection.
+    pub env: &'a orbit_common::Env,
+    /// The database opener supplied by composition.
+    pub opener: StoreOpener,
+    /// The root holding the host configuration.
+    pub global_root: &'a Path,
+}
+
+impl RoutineStore<'_> {
+    /// Create and migrate the host scheduler store during `orbit init`.
+    pub fn ensure(self) -> Result<(), OrbitError> {
+        self.open().map(|_| ())
+    }
+
+    pub(super) fn open(self) -> Result<Store, OrbitError> {
+        self.opener.open(&self.database()?)
+    }
+
+    /// Read-only projections must never create or migrate the scheduler store.
+    pub(super) fn open_existing(self) -> Result<Store, OrbitError> {
+        let database = self.database()?;
+        if !database.exists() {
+            return Err(OrbitError::InvalidInput(format!(
+                "routine scheduler store {} does not exist; run `orbit init` on this machine to create it",
+                database.display()
+            )));
+        }
+        self.opener.open_read_only(&database)
+    }
+
+    fn database(self) -> Result<std::path::PathBuf, OrbitError> {
+        orbit_config::resolved_audit_db_path(
+            self.env,
+            &orbit_config::ConfigRoots::global_only(self.global_root),
+        )
+    }
 }
 
 /// This host's routine circuit breakers in its scheduler store, keyed by
@@ -71,31 +99,4 @@ pub(crate) fn rename_host_routine_source(
     let store = opener.open(&database)?;
     store.write(|tx| tx.routine().rename_source_workspace(old_name, new_name))?;
     Ok(())
-}
-
-/// Create and migrate the machine's scheduler store when it is absent. `orbit
-/// init` calls this as the first-run setup step, so reads that follow it find
-/// an existing store (STD-01 R31).
-pub fn ensure_routine_store(opener: StoreOpener, global_root: &Path) -> Result<(), OrbitError> {
-    open_routine_store(opener, global_root).map(|_| ())
-}
-
-/// Open the existing scheduler store for a read-only projection. A read never
-/// creates or migrates it (STD-01 R31): a missing store is setup that has not
-/// been done, and the error names `orbit init`, which owns first-run creation.
-pub(super) fn open_existing_routine_store(
-    opener: StoreOpener,
-    global_root: &Path,
-) -> Result<Store, OrbitError> {
-    let database = orbit_config::resolved_audit_db_path(
-        &orbit_common::Env::capture(),
-        &orbit_config::ConfigRoots::global_only(global_root),
-    )?;
-    if !database.exists() {
-        return Err(OrbitError::InvalidInput(format!(
-            "routine scheduler store {} does not exist; run `orbit init` on this machine to create it",
-            database.display()
-        )));
-    }
-    opener.open_read_only(&database)
 }

@@ -251,6 +251,7 @@ fn invocation(
         job_run_id: run_id.into(),
         ts: at,
         model: Some(model.into()),
+        provider: None,
         input_tokens: 0,
         cache_read_tokens: 0,
         cache_create_tokens: 0,

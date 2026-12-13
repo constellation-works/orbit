@@ -133,7 +133,7 @@ pub fn serve_from_env(
     env: &Env,
 ) -> Result<(), OrbitError> {
     heap::configure();
-    let trusted = trusted_hosts_from_config(root_override)?;
+    let trusted = trusted_hosts_from_config(env, root_override)?;
     let state = build_state(root_override, args.workspace.as_deref(), env)?;
     state.set_operator_session(args.operator);
     if trusted.hosts().next().is_some() {
@@ -150,9 +150,10 @@ pub fn serve_from_env(
 /// The trusted-host policy from the global `machine.web.trusted_hosts` and
 /// `machine.web.trusted_logins` keys. Hosts without logins refuse startup.
 fn trusted_hosts_from_config(
+    env: &Env,
     root_override: Option<&Path>,
 ) -> Result<state::TrustedHosts, OrbitError> {
-    let global_root = registry_runtime::global_root_for(root_override)?;
+    let global_root = registry_runtime::global_root_for(env, root_override)?;
     let web = orbit_config::load_machine_web_settings(&global_root)?;
     state::TrustedHosts::new(web.trusted_hosts, web.trusted_logins)
 }
@@ -196,7 +197,7 @@ pub(crate) fn build_state(
     workspace_selector: Option<&str>,
     env: &Env,
 ) -> Result<state::DashboardState, OrbitError> {
-    let global_root = registry_runtime::global_root_for(root_override)?;
+    let global_root = registry_runtime::global_root_for(env, root_override)?;
     let registry_path = workspace_registry::registry_path_for(&global_root);
     let cwd = std::env::current_dir().ok();
     let source = state::RegistrySource::new(

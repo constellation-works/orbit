@@ -704,3 +704,45 @@ fn gpt_6_2_sol_prices_published_rates_from_launch_onward() {
         "historical gpt-6.1-sol invocations keep their price row"
     );
 }
+
+#[test]
+fn antigravity_basis_is_exclusive_independent_of_model_price() {
+    use orbit_common::model::pricing::normalize_provider_token_usage;
+    let at: DateTime<Utc> = "2026-12-13T00:00:00Z".parse().unwrap();
+    let usage = TokenUsage {
+        input: 10,
+        cache_read: 100,
+        output: 5,
+        ..Default::default()
+    };
+    for model in [
+        "gemini-4-neon-high",
+        "gemini-4-hydrogen-high",
+        "gemini-3.8-flash-high",
+        "gemini-4-carbon-high",
+        "gemini-4-argon-high",
+        "claude-opus-5-5-high",
+    ] {
+        assert_eq!(
+            normalize_provider_token_usage(Some("antigravity"), model, at, &usage),
+            Some(usage.clone())
+        );
+        assert_eq!(derive_cost_usd(model, at, &usage, None), None);
+    }
+    assert_eq!(
+        normalize_provider_token_usage(Some("antigravity"), "gemini-3.8-flash", at, &usage),
+        Some(usage.clone())
+    );
+    assert_eq!(
+        normalize_provider_token_usage(Some("google"), "gemini-3.8-flash", at, &usage),
+        None
+    );
+    let gross = TokenUsage {
+        input: 110,
+        ..usage.clone()
+    };
+    assert_eq!(
+        normalize_provider_token_usage(Some("google"), "gemini-3.8-flash", at, &gross),
+        Some(usage)
+    );
+}

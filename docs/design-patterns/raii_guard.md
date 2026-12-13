@@ -1,7 +1,7 @@
 ---
 type: pattern
 summary: "RAII Guard Pattern"
-last_validated: 2026-12-12
+last_validated: 2026-12-13
 ---
 # RAII Guard Pattern
 
@@ -26,8 +26,8 @@ Four shapes in the codebase carry distinct lessons.
 Simplified from `AuditGuard` in `crates/orbit-core/src/app/exec/audit/invocation.rs`, the per-`exec` row guard. The live guard records its outcome through `finished`, `finished_with_message` and `failed`, and keeps fields the sketch omits. The command-line scope `InvocationAuditScope` in `crates/orbit-core/src/app/invocation.rs` is a separate guard that is still live beside it:
 
 ```rust
-pub struct AuditGuard<'a> {
-    runtime: &'a OrbitRuntime,
+pub struct AuditGuard {
+    runtime: Core,
     execution_id: String,
     meta: CommandMeta,
     start: Instant,
@@ -36,12 +36,12 @@ pub struct AuditGuard<'a> {
     error_message: Option<String>,
 }
 
-impl AuditGuard<'_> {
+impl AuditGuard {
     pub fn finished(&mut self, exit_code: i32) { /* ... */ }
     pub fn failed(&mut self, error: &Error) { /* ... */ }
 }
 
-impl Drop for AuditGuard<'_> {
+impl Drop for AuditGuard {
     fn drop(&mut self) {
         let row = self.row();                           // the fields above, as one insert
         let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(

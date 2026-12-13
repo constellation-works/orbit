@@ -144,13 +144,14 @@ impl UpdateCommand {
             // reserve admission.
             let workspace = orbit_cmd::update::workspace_for_preflight(root_override, env)?;
             let roots = orbit_core::app::update::admission_authorities(
+                env,
                 root_override,
                 workspace.as_ref().map(|workspace| workspace.root.as_path()),
             )?;
             let handover = match &self.candidate {
-                Some(path) => orbit_core::app::update::candidate_preflight(&roots, path)?,
+                Some(path) => orbit_core::app::update::candidate_preflight(env, &roots, path)?,
                 None => {
-                    let _admissions = orbit_core::app::update::acquire_admissions(&roots)?;
+                    let _admissions = orbit_core::app::update::acquire_admissions(env, &roots)?;
                     Vec::new()
                 }
             };
