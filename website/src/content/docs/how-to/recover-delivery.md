@@ -127,6 +127,61 @@ Cancel it in **Jobs** or with `orbit run cancel "$RUN_ID" --confirm`. The
 [orphaned and stuck runs runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-25-orphaned-and-stuck-runs.md)
 explains how to tell a stuck run from a slow one.
 
+## Resume a held delivery after automatic repair stops
+
+When automatic repair stops and leaves a task in `blocked` or in `review`
+with a stopped published run, an operator on the owning host can resume that
+same delivery without a resident cycle. Use this route for a held or failed
+run you want to continue — for example a held review after an auto-fix hold —
+rather than the cancelled-PR inspect/submit route below. The task must be
+`blocked` or in `review` when you first call; the source must be that task's
+exact stopped owner-local single-task `task_pr_pipeline` run.
+
+Call `orbit.task.recover` with `action: "resume_delivery"` and its three
+required fields, `id`, `run_id`, and `diagnosis`:
+
+```bash
+orbit tool run orbit.task.recover --input \
+  '{"action":"resume_delivery","id":"<task-id>","run_id":"<stopped-run-id>","diagnosis":"Observed failure, published head, and remaining source work."}'
+```
+
+The `diagnosis` (1–32768 bytes) must name the observed failures and the
+remaining source work. It is the audited reason recorded on the repair
+reservation. On a successful publication it also supplies the rework consent:
+your diagnosis becomes the evidence and the policy digest inspected now is
+recorded alongside it.
+
+What happens next:
+
+- Orbit starts a source-repair leaf that continues the preserved candidate on
+  the current base and may edit it. The leaf submits through the normal
+  pull-request pipeline with `completion: review` and auto-fix off, reruns
+  fresh validation and review where their gates apply, and stops at `review`
+  with handoff still at `review`. Landing still needs a separate merge.
+- The request is bound to the source run as `operator-resume:<run-id>`.
+  Repeating the call replays the recorded run, so a lost reply is safe to
+  retry; it answers with that run even after the task has left
+  `blocked`/`review` or a newer run is bound. A changed payload under the same
+  key is refused.
+- Each pull request has a bounded repair budget (three attempts, including
+  existing reservations on that pull request). A further attempt on the same
+  pull request is refused once the budget is spent, and a second reservation
+  on the same published head is refused — replay its request key instead.
+
+Admission limits:
+
+- Owner-local only: the source must be conclusively stopped on this machine,
+  unclaimed, for this single task; foreign, rebound, claimed, pulled, or
+  still-active deliveries are refused, as are tasks with an unsettled
+  execution claim. A run that never published a candidate, or whose failure
+  handoff published an adoptable `[BLOCKED]` pull request, is directed to
+  `requeue` instead.
+- Unlike a resident recovery, the pull request need not conflict with its
+  base, there is no 24-hour per-task limit, and no review-policy restriction.
+- Only an operator holding the override can call this outside a cycle;
+  managed runs are refused. Claimed (worker) executions cannot apply operator
+  source repair.
+
 ## Repair a cancelled owner-local published PR
 
 `orbit job resume` refuses cancelled runs. When you cancelled an owner-local
