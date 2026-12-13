@@ -447,7 +447,7 @@ pub(super) fn settlement_candidate_with_claims(
         ));
     }
     let backlog_delivery = if task.status == TaskStatus::Backlog {
-        Some(backlog_delivery(rt, &task).map_err(|e| e.to_string())?)
+        Some(backlog_delivery(rt, &task).map_err(super::refusal::reason)?)
     } else {
         None
     };

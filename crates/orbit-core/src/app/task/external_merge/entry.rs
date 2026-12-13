@@ -168,7 +168,11 @@ pub(super) fn backlog_delivery(rt: &Run, task: &Task) -> Result<BacklogDelivery,
         return Ok(BacklogDelivery::FailureHandoff(number));
     }
     Err(OrbitError::InvalidInput(
-        "backlog task has no preserved delivery requeue".into(),
+        concat!(
+            "there is no delivery pull request recorded for this backlog task. ",
+            "`settle-merged` applies only when a delivery pull request merged outside Orbit",
+        )
+        .into(),
     ))
 }
 
