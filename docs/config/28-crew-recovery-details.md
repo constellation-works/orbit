@@ -173,10 +173,11 @@ responses. Such accounts can still use
 
 ### Antigravity
 
-After every run, the host invokes the same resolved `agy` launcher with `--print /usage
---output-format json --print-timeout 3s`. It uses the child's environment and working
-directory. The query runs host-side, so agy can use its existing login, including the
-macOS login keychain, without adding a secret to the worker environment.
+The sweep and post-run quota checks use `agy usage --json` (agy 1.5.22 or later)
+with a five-second host timeout. The resolved launcher can use its existing login,
+including the macOS login keychain. If the command is unavailable or the account
+needs sign-in, Orbit keeps previous readings. It never retries through print mode,
+which can prompt for an authorization code when silent sign-in fails.
 
 Verified with agy 1.4.6 and 1.5.13: the native command's top-level `command.name =
 "usage"` / `command.data.groups[].buckets[]` reports `remaining_fraction`, `window` (`5h`

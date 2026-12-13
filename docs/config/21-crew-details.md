@@ -468,7 +468,7 @@ not covering the limited model, or older than the failure leaves it.
 | A ledger budget reading | Its calculated spend expiry, even when not exhausted. It is recomputed on each read, and the six-hour cap does not apply |
 | Stored and not exhausted, even at or above the threshold | The earlier of its lifetime and six hours after `observed_at` |
 
-The sweep clock reads Antigravity (`/usage`) and Grok (its billing API) directly at most
+The sweep clock reads Antigravity (`agy usage --json`) and Grok (its billing API) directly at most
 once every five minutes while the host has an enabled crew on that provider, without
 waiting for a run. A failed, timed-out or unreadable direct read leaves stored rows
 unchanged and does not fail the sweep. Claude, Codex and Muse report usage only inside a

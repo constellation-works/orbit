@@ -47,10 +47,10 @@ impl AntigravityUsageRequest {
 
 /// Preserve the launcher arguments required to reach the configured provider
 /// (such as an interpreter script argument or wrapper prefix) while replacing
-/// turn-specific input/output flags to retain JSON quota output and the fixed
-/// advisory timeout.
+/// turn flags. Print mode can start interactive authentication when silent
+/// login fails. Never fall back to it on older or signed-out installations.
 fn quota_command_args(launcher_args: &[String]) -> Vec<String> {
-    let mut args = Vec::with_capacity(launcher_args.len() + 6);
+    let mut args = Vec::with_capacity(launcher_args.len() + 2);
     let mut idx = 0;
     while idx < launcher_args.len() {
         let arg = &launcher_args[idx];
@@ -68,31 +68,24 @@ fn quota_command_args(launcher_args: &[String]) -> Vec<String> {
             idx += 1;
             continue;
         }
-        if arg == "--print" {
+        if arg == "--dangerously-skip-permissions" {
+            idx += 1;
+            continue;
+        }
+        if matches!(arg.as_str(), "--print" | "--prompt" | "-p") {
             idx += 1;
             if idx < launcher_args.len() && !launcher_args[idx].starts_with('-') {
                 idx += 1;
             }
             continue;
         }
-        if arg.starts_with("--print=") {
+        if arg.starts_with("--print=") || arg.starts_with("--prompt=") || arg.starts_with("-p=") {
             idx += 1;
             continue;
         }
         args.push(arg.clone());
         idx += 1;
     }
-    args.extend(
-        [
-            "--print",
-            "/usage",
-            "--output-format",
-            "json",
-            "--print-timeout",
-            "3s",
-        ]
-        .into_iter()
-        .map(str::to_string),
-    );
+    args.extend(["usage".to_string(), "--json".to_string()]);
     args
 }
