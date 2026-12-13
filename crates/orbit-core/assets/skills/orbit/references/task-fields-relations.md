@@ -24,8 +24,11 @@ Contents:
   - A catalog that cannot be read, listed or parsed is not the pilot off:
     both guards stay, so a multi-slot drain still runs the task only alone,
     and the drain reports the configuration problem on its task-pilot warning
-    (naming each definition that could not be loaded) instead of reporting
-    the pilot as off.
+    instead of reporting the pilot as off.
+    - The warning names at most eight failures, in path order, and adds
+      `and N more` for the rest: nine failures name eight and report
+      `and 1 more`. Unnamed failures are counted, not listed, and a file the
+      warning does not name is not thereby shown as loaded.
 - `dependencies: ["<task-id>", ...]` — prerequisites must reach a satisfying
   status first. `orbit.task.add` takes it too (guarded creation with
   `request_id` does not), with the same validation as `orbit.task.update`.
