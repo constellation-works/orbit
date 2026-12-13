@@ -117,10 +117,11 @@ function grantButton(payload, script) {
       feedback("script-operation-feedback", "error", `Grant refused: ${error.message || error}`);
       return;
     }
+    // A stale visit must not alter a matching grant in the current visit.
+    if (!visit.isCurrent()) return;
     // The POST has settled. Later list renders may drop this guard; one that
     // is still in flight, for another script, stays until its own POST returns.
     grantPostsInFlight.delete(grantKey);
-    if (!visit.isCurrent()) return;
     feedback("script-operation-feedback", "success", `Granted ${script.name} at ${short(script.current_digest)}.`);
     try {
       await fetchAndRenderScripts({ beforeRender: () => { if (visit.isCurrent()) pendingGrants.delete(grantKey); } });
