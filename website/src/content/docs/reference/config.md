@@ -557,10 +557,55 @@ follow, are in
 <a id="effort-per-reference"></a><a id="effort-chosen-per-draw-auto"></a>
 
 `effort` is unset by default, which keeps the provider's own default. Name an
-effort with the crew anywhere you name one, as `opus@medium`, or let each pool
-draw choose it with `opus@auto`. The values each provider accepts, and the
-`[workflow.auto_effort]` bands, are in
-[Crew reasoning effort](https://github.com/constellation-works/orbit/blob/main/docs/config/17-crew-effort.md).
+effort with the crew anywhere you name one, as `opus@medium`, or use `@auto` in
+a supported pool to choose an effort for each draw. Define ordered bands for
+that crew and set its own `effort` as the fallback:
+
+```toml
+[crews.opus]
+provider = "claude"
+model = "opus"
+effort = "high" # fallback when no band matches
+
+[workflow]
+hard_complexity_crews = ["opus@auto"]
+
+[workflow.auto_effort]
+bands.opus = [
+  { complexity = ["hard", "xhard"], effort = "xhigh" },
+  { below_files = 4, effort = "medium" },
+  { below_lines = 400, effort = "medium" },
+]
+```
+
+The band key (`opus`) is the crew's name from `[crews.opus]`. Orbit checks
+bands from top to bottom and uses the first band whose conditions all match.
+Within `complexity`, any listed tier matches; when a band sets more than one
+condition, all of them must match. `below_files` and `below_lines` mean fewer
+than the stated count. Bounds must be positive, and each band must set at least
+one condition and an effort accepted by that crew's provider and model.
+
+The available signal depends on the role:
+
+| Role | Signal used for bands |
+|---|---|
+| Implementer | Assessed complexity and the number of distinct files in `context_files`; no final-diff line count is available. |
+| Task pilot | Filed complexity. |
+| Reviewer | Highest settled complexity, changed files and reviewable lines. |
+
+Complexity bands accept `low`, `medium`, `hard` and `xhard`. A missing signal
+does not satisfy its condition, so `below_lines` only matches reviewers.
+
+Use `@auto` only in `workflow.<tier>_complexity_crews`,
+`workflow.type_complexity_crews`, or `workflow.purpose_crews.task_pilot`,
+`workflow.purpose_crews.review` and
+`workflow.purpose_crews.pre_landing_review`. Other pools reject it, as do
+`workflow.default_crew`, a task's `crew` and `--crew`. Every crew named with
+`@auto` needs at least one band under its own name in
+`workflow.auto_effort.bands`.
+
+If there is no signal or no band matches, Orbit uses the crew's configured
+`effort`; when that is unset, the provider's default applies.
 
 ### Crew pools
 
