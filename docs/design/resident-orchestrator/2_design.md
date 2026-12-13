@@ -764,7 +764,7 @@ the checkpoints above, by `orbit resident metrics` ([ORB-21247]); none needs a n
 
 | Measure | Definition | Measured from |
 |---|---|---|
-| Manual interventions per mandate | Human writes on the mandate's assignment or watched tasks that are not answers to a resident escalation (including the comment and status change an answer applies), not grants, not automated `drain_approved` promotions and, except for typed unprompted relays, not writes recorded with an agent-session actor: requeues, cancels, manual status changes, operator steering comments, unprompted relays, `stop`/`takeover`. A typed unprompted relay (a `resident.answer` comment without a `request_id`) still counts even when recorded with an agent-session actor; plain comments and history writes recorded with an agent-session actor, and `resident.answer` comments bound to a request, remain excluded. Reported per mandate and per active mandate-day | Task history writer labels with agent-session actor provenance (decision-answer and `drain_approved` automation excluded), typed `resident_control` `stop`/`takeover` notes including the `human_actor` flag, and eligible local task comments (`resident.answer` comments without a `request_id`, plus non-answer human comments) |
+| Manual interventions per mandate | Distinct human requeues, cancels, status changes, steering comments, stops, takeovers and typed unprompted relays on the assignment or its watched tasks, per mandate and per active mandate-day. Escalation answers, their side effects and authority grants are handled separately. | Task history and eligible local comments with recorded actor and write surface, typed control entries and typed unprompted relays |
 | Escalation load on the human | Resident-raised decision requests per mandate-day and per human-day across all mandates; median answer latency; share answered with the recommended option; expired-unanswered count | Decision requests filed by resident runs |
 | Reversal rate | Share of resident decisions and actions later undone by a human within 7 days: a promoted task sent back to `proposed` or rejected, a reverted merge, a requeue undone, a relay with `reverses: <decision>`, a vetoed digest decision | Checkpoint `decisions[]` and `actions[]` with action keys, joined to later human writes on the same subject |
 | Recovery cost of a crashed cycle | Cycles that ended without an agent checkpoint; time from the dead cycle's start to the next good checkpoint; recovery cycle slot minutes; actions repeated (must be 0: slice 3's action ledger answers a retried completed action); human interventions needed | Cycle leases, `outcome: incomplete` checkpoints, run records, action keys (slice 3, [ORB-21244]) |
@@ -791,6 +791,23 @@ later edited) and its end (`resident_control` stop, passed mandate `deadline`, o
 assignment status), intersected with the report window `[start, now]`; unfiltered reports omit
 mandates whose active span does not overlap the window. Interventions, escalations (`raised_at`),
 reversals and recovery checkpoints count only inside that active span.
+
+**Intervention attribution and linkage.** The report preserves the recorded actor, surface and
+caller alongside the writer label where available. An agent session or job run retains agent
+attribution even on an owner surface. A CLI record with a human or unknown actor identifies the
+owner CLI channel. The identity of the person or agent behind that account remains uncertain.
+Ordinary human-form records without a qualifying surface also have uncertain attribution.
+Dashboard writes with a recorded human actor, explicit human stop/takeover records without a
+surface and typed unprompted relays contribute to the human count. This classification applies to
+reporting only.
+
+`interventions.raw_events` contains the underlying candidate records, and `raw_event_count` is its
+length. `count` and `items` represent distinct human interventions. A paired comment has a
+`related_event` index into the same `raw_events` array. A shared recorded operation ID can pair a
+comment with an action on the same task. Requeue records without an operation ID can pair when
+the generated comment and action record the exact same reason, with compatible provenance,
+within five seconds. A pair must be unique in both directions. The action represents the
+intervention and supplies its timestamp to recovery metrics.
 
 **Rate divisors and escalation states.** `per_mandate_day` divides by **mandate active days**: for
 each mandate, its bounded active span within the window rounded up to whole days with a 1-day floor

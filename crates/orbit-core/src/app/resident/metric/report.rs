@@ -163,14 +163,7 @@ pub(super) fn mandate_json(
     inputs: &MeasureInputs,
     kind: MetricsReportKind,
 ) -> Value {
-    let interventions = json!({
-        "count": inputs.interventions.len(),
-        "total": inputs.interventions.len(),
-        "per_mandate": inputs.interventions.len(),
-        "per_mandate_day": inputs.interventions.len() as f64 / active_days,
-        "active_days": active_days,
-        "items": inputs.interventions,
-    });
+    let interventions = inputs.interventions.report(active_days);
     let escalations = escalation_json(&inputs.escalations, active_days, human_days);
     let references = json!({
         "foreign": inputs.foreign_references,

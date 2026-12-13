@@ -1,9 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_types::identity::{RecordActor, RecordActorKind};
-use orbit_types::task::{
-    DECISION_ANSWERED_EVENT, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
-};
+use orbit_types::task::{DECISION_ANSWERED_EVENT, Task, TaskComment, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     RESIDENT_AUTHORITY_CHANGED_EVENT, RESIDENT_CYCLE_GRANTED_EVENT, ResidentComment,
     ResidentMandate,
@@ -64,55 +61,6 @@ impl DecisionAnswers {
                 && (at - *answered_at).num_seconds().abs() <= DECISION_ANSWER_EFFECT_WINDOW_SECS
         })
     }
-}
-
-pub(super) fn is_human_writer(by: &str) -> bool {
-    let by = by.trim();
-    by == "human" || by == "operator" || by.starts_with("human:") || by.starts_with("human-")
-}
-
-/// Custom process actor labels carry no human prefix. Count one only when the
-/// control record explicitly captured a human actor, while preserving the
-/// legacy label check and excluding system and agent writers.
-pub(super) fn is_explicit_human_control_writer(entry: &TaskHistoryEntry) -> bool {
-    if entry.event != RESIDENT_CONTROL_EVENT {
-        return false;
-    }
-    let Some(note) = entry.note.as_deref() else {
-        return false;
-    };
-    let Ok(control) = serde_json::from_str::<ResidentControlEntry>(note) else {
-        return false;
-    };
-    let writer = entry.by.trim();
-    control.human_actor
-        && control.by == entry.by
-        && writer != "unknown"
-        && !orbit_types::identity::is_automation_actor(writer)
-}
-
-/// The action of a `resident_control` entry that counts as a manual
-/// intervention (design §9): a `stop` or a `takeover`. Wake, pause, resume
-/// and release do not count.
-pub(super) fn counted_control_action(entry: &TaskHistoryEntry) -> Option<ResidentControlAction> {
-    let note: ResidentControlEntry = serde_json::from_str(entry.note.as_deref()?).ok()?;
-    matches!(
-        note.action,
-        ResidentControlAction::Stop | ResidentControlAction::Takeover
-    )
-    .then_some(note.action)
-}
-
-/// A write whose recorded actor is an agent session. Its `by` may still carry
-/// the operator's `human:<user>` label, but a human did not make the write.
-pub(super) fn is_agent_session_actor(actor: Option<&RecordActor>) -> bool {
-    actor.is_some_and(|actor| actor.actor_kind == RecordActorKind::AgentSession)
-}
-
-/// An automated `drain_approved` promotion: an auto drain approving a
-/// proposed task under the operator's label is not a manual step.
-pub(super) fn is_drain_approval(entry: &TaskHistoryEntry) -> bool {
-    matches!(entry.decision, Some(TaskDecision::DrainApproved { .. }))
 }
 
 pub(in crate::app::resident) fn parse_window_start(

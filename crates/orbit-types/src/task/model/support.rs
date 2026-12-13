@@ -11,17 +11,87 @@ pub const MAX_TASK_ARTIFACT_CONTENT_BYTES: u64 = 1_048_576;
 
 pub const GITHUB_PR_EXTERNAL_REF_SYSTEM: &str = "github-pr";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskComment {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<Box<crate::identity::RecordActor>>,
     pub at: DateTime<Utc>,
     pub by: String,
     pub message: String,
     /// Idempotency key of the task mutation that wrote this comment; read it
     /// through [`TaskComment::receipt`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<String>,
+}
+
+impl serde::Serialize for TaskComment {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut actor = self.actor.clone();
+        let (surface, caller) = self.actor.as_deref().map_or((None, None), |actor| {
+            (actor.write_surface, actor.write_caller.as_deref())
+        });
+        if let Some(actor) = actor.as_deref_mut() {
+            actor.write_surface = None;
+            actor.write_caller = None;
+        }
+
+        let field_count = 3
+            + usize::from(actor.is_some())
+            + usize::from(self.operation_id.is_some())
+            + usize::from(surface.is_some())
+            + usize::from(caller.is_some());
+        let mut state = serializer.serialize_struct("TaskComment", field_count)?;
+        if let Some(actor) = actor {
+            serde::ser::SerializeStruct::serialize_field(&mut state, "actor", &actor)?;
+        }
+        serde::ser::SerializeStruct::serialize_field(&mut state, "at", &self.at)?;
+        serde::ser::SerializeStruct::serialize_field(&mut state, "by", &self.by)?;
+        serde::ser::SerializeStruct::serialize_field(&mut state, "message", &self.message)?;
+        if let Some(operation_id) = &self.operation_id {
+            serde::ser::SerializeStruct::serialize_field(&mut state, "operation_id", operation_id)?;
+        }
+        if let Some(surface) = surface {
+            serde::ser::SerializeStruct::serialize_field(&mut state, "surface", &surface)?;
+        }
+        if let Some(caller) = caller {
+            serde::ser::SerializeStruct::serialize_field(&mut state, "caller", caller)?;
+        }
+        serde::ser::SerializeStruct::end(state)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TaskComment {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct TaskCommentWire {
+            actor: Option<Box<crate::identity::RecordActor>>,
+            at: DateTime<Utc>,
+            by: String,
+            message: String,
+            operation_id: Option<String>,
+            #[serde(default)]
+            surface: Option<TaskWriteSurface>,
+            #[serde(default)]
+            caller: Option<String>,
+        }
+
+        let mut wire = <TaskCommentWire as serde::Deserialize>::deserialize(deserializer)?;
+        if let Some(actor) = wire.actor.as_deref_mut() {
+            actor.write_surface = wire.surface.or(actor.write_surface);
+            actor.write_caller = wire.caller.or_else(|| actor.write_caller.clone());
+        }
+        Ok(Self {
+            actor: wire.actor,
+            at: wire.at,
+            by: wire.by,
+            message: wire.message,
+            operation_id: wire.operation_id,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

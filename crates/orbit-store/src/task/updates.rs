@@ -450,14 +450,24 @@ impl TaskV2Store {
             fields.append_history.iter().chain(&pending_resolves),
             &mut pending_events,
         );
+        // These rows are published by the same status write. Use its event
+        // sequence as a task-local link, leaving supplied receipts intact.
+        let operation_id = match fields.append_comments.as_slice() {
+            [comment]
+                if (status_transition.is_some() || fields.status_event.is_some())
+                    && comment.by == fields.actor
+                    && comment.operation_id.is_none() =>
+            {
+                Some(format!("status-comment-{}", next_event_id(&bundle.events)))
+            }
+            _ => None,
+        };
         append_comment_rows(
             &mut bundle,
             &fields.append_comments,
             &mut pending_comments,
-            fields
-                .write_provenance
-                .as_ref()
-                .and_then(|write| write.actor.as_deref()),
+            fields.write_provenance.as_ref(),
+            operation_id.as_deref(),
         );
         append_status_event(
             &mut bundle,
@@ -465,6 +475,7 @@ impl TaskV2Store {
             status_transition,
             status_followup.map_or(now, |entry| entry.at),
             &mut pending_events,
+            operation_id,
         );
         append_history_entries(
             &mut bundle,
@@ -682,7 +693,8 @@ fn append_comment_rows(
     bundle: &mut TaskBundleV2,
     comments: &[TaskComment],
     pending_comments: &mut Vec<TaskCommentRowV2>,
-    actor: Option<&orbit_types::identity::RecordActor>,
+    write_provenance: Option<&orbit_types::task::TaskWriteProvenance>,
+    status_operation_id: Option<&str>,
 ) {
     for comment in comments {
         if comment.operation_id.as_ref().is_some_and(|operation_id| {
@@ -694,14 +706,30 @@ fn append_comment_rows(
         }) {
             continue;
         }
+        let actor = write_provenance
+            .and_then(|write| write.actor.as_deref())
+            .map(|actor| {
+                let mut actor = actor.clone();
+                if let Some(surface) = write_provenance.and_then(|write| write.surface) {
+                    actor.write_surface = Some(surface);
+                }
+                if let Some(write) = write_provenance
+                    && write.caller.is_some()
+                {
+                    actor.write_caller.clone_from(&write.caller);
+                }
+                Box::new(actor)
+            });
         let row = TaskCommentRowV2 {
-            actor: actor.cloned().map(Box::new),
+            actor,
             schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
             comment_id: format!("C-{:04}", next_sequence(&bundle.comments, "C-")),
             at: comment.at,
             by: comment.by.clone(),
             body: comment.message.clone(),
-            operation_id: comment.operation_id.clone(),
+            operation_id: status_operation_id
+                .map(ToOwned::to_owned)
+                .or_else(|| comment.operation_id.clone()),
         };
         pending_comments.push(row.clone());
         bundle.comments.push(row);
@@ -715,6 +743,7 @@ fn append_status_event(
     status_transition: Option<(TaskStatus, TaskStatus)>,
     now: chrono::DateTime<Utc>,
     pending_events: &mut Vec<TaskEventRowV2>,
+    operation_id: Option<String>,
 ) {
     let Some(event_type) = fields
         .status_event
@@ -727,6 +756,7 @@ fn append_status_event(
         from_status: status_transition.map(|(from, _)| from),
         to_status: status_transition.map(|(_, to)| to),
         decision: fields.status_decision.clone(),
+        operation_id,
         ..event_row(
             next_event_id(&bundle.events),
             now,

@@ -71,6 +71,23 @@ fn metrics(runtime: &Run, input: Value) -> Value {
     call(runtime, "orbit.resident.metrics", input).unwrap()
 }
 
+fn dashboard_update(
+    runtime: &Run,
+    task_id: &str,
+    params: TaskUpdateParams,
+) -> Result<orbit_types::task::Task, orbit_common::OrbitError> {
+    task::with_task_write_provenance(
+        human_write_provenance("human:daniel", Some(TaskWriteSurface::Web)),
+        || task::update_task_as_human(runtime, task_id, params, "human:daniel".into()),
+    )
+}
+
+fn human_write_provenance(by: &str, surface: Option<TaskWriteSurface>) -> TaskWriteProvenance {
+    let mut provenance = TaskWriteProvenance::new(surface, None);
+    provenance.actor = Some(Box::new(RecordActor::new(RecordActorKind::Human, by)));
+    provenance
+}
+
 fn mandate_with_watched(runtime: &Run) -> (String, String) {
     let workspace = runtime.base().workspace_id().unwrap();
     let watched = task::add_task(
@@ -125,14 +142,13 @@ fn human_write_undoes_checkpoint_action_once() {
     let (id, watched) = mandate_with_watched(&runtime);
 
     // The resident promoted the watched task; the checkpoint records it.
-    task::update_task_as_human(
+    dashboard_update(
         &runtime,
         &watched,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         },
-        "human:daniel".into(),
     )
     .unwrap();
     let live = ResidentLiveCycle {
@@ -250,16 +266,20 @@ fn human_write_undoes_checkpoint_action_once() {
 
     // Two human writes undo the same recorded action: a status write back
     // to `proposed`, and a relay naming the action key. Counted once.
-    task::update_task_as_human(
+    dashboard_update(
         &runtime,
         &watched,
         TaskUpdateParams {
             status: Some(TaskStatus::Proposed),
             ..Default::default()
         },
-        "human:daniel".into(),
     )
     .unwrap();
+    let status_reversal = metrics(&runtime, json!({"mandate": id}));
+    assert_eq!(
+        status_reversal["mandates"][0]["reversals"]["reversed"], 1,
+        "{status_reversal}"
+    );
     let answer = json!({"kind": "resident.answer", "schema": 1, "mandate": id,
         "request_id": null, "reverses": key,
         "quote": "undo that promotion",
@@ -304,14 +324,13 @@ fn baseline_marks_underivable_measures_not_derivable() {
     .unwrap()
     .id
     .to_string();
-    task::update_task_as_human(
+    dashboard_update(
         &runtime,
         &baseline,
         TaskUpdateParams {
             comment: Some("steering: hold the schema slice until Monday".into()),
             ..Default::default()
         },
-        "human:daniel".into(),
     )
     .unwrap();
 
@@ -485,14 +504,13 @@ fn task_creation_is_not_an_intervention_but_later_status_changes_are() {
         "{before}"
     );
 
-    task::update_task_as_human(
+    dashboard_update(
         &runtime,
         &watched,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         },
-        "human:daniel".into(),
     )
     .unwrap();
 
@@ -565,14 +583,13 @@ fn totals_divide_per_mandate_day_by_summed_active_days() {
         (watched_a.clone(), "steering: hold the alpha slice"),
         (watched_b.clone(), "steering: hold the beta slice"),
     ] {
-        task::update_task_as_human(
+        dashboard_update(
             &runtime,
             &watched,
             TaskUpdateParams {
                 comment: Some(note.into()),
                 ..Default::default()
             },
-            "human:daniel".into(),
         )
         .unwrap();
     }
@@ -902,14 +919,13 @@ fn baseline_reads_references_in_another_workspace() {
 
     // A human status write and an agent-raised decision request, both in
     // the owning workspace and after the baseline began.
-    task::update_task_as_human(
+    dashboard_update(
         &foreign,
         &foreign_id.to_string(),
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         },
-        "human:daniel".into(),
     )
     .unwrap();
     task::raise_agent_decision_request(
@@ -988,6 +1004,13 @@ fn append_history(runtime: &Run, task_id: &str, entries: Vec<TaskHistoryEntry>) 
 }
 
 fn append_comment(runtime: &Run, task_id: &str, at: DateTime<Utc>, by: &str, message: &str) {
+    task::with_task_write_provenance(
+        human_write_provenance(by, Some(TaskWriteSurface::Web)),
+        || seed_comment(runtime, task_id, at, by, message),
+    );
+}
+
+fn seed_comment(runtime: &Run, task_id: &str, at: DateTime<Utc>, by: &str, message: &str) {
     orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             task_id,
@@ -1042,12 +1065,16 @@ fn seed_stop(runtime: &Run, mandate_id: &str, at: DateTime<Utc>) {
         "state": "ended",
         "reason": "completed",
         "by": "human:daniel",
+        "human_actor": true,
     });
     append_history(
         runtime,
         mandate_id,
         vec![TaskHistoryEntry {
-            actor: None,
+            actor: Some(Box::new(RecordActor::new(
+                RecordActorKind::Human,
+                "human:daniel",
+            ))),
             at,
             by: "human:daniel".into(),
             event: "resident_control".into(),
@@ -1112,14 +1139,13 @@ fn tag_without_mandate_artifact_is_excluded_from_mandates_and_totals() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
     let (real_id, watched) = mandate_with_watched(&runtime);
-    task::update_task_as_human(
+    dashboard_update(
         &runtime,
         &watched,
         TaskUpdateParams {
             comment: Some("steering: real mandate intervention".into()),
             ..Default::default()
         },
-        "human:daniel".into(),
     )
     .unwrap();
 
@@ -1136,14 +1162,13 @@ fn tag_without_mandate_artifact_is_excluded_from_mandates_and_totals() {
     .unwrap()
     .id
     .to_string();
-    task::update_task_as_human(
+    dashboard_update(
         &runtime,
         &tag_only,
         TaskUpdateParams {
             comment: Some("unrelated bug note".into()),
             ..Default::default()
         },
-        "human:daniel".into(),
     )
     .unwrap();
 
@@ -1302,14 +1327,13 @@ fn interventions_and_escalations_outside_active_span_are_excluded() {
 
     // Also verify real-time stop edge via `control_resident`.
     let (live_id, live_watched) = mandate_with_human_watched(&runtime, "live stop");
-    task::update_task_as_human(
+    dashboard_update(
         &runtime,
         &live_watched,
         TaskUpdateParams {
             comment: Some("in live span".into()),
             ..Default::default()
         },
-        "human:daniel".into(),
     )
     .unwrap();
     resident::control_resident(
@@ -1324,14 +1348,13 @@ fn interventions_and_escalations_outside_active_span_are_excluded() {
         },
     )
     .unwrap();
-    task::update_task_as_human(
+    dashboard_update(
         &runtime,
         &live_watched,
         TaskUpdateParams {
             comment: Some("after control stop".into()),
             ..Default::default()
         },
-        "human:daniel".into(),
     )
     .unwrap();
 
@@ -1412,12 +1435,11 @@ fn custom_human_actor_control_counts_but_agent_and_system_controls_do_not() {
 
     let custom_human_runtime =
         orbit_core::runtime::with_actor(runtime.clone(), ActorIdentity::human("alice"));
-    call(
+    resident_control_write(
         &custom_human_runtime,
-        "orbit.resident.control",
-        json!({"task_id": custom_human, "action": "stop", "reason": "operator stop"}),
-    )
-    .unwrap();
+        &custom_human,
+        ResidentControlAction::Stop,
+    );
 
     let agent_runtime =
         orbit_core::runtime::with_actor(runtime.clone(), ActorIdentity::agent("codex"));
@@ -1686,6 +1708,8 @@ fn automated_and_decision_answer_writes_are_not_manual_interventions() {
 
     let status_entry = |at: DateTime<Utc>, event: &str, from, to| {
         let mut entry = TaskHistoryEntry::new(at, "human:daniel", event);
+        entry.actor = human_write_provenance("human:daniel", None).actor;
+        entry.surface = Some(TaskWriteSurface::Web);
         entry.from_status = Some(from);
         entry.to_status = Some(to);
         entry
@@ -1781,12 +1805,7 @@ fn agent_session_control_under_human_label_is_not_a_manual_intervention() {
         agent_session,
     )
     .unwrap();
-    call(
-        &runtime,
-        "orbit.resident.control",
-        json!({"task_id": human_stopped, "action": "stop", "reason": "operator stop"}),
-    )
-    .unwrap();
+    resident_control_write(&runtime, &human_stopped, ResidentControlAction::Stop);
 
     let history = task::get_task_history(runtime.stored(), &agent_stopped).unwrap();
     let control = history
@@ -1946,6 +1965,170 @@ fn agent_session_unprompted_relay_counts_but_other_agent_comments_do_not() {
     );
 }
 
+fn owner_cli_claim_and_requeue_records_have_distinct_attribution() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = human_runtime_at(root.path());
+    let (mandate, watched) = mandate_with_watched(&runtime);
+    let dashboard = orbit_core::composition::core_for_session(
+        runtime.clone(),
+        orbit_core::app::Session::new(true),
+    );
+    let web_write = |verb, action| {
+        task::exec(
+            &dashboard,
+            task::Command::dashboard(task::DashboardWrite {
+                verb,
+                target_id: Some(watched.clone()),
+                caller: Some("dashboard-session".into()),
+                role: None,
+                model: None,
+                detail: json!({}),
+                origin: Default::default(),
+                action,
+            }),
+        )
+        .unwrap();
+    };
+    let web_comment = |message: &str| {
+        web_write(
+            "comment",
+            task::DashboardAction::Comment {
+                id: watched.clone(),
+                message: message.into(),
+                author: "human:daniel".into(),
+            },
+        );
+    };
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &watched,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Blocked),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    web_comment("Retain the independent follow-up.");
+    web_write(
+        "requeue",
+        task::DashboardAction::Requeue {
+            id: watched.clone(),
+            reason: "Apply the preserved change on the updated base.".into(),
+            discard_candidate: true,
+            actor: "human:daniel",
+        },
+    );
+    web_comment("Check the second incident separately.");
+
+    let write = |fields: Value, session| {
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            &runtime,
+            "orbit.task.update",
+            fields,
+            None,
+            None,
+            ToolEntryPoint::Cli,
+            session,
+        )
+        .unwrap();
+    };
+    write(
+        json!({"id": watched, "status": "in-progress", "plan": "Verify the repair."}),
+        operator(),
+    );
+    write(json!({"id": watched, "comment": "CLI note."}), operator());
+    let mut agent_session = operator();
+    agent_session.write_surface = Some(TaskWriteSurface::Cli);
+    agent_session.agent_session.provider = Some("anthropic".into());
+    agent_session.origin_session_id = Some("captain-session".into());
+    write(
+        json!({"id": watched, "status": "backlog", "comment": "Agent note."}),
+        agent_session,
+    );
+    let legacy_at = Utc::now();
+    task::with_task_write_provenance(human_write_provenance("human:daniel", None), || {
+        seed_comment(
+            &runtime,
+            &watched,
+            legacy_at,
+            "human:daniel",
+            "operator requeue (candidate discarded): Repeat the earlier repair.",
+        );
+    });
+    let mut legacy_requeue = TaskHistoryEntry::new(legacy_at, "human:daniel", "operator_requeued")
+        .with_note(Some(
+            "requeued to implement fresh: Repeat the earlier repair.".into(),
+        ));
+    legacy_requeue.actor = human_write_provenance("human:daniel", None).actor;
+    legacy_requeue.surface = Some(TaskWriteSurface::Cli);
+    append_history(&runtime, &watched, vec![legacy_requeue]);
+
+    let report = metrics(&runtime, json!({"mandate": mandate}));
+    let interventions = &report["mandates"][0]["interventions"];
+    assert_eq!(interventions["count"], 3, "{report}");
+    let items = interventions["items"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|event| event["kind"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["comment", "operator_requeued", "comment"],
+        "{report}"
+    );
+    assert!(
+        items.iter().all(|event| event["attribution"] == "human"),
+        "{report}"
+    );
+    let events = interventions["raw_events"].as_array().unwrap();
+    let requeue = events
+        .iter()
+        .position(|event| event["kind"] == "operator_requeued" && event["surface"] == "web")
+        .unwrap();
+    assert_eq!(events[requeue]["attribution"], "human", "{report}");
+    assert_eq!(events[requeue]["caller"], "dashboard-session", "{report}");
+    assert!(events[requeue]["operation_id"].is_string(), "{report}");
+    assert!(
+        events.iter().any(|event| {
+            event["kind"] == "comment"
+                && event["related_event"] == requeue
+                && event["operation_id"] == events[requeue]["operation_id"]
+        }),
+        "{report}"
+    );
+    let legacy = events
+        .iter()
+        .position(|event| {
+            event["kind"] == "operator_requeued" && event["attribution"] == "owner_cli"
+        })
+        .unwrap();
+    assert!(
+        events.iter().any(|event| {
+            event["kind"] == "comment"
+                && event["related_event"] == legacy
+                && event["attribution"] == "uncertain"
+        }),
+        "{report}"
+    );
+    assert_eq!(interventions["raw_event_count"], events.len(), "{report}");
+    for (kind, attribution) in [
+        ("status_change", "owner_cli"),
+        ("comment", "owner_cli"),
+        ("comment", "agent"),
+        ("status_change", "agent"),
+        ("comment", "uncertain"),
+    ] {
+        assert!(
+            events.iter().any(|event| {
+                event["task_id"] == watched
+                    && event["kind"] == kind
+                    && event["attribution"] == attribution
+            }),
+            "missing {kind} / {attribution}: {report}"
+        );
+    }
+    assert_eq!(report["totals"]["interventions"]["count"], 3, "{report}");
+}
+
 crate::scenario_table!(
     resident_metrics,
     invalid_and_day_windows_at_tool_boundary,
@@ -1965,4 +2148,5 @@ crate::scenario_table!(
     automated_and_decision_answer_writes_are_not_manual_interventions,
     agent_session_control_under_human_label_is_not_a_manual_intervention,
     agent_session_unprompted_relay_counts_but_other_agent_comments_do_not,
+    owner_cli_claim_and_requeue_records_have_distinct_attribution,
 );
