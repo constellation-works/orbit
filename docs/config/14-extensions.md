@@ -295,13 +295,15 @@ An explicit choice of the same crew does not count as delivered treatment. A lat
 
 ### Verdicts
 
+The horizon is reached when every active arm has `min_sample` settled primary outcomes or `max_days` has passed; a conclusion also counts as reaching it. Conclusion ends enrollment, so a concluded experiment is judged on its collected sample and never reads `collecting`. For an early conclusion that produces a statistical verdict, the reasons name the early conclusion; a `withheld` verdict keeps its withholding reason.
+
 | Verdict | When it occurs |
 |---|---|
-| `withheld` | Sample ratio failed; a treatment arm has a delivered rate below `0.9` (even before the horizon or when the primary comparison would pass); or the horizon has been reached with assignments but no settled delivery for a treatment arm |
-| `collecting` | Not withheld, and neither `max_days` has passed nor every active arm has `min_sample` settled primary outcomes |
-| `winner <arm>` | At or after horizon, not withheld, a treatment's primary interval excludes zero in the better direction, and all its guardrails are `ok`; the best eligible treatment wins |
-| `no difference` | At or after horizon, every treatment has a primary interval, and none excludes zero in the better direction |
-| `inconclusive` | At or after horizon, no treatment qualifies as a winner, and a primary interval is missing or a treatment with an improving primary interval has a guardrail that is breached, straddles, or has unknown status |
+| `withheld` | Sample ratio failed; a treatment arm has a delivered rate below `0.9` (even before the horizon or when the primary comparison would pass); or, at or after the horizon (including conclusion), assignments exist but a treatment arm has no settled delivery |
+| `collecting` | Not withheld and not concluded, while the experiment has not started or has not reached the ordinary horizon (not every active arm has `min_sample` settled primary outcomes and `max_days` has not passed) |
+| `winner <arm>` | At or after the horizon (including conclusion), not withheld, a treatment's primary interval excludes zero in the better direction, and all its guardrails are `ok`; the best eligible treatment wins |
+| `no difference` | At or after the horizon (including conclusion), every treatment has a primary interval, and none excludes zero in the better direction |
+| `inconclusive` | At or after the horizon (including conclusion), no treatment qualifies as a winner, and a primary interval is missing or a treatment with an improving primary interval has a guardrail that is breached, straddles, or has unknown status |
 
 A missing interval includes cases with no settled primary outcomes. For mean and rate comparisons it also includes fewer than two outcomes in either arm of a used complexity cell, or no common measured complexity cell. For ratio (per-line) comparisons the overall interval needs at least two included task pairs in each arm, irrespective of shared complexity cells; a per-complexity ratio interval needs two included pairs on each side within that cell. A treatment with a complete winning comparison and `ok` guardrails can still win even if another arm lacks an interval or has a breached, straddling, or unknown guardrail.
 
