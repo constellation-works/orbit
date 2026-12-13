@@ -501,6 +501,16 @@ fn projection_budget(state: &DashboardState) -> Duration {
     {
         return Duration::ZERO;
     }
+    // Held open, a loaded runner cannot degrade a row a test reads full-row
+    // fields from. The expiry seam above wins when both are set.
+    #[cfg(feature = "test-support")]
+    if state
+        .env()
+        .var("ORBIT_HTTP_TEST_HOLD_PROJECTION")
+        .is_some_and(|value| value == "1")
+    {
+        return Duration::from_secs(3600);
+    }
     let _ = state;
     ROW_PROJECTION_BUDGET
 }

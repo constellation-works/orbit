@@ -16,10 +16,11 @@ use orbit_types::workflow::JobRunState;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use reqwest::blocking::Response;
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::support::{Fixture, Server, isolated, json_ok};
+use super::support::{Fixture, HOLD_PROJECTION, Server, isolated, json_ok};
 
 const SECRET_CONTENT: &str = "TOP-SECRET-OUTSIDE-ARTIFACT-ROOT";
 
@@ -1259,7 +1260,7 @@ fn delivery_attention_survives_unrelated_run_history() {
         ]) {
             seed_run(&format!("jrun-old-{}", task.id), &[&task.id], state, 0);
         }
-        let server = fixture.server(true);
+        let server = fixture.server_with_envs(true, &[(HOLD_PROJECTION, OsStr::new("1"))]);
         let before = body_json(request(&server, "/tasks"));
         let expected: Vec<_> = tasks
             .iter()
