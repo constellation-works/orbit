@@ -362,6 +362,149 @@ pub struct PluginCallBinding {
     pub revision: String,
 }
 
+/// Current verdict returned by a bound plugin's pre-commit recheck callback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunBindingRecheckVerdict {
+    /// The original bound invocation remains authorized on its issuing owner.
+    Allow,
+    /// The original bound invocation must not commit its staged external effect.
+    Refuse,
+}
+
+impl RunBindingRecheckVerdict {
+    /// Stable wire spelling of this verdict.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Refuse => "refuse",
+        }
+    }
+}
+
+impl fmt::Display for RunBindingRecheckVerdict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Typed reason paired with a [`RunBindingRecheckVerdict`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunBindingRecheckReason {
+    /// All bound attributes remain current and live on the issuing owner.
+    Current,
+    /// The invocation, actor, workspace, plugin, binding, role or manifest
+    /// changed since tool entry.
+    Changed,
+    /// The binding's `expires_at` has passed.
+    Expired,
+    /// The binding, role, plugin grant, enablement or operation permission was
+    /// revoked, or the host is not the issuing owner.
+    Revoked,
+    /// This invocation's single-use pre-commit recheck was already consumed or
+    /// a prior invocation was replayed.
+    Replayed,
+    /// The run or invocation has ended.
+    Ended,
+    /// The issuing owner, its stores/config or the authenticated host route
+    /// could not be reached.
+    Unreachable,
+}
+
+impl RunBindingRecheckReason {
+    /// Stable wire spelling of this reason.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Changed => "changed",
+            Self::Expired => "expired",
+            Self::Revoked => "revoked",
+            Self::Replayed => "replayed",
+            Self::Ended => "ended",
+            Self::Unreachable => "unreachable",
+        }
+    }
+}
+
+impl fmt::Display for RunBindingRecheckReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Narrow wire payload returned by a bound plugin's pre-commit recheck:
+/// only the current verdict and typed reason, nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunBindingRecheckDecision {
+    /// Whether the staged external commit may proceed (`allow` or `refuse`).
+    pub verdict: RunBindingRecheckVerdict,
+    /// Typed reason for [`Self::verdict`].
+    pub reason: RunBindingRecheckReason,
+}
+
+impl RunBindingRecheckDecision {
+    /// Construct the single allowing decision (`allow` / `current`).
+    pub fn allow() -> Self {
+        Self {
+            verdict: RunBindingRecheckVerdict::Allow,
+            reason: RunBindingRecheckReason::Current,
+        }
+    }
+
+    /// Construct a refusal carrying `reason`.
+    pub fn refuse(reason: RunBindingRecheckReason) -> Self {
+        Self {
+            verdict: RunBindingRecheckVerdict::Refuse,
+            reason,
+        }
+    }
+
+    /// Whether this decision permits the staged external commit to proceed.
+    pub fn is_allowed(&self) -> bool {
+        self.verdict == RunBindingRecheckVerdict::Allow
+            && self.reason == RunBindingRecheckReason::Current
+    }
+}
+
+/// Host-attested binding captured at tool entry for one bound plugin invocation.
+///
+/// The host binds the plugin's pre-commit recheck callback to this exact record
+/// rather than accepting any caller-supplied run, binding or operation IDs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BoundRunInvocation {
+    /// Fresh host-minted unique token identifying this single tool invocation.
+    pub invocation_id: String,
+    /// Host-attested job run id.
+    pub run_id: String,
+    /// Intended plugin namespace.
+    pub plugin: String,
+    /// Manifest digest of the plugin loaded at tool entry.
+    pub plugin_manifest_digest: String,
+    /// Exact tool operation originally invoked (`<ns>.<verb>` or `orbit.<ns>.<verb>`).
+    pub operation: String,
+    /// Issuing owner's logical workspace id at tool entry.
+    pub workspace: String,
+    /// Issued run binding record (including actor, revision, role, tools, expiry).
+    pub binding: RunBinding,
+    /// Canonical role snapshot digest captured at tool entry.
+    pub role_revision: String,
+}
+
+impl fmt::Debug for BoundRunInvocation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BoundRunInvocation")
+            .field("run_id", &self.run_id)
+            .field("plugin", &self.plugin)
+            .field("operation", &self.operation)
+            .field("workspace", &self.workspace)
+            .field("binding_id", &self.binding.id)
+            .field("role_revision", &self.role_revision)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Refuse a binding id that is not 1–64 ASCII letters, digits, `-`, `_` or
 /// `.` starting with a letter or digit.
 pub fn validate_run_binding_id(id: &str) -> Result<(), String> {

@@ -20,8 +20,9 @@ use orbit_runtime::Run;
 use orbit_tools::ActivityBinding;
 use orbit_types::tool::McpCapability;
 use orbit_types::workflow::{
-    JobRunTrigger, JobRunTriggerKind, RUN_BINDING_INPUT_KEY, RunBinding, RunBindingDefinition,
-    RunBindingDispatcher, RunBindingState,
+    BoundRunInvocation, JobRunTrigger, JobRunTriggerKind, RUN_BINDING_INPUT_KEY, RunBinding,
+    RunBindingDefinition, RunBindingDispatcher, RunBindingRecheckDecision, RunBindingRecheckReason,
+    RunBindingState,
 };
 use serde_json::Value;
 
@@ -244,6 +245,15 @@ pub(crate) fn plugin_call_binding(
             "bound tools must execute on their issuing owner",
         ));
     }
+    if rt.base().workspace_id()? != binding.workspace {
+        return Err(OrbitError::run_binding_refused(
+            RunBindingRefusalCode::WorkspaceMismatch,
+            format!(
+                "run binding '{}' is declared for workspace '{}', not this workspace",
+                binding.id, binding.workspace
+            ),
+        ));
+    }
     if let Some(tools) = &binding.tools {
         if binding.actor.is_none() {
             return Err(unauthorized("scoped calls require a resolved run actor"));
@@ -253,6 +263,135 @@ pub(crate) fn plugin_call_binding(
         }
     }
     Ok(intended.then(|| (binding, current.snapshot().clone())))
+}
+
+/// Re-evaluate one bound plugin invocation on its issuing owner immediately
+/// before an external commit.
+///
+/// The check is bound strictly to `invocation` (original invocation, actor,
+/// run, plugin, operation, workspace, binding, role and plugin manifest),
+/// reads no caller-supplied lookup IDs, and returns only the current verdict
+/// and typed reason.
+pub(crate) fn recheck_plugin_call_binding(
+    rt: &Run,
+    invocation: &BoundRunInvocation,
+) -> RunBindingRecheckDecision {
+    recheck_plugin_call_binding_at(rt, invocation, Utc::now())
+}
+
+fn recheck_plugin_call_binding_at(
+    rt: &Run,
+    invocation: &BoundRunInvocation,
+    now: DateTime<Utc>,
+) -> RunBindingRecheckDecision {
+    if rt.base().replica_owner_machine().is_some() || rt.base().role().is_worker() {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
+    }
+    let jobs = rt.stored().stores().jobs();
+    let run_state = match jobs.get_job_run_state(&invocation.run_id) {
+        Ok(state) => state,
+        Err(_) => return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable),
+    };
+    if !run_state.is_some_and(|state| !state.is_terminal()) {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Ended);
+    }
+    let live_workspace = match rt.base().workspace_id() {
+        Ok(workspace) => workspace,
+        Err(_) => return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable),
+    };
+    if live_workspace != invocation.workspace
+        || invocation.binding.workspace != invocation.workspace
+    {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Changed);
+    }
+    let live_binding = match jobs.get_run_binding(&invocation.run_id) {
+        Ok(Some(binding)) => binding,
+        Ok(None)
+        | Err(OrbitError::RunBindingRefused {
+            code: RunBindingRefusalCode::Missing,
+            ..
+        }) => return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked),
+        Err(_) => return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable),
+    };
+    if live_binding.plugin != invocation.plugin
+        || live_binding.workspace != invocation.workspace
+        || live_binding != invocation.binding
+    {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Changed);
+    }
+    let bindings = match owner_run_bindings(rt) {
+        Ok(bindings) => bindings,
+        Err(_) => return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable),
+    };
+    let Some(current) = bindings.current(&invocation.binding.id) else {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
+    };
+    if current.declaration().id != invocation.binding.id
+        || current.revision() != invocation.binding.revision
+        || current.declaration().workspace != invocation.workspace
+        || current.declaration().plugin != invocation.plugin
+        || current.declaration().role != invocation.binding.role
+        || current.declaration().tools != invocation.binding.tools
+        || current.snapshot().role_revision != invocation.role_revision
+    {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Changed);
+    }
+    if now >= invocation.binding.expires_at {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Expired);
+    }
+    if let Some(tools) = &live_binding.tools
+        && (live_binding.actor.is_none()
+            || !orbit_types::workflow::tool_allowed(&invocation.operation, tools))
+    {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
+    }
+    let installed = match rt
+        .stored()
+        .stores()
+        .host_store()
+        .read()
+        .and_then(|snapshot| snapshot.plugin().get(&invocation.plugin))
+    {
+        Ok(Some(installed)) => installed,
+        Ok(None) => return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked),
+        Err(_) => return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable),
+    };
+    if !installed.enabled {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
+    }
+    let global_root = rt.base().global_root();
+    let toggles = match orbit_config::load_workspace_plugin_enablement(
+        &orbit_config::ConfigRoots::new(&global_root, rt.base().data_root_path()),
+    ) {
+        Ok(toggles) => toggles,
+        Err(_) => return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable),
+    };
+    if toggles.get(&invocation.plugin) == Some(&false) {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
+    }
+    if crate::runtime::plugin::grants::verify_install_path(&global_root, &installed).is_err()
+        || crate::runtime::plugin::grants::verify_recorded_grants(&global_root, &installed).is_err()
+    {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
+    }
+    let loaded = match crate::runtime::plugin::cache::load_installed_plugin(&installed) {
+        Ok(loaded) => loaded,
+        Err(_) => return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked),
+    };
+    if loaded.manifest_digest != installed.manifest_digest
+        || loaded.manifest_digest != invocation.plugin_manifest_digest
+    {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Changed);
+    }
+    let first_party = loaded.manifest.claims_first_party_namespace();
+    if !loaded
+        .tools
+        .iter()
+        .any(|tool| loaded.tool_name(&tool.verb, first_party) == invocation.operation)
+    {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
+    }
+    RunBindingRecheckDecision::allow()
 }
 
 /// Decide a bound run's call to its binding's plugin: the record when it

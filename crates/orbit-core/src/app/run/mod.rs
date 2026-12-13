@@ -108,7 +108,8 @@ pub(crate) use auto_task_port::JobAutoTaskPort;
 pub(crate) use automation_port::JobAutomationPort;
 pub use binding::{RunBindingView, run_binding_view};
 pub(crate) use binding::{
-    admit_submission_binding, plugin_call_binding, require_operator_dispatch,
+    admit_submission_binding, plugin_call_binding, recheck_plugin_call_binding,
+    require_operator_dispatch,
 };
 pub use catalog::{
     CatalogReferenceLayer, JobCatalogEntry, JobCatalogFilter, JobDefinitionReads,

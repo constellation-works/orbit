@@ -162,6 +162,10 @@ pub struct ToolContext {
     pub run_binding: Option<orbit_types::workflow::RunBinding>,
     /// Ephemeral role snapshot, never persisted or audited.
     pub run_role: Option<orbit_types::workflow::RoleSnapshot>,
+    /// Host-attested bound invocation captured at tool entry for the pre-commit
+    /// recheck callback. Only the host sets it when a bound call is admitted to
+    /// its intended plugin; tool input and environment never set it.
+    pub run_binding_invocation: Option<orbit_types::workflow::BoundRunInvocation>,
     /// Set only by a run's plugin broker, for a call it executes on a
     /// sandboxed agent's behalf: a plugin backend is then confined by the
     /// plugin profile narrowed to this caller
@@ -214,6 +218,7 @@ impl std::fmt::Debug for ToolContext {
             .field("reservation_owner", &self.reservation_owner)
             .field("activity_binding", &self.activity_binding)
             .field("run_binding", &self.run_binding)
+            .field("run_binding_invocation", &self.run_binding_invocation)
             .field("brokered_caller", &self.brokered_caller)
             .field("decision_apply", &self.decision_apply)
             .field("has_orbit_host", &self.orbit_host.is_some())

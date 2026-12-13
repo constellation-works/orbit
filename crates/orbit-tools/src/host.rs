@@ -331,6 +331,21 @@ pub trait OrbitToolHost: Send + Sync {
         )))
     }
 
+    /// Re-evaluate one bound plugin invocation on its issuing owner immediately
+    /// before an external commit.
+    ///
+    /// Never accepts caller-supplied lookup IDs and returns only the current
+    /// verdict and typed reason. Hosts without a live owner runtime fail closed
+    /// as [`orbit_types::workflow::RunBindingRecheckReason::Unreachable`].
+    fn recheck_run_binding(
+        &self,
+        _invocation: &orbit_types::workflow::BoundRunInvocation,
+    ) -> orbit_types::workflow::RunBindingRecheckDecision {
+        orbit_types::workflow::RunBindingRecheckDecision::refuse(
+            orbit_types::workflow::RunBindingRecheckReason::Unreachable,
+        )
+    }
+
     fn task_scope(&self) -> OrbitTaskScope;
 
     /// Whether this host's active run is a live resident cycle permitted to

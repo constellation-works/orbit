@@ -142,6 +142,11 @@ impl McpBackend {
                 )
             }),
             workspace_id: ctx.session_context.workspace_id.clone(),
+            run_binding: ctx
+                .run_binding_invocation
+                .as_ref()
+                .filter(|inv| inv.plugin == self.spec.provenance.name)
+                .map(|inv| (inv.run_id.clone(), inv.binding.id.clone())),
             cwd: child_cwd(ctx, tool_name)?,
             workspace_root: ctx
                 .workspace_root
@@ -203,6 +208,9 @@ impl McpBackend {
                     continue;
                 }
                 secrets.record_delivery();
+                let _bound_guard = session.callback.as_ref().and_then(|callback| {
+                    callback.arm_bound_invocation(ctx.run_binding_invocation.as_ref())
+                });
                 session.request("tools/call", params.clone(), deadline)
             };
             return match outcome {
@@ -383,6 +391,9 @@ struct SessionKey {
     /// session, so it never serves another caller.
     decision: Option<(String, String, String)>,
     workspace_id: Option<String>,
+    /// Bound run `(run_id, binding_id)` so a bound call never shares a child
+    /// (or host route) with an unbound call or another run.
+    run_binding: Option<(String, String)>,
     /// The child's working directory: the caller's workspace root when it
     /// has one, else its cwd.
     cwd: String,

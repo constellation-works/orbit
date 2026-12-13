@@ -751,6 +751,32 @@ entry plus that role definition. A workspace `config.toml` cannot set `[run_bind
   `expires_at`, `run_binding_revision_changed` when the entry or its role definition changed,
   `run_binding_missing` when either was removed or the record cannot be read, and
   `run_binding_run_ended` after the run ended. It never proceeds as an unbound call.
+- **Pre-commit recheck.** `context.binding` (and `_meta.orbit.binding` for `mcp`) is a tool-entry
+  snapshot carrying a fresh host-minted `invocation_id`. A plugin staging an external effect may
+  re-evaluate live owner authorization immediately before commit over the existing authenticated
+  host route (`fd 4`, `PLUGIN_HOST_ROUTE_FD`), opened automatically for bound invocations with no
+  `orbit_tools` or other additional grant. The backend sends one end of a fresh `UnixStream` pair
+  via `SCM_RIGHTS` over fd 4, writes a 4-byte big-endian length-prefixed JSON frame
+  `{"schema_version":1,"tool":"orbit.run_binding.recheck","input":{"invocation_id":"<id>"}}`, and
+  reads a 4-byte big-endian length-prefixed reply frame whose `output` carries only the current
+  verdict and typed reason: `{"verdict":"allow"|"refuse","reason":"current"|"changed"|"expired"|"revoked"|"replayed"|"ended"|"unreachable"}`.
+  `orbit.run_binding.recheck` is not an agent tool and rejects any caller-supplied run, binding,
+  actor, workspace, role or operation fields. The host binds the check strictly to the original
+  invocation, actor, run, plugin, operation, workspace, binding, role and plugin manifest; consumes
+  the invocation's single-use recheck slot atomically (refusing second or prior-invocation checks
+  as `replayed`, post-call checks as `ended`, and unauthenticated/unbound routes as `revoked`);
+  and re-evaluates the original operation on its issuing owner (never a replica or worker). A
+  long-lived `mcp` session isolates bound runs by `(run_id, binding_id)` and arms its slot only
+  while `tools/call` is in flight. Any missing route, socket error, timeout, unanswered refusal or
+  malformed reply fails closed as `refuse` / `unreachable`, and only `verdict: "allow"` paired
+  with `reason: "current"` permits commit.
+- **Remaining check-to-commit race.** The pre-commit recheck narrows the window between staging
+  and commit, but does not eliminate the residual time-of-check-to-time-of-use (TOCTOU) race
+  between the owner emitting `allow` and the external target completing its commit. A binding can
+  still expire, change, be revoked, or belong to a run that ends in that interval, and the host
+  cannot participate in an external target's transaction. Backends targeting external systems that
+  need stronger commit safety must combine this recheck with target-side conditional writes,
+  compare-and-swap fences, or idempotency guards.
 
 A backend that acts for an office checks `context.binding` and treats `null` as no office. This
 standard configures no binding.
@@ -908,13 +934,16 @@ open. `ORBIT_PLUGIN_CALLBACK_FD` selects the descriptor number, defaulting to 3.
 
 **Host-routed callbacks.** `orbit.decision.digest` and `orbit.decision.submit` read core's
 decision-channel store, which no plugin child can read (§4.3). When a session's ceiling admits
-either, the host also hands the backend one end of a datagram socket pair on fd 4 and keeps a
-server on the other for the session's life. A nested `orbit` that holds a valid fd-3 credential
-and finds that socket passes one of those two calls back over it instead of running it, and
-the host answers it for the session it minted: same dispatch, ceiling, governed row and audit
-row as any identified callback, with only the spawning caller's workspace and worker
-invocation carried over. The host refuses any other tool on the route before dispatch, so the
-socket grants nothing the descriptor does not already authorize.
+either — or when the call carries a host-attested run binding needing a pre-commit recheck — the
+host hands the backend one end of a datagram socket pair on fd 4 and keeps a server on the other
+for the session's life. A nested `orbit` that holds a valid fd-3 credential and finds that socket
+passes decision callbacks back over it instead of running them, and the host answers them for the
+session it minted: same dispatch, ceiling, governed row and audit row as any identified callback,
+with only the spawning caller's workspace and worker invocation carried over. Decision callbacks
+are still gated on the session's `effective_tools` ceiling before dispatch, so opening fd 4 for a
+bound plugin's `orbit.run_binding.recheck` never admits decision callbacks or grants `orbit_tools`.
+The host refuses any other tool on the route before dispatch, so the socket grants nothing the
+session did not already authorize.
 
 The retired environment token and process ancestry never authorize a callback. A caller
 presenting only the old token, or matching a live backend session without a valid descriptor,
@@ -1135,6 +1164,9 @@ granting no ancestor of a denied path and granting each allowed sibling in its o
   value.
 - A bound run's call to its binding's plugin records the binding's `id` and `revision` in
   `plugin_binding`, whether the call was served or refused (§4.2, "Run bindings").
+- A bound plugin's pre-commit recheck records a `plugin.run_binding_recheck` audit row with the
+  verdict, typed reason, binding `id` and `revision`, plugin and operation (never the role body);
+  an audit write failure on an allowing verdict fails closed as `unreachable`.
 - Tasks minted by a plugin auto-task carry `plugin:<ns>` beside `auto-task:<name>`; seeded
   definitions carry the provenance header. Removing a plugin never rewrites task history.
 

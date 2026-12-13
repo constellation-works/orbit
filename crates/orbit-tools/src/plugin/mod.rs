@@ -42,8 +42,9 @@ pub use build::{
 pub use callback::{
     CallbackResolution, HostRouteOutcome, ORBIT_PLUGIN_CALLBACK_ENV, ORBIT_PLUGIN_CALLBACK_FD_ENV,
     ORBIT_PLUGIN_ENV, PLUGIN_CALLBACK_FD, PLUGIN_HOST_ROUTE_FD, PluginCallbackIdentity,
-    PluginCallbackSession, forward_host_routed_callback, is_host_routed_callback_tool,
-    resolve_plugin_callback, resolve_plugin_callback_session, retired_callback_credential,
+    PluginCallbackSession, RUN_BINDING_RECHECK_CALLBACK, forward_host_routed_callback,
+    is_host_routed_callback_tool, recheck_run_binding_on_host_route, resolve_plugin_callback,
+    resolve_plugin_callback_session, retired_callback_credential,
     stale_plugin_callback_session_count, unidentified_plugin_child,
 };
 pub use envelope::{

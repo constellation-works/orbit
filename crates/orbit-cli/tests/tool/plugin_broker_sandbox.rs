@@ -792,6 +792,740 @@ dispatchers = ["operator"]
         }
     }
 
+    /// A bound plugin can recheck live owner authorization immediately before
+    /// external commit over the existing authenticated host route (fd 4),
+    /// requiring no extra grants and exposing no agent tool or caller-supplied
+    /// ID lookup. Covers current, changed (role, binding, actor, invocation),
+    /// expired, revoked (binding removed, row deleted, workspace/host disabled),
+    /// replayed (same invocation and cross-call MCP), ended (run ended and
+    /// post-call MCP), and unreachable (corrupt owner role file and closed fd 4).
+    #[test]
+    fn bound_plugin_rechecks_live_owner_authorization_before_commit() {
+        use orbit_core::test_support::fixture_engine::{PluginBrokerHandle, PluginBrokerRun};
+        use orbit_core::test_support::start_test_run_broker;
+        use orbit_tools::plugin::BrokeredCaller;
+        use orbit_types::policy::ResolvedFsProfile;
+        use std::io::Read;
+        use std::os::unix::net::UnixStream;
+
+        const RECHECK_EXEC_BACKEND: &str = r#"#!/usr/bin/env python3
+import array, json, os, socket, struct, sys, time
+
+def call_route(tool, payload):
+    route = socket.socket(fileno=4)
+    mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        mine.settimeout(15.0)
+        route.sendmsg([b'\0'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [theirs.fileno()]))])
+        theirs.close()
+        frame = json.dumps({'schema_version': 1, 'tool': tool, 'input': payload}).encode('utf-8')
+        mine.sendall(struct.pack('>I', len(frame)) + frame)
+        hdr = b''
+        while len(hdr) < 4:
+            chunk = mine.recv(4 - len(hdr))
+            if not chunk:
+                raise OSError('eof header')
+            hdr += chunk
+        length = struct.unpack('>I', hdr)[0]
+        body = b''
+        while len(body) < length:
+            chunk = mine.recv(length - len(body))
+            if not chunk:
+                raise OSError('eof body')
+            body += chunk
+        return json.loads(body.decode('utf-8'))
+    finally:
+        route.detach()
+        mine.close()
+        try:
+            theirs.close()
+        except OSError:
+            pass
+
+req = json.load(sys.stdin)
+inp = req.get('input') or {}
+binding = (req.get('context') or {}).get('binding')
+state = os.environ['ORBIT_PLUGIN_STATE']
+
+staged_name = inp.get('staged')
+if staged_name:
+    with open(os.path.join(state, staged_name), 'w') as fh:
+        fh.write('staged')
+
+go_name = inp.get('go')
+if go_name:
+    go_path = os.path.join(state, go_name)
+    deadline = time.monotonic() + 30.0
+    while not os.path.exists(go_path):
+        if time.monotonic() >= deadline:
+            raise SystemExit('timed out waiting for go signal')
+        time.sleep(0.01)
+
+if inp.get('close_route'):
+    os.close(4)
+
+tool = inp.get('route_tool') or 'orbit.run_binding.recheck'
+if 'raw_input' in inp:
+    payload = inp['raw_input']
+else:
+    inv_id = inp.get('override_invocation_id')
+    if inv_id is None and isinstance(binding, dict):
+        inv_id = binding.get('invocation_id', '')
+    payload = {'invocation_id': inv_id or ''}
+    if inp.get('extra_run_id'):
+        payload['run_id'] = inp['extra_run_id']
+
+def safe_call(t, p):
+    try:
+        return call_route(t, p)
+    except OSError:
+        return {'answered': True, 'ok': True, 'output': {'verdict': 'refuse', 'reason': 'unreachable'}}
+
+reply = safe_call(tool, payload)
+second_reply = safe_call(tool, payload) if inp.get('second_recheck') else None
+
+out = reply.get('output') if (reply.get('answered') is True and reply.get('ok') is True) else None
+committed = (
+    isinstance(out, dict)
+    and list(sorted(out.keys())) == ['reason', 'verdict']
+    and out.get('verdict') == 'allow'
+    and out.get('reason') == 'current'
+)
+commit_name = inp.get('commit')
+if committed and commit_name:
+    with open(os.path.join(state, commit_name), 'w') as fh:
+        fh.write('committed')
+
+print(json.dumps({
+    'ok': True,
+    'output': {
+        'reply': reply,
+        'second_reply': second_reply,
+        'committed': committed,
+        'has_binding': binding is not None,
+    },
+}))
+"#;
+
+        const RECHECK_MCP_BACKEND: &str = r#"#!/usr/bin/env python3
+import array, json, os, socket, struct, sys, threading, time
+
+def call_route(tool, payload):
+    route = socket.socket(fileno=4)
+    mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        mine.settimeout(15.0)
+        route.sendmsg([b'\0'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [theirs.fileno()]))])
+        theirs.close()
+        frame = json.dumps({'schema_version': 1, 'tool': tool, 'input': payload}).encode('utf-8')
+        mine.sendall(struct.pack('>I', len(frame)) + frame)
+        hdr = b''
+        while len(hdr) < 4:
+            chunk = mine.recv(4 - len(hdr))
+            if not chunk:
+                raise OSError('eof header')
+            hdr += chunk
+        length = struct.unpack('>I', hdr)[0]
+        body = b''
+        while len(body) < length:
+            chunk = mine.recv(length - len(body))
+            if not chunk:
+                raise OSError('eof body')
+            body += chunk
+        return json.loads(body.decode('utf-8'))
+    finally:
+        route.detach()
+        mine.close()
+        try:
+            theirs.close()
+        except OSError:
+            pass
+
+state = os.environ['ORBIT_PLUGIN_STATE']
+saved_inv = None
+
+for line in sys.stdin:
+    req = json.loads(line)
+    method = req.get('method')
+    if method == 'initialize':
+        res = {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'mcpcommit', 'version': '1'}}
+    elif method == 'tools/list':
+        res = {'tools': [{'name': 'probe', 'inputSchema': {'type': 'object'}}]}
+    elif method == 'tools/call':
+        args = (req.get('params') or {}).get('arguments') or {}
+        binding = ((req.get('params') or {}).get('_meta') or {}).get('orbit', {}).get('binding')
+        inv_id = binding['invocation_id']
+        mode = args.get('mode', 'current')
+        if mode == 'current':
+            saved_inv = inv_id
+            reply = call_route('orbit.run_binding.recheck', {'invocation_id': inv_id})
+            out = {'reply': reply}
+        elif mode == 'replay_saved_then_current':
+            replay_reply = call_route('orbit.run_binding.recheck', {'invocation_id': saved_inv})
+            current_reply = call_route('orbit.run_binding.recheck', {'invocation_id': inv_id})
+            out = {'replay_reply': replay_reply, 'current_reply': current_reply}
+        elif mode == 'post_call_ended':
+            post_file = os.path.join(state, args['post_file'])
+            go_file = os.path.join(state, args['go_file'])
+            captured = inv_id
+            def probe_after_end():
+                deadline = time.monotonic() + 15.0
+                while not os.path.exists(go_file) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                reply = call_route('orbit.run_binding.recheck', {'invocation_id': captured})
+                with open(post_file, 'w') as fh:
+                    json.dump(reply, fh)
+            threading.Thread(target=probe_after_end, daemon=True).start()
+            out = {'deferred': True}
+        else:
+            out = {}
+        res = {'content': [], 'structuredContent': out}
+    else:
+        continue
+    print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': res}), flush=True)
+"#;
+
+        let host = Host::in_temp(tempfile::tempdir_in("/tmp").unwrap());
+        fixture_crew::configure_sol(&host.global());
+
+        // Install default-sandboxed `committer` (exec) with ONLY `fs` grant on
+        // `{{plugin_state}}`: no `orbit_tools`, no `unsandboxed`, no extra grants.
+        let exec_source = host.root.join("sources/committer/1.0.0");
+        let exec_tree = exec_source.join(".orbit-plugin");
+        write_executable(&exec_tree.join("bin/backend.py"), RECHECK_EXEC_BACKEND);
+        let exec_defs = write_job_definitions(&exec_tree, "committer");
+        std::fs::write(
+            exec_tree.join("plugin.yaml"),
+            format!(
+                "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: committer\n  version: \
+                 1.0.0\n  description: Bound pre-commit recheck exec fixture.\nspec:\n  \
+                 permissions:\n    fs:\n      write: [\"{{{{plugin_state}}}}\"]\n  backend:\n    \
+                 type: exec\n    command: bin/backend.py\n  tools:\n    - name: probe\n      \
+                 description: Stage and recheck before commit.\n      execution_kind: \
+                 read_only\n      mcp_scope: workspace\n{exec_defs}"
+            ),
+        )
+        .unwrap();
+        host.add(&exec_source, &["--enable", "--grant", "fs"]);
+
+        // Install default-sandboxed `mcpcommit` (mcp) with ONLY `fs` grant.
+        let mcp_source = host.root.join("sources/mcpcommit/1.0.0");
+        let mcp_tree = mcp_source.join(".orbit-plugin");
+        write_executable(&mcp_tree.join("bin/server.py"), RECHECK_MCP_BACKEND);
+        std::fs::write(
+            mcp_tree.join("plugin.yaml"),
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: mcpcommit\n  version: 1.0.0\n  \
+             description: Bound pre-commit recheck mcp fixture.\nspec:\n  permissions:\n    \
+             fs:\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: mcp\n    \
+             command: bin/server.py\n  tools:\n    - name: probe\n      description: Stage and \
+             recheck before commit.\n      execution_kind: read_only\n      mcp_scope: workspace\n",
+        )
+        .unwrap();
+        host.add(&mcp_source, &["--enable", "--grant", "fs"]);
+
+        // Confirm the recheck callback is NOT exposed as an agent/CLI tool.
+        let not_a_tool = host.run(
+            &["tool", "run", "orbit.run_binding.recheck", "--input", "{}"],
+            &[("ORBIT_OPERATOR", "1")],
+        );
+        assert!(
+            !not_a_tool.status.success(),
+            "orbit.run_binding.recheck must not be a registered tool: {}",
+            text(&not_a_tool)
+        );
+
+        let global = host.global();
+        let runtime =
+            orbit_core::composition::from_roots(&global, &host.work.join(".orbit")).unwrap();
+        let workspace = runtime.base().workspace_id().unwrap();
+        let config_path = global.join("config.toml");
+        let base_config = std::fs::read_to_string(&config_path).unwrap_or_default();
+
+        let write_role_file = |plugin: &str, body: &str| {
+            let dir = global.join("protected").join(plugin);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("roles.toml");
+            std::fs::write(&path, body).unwrap();
+            for d in [global.clone(), global.join("protected"), dir] {
+                std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let committer_role = write_role_file("committer", "[roles.editor]\nmay = ['commit']\n");
+        let _mcp_role = write_role_file("mcpcommit", "[roles.editor]\nmay = ['commit']\n");
+
+        let write_bindings_config = |committer_mandate: Option<&str>, ttl: &str| {
+            let mut body = base_config.clone();
+            if let Some(mandate) = committer_mandate {
+                body.push_str(&format!(
+                    "\n[run_bindings.commit]\nworkspace = \"{workspace}\"\nplugin = \
+                     \"committer\"\nsubject = \"office/editor\"\nrole = \"editor\"\nmandate = \
+                     \"{mandate}\"\nttl = \"{ttl}\"\ndispatchers = [\"operator\"]\ntools = \
+                     [\"committer.probe\"]\n"
+                ));
+            }
+            body.push_str(&format!(
+                "\n[run_bindings.mcp_commit]\nworkspace = \"{workspace}\"\nplugin = \
+                 \"mcpcommit\"\nsubject = \"office/editor\"\nrole = \"editor\"\nmandate = \
+                 \"publish\"\nttl = \"1h\"\ndispatchers = [\"operator\"]\ntools = \
+                 [\"mcpcommit.probe\"]\n"
+            ));
+            std::fs::write(&config_path, body).unwrap();
+        };
+        write_bindings_config(Some("publish"), "1h");
+
+        let start_bound_broker = |binding_name: &str, tool_name: &str| {
+            let issued = orbit_config::load_run_bindings(&global)
+                .unwrap()
+                .resolve(binding_name)
+                .unwrap()
+                .issue(chrono::Utc::now());
+            let jobs = runtime.stored().stores().jobs();
+            let run_id = jobs
+                .with_run_binding(Some(issued))
+                .insert_job_run(
+                    "committer_refresh_pipeline",
+                    1,
+                    chrono::Utc::now(),
+                    None,
+                    None,
+                )
+                .unwrap()
+                .run_id;
+            let crew = serde_json::from_value(
+                json!({"name": "demo", "assignment": {"provider": "local", "model": "test"}}),
+            )
+            .unwrap();
+            jobs.record_job_run_crew(&run_id, &crew).unwrap();
+            let run = PluginBrokerRun {
+                run_id: run_id.clone(),
+                job_run_id: Some(run_id.clone()),
+                task_id: None,
+                activity_name: "commit".into(),
+                agent_name: Some("demo".into()),
+                model_name: None,
+                workspace: Some(workspace.clone()),
+                allowed_tools: vec![tool_name.into()],
+                tool_deny_policy: None,
+                caller: BrokeredCaller {
+                    worktree: host.work.clone(),
+                    fs_profile: ResolvedFsProfile {
+                        name: "commit".into(),
+                        read: vec!["/**".into()],
+                        modify: vec![],
+                    },
+                    proc_allowed_programs: vec![],
+                    proc_disallowed_programs: None,
+                },
+            };
+            let broker = start_test_run_broker(&runtime, run).unwrap();
+            (run_id, broker)
+        };
+
+        fn broker_call(socket_path: &Path, cwd: &Path, tool: &str, input: Value) -> Value {
+            let request = json!({
+                "schema_version": 1,
+                "tool": tool,
+                "input": input,
+                "cwd": cwd,
+                "workspace": null,
+                "entry_point": "cli",
+                "dry_run": false,
+            });
+            let mut stream = UnixStream::connect(socket_path).unwrap();
+            stream.set_read_timeout(Some(CHILD_TIMEOUT)).unwrap();
+            let body = request.to_string().into_bytes();
+            stream
+                .write_all(&u32::try_from(body.len()).unwrap().to_be_bytes())
+                .unwrap();
+            stream.write_all(&body).unwrap();
+            let mut header = [0; 4];
+            stream.read_exact(&mut header).unwrap();
+            let mut response = vec![0; u32::from_be_bytes(header) as usize];
+            stream.read_exact(&mut response).unwrap();
+            serde_json::from_slice::<Value>(&response).unwrap()
+        }
+
+        let committer_state = global.join("state/plugins/committer");
+        let work_dir = host.work.clone();
+        let run_staged = |socket_path: &Path,
+                          tag: &str,
+                          extra_input: Value,
+                          between_stage_and_commit: &mut dyn FnMut()|
+         -> Value {
+            let staged_name = format!("{tag}.staged");
+            let go_name = format!("{tag}.go");
+            let commit_name = format!("{tag}.committed");
+            for f in [&staged_name, &go_name, &commit_name] {
+                let _ = std::fs::remove_file(committer_state.join(f));
+            }
+            let mut input = extra_input;
+            input["staged"] = json!(staged_name);
+            input["go"] = json!(go_name);
+            input["commit"] = json!(commit_name);
+            let sock = socket_path.to_path_buf();
+            let cwd = work_dir.clone();
+            let handle =
+                std::thread::spawn(move || broker_call(&sock, &cwd, "committer.probe", input));
+            let staged_path = committer_state.join(&staged_name);
+            let deadline = std::time::Instant::now() + CHILD_TIMEOUT;
+            while !staged_path.exists() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for staged marker {tag}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            between_stage_and_commit();
+            std::fs::write(committer_state.join(&go_name), "go").unwrap();
+            let response = handle.join().expect("broker call thread");
+            assert_eq!(response["ok"], true, "{tag}: {response}");
+            let output = response["output"].clone();
+            assert_eq!(
+                committer_state.join(&commit_name).exists(),
+                output["committed"].as_bool().unwrap_or(false),
+                "{tag}: commit file matches verdict"
+            );
+            output
+        };
+
+        let (run_id, broker) = start_bound_broker("commit", "committer.probe");
+        let sock = broker.socket_path().to_path_buf();
+
+        // 1. Current binding -> allow / current, exact 2-field payload, commits.
+        let out = run_staged(&sock, "current", json!({}), &mut || {});
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "allow", "reason": "current"}),
+            "{out}"
+        );
+        assert_eq!(out["committed"], true);
+        let audited: i64 = host
+            .db()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events WHERE command = 'plugin.run_binding_recheck' \
+                 AND target_id = 'commit' AND status = 'success'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(audited >= 1, "allowing recheck must be audited");
+
+        // 2. Replayed on same invocation -> first allow/current, second refuse/replayed.
+        let out = run_staged(
+            &sock,
+            "replayed_same",
+            json!({"second_recheck": true}),
+            &mut || {},
+        );
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "allow", "reason": "current"})
+        );
+        assert_eq!(
+            out["second_reply"]["output"],
+            json!({"verdict": "refuse", "reason": "replayed"})
+        );
+
+        // 3. Changed — protected role definition edited between staging and commit.
+        let out = run_staged(&sock, "role_changed", json!({}), &mut || {
+            std::fs::write(&committer_role, "[roles.editor]\nmay = ['read']\n").unwrap();
+        });
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "changed"})
+        );
+        assert_eq!(out["committed"], false);
+        std::fs::write(&committer_role, "[roles.editor]\nmay = ['commit']\n").unwrap();
+
+        // 4. Changed — binding definition in global config edited between staging and commit.
+        let out = run_staged(&sock, "binding_changed", json!({}), &mut || {
+            write_bindings_config(Some("narrowed"), "1h");
+        });
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "changed"})
+        );
+        assert_eq!(out["committed"], false);
+        write_bindings_config(Some("publish"), "1h");
+
+        // 5. Changed — stamped run actor mutated between staging and commit.
+        let orig_actor: String = host
+            .db()
+            .query_row(
+                "SELECT actor_json FROM job_run_bindings WHERE run_id = ?1",
+                [&run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let out = run_staged(&sock, "actor_changed", json!({}), &mut || {
+            host.db()
+                .execute(
+                    "UPDATE job_run_bindings SET actor_json = ?1 WHERE run_id = ?2",
+                    rusqlite::params![
+                        json!({"crew": "other", "model": "other-m", "provider": "local"})
+                            .to_string(),
+                        &run_id
+                    ],
+                )
+                .unwrap();
+        });
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "changed"})
+        );
+        assert_eq!(out["committed"], false);
+        host.db()
+            .execute(
+                "UPDATE job_run_bindings SET actor_json = ?1 WHERE run_id = ?2",
+                rusqlite::params![&orig_actor, &run_id],
+            )
+            .unwrap();
+
+        // 6. Changed — forged/unrecognized invocation_id rejected.
+        let out = run_staged(
+            &sock,
+            "forged_inv",
+            json!({"override_invocation_id": "00000000000000000000000000000000"}),
+            &mut || {},
+        );
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "changed"})
+        );
+        assert_eq!(out["committed"], false);
+
+        // 7. Negative boundary guards: caller-supplied run_id rejected, and
+        //    decision callback on fd 4 refused without `orbit_tools` grant.
+        let out = run_staged(
+            &sock,
+            "caller_id_rejected",
+            json!({"extra_run_id": &run_id}),
+            &mut || {},
+        );
+        assert_eq!(out["reply"]["answered"], false, "{out}");
+        assert_eq!(out["reply"]["error"]["kind"], "invalid_input", "{out}");
+        assert_eq!(out["committed"], false);
+
+        let out = run_staged(
+            &sock,
+            "decision_denied",
+            json!({
+                "route_tool": "orbit.decision.digest",
+                "raw_input": {"channel": "approvals"},
+            }),
+            &mut || {},
+        );
+        assert_eq!(out["reply"]["answered"], false, "{out}");
+        assert_eq!(out["reply"]["error"]["kind"], "policy_denied", "{out}");
+        assert_eq!(out["committed"], false);
+
+        // 8. Revoked — binding removed from owner config between staging and commit.
+        let out = run_staged(&sock, "binding_revoked", json!({}), &mut || {
+            write_bindings_config(None, "1h");
+        });
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "revoked"})
+        );
+        assert_eq!(out["committed"], false);
+        write_bindings_config(Some("publish"), "1h");
+
+        // 9. Revoked — plugin disabled for this workspace between staging and commit.
+        let out = run_staged(&sock, "plugin_disabled_ws", json!({}), &mut || {
+            host.ok(&["plugin", "disable", "committer", "--scope", "workspace"]);
+        });
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "revoked"})
+        );
+        assert_eq!(out["committed"], false);
+        host.ok(&["plugin", "enable", "committer", "--scope", "workspace"]);
+
+        // 10. Unreachable — protected role file corrupt/unreadable between staging and commit.
+        let out = run_staged(&sock, "role_corrupt", json!({}), &mut || {
+            std::fs::write(&committer_role, "not = [valid toml").unwrap();
+        });
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "unreachable"})
+        );
+        assert_eq!(out["committed"], false);
+        std::fs::write(&committer_role, "[roles.editor]\nmay = ['commit']\n").unwrap();
+
+        // 11. Unreachable — fd 4 closed on backend side fails closed as unreachable.
+        let out = run_staged(
+            &sock,
+            "route_closed",
+            json!({"close_route": true}),
+            &mut || {},
+        );
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "unreachable"})
+        );
+        assert_eq!(out["committed"], false);
+
+        // 12. Revoked — stored job_run_bindings row deleted between staging and commit.
+        let out = run_staged(&sock, "row_deleted", json!({}), &mut || {
+            host.db()
+                .execute("DELETE FROM job_run_bindings WHERE run_id = ?1", [&run_id])
+                .unwrap();
+        });
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "revoked"})
+        );
+        assert_eq!(out["committed"], false);
+        drop(broker);
+
+        // 13. Ended — run marked terminal between staging and commit.
+        let (ending_run_id, ending_broker) = start_bound_broker("commit", "committer.probe");
+        let out = run_staged(
+            ending_broker.socket_path(),
+            "run_ended",
+            json!({}),
+            &mut || {
+                host.db()
+                    .execute(
+                        "UPDATE job_runs SET state = 'cancelled' WHERE run_id = ?1",
+                        [&ending_run_id],
+                    )
+                    .unwrap();
+            },
+        );
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "ended"})
+        );
+        assert_eq!(out["committed"], false);
+        drop(ending_broker);
+
+        // 14. Expired — short-TTL binding expires between staging and commit.
+        write_bindings_config(Some("publish"), "1s");
+        let (_exp_run_id, exp_broker) = start_bound_broker("commit", "committer.probe");
+        let out = run_staged(exp_broker.socket_path(), "expired", json!({}), &mut || {
+            std::thread::sleep(Duration::from_millis(1200));
+        });
+        assert_eq!(
+            out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "expired"})
+        );
+        assert_eq!(out["committed"], false);
+        drop(exp_broker);
+        write_bindings_config(Some("publish"), "1h");
+
+        // 15. Deterministic `plugin.tool_call` dispatch path also binds the
+        //     pre-commit recheck to the original invocation and returns allow/current.
+        let (det_run_id, _det_broker) = start_bound_broker("commit", "committer.probe");
+        let mut det_context = orbit_tools::ToolContext {
+            activity_binding: Some(orbit_tools::ActivityBinding {
+                job_run_id: det_run_id,
+                task_id: None,
+            }),
+            ..Default::default()
+        };
+        det_context
+            .session_context
+            .effective_capabilities
+            .insert(orbit_types::tool::McpCapability::Agent);
+        let det_out = orbit_core::test_support::fixture_engine::Dispatch::run_deterministic(
+            &orbit_core::test_support::EngineHost::new(&runtime),
+            "plugin.tool_call",
+            &json!({"tool": "committer.probe"}),
+            &json!({"input": {}}),
+            det_context,
+        )
+        .unwrap();
+        assert_eq!(
+            det_out["reply"]["output"],
+            json!({"verdict": "allow", "reason": "current"}),
+            "{det_out}"
+        );
+        assert_eq!(det_out["committed"], true);
+
+        // 16. Unbound interactive call gets no binding and no fd 4 -> unreachable, no commit.
+        let unbound = host.run(
+            &[
+                "tool",
+                "run",
+                "committer.probe",
+                "--input",
+                r#"{"commit":"unbound.committed"}"#,
+            ],
+            &[("ORBIT_OPERATOR", "1")],
+        );
+        assert!(unbound.status.success(), "{}", text(&unbound));
+        let unbound_out: Value = serde_json::from_slice(&unbound.stdout).unwrap();
+        assert_eq!(unbound_out["has_binding"], false);
+        assert_eq!(
+            unbound_out["reply"]["output"],
+            json!({"verdict": "refuse", "reason": "unreachable"})
+        );
+        assert_eq!(unbound_out["committed"], false);
+
+        // 17. MCP backend: current allow, cross-invocation replay refusal, and
+        //     post-call ended refusal on the same long-lived child.
+        let (_mcp_run_id, mcp_broker) = start_bound_broker("mcp_commit", "mcpcommit.probe");
+        let mcp_sock = mcp_broker.socket_path();
+        let first = broker_call(
+            mcp_sock,
+            &work_dir,
+            "mcpcommit.probe",
+            json!({"mode": "current"}),
+        );
+        assert_eq!(first["ok"], true, "{first}");
+        assert_eq!(
+            first["output"]["reply"]["output"],
+            json!({"verdict": "allow", "reason": "current"})
+        );
+        let second = broker_call(
+            mcp_sock,
+            &work_dir,
+            "mcpcommit.probe",
+            json!({"mode": "replay_saved_then_current"}),
+        );
+        assert_eq!(second["ok"], true, "{second}");
+        assert_eq!(
+            second["output"]["replay_reply"]["output"],
+            json!({"verdict": "refuse", "reason": "replayed"})
+        );
+        assert_eq!(
+            second["output"]["current_reply"]["output"],
+            json!({"verdict": "allow", "reason": "current"})
+        );
+        let mcp_state = global.join("state/plugins/mcpcommit");
+        let post_file = "post_end.json";
+        let go_file = "post_end.go";
+        let third = broker_call(
+            mcp_sock,
+            &work_dir,
+            "mcpcommit.probe",
+            json!({"mode": "post_call_ended", "post_file": post_file, "go_file": go_file}),
+        );
+        assert_eq!(third["ok"], true, "{third}");
+        // Now the MCP call has returned and disarmed its invocation slot; let
+        // the background thread in the child send the ended invocation_id.
+        std::fs::write(mcp_state.join(go_file), "go").unwrap();
+        let post_path = mcp_state.join(post_file);
+        let deadline = std::time::Instant::now() + CHILD_TIMEOUT;
+        while !post_path.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for MCP post-call ended probe"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let post_reply: Value =
+            serde_json::from_slice(&std::fs::read(&post_path).unwrap()).unwrap();
+        assert_eq!(
+            post_reply["output"],
+            json!({"verdict": "refuse", "reason": "ended"}),
+            "{post_reply}"
+        );
+    }
+
     #[test]
     fn deterministic_steps_stay_within_the_granted_programs() {
         let host = Host::new();
