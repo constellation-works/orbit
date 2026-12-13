@@ -4,7 +4,7 @@ summary: "Spec (approved; read contract, Knowledge › Decisions view, and searc
 last_validated: 2026-11-29
 title: Spec — Decision history
 owner: claude
-status: Draft
+status: Accepted
 feature: human-decision-channel
 tags: [human-decision-channel, spec, dashboard, orbit-search]
 related_features: [human-decision-channel, user-interface, orbit-search]
@@ -253,8 +253,7 @@ copy buttons:
 - **Federation.** Workspace fan-out and its per-workspace report apply to this kind as to
   the others.
 - **Dashboard.** A decision hit in global search opens `#knowledge/decisions/<id>` in the
-  hit's workspace. Until §3 is built the router normalises that address to the Frictions
-  sub-tab.
+  hit's workspace.
 
 The Orbit skill's search reference gains one instruction: before raising a question, an
 agent searches decisions for the subject, and when it finds an earlier answer it cites the
