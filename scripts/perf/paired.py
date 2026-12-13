@@ -5,6 +5,7 @@
               (--cli '<orbit args>' | --http '<GET path>')
               [--parity '<orbit args>' --parity-mask <field>...]
               [--parity-mask-row KEY=VALUE:FIELD...]
+              [--reset-mode {checksum,cached-checksum} | --keep]
               [--rounds 3] [--samples 10] [--warmup 1] [--gap-ms 250] [--bound-ms <n>]
               [--command-timeout 300] [--output-limit-bytes 16777216]
 
@@ -47,10 +48,12 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import NoReturn
 
 # Loaded by name after the insert: `python3 -I` keeps this directory off sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 fixture = importlib.import_module("fixture")
+fixture_reset = importlib.import_module("fixture_reset")
 common = importlib.import_module("perf_common")
 
 SCHEMA_VERSION = 1
@@ -693,6 +696,12 @@ class Harness:
         self.http_path = args.http
         self.qualifying_task_counts = dict(args.qualifying_task_count or [])
         self.reset_info = None
+        self.resetter = None
+        self.reset_mode = "full-restore" if args.keep else args.reset_mode or "checksum"
+        self.reset_reason = ("--keep requested separate full restores" if args.keep
+                             else "requested" if args.reset_mode else "default")
+        self.reset_runs: list[dict] = []
+        self.parity_evidence = None
         self.prepared: list[dict] = []
 
     def prepare(self, created: common.CreatedDirs) -> None:
@@ -725,13 +734,29 @@ class Harness:
                           "harness client, so it stays in the host network namespace",
             }
 
-    @staticmethod
-    def _sync_tree(src: Path, dest: Path, *extra_args: str) -> None:
-        try:
-            subprocess.run(["rsync", "-aX", *extra_args, "--",
-                            f"{src}/", f"{dest}/"], check=True)
-        except (OSError, subprocess.CalledProcessError) as error:
-            raise common.PerfRefusal(f"fixture reset failed: {error}") from error
+    def reset_report(self) -> dict:
+        return {
+            "requested_mode": self.args.reset_mode,
+            "mode": self.reset_mode,
+            "reason": self.reset_reason,
+            "setup_bytes_hashed": self.resetter.setup["bytes_hashed"] if self.resetter else 0,
+            "runs": list(self.reset_runs),
+        }
+
+    def refuse_reset(self, label: str, error: Exception) -> NoReturn:
+        self.reset_reason = f"{label}: {error}"
+        evidence = self.reset_report()
+        parity = self.parity_evidence or self.parity_report({}, {}, [], match=False)
+        common.write_json(self.out / "parity.json", {**parity, "fixture_reset": evidence})
+        common.write_json(self.out / "paired-summary.json", {
+            "schemaVersion": SCHEMA_VERSION,
+            "kind": "orbit-perf-paired-summary",
+            "verdict": "refused",
+            "reason": self.reset_reason,
+            "fixture_reset": evidence,
+        })
+        raise common.PerfRefusal(
+            f"fixture reset failed: {self.reset_reason}; refusing the run") from error
 
     def restore(self, label: str) -> dict:
         if self.args.keep:
@@ -745,12 +770,20 @@ class Harness:
             # copy before its full tree is written. Copy extended attributes too
             # so resets preserve whatever a full restore produced.
             common.disk_gate(template)
-            self._sync_tree(root, template)
+            self.resetter = fixture_reset.FixtureReset(root, template, self.reset_mode)
+            try:
+                self.resetter.initialize()
+            except (OSError, common.PerfRefusal) as error:
+                self.refuse_reset(label, error)
         else:
-            # Checksums detect equal-size, equal-mtime changes made by an arm;
-            # deletion removes newly created files, and -X clears or restores
-            # extended attributes left by an earlier arm.
-            self._sync_tree(template, root, "--checksum", "--delete")
+            counts = {"label": label, "bytes_hashed": 0, "files_copied": 0,
+                      "entries_deleted": 0, "status": "passed"}
+            self.reset_runs.append(counts)
+            try:
+                self.resetter.reset(counts)
+            except (OSError, common.PerfRefusal) as error:
+                counts["status"] = "refused"
+                self.refuse_reset(label, error)
         return self.reset_info
 
     def prepare_arm(self, arm: str, info: dict, env: dict, label: str) -> None:
@@ -867,6 +900,9 @@ class Harness:
         reference = json.dumps(arms["base"], sort_keys=True)
         differing = [arm for arm in ARMS if json.dumps(arms[arm], sort_keys=True) != reference]
         # Identical failures compare equal, so content equality alone is not a match.
+        return self.parity_report(arms, failures, differing, match=not failures and not differing)
+
+    def parity_report(self, arms: dict, failures: dict, differing: list[str], *, match: bool) -> dict:
         return {
             "schemaVersion": SCHEMA_VERSION,
             "kind": "orbit-perf-parity",
@@ -875,9 +911,10 @@ class Harness:
             "masks": self.masks,
             "row_masks": [spec.text for spec in self.row_masks],
             "limits": self.limits(),
+            "fixture_reset": self.reset_report(),
             "prepare": {"commands": [" ".join(argv) for argv in fixture.PREPARE_COMMANDS],
                         "runs": list(self.prepared)},
-            "match": not failures and not differing,
+            "match": match,
             "differing_arms": differing,
             "observation_failures": failures,
             "arms": arms,
@@ -954,6 +991,7 @@ class Harness:
                 "Shorten the --qualifying-task-count names to fit")
         manifest_summary_path.write_text(manifest_summary_text)
         parity = self.parity()
+        self.parity_evidence = parity
         common.write_json(self.out / "parity.json", parity)
         if not parity["match"]:
             raise common.PerfRefusal(
@@ -998,6 +1036,7 @@ class Harness:
                          **self.limits()},
             "prepare": {"commands": [" ".join(argv) for argv in fixture.PREPARE_COMMANDS],
                         "runs": self.prepared},
+            "fixture_reset": self.reset_report(),
             "round_order": order,
             "revisions": {role: {k: self.provenance["revisions"][role][k]
                                  for k in ("commit", "tree", "binary_sha256")}
@@ -1154,7 +1193,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-limit-bytes", type=positive, default=DEFAULT_OUTPUT_LIMIT_BYTES,
                         help="stdout bytes one parity or CLI sample command may write before "
                              "its process group is killed and the run refused")
-    parser.add_argument("--keep", action="store_true", help="keep restored roots and work dirs")
+    reset = parser.add_mutually_exclusive_group()
+    reset.add_argument("--keep", action="store_true", help="keep separate full restores and work dirs")
+    reset.add_argument("--reset-mode", choices=("checksum", "cached-checksum"),
+                       help="fixed-root reset strategy (default: checksum)")
     args = parser.parse_args(argv)
     if args.lane_wait is None:
         lane_wait = os.environ.get("ORBIT_PERF_LANE_WAIT_SECONDS")
