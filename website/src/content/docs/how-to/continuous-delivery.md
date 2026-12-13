@@ -57,6 +57,66 @@ orbit run show "$PILOT_RUN_ID"
 orbit task show "$TASK_ID" --fields status,context_files
 ```
 
+### Pilot notes
+
+A workspace can have the pilot write a short note on a task under each label the
+workspace names, and leave a label out when it has nothing to say. Notes sit in
+the assessment beside the context files and complexity. Read them as advice: they
+cannot change the assessment's findings, approve a task or hold one.
+
+Map each label to a committed instruction file in the workspace's
+`config.toml`:
+
+```toml
+[workflow.pilot_notes.review_focus]
+instruction = "instructions/review-focus.md"
+
+[workflow.pilot_notes.global_note]
+instruction = false # switch off a note with this label from global config
+```
+
+- A label starts with a lowercase ASCII letter, then uses only lowercase
+  letters, digits, `_` or `-`, and is at most 32 characters.
+- `instruction` is a repository-relative path with `/` separators, with no `..`
+  and no absolute path. The file is at most 4 KiB, valid UTF-8 and not blank.
+- The pilot reads the file from the commit it prepares against, not from your
+  worktree, so commit the file before you pilot.
+- A workspace table replaces the global table with the same label. A workspace
+  allows at most four active notes.
+
+A bad label, a fifth active note or a bad path is a config error. A missing,
+empty, oversized or non-UTF-8 file switches off only its own label for that run,
+and the pilot still runs. `orbit doctor --check pilot-notes` finds unusable
+files. Edit `config.toml` directly: `orbit config get` and `orbit config set` do
+not handle this table.
+
+The pilot receives each file's text under a `Pilot notes` section of its prompt
+and returns at most one note per label. Each note is plain text of up to 1 KiB.
+Orbit drops a returned note, without an error, when it is a fifth or later note,
+names an unknown label, repeats a label (the first stands), is empty, is too
+large or is not plain text. A later pilot replaces the notes of the previous
+assessment as a whole.
+
+To read the notes:
+
+- **CLI:** `orbit task show "$TASK_ID"` prints a `Pilot notes:` block after the
+  comments, with one bullet per note as `label: text`. `--fields pilot_notes`
+  returns the same notes as JSON: `[]` when the latest assessment has none, and
+  `null` when the task has no assessment.
+- **Run:** `orbit run show "$PILOT_RUN_ID"` lists a `Pilot notes:` line for each
+  pilot dispatch, naming each label's file and the revision it was read at. It
+  does not print the note text.
+- **Dashboard:** the pilot's comment on a task shows its summary, with each
+  note beneath it under its label.
+- **Audit:** `activity.pilot_notes_applied` records each label's file, revision,
+  SHA-256 and size, or why the label was switched off. It never records the
+  text.
+
+Orbit never reads what a note says. Admission, attention, the drain and
+freshness ignore notes, so a note never holds a task, approves one or makes a
+piloted task stale. Check the pilot run and its context files before you
+approve, as above.
+
 ### If you edit a piloted task
 
 Editing the description or acceptance criteria makes the assessment stale.
