@@ -498,22 +498,29 @@ function degradedGroupNode(group) {
 
 // Collapsed behind a one-line summary while actionable items follow it, so
 // the queue stays on the first screen; open when it is all there is to read.
-function degradedSectionNode(entries, expanded, revision) {
+// Until the operator toggles it the default follows the queue on every
+// refresh; once toggled (`touched`), their choice holds for the visit.
+function degradedSectionNode(entries, expanded, touched, revision) {
   const groups = groupDegraded(entries);
+  const summary = el("summary", { class: "attention-degraded-title" }, [
+    el("span", { text: "Degraded coverage" }),
+    el("span", {
+      class: "attention-degraded-count",
+      text: plural(entries.length, "source"),
+    }),
+  ]);
+  // A click also covers Enter and Space on the summary; programmatic `open`
+  // changes do not fire it.
+  summary.addEventListener("click", () => { section.dataset.touched = "1"; });
   const section = el("details", { class: "attention-degraded", "aria-label": "Degraded hosts and sources" }, [
-    el("summary", { class: "attention-degraded-title" }, [
-      el("span", { text: "Degraded coverage" }),
-      el("span", {
-        class: "attention-degraded-count",
-        text: plural(entries.length, "source"),
-      }),
-    ]),
+    summary,
     el("ul", { class: "attention-degraded-list" }, groups.map(degradedGroupNode)),
   ]);
   section.open = expanded;
+  if (touched) section.dataset.touched = "1";
   section.dataset.key = "attention-degraded";
   section.dataset.visit = String(revision);
-  section.dataset.hash = JSON.stringify([revision, entries]);
+  section.dataset.hash = JSON.stringify([revision, entries, touched ? "touched" : expanded]);
   return section;
 }
 
@@ -578,7 +585,8 @@ function renderBody() {
   if (degraded.length > 0) {
     const previous = body.querySelector(":scope > .attention-degraded");
     const sameVisit = previous && previous.dataset.visit === String(current.visit.revision);
-    nodes.push(degradedSectionNode(degraded, sameVisit ? previous.open : items.length === 0, current.visit.revision));
+    const touched = Boolean(sameVisit && previous.dataset.touched === "1");
+    nodes.push(degradedSectionNode(degraded, touched ? previous.open : items.length === 0, touched, current.visit.revision));
   }
   if (acknowledged.length > 0) {
     nodes.push(acknowledgedSectionNode(acknowledged));
