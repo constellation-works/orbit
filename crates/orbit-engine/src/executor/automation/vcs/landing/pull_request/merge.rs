@@ -14,9 +14,8 @@ use crate::executor::automation::vcs::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::commit::squash_merge_fields;
 use crate::executor::automation::vcs::landing::intent::reconcile_intent;
 use crate::executor::automation::vcs::landing::observe::observe_candidate;
-use crate::executor::automation::vcs::landing::record::{
-    behind_base, complete, hold_pr, record, refuse_pr,
-};
+use crate::executor::automation::vcs::landing::record::{behind_base, complete, record, refuse_pr};
+use crate::executor::automation::vcs::landing::run::hold_forge_unavailable;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::{draft_recovery, resolve_permitted_merge};
 use crate::executor::automation::vcs::pr_answers::answers::{
@@ -420,14 +419,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             let reason = format!(
                 "pull request #{number} could not be merged: {diagnostic}; no merge request reached GitHub, so the candidate stays in review; retry landing when the forge is available"
             );
-            return Err(hold_pr(
+            return Err(hold_forge_unavailable(
                 host,
                 context,
                 &json!({"transport_retry_exhausted": true}),
-                false,
-                DeliveryRefusal::ForgeObservationUnavailable,
                 &reason,
-            )?);
+                OrbitError::Execution(reason.clone()),
+            ));
         }
         let refusal = match ReviewedMergeOutcome::from_response(&response) {
             // Merged is what the provider reports, not what we asked for.
