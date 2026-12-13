@@ -108,9 +108,10 @@ occupied holder is refused until the open request is answered. Act requests
 reuse by act digests (compared per answer in order) and filer; question
 wording is ignored. Supplying `--task` limits an act-request match to that
 holder. The same filer can retry the same acts with a revised question and get
-the existing request. If that holder already has a different open request —
-for example, the same question with changed acts — the raise is refused until
-it is answered.
+the existing request. If that holder already has a different open agent or act
+request — for example, the same question with changed acts — the raise is
+refused until it is answered. An approval request that the
+[digest](#request-an-approval-digest) raised on that holder does not block it.
 
 A workspace holds at most 20 open agent-raised requests, and one filer at most
 5. Past either cap the raise is refused.

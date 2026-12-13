@@ -135,14 +135,14 @@ For a denied Orbit write whose tool and targets are known, attach concrete
 The request has gate `agent_request` and `raised_by` `agent_request`. A plain
 request matches an open request on the same task when the question (ignoring
 case and spacing), topic and option count match: it returns with
-`deduplicated: true` and writes nothing. A different option count on that
-occupied task is refused until answered.
+`deduplicated: true` and writes nothing.
 
 An act request matches on its per-answer act digests (in answer order) and
 filer, ignoring wording and `topic`; a supplied `task_id` limits the match to
 that task
-([Acts](tool-surface-decisions-acts.md#raising)). A task holds one open request:
-a raise on a task holding another is refused until answered.
+([Acts](tool-surface-decisions-acts.md#raising)). A task holds one open
+agent-raised request: a raise on a task holding another is refused until
+answered. A digest approval does not count.
 
 Open agent-raised requests are capped at 20 per workspace, 5 per filer (the
 session, not an input `model`) and 5 per MCP session. Past a cap, or on a task
