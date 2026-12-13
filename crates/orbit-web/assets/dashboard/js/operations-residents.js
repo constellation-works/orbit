@@ -10,7 +10,7 @@
 // behind /api/residents; the server keeps the mandate rules, so a refused
 // write shows the server's own message.
 
-import { captureWorkspaceVisit, detailsPanel, el, escCloseButton, fetchJson, formatDateTime, getClockZone, infoHint, isAggregateView, onWorkspaceChange, renderPanelPlaceholder, requestJson, requestPanel, taskHref } from './common.js';
+import { captureWorkspaceVisit, detailsPanel, el, escCloseButton, fetchJson, formatDateTime, getClockZone, infoHint, isAggregateView, isWorkspaceListReady, onWorkspaceChange, renderPanelPlaceholder, requestJson, requestPanel, taskHref } from './common.js';
 import { actionReason, explainUnavailable, feedback, selectedWorkspaceName } from './operations-shared.js';
 import { recordRoutedHref } from './router.js';
 
@@ -46,6 +46,9 @@ const when = (value) => (value ? formatDateTime(value) : "none");
 // refresh rebuilds the pane from it; a workspace switch clears it.
 const ui = {
   revision: null,
+  workspace: null,
+  routedBeforeDiscovery: false,
+  routeDropped: false,
   payload: null,
   selected: null,
   lastOpenedBy: null,
@@ -60,14 +63,21 @@ function residentsPaneActive() {
 
 function resetUiFor(visit) {
   if (ui.revision === visit.revision) return;
-  // A detail route set before the first payload names the deep link's target.
-  // A bare deep link routes before the workspace is discovered, so that first
-  // workspace resolution keeps the route instead of dropping it.
-  const routeBeforePayload = ui.payload ? null : ui.selected;
+  // A bare deep link routes before the workspace list is read, with no
+  // workspace chosen. Discovery then picks one, and that first resolution keeps
+  // the route. Any other change, such as a picker switch while the first
+  // Residents read is pending, is the operator leaving: it drops the route.
+  const keepRoute = Boolean(ui.selected && !ui.payload && ui.routedBeforeDiscovery
+    && ui.workspace == null && visit.workspace != null);
+  const routeBeforePayload = keepRoute ? ui.selected : null;
+  const routeDropped = ui.routeDropped || (Boolean(ui.selected) && !keepRoute);
   closeResidentStart();
   closeResidentDetailProgrammatic();
   Object.assign(ui, {
     revision: visit.revision,
+    workspace: visit.workspace,
+    routedBeforeDiscovery: false,
+    routeDropped,
     payload: null,
     selected: routeBeforePayload,
     lastOpenedBy: routeBeforePayload ? ui.lastOpenedBy : null,
@@ -131,6 +141,8 @@ export function setResidentDetailId(taskId) {
   const changed = ui.selected !== next;
   ui.selected = next;
   ui.lastOpenedBy = next;
+  ui.routedBeforeDiscovery = !isWorkspaceListReady();
+  ui.routeDropped = false;
   if (changed) ui.pending = null;
   if (ui.payload) {
     renderResidentDetailDialog(ui.payload, true);
@@ -1714,6 +1726,13 @@ function renderResidents(payload, deliberate = false) {
   if (!body) return;
   resetUiFor(captureWorkspaceVisit());
   ui.payload = payload;
+  // A scope switch dropped the open route, but the address still names it. Settle
+  // it on the list in place, as a missing target does, with no new history entry.
+  if (ui.routeDropped && !ui.selected && /^#tasks\/residents\/.+/.test(window.location.hash)) {
+    window.history.replaceState(window.history.state, "", "#tasks/residents");
+    recordRoutedHref();
+  }
+  ui.routeDropped = false;
   const mandates = payload?.mandates || [];
   const seats = Array.isArray(payload?.seats) ? payload.seats : [];
   const configuredSeats = configuredSeatNames(payload);
