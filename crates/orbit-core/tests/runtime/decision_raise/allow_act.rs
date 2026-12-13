@@ -12,11 +12,13 @@ use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::{EngineHost, start_test_run_broker};
 use orbit_engine::{PluginBrokerHandle as _, PluginBrokerRun, RunLifecycle as _};
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_tools::plugin::BrokeredCaller;
 use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::task::{
-    ACT_ALLOW_ACTOR, DecisionActState, DecisionGate, DecisionRequest, DecisionRequestState,
-    TaskArtifact, TaskStatus,
+    ACT_ALLOW_ACTOR, ActAllowCitation, DECISION_ANSWERED_EVENT, DecisionActRow, DecisionActState,
+    DecisionGate, DecisionRequest, DecisionRequestState, TASK_EVENTS_FILE_NAME, TaskArtifact,
+    TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::ActivityToolDenyPolicy;
@@ -26,6 +28,17 @@ use std::path::{Path, PathBuf};
 
 use super::Fixture;
 use super::script_act::{install_gated_worker, install_worker, only_row, settled, status};
+
+/// What a spawn should find in the stored citation.
+#[derive(Clone, Copy)]
+enum StoredOrigin {
+    /// The flag this binary writes for a resident settlement.
+    True,
+    /// An explicit `false`, which this binary omits when it writes.
+    False,
+    /// The field absent, as a citation written before it existed.
+    Missing,
+}
 
 /// The fixture checkout's `src` directory on its physical path: the
 /// directory every entry here names.
@@ -216,6 +229,88 @@ fn request(fx: &Fixture, holder: &str) -> DecisionRequest {
     task::get_task_decision_requests(fx.runtime.run(), holder)
         .unwrap()
         .remove(0)
+}
+
+/// The citation the holder's settlement stored, as a later read reloads it.
+fn stored_citation(fx: &Fixture, holder: &str) -> ActAllowCitation {
+    request(fx, holder)
+        .resolution
+        .expect("the settlement answered the request")
+        .allowed
+        .expect("the settlement recorded the entry")
+}
+
+fn events_log(fx: &Fixture, holder: &str) -> PathBuf {
+    let root = fx.runtime.global_root();
+    let registry = TaskRegistryStore::open(&task_registry_path(&root)).unwrap();
+    registry
+        .canonical_task_bundle_path(&fx.runtime.workspace_id().unwrap(), holder)
+        .unwrap()
+        .join(TASK_EVENTS_FILE_NAME)
+}
+
+/// Rewrite the settled citation's `by_resident` flag in the holder's event
+/// log, then leave the worker to reload that record.
+fn plant_stored_origin(fx: &Fixture, holder: &str, origin: StoredOrigin) {
+    let path = events_log(fx, holder);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut planted = false;
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let mut row: Value = serde_json::from_str(line).unwrap();
+        if row.get("type").and_then(Value::as_str) == Some(DECISION_ANSWERED_EVENT) {
+            let note = row["note"]
+                .as_str()
+                .expect("the answer carries its resolution")
+                .to_string();
+            let mut resolution: Value = serde_json::from_str(&note).unwrap();
+            let allowed = resolution
+                .get_mut("allowed")
+                .and_then(Value::as_object_mut)
+                .expect("the answer recorded the entry");
+            assert_eq!(
+                allowed.get("by_resident"),
+                Some(&json!(true)),
+                "a resident settlement stores the flag"
+            );
+            match origin {
+                StoredOrigin::True => {}
+                StoredOrigin::False => {
+                    allowed.insert("by_resident".to_string(), json!(false));
+                }
+                StoredOrigin::Missing => {
+                    allowed.remove("by_resident");
+                }
+            }
+            row["note"] = json!(serde_json::to_string(&resolution).unwrap());
+            planted = true;
+        }
+        lines.push(serde_json::to_string(&row).unwrap());
+    }
+    assert!(planted, "no {DECISION_ANSWERED_EVENT} event in {text}");
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+}
+
+/// The refusal for a resident entry whose citation does not store origin.
+fn assert_unverified_origin(name: &str, row: &DecisionActRow) {
+    assert_eq!(row.state, DecisionActState::Failed, "{name}: {row:?}");
+    assert_eq!(
+        row.code.as_deref(),
+        Some(script_refusal::ACT_UNAVAILABLE),
+        "{name}: {row:?}"
+    );
+    let message = row.message.as_deref().unwrap_or("");
+    assert!(
+        message.contains("resident origin could not be verified"),
+        "{name}: {row:?}"
+    );
+    assert!(
+        message.contains("fresh settlement is required"),
+        "{name}: {row:?}"
+    );
 }
 
 /// The request waits for its approval: open, unanswered, nothing started.
@@ -530,7 +625,7 @@ fn assert_edit_between_raise_and_spawn_refuses(
     name: &str,
     before: &[&str],
     after: &[&str],
-) {
+) -> DecisionActRow {
     let cwd = src(fx);
     allow(fx, before);
     let (holder, raised) = raise_line(fx, name, &format!("mkdir {name}"), &cwd);
@@ -550,6 +645,7 @@ fn assert_edit_between_raise_and_spawn_refuses(
         "{name}: {row:?}"
     );
     assert!(!cwd.join(name).exists(), "{name} ran");
+    row
 }
 
 /// Raise `command` against `before`, hold the run's worker at its gate, edit
@@ -605,16 +701,18 @@ fn an_entry_edited_between_the_raise_and_the_spawn_runs_nothing() {
         &[&entry(&fx, "mkdir replaced", "any")],
         &[&entry(&fx, "mkdir *", "any")],
     );
-    // Tightened from `any` to `resident`.
-    assert_edit_between_raise_and_spawn_refuses(
+    // Tightened from `any` to `resident`. The citation this binary wrote
+    // omits `by_resident`, and the live entry is not proof of origin.
+    let tightened = assert_edit_between_raise_and_spawn_refuses(
         &fx,
         &gate,
         "tightened",
         &[&entry(&fx, "mkdir *", "any")],
         &[&entry(&fx, "mkdir *", "resident")],
     );
+    assert_unverified_origin("tightened", &tightened);
     // The entry deleted so a later `resident` entry shifts into its slot.
-    assert_edit_between_raise_and_spawn_refuses(
+    let shifted = assert_edit_between_raise_and_spawn_refuses(
         &fx,
         &gate,
         "shifted",
@@ -624,6 +722,7 @@ fn an_entry_edited_between_the_raise_and_the_spawn_runs_nothing() {
         ],
         &[&entry(&fx, "mkdir *", "resident")],
     );
+    assert_unverified_origin("shifted", &shifted);
     // A lowered limit, from the act's own to the entry's, and one entry's to another's.
     assert_edit_between_raise_and_spawn_refuses(
         &fx,
@@ -707,24 +806,102 @@ fn a_loosened_entry_between_the_raise_and_the_spawn_still_runs() {
     assert!(cwd.join("loosened").is_dir(), "loosened ran");
 }
 
-/// A record written before `by_resident` existed still reads, as not raised
-/// by a resident.
-fn a_citation_without_by_resident_still_reads() {
-    let citation: orbit_types::task::ActAllowCitation = serde_json::from_value(json!({
+/// `by_resident` persists only when true. Missing and explicit false both
+/// read false and serialize without the field, so a reader cannot tell a
+/// legacy citation from one a non-resident raised.
+fn a_citation_stores_resident_origin_only_as_true() {
+    let base = json!({
         "entry": "acts.allow[1]",
         "pattern": "mkdir *",
         "line": "mkdir one",
         "words": ["mkdir", "one"],
         "timeout_seconds": 120,
-    }))
-    .unwrap();
-    assert!(!citation.by_resident);
-    assert!(
-        serde_json::to_value(&citation)
-            .unwrap()
-            .get("by_resident")
-            .is_none()
-    );
+    });
+    let load = |mut value: Value, flag: Option<bool>| {
+        if let Some(flag) = flag {
+            value["by_resident"] = json!(flag);
+        }
+        serde_json::from_value::<ActAllowCitation>(value).unwrap()
+    };
+    let persisted = |citation: &ActAllowCitation| serde_json::to_value(citation).unwrap();
+
+    let missing = load(base.clone(), None);
+    assert!(!missing.by_resident);
+    let missing_again = persisted(&missing);
+    assert!(missing_again.get("by_resident").is_none());
+
+    let explicit = load(base.clone(), Some(false));
+    assert!(!explicit.by_resident);
+    assert_eq!(persisted(&explicit), missing_again);
+
+    let resident = load(base, Some(true));
+    assert!(resident.by_resident);
+    let stored = persisted(&resident);
+    assert_eq!(stored["by_resident"], true);
+    let reloaded: ActAllowCitation = serde_json::from_value(stored).unwrap();
+    assert!(reloaded.by_resident);
+}
+
+/// An unchanged `by = "resident"` entry runs only when the reloaded citation
+/// stores `by_resident` true. A missing legacy field and an explicit false
+/// both refuse, and the live entry is not used to fill the gap.
+fn stored_resident_origin_decides_whether_an_unchanged_entry_runs() {
+    let fx = Fixture::new();
+    let gate = fx.global.join("act-worker-gate");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&gate)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo {}", gate.display());
+    install_gated_worker(&fx, &gate);
+    let cwd = src(&fx);
+    let resident = entry(&fx, "mkdir *", "resident");
+    allow(&fx, &[&resident]);
+
+    let release = |name: &str, origin: StoredOrigin, runs: bool| {
+        let (holder, raised) = raise_line_as_resident(&fx, name, &format!("mkdir {name}"), &cwd);
+        assert_eq!(raised["state"], "answered", "{name}: {raised}");
+        assert_eq!(
+            raised["resolution"]["allowed"]["by_resident"], true,
+            "{name}: {raised}"
+        );
+        let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
+            .as_str()
+            .expect("the settlement started the act's run")
+            .to_string();
+        plant_stored_origin(&fx, &holder, origin);
+        if matches!(origin, StoredOrigin::False) {
+            let raw = std::fs::read_to_string(events_log(&fx, &holder)).unwrap();
+            assert!(
+                raw.contains("\\\"by_resident\\\":false"),
+                "the spawn reloads an explicit false, not a missing field: {raw}"
+            );
+        }
+        let citation = stored_citation(&fx, &holder);
+        let again = serde_json::to_value(&citation).unwrap();
+        if runs {
+            assert!(citation.by_resident, "{name}");
+            assert_eq!(again["by_resident"], true, "{name}: {again}");
+        } else {
+            assert!(!citation.by_resident, "{name}");
+            assert!(again.get("by_resident").is_none(), "{name}: {again}");
+        }
+        // Opening the FIFO waits for the worker to read it; closing releases it.
+        drop(std::fs::OpenOptions::new().write(true).open(&gate).unwrap());
+        let row = only_row(&settled(&fx, &holder, &run_id));
+        let made = cwd.join(name);
+        if runs {
+            assert_eq!(row.state, DecisionActState::Applied, "{name}: {row:?}");
+            assert!(made.is_dir(), "{name} ran");
+        } else {
+            assert_unverified_origin(name, &row);
+            assert!(!made.exists(), "{name} ran");
+        }
+    };
+
+    release("kept", StoredOrigin::True, true);
+    release("legacy", StoredOrigin::Missing, false);
+    release("explicit", StoredOrigin::False, false);
 }
 
 crate::scenario_table!(
@@ -737,5 +914,6 @@ crate::scenario_table!(
     a_failed_run_of_a_settled_line_is_an_attention_item,
     an_entry_edited_between_the_raise_and_the_spawn_runs_nothing,
     a_loosened_entry_between_the_raise_and_the_spawn_still_runs,
-    a_citation_without_by_resident_still_reads,
+    a_citation_stores_resident_origin_only_as_true,
+    stored_resident_origin_decides_whether_an_unchanged_entry_runs,
 );

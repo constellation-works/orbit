@@ -23,8 +23,10 @@ pub struct ActAllowCitation {
     /// The run's limit: the entry's `timeout_seconds` when it sets one,
     /// otherwise the act's.
     pub timeout_seconds: u64,
-    /// Whether the raiser was a resident the entry's `by = "resident"`
-    /// admits. A record written before this field reads `false`.
+    /// Whether this settlement recorded that a resident the entry admits
+    /// raised the act. Missing and `false` both read as `false` and are
+    /// omitted on write, so they do not say who raised it. A later run of
+    /// a `by = "resident"` entry requires this flag to be `true`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_resident: bool,
 }
