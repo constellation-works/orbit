@@ -233,6 +233,12 @@ pub(super) struct AppendedLogBatch {
     pub(super) cursor: u64,
 }
 
+/// Where each feed starts: an explicit resume cursor, else its current end.
+struct StreamStarts {
+    operational: FeedCursor,
+    agent: FeedCursor,
+}
+
 fn global_log_stream_gate() -> &'static LogStreamGate {
     static GATE: OnceLock<LogStreamGate> = OnceLock::new();
     GATE.get_or_init(|| LogStreamGate::new(LOG_STREAM_MAX_CONCURRENT))
@@ -302,7 +308,10 @@ pub(super) async fn stream_log(
             q.agent_from.map(FeedCursor::legacy),
         ),
     };
-    let rx = match spawn_log_sse_frames(path, filters, permit, resume, agent_resume, home) {
+    // Anchor a fresh stream's feeds before the response exists: a record
+    // appended after the client sees the connection must reach it.
+    let starts = resolve_stream_starts(&path, resume, agent_resume);
+    let rx = match spawn_log_sse_frames(path, filters, permit, starts, home) {
         Ok(rx) => rx,
         Err(error) => {
             return server_error(orbit_common::OrbitError::Execution(format!(
@@ -466,25 +475,38 @@ fn log_filters(query: &LogQuery) -> Result<LogFilters, orbit_common::OrbitError>
     )
 }
 
+/// Capture the starting cursors on the caller's thread, before the worker
+/// spawns and before the response is returned, so worker scheduling cannot
+/// move a fresh stream's start past records appended after the connection.
+fn resolve_stream_starts(
+    path: &std::path::Path,
+    resume_offset: Option<FeedCursor>,
+    agent_resume_offset: Option<FeedCursor>,
+) -> StreamStarts {
+    let operational = resume_offset.unwrap_or_else(|| FeedCursor::at_end(path));
+    let agent = agent_resume_offset.unwrap_or_else(|| {
+        orbit_common::observability::logging::agent_jsonl_log_path(path)
+            .map_or_else(|| FeedCursor::legacy(0), |agent| FeedCursor::at_end(&agent))
+    });
+    StreamStarts { operational, agent }
+}
+
 fn spawn_log_sse_frames(
     path: PathBuf,
     filters: LogFilters,
     permit: OwnedSemaphorePermit,
-    resume_offset: Option<FeedCursor>,
-    agent_resume_offset: Option<FeedCursor>,
+    starts: StreamStarts,
     home: Option<String>,
 ) -> std::io::Result<mpsc::Receiver<String>> {
     let (tx, rx) = mpsc::channel(LOG_STREAM_CHANNEL_DEPTH);
     thread::Builder::new()
         .name("orbit-web-log".into())
         .spawn(move || {
-            let start = resume_offset.unwrap_or_else(|| FeedCursor::at_end(&path));
+            let StreamStarts {
+                operational: start,
+                agent: agent_start,
+            } = starts;
             let agent_path = orbit_common::observability::logging::agent_jsonl_log_path(&path);
-            let agent_start = agent_resume_offset.unwrap_or_else(|| {
-                agent_path
-                    .as_ref()
-                    .map_or_else(|| FeedCursor::legacy(0), |path| FeedCursor::at_end(path))
-            });
             // Permit is dropped when this thread exits, which happens within one
             // idle poll interval — or one batch of a replay — of the client
             // disconnecting (tx.is_closed()).
