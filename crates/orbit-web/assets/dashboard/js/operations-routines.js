@@ -128,10 +128,10 @@ function trialText(trial) {
 
 // The history line of a tripped routine. The error class is named only when
 // it adds to "failed", so the line never repeats the word.
-function trippedText(routine) {
+function trippedText(routine, { includeTrial = true } = {}) {
   const breaker = trippedBreaker(routine);
   const cause = breaker.error_class && breaker.error_class !== "failed" ? ` (${breaker.error_class})` : "";
-  const trial = trialText(breakerTrial(routine, breaker));
+  const trial = includeTrial ? trialText(breakerTrial(routine, breaker)) : "";
   return `Tripped after repeated failures${cause}${trial ? ` · ${trial}` : ""}`;
 }
 
@@ -147,11 +147,8 @@ function trialCell(trial) {
 }
 
 function trialDetail(trial) {
-  if (trial.kind === "running") return "In flight";
   if (trial.kind === "timed") return `Expected ${time(trial.at)}`;
   if (trial.kind === "due") return `Expected ${time(trial.at)}, not fired yet`;
-  if (trial.kind === "event") return "Armed, waits for its next event";
-  if (trial.kind === "none") return "No trial armed";
   return "Not armed: the routine is not active";
 }
 
@@ -546,7 +543,7 @@ function routineRow(payload, routine, workspaceId) {
   const identity = el("div", { class: "operation-identity" }, [
     el("strong", { text: routine.name }),
     state === "blocked" ? el("span", { class: "operation-state blocked", text: "blocked" }) : null,
-    breaker ? el("span", { class: "operation-state blocked", text: "tripped", title: trippedText(routine) }) : null,
+    breaker ? el("span", { class: "operation-state blocked", text: "tripped" }) : null,
     routine.automation?.condition?.stall ? el("span", { class: "operation-state blocked", text: "stalled" }) : null,
   ]);
   const condition = routine.automation?.condition;
@@ -576,7 +573,7 @@ function routineRow(payload, routine, workspaceId) {
     : [el("span", { class: "operation-cell-main muted", text: "Never" })];
   lastRun.push(routineFireStrip(routine, workspaceId));
   if (breaker || routine.failure_streak?.count) {
-    lastRun.push(el("span", { class: "operation-cell-sub routine-failure-streak", text: routineFailureText(routine) }));
+    lastRun.push(el("span", { class: "operation-cell-sub routine-failure-streak", text: breaker ? trippedText(routine, { includeTrial: false }) : routineFailureText(routine) }));
   }
   card.append(...[
     el("div", { class: "operation-row-head" }, [
@@ -613,7 +610,7 @@ function routineRow(payload, routine, workspaceId) {
         field("Last fire", fire ? time(fire.finished_at || fire.started_at) : "Never"),
         field("Linked run / outcome", fire ? `${fire.run_id || "No run"} · ${fire.state}` : "No fire recorded"),
         breaker ? field("Circuit breaker", `Tripped ${time(breaker.tripped_at)} · ${breaker.error_class || "failed"} · trip ${breaker.trips}${breaker.last_run_id ? ` · run ${breaker.last_run_id}` : ""}`) : null,
-        breaker ? field("Trial", trialDetail(trial)) : null,
+        breaker && ["timed", "due", "idle"].includes(trial.kind) ? field("Trial", trialDetail(trial)) : null,
       ].filter(Boolean)),
       renderAutomation(routine.automation, `${detailsKey}:automation`, { kind: "routine", name: routine.name, workspace: workspaceId }),
       routine.description ? el("p", { class: "operation-description", text: routine.description }) : null,
