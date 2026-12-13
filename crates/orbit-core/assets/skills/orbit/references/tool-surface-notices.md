@@ -50,8 +50,13 @@ terms: it may also post `warn`, needs no linked task or evidence, and keeps one
 `info` status line under `resident:<mandate>:status` whose expiry Orbit sets to
 twice the mandate's heartbeat (naming an expiry there is refused).
 
-Each post of a resident's notice renews it: a warn lasts 72 h from the post, at
-most 168 h. An omitted key on a resident's warn is `resident:<mandate>:` plus
+A resident warning lasts 72 h by default, at most 168 h. Repeating the
+same ask and evidence within 24 h does not renew it or count another report.
+Change the title when the ask changes. When a warning cites a decision,
+the sweep checks its answer and any required applications before closing
+it, even if a linked task is already done.
+
+An omitted key on a resident's warn is `resident:<mandate>:` plus
 the usual derived key. Keys under `resident:` are refused for every other
 poster. Its limits are 10 open non-status asks per mandate (a warn and the incident it escalated into count as one), with its
 mandatory status line exempt from that count.

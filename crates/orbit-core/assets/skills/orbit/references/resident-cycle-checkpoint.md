@@ -55,7 +55,8 @@ for an act that needs a right this cycle lacks:
   cap refusal or any other raise that returned no id. A warn never carries a
   choice alone.
 - A warn lasts 72 hours from its last post. Re-post one that still stands when
-  its ask changes and at least once a day; one you stop re-posting lapses.
+  its ask or evidence changes, or as a daily reminder once 24 hours have
+  elapsed since `updated_at`. Skip all other unchanged posts.
 - Record each warn that still stands in every checkpoint you write, re-posted
   this cycle or not, as an `actions[]` entry of kind `warn` (`subject` its
   dedupe key, `ref` its title), and each blocked reason you carry as kind
@@ -134,7 +135,11 @@ open warn this mandate posted, so none is missed.
    it unblocked. Record no `warn` action for it.
 3. The condition changed but still needs the operator: re-post the same key
    with the new ask. The new wording restarts the restatement count.
-4. The read confirms it still stands: restate it unchanged.
+4. If it still stands, carry the same checkpoint entry. Skip the notice write
+   until the daily reminder. An answer alone does not prove an action ran.
+   Check `resolution.act_apply.rows` or `resolution.apply` for success. Keep
+   failed or uncertain actions visible with a next step, verify the target
+   and never retry them automatically.
 5. The read failed or was refused: the condition is unknown. Keep the warn,
    say in its body that you could not confirm it, and never restate an
    unconfirmed ask as if you had checked it.

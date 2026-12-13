@@ -172,7 +172,7 @@ impl ValidatedPost {
             self.fingerprint_request.expires_at,
         );
         if let Some(resident) = &poster.resident {
-            // Every post of a resident's notice renews it, so one that is
+            // Each accepted resident update renews the notice, so one that is
             // no longer re-posted lapses: the status line after twice the
             // heartbeat, anything else after its kind's default.
             if self.status_line {
@@ -457,7 +457,12 @@ pub(super) fn validate_notice_post(
             "a resident's status line is an info notice; post an operator ask as a warn under its own key",
         ));
     }
-    let close_on_linked_done = linked_task.is_some() && close_on_linked_done.unwrap_or(true);
+    // A decision can still need intervention after its context task completes.
+    let close_on_linked_done = linked_task.is_some()
+        && close_on_linked_done.unwrap_or(true)
+        && !(poster.resident.is_some()
+            && kind == NoticeKind::Warn
+            && evidence.iter().any(|item| item.kind == "decision"));
     fingerprint_request.body.get_or_insert_default();
     fingerprint_request
         .dedupe_key

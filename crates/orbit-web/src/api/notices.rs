@@ -88,6 +88,9 @@ fn ended_label(notice: &Notice) -> Option<String> {
                 orbit_types::record::NoticeCloseCause::ResidentMandateEnded => {
                     Some("resident mandate ended".to_string())
                 }
+                orbit_types::record::NoticeCloseCause::ResidentWarningResolved => {
+                    Some("resident warning resolved".to_string())
+                }
                 orbit_types::record::NoticeCloseCause::Manual => {
                     let mut by = closed.by.class.as_str().to_string();
                     if let Some(crew) = &closed.by.crew {

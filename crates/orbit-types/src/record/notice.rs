@@ -149,6 +149,7 @@ pub enum NoticeCloseCause {
     Manual,
     LinkedTaskDone,
     ResidentMandateEnded,
+    ResidentWarningResolved,
 }
 
 /// The home workspace of a notice.

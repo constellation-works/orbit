@@ -24,7 +24,7 @@
 //! condition behind every one and closes or updates it once it changed.
 
 use orbit_common::OrbitError;
-use orbit_types::record::{EffectiveStatus, Notice, NoticeEvidence, NoticeKind};
+use orbit_types::record::{EffectiveStatus, Notice, NoticeCloseCause, NoticeEvidence, NoticeKind};
 use orbit_types::workflow::ResidentCheckpoint;
 use serde_json::{Value, json};
 
@@ -111,14 +111,28 @@ impl StandingWarns<'_> {
         let mut entries = Vec::new();
         for mut ask in standing(checkpoints) {
             if ask.kind == WARN_KIND {
-                ask.pull_request = notices
+                let latest = notices
                     .iter()
-                    .find(|notice| {
+                    .filter(|notice| {
                         notice.dedupe_key == ask.subject
                             && notice.kind == NoticeKind::Warn
-                            && notice.status == EffectiveStatus::Open
                             && notice.workspace.id == home
                     })
+                    .max_by_key(|notice| notice.opened_at);
+                if latest
+                    .and_then(|notice| notice.closed.as_ref())
+                    .is_some_and(|closed| {
+                        matches!(
+                            closed.cause,
+                            NoticeCloseCause::ResidentWarningResolved
+                                | NoticeCloseCause::LinkedTaskDone
+                        )
+                    })
+                {
+                    continue;
+                }
+                ask.pull_request = latest
+                    .filter(|notice| notice.status == EffectiveStatus::Open)
                     .and_then(|notice| self.pull_request_number(notice));
             }
             let covering = match ask.pull_request {

@@ -632,6 +632,20 @@ Fleet notices have no configuration keys [ORB-22808]. Former `notice.*` keys or 
 | Resident cycle status line | Twice the mandate's heartbeat | — |
 | Orbit line for a paused, taken-over or stopped mandate | 168 hours | — |
 
+For a resident warning with structured evidence, changing only the body does
+not renew the notice. Change the title when the ask changes. A new cycle
+can renew an unchanged warning after 24 hours. Checkpoints still record
+standing asks for escalation. Resident metrics report `warnings.actions`
+and `warnings.unique_issues` (distinct warning keys in the window).
+
+The workspace notice sweep runs even when a resident cannot cycle. It closes
+task-only warnings when every cited local task is done. For warnings with
+decision evidence, the cited decisions take precedence over related tasks
+and pull requests. All must be answered, with successful application records
+for executable requests. A failed or uncertain application leaves the warning
+open with a next step. The sweep never retries an action or infers a forge
+outcome from a pull request number.
+
 ### Size, count, rate and retention limits
 
 | Limit | Fixed value |
