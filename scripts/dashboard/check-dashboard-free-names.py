@@ -15,9 +15,11 @@ def main():
     dashboard = root / "crates/orbit-web/assets/dashboard"
     if not dashboard.is_dir():
         parser.error(f"dashboard directory missing: {dashboard}")
-    # The vendored UMD bundles are third-party scripts, not dashboard modules.
+    # The vendored UMD bundles and installed npm packages are third-party
+    # scripts, not authored dashboard modules. node_modules/ is gitignored, so
+    # a git archive never contains it, but a local `npm install` does.
     files = sorted(str(path.relative_to(root)) for path in dashboard.rglob("*.js")
-                   if "vendor" not in path.relative_to(dashboard).parts)
+                   if not ({"vendor", "node_modules"} & set(path.relative_to(dashboard).parts)))
     if not files:
         parser.error(f"no dashboard modules found in {dashboard}")
     helper = Path(__file__).with_name("dashboard-free-names.cjs")
