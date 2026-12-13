@@ -21,10 +21,10 @@ Daniel approved this design [ORB-30319] on 2026-11-29; the membership view [ORB-
 
 The request offered three scopes: a full flow, a status view only, or the command line only. This design is the full flow, built in four steps with the status view first ([decisions](4_decisions.md#the-full-flow-view-first)).
 
-## 1. What exists today
+## 1. What existed before the build
 
-- **Registration is a command-line operation with no network step.** `orbit workspace init --role replica --owner <machine-id>` writes the workspace and checkout rows in this host's registry, binds the checkout in its coordination store and seeds `.orbit/`. It never contacts the owner. Its logic lives in the command-line crate, so no other surface can call it.
-- **The dashboard reads workspaces and cannot register one.** `/api/workspaces` is a `GET`.
+- **Registration was a command-line operation with no network step.** `orbit workspace init --role replica --owner <machine-id>` wrote the workspace and checkout rows in this host's registry, bound the checkout in its coordination store and seeded `.orbit/`. It never contacted the owner. Its logic lived in the command-line crate, so no other surface could call it until [ORB-30351] moved it into `orbit-core`.
+- **The dashboard read workspaces and could not register one.** `/api/workspaces` was a `GET`; `POST /api/workspaces` was added by [ORB-30351].
 - **The Fleet view knows each host's workspaces.** `GET /api/hosts` returns, for each reachable host, its workspaces with `role`, `owner_machine_id`, `base_branch` and `ship_mode`. The Fleet view also renders the membership view across hosts [ORB-30349].
 - **One dashboard can act on another host's dashboard.** `/api/on/<host>/<path>` forwards a request to that host's own `orbit web serve` through an SSH local forward. An unsafe method needs the serving dashboard's operator session. The remote answers from its own stores under its own gates. Each tunnel checks the remote's `machine_id` first ([host forward](../remote-access/specs/host-forward.md)).
 - **The dashboard can already start a pull drain.** `POST /api/workflows/auto` with a `pull` selector submits it through the replica's pull path, as `orbit run auto --pull` does.
