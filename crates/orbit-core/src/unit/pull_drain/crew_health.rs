@@ -3,7 +3,7 @@
 
 use chrono::Utc;
 use orbit_store::contract::{FrictionAddParams, FrictionListFilter};
-use orbit_types::identity::{resolve_crew, same_crew_family};
+use orbit_types::identity::{crew_reference_base, resolve_crew, same_crew_family};
 use orbit_types::record::FrictionStatus;
 use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, CrewPoolExclusion};
 use serde_json::Value;
@@ -89,10 +89,13 @@ pub(crate) fn record_pool_crew_health(
             let quota =
                 unset_reason.is_none() && window_exclusion.is_some_and(lifts_with_provider_quota);
             let configured = resolve_crew(&name, crews).ok();
+            // The enable command names the `[crews.<name>]` table. A member at an
+            // effort (`carbon@high`) carries that suffix in its resolved name, which
+            // the config key cannot take.
             let disabled = configured
                 .as_ref()
                 .filter(|crew| !crew.enabled)
-                .map(|crew| crew.name.clone());
+                .map(|_| crew_reference_base(&name).to_string());
             let allowlist_excluded = unset_reason.is_none()
                 && window_exclusion.is_none()
                 && configured.as_ref().is_some_and(|crew| {
