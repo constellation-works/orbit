@@ -1096,8 +1096,10 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   armed cron trial — `next_trial_at` during backoff, `next_due` after
   scheduled admission, or current time for a bypass — and `null` when
   `trial_phase` is not `armed` or the routine waits for an event). The
-  dashboard Next hour timeline renders breaker trials solely from
-  `trial_phase` and `trial_expected_at` ([ORB-26124]).
+  dashboard Next hour timeline, routine row, history text and details render
+  breaker trials solely from `trial_phase` and `trial_expected_at`
+  ([ORB-26124]): a trial that waits for an event shows no time, and a running
+  trial shows no countdown.
 
 ---
 
