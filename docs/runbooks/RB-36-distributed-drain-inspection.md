@@ -77,7 +77,22 @@ With `before_pr` captured, each claimed PR leaf runs review between base synchro
 
 A `reject` or non-evidence `incomplete` verdict fails the leaf before push, and the owner blocks the task with the findings. An evidence-only `incomplete`, such as a macOS reviewer owing the Linux CodeQL run, holds instead.
 
-An owner `[[review.host_evidence]]` rule makes that hold deterministic: the leaf owes the check whatever its reviewer reports. A Linux owner fulfils `codeql`-only holds itself ([owner fulfilment](RB-04-codeql-local.md#owner-fulfilment)), and receipt of the evidence returns the task to the backlog for a run that resumes the held candidate without re-implementing it. The resumed gate counts that evidence on the resumed tree (or on a rebase whose patch is unchanged): when the hold named only host-evidence-rule evidence and the resumed tree is unchanged, admission decides `evidence_received`, the `review` step is skipped, and settlement reuses the held certificate; a fresh `admitted` or `resumed` decision still starts the reviewer.
+An owner `[[review.host_evidence]]` rule makes that hold deterministic: the leaf owes the check whatever its reviewer reports. A Linux owner fulfils `codeql`-only holds itself ([owner fulfilment](RB-04-codeql-local.md#owner-fulfilment)), and receipt of the evidence returns the task to the backlog. The next run resumes the kept candidate by one of two routes:
+
+- **Owner-local run.** Candidate resume recognizes the evidence receipt and reports `resumed_held`: the kept candidate is reapplied onto the current base and, when it applies cleanly, the implementer is skipped.
+- **Follower claim.** The claim carries a reference to the kept candidate that is never marked held, so a clean replay is `resumed_repaired` with a `continuation` repair. The leaf reapplies the candidate and still runs `implement_bundle` in continuation mode against it, so the implementer can report validation deferrals again. The claim does not carry the earlier deferral record. It never reports `resumed_held`.
+
+Neither route decides whether the reviewer runs. The review gate does, from the committed candidate:
+
+- **Reviewer skipped.** Admission decides `evidence_received`, the `review` step is skipped, and settlement reuses the held certificate. That needs every condition:
+  - the task has one evidence hold, and its held certificate is the same attempt, with the same task-meaning digest as the task now;
+  - every held requirement was owed by that certificate, and the hold is evidence-only;
+  - the certificate has no repair commits;
+  - the candidate tree equals the held tree, and the base tree equals the certificate's base tree;
+  - the passing evidence has arrived for the held tree.
+- **Reviewer runs.** If any condition fails, a fresh `admitted` or `resumed` decision starts the reviewer.
+
+A rebase that changes the base tree never skips the reviewer. When its whole-change patch is unchanged (`git patch-id --stable`), the gate carries the evidence onto the new tree, so the fresh review counts it and the check is not re-run. A changed patch re-requests the check. Carrying evidence and bypassing review are separate decisions.
 
 A passed verdict travels in the handoff, and the owner verifies the certificate against its own copy and captured check list. It also verifies exact-run and exact-head validation logs using its own required commands; a command-list mismatch fails closed.
 
@@ -101,7 +116,7 @@ A reviewer fix is revalidated on the leaf and pushed onto the PR under a lease. 
 
 The handoff carries before-landing evidence for the settled head, and the owner refuses a handoff without it, with before-PR evidence, or for another head. A leaf whose review does not approve fails with its PR open and unmerged.
 
-The claim's ship contract carries the `before_landing` review timing, so owner and followers need matching builds. The held PR rides the release settlement instead: `evidence_hold_release` puts `held_pull_request` on the settlement `ClaimEvidence` alongside `evidence_hold`, and the owner keeps it on the held candidate, so the run that resumes that candidate closes it once its own PR is open. Once that evidence arrives, a landing admission of `evidence_received` skips `landing_review` and settlement reuses the held certificate for the unchanged candidate (accepted verdict on the same held attempt); a fresh `admitted` or `resumed` decision still starts the reviewer. Readiness, refusals and the reviewer-crew requirement match `before_pr`, with the same reason codes.
+The claim's ship contract carries the `before_landing` review timing, so owner and followers need matching builds. The held PR rides the release settlement instead: `evidence_hold_release` puts `held_pull_request` on the settlement `ClaimEvidence` alongside `evidence_hold`, and the owner keeps it on the held candidate, so the run that resumes that candidate closes it once its own PR is open. Once that evidence arrives, a landing admission of `evidence_received` skips `landing_review` and settlement reuses the held certificate, under the same conditions as `before_pr` (see Before-PR review above): same candidate and base trees, evidence-only hold, no repair commits. Otherwise a fresh `admitted` or `resumed` decision starts the reviewer. The same two resume routes apply: an owner-local run resumes held, and a follower claim runs the implementer in continuation mode. Readiness, refusals and the reviewer-crew requirement match `before_pr`, with the same reason codes.
 
 ## Match toolchains, crews, validation commands and build budgets
 
