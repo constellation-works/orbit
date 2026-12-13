@@ -1318,9 +1318,9 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
 /// A pre-approved line whose entry is for residents (`by = "resident"`)
 /// settles at the raise when a resident cycle raises it through its broker:
 /// the broker's ledger key names the cycle's mandate in this workspace.
-/// Admitted as a security invariant the crate-root suites cannot reach:
-/// only an authenticated, granted resident call releases such an entry, and
-/// the broker that sets the key is crate-private.
+/// Unit-level check of the invariant also covered from the crate-root suites
+/// via `start_test_run_broker` plus `resident::begin_resident_cycle`:
+/// only an authenticated, granted resident call releases such an entry.
 #[test]
 fn a_resident_raise_of_a_pre_approved_line_settles_as_act_allow() {
     if crate::runtime::run_isolated_test(std::any::type_name_of_val(
