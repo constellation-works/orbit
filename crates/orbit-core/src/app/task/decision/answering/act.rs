@@ -31,6 +31,7 @@ use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::decision::act::moved_bindings;
+use crate::app::task::decision::backlog_return::refused_backlog_returns;
 use crate::app::task::decision::{ActAllows, ActCouncils};
 use crate::runtime::Run;
 use crate::runtime::{Base, Stored};
@@ -80,7 +81,7 @@ impl Drop for OperatorPressGuard {
 /// option with no acts completes the holder at once, as an agent request's
 /// does.
 pub(super) fn admit_act_answer(
-    rt: &Stored,
+    rt: &Run,
     request: &DecisionRequest,
     answer_id: &str,
     note: Option<&str>,
@@ -103,7 +104,10 @@ pub(super) fn admit_act_answer(
             ),
         ));
     };
-    let moved = moved_bindings(rt, &answer.acts)?;
+    let mut moved = moved_bindings(rt.stored(), &answer.acts)?;
+    // A backlog return the task's delivery refuses now is read again on the
+    // task as it stands, since no binding records what held it at the raise.
+    moved.extend(refused_backlog_returns(rt, &answer.acts));
     if !moved.is_empty() {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::RequestSuperseded,
