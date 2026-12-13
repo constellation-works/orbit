@@ -635,14 +635,17 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                     // identity it reuses [ORB-25864]: the Nth PR read starts the Nth
                     // snapshot.
                     let snapshot_reads = std::rc::Rc::new(std::cell::Cell::new(0));
-                    // The pre-mutation recheck resolves the workflow blob with
-                    // `git rev-parse` after the cached contents read. A 1s virtual
-                    // remainder is that process's wall-clock timeout, so one slow
-                    // spawn skips `gh run rerun` and the following observation is
-                    // the fourth PR read. Stay under the 15s per-read cap and above
-                    // that stall. The other cases keep a 1s budget.
-                    let max_wait_seconds: u64 = if case == "lost_reply" { 8 } else { 1 };
-                    let deadline_ms = 1_000 + max_wait_seconds * 1_000;
+                    // The virtual budget is also each read's real subprocess timeout,
+                    // so a slow spawn under CI contention would expire a read before
+                    // the clock the case scripts does. Every case gets a budget well
+                    // above any fixture latency and under the 15s per-read cap; the
+                    // pre-mutation `git rev-parse` of `lost_reply` needs it most,
+                    // since one slow spawn skips `gh run rerun` and makes the
+                    // following observation the fourth PR read. Expiry is set only by
+                    // moving the virtual clock past `deadline_ms`.
+                    let max_wait_seconds: u64 = 8;
+                    let budget_ms = max_wait_seconds * 1_000;
+                    let deadline_ms = 1_000 + budget_ms;
                     let mut input = fx.complete_ungated_input();
                     input["auto_fix"] = json!(true);
                     input["completion"] = json!("review");
@@ -655,7 +658,7 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                                     .lines()
                                     .any(|line| line == "run view")
                             {
-                                clock.set(2001);
+                                clock.set(deadline_ms + 1);
                             }
                             clock.get()
                         },
@@ -665,12 +668,12 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                             }
                             if case == "lost_reply" {
                                 assert_eq!(
-                                    timeout, 8_000,
+                                    timeout, budget_ms,
                                     "{case}: {label} keeps the virtual remainder as its process timeout, got {timeout}"
                                 );
                             } else {
                                 assert!(
-                                    timeout <= 1000,
+                                    timeout <= budget_ms,
                                     "{case}: {label} receives at most the remaining completion budget, got {timeout}"
                                 );
                             }
@@ -693,10 +696,10 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                             } else if case == "shrinking" {
                                 assert_eq!(
                                     timeout,
-                                    2000 - now.get(),
+                                    deadline_ms - now.get(),
                                     "each successive request shrinks with the same absolute budget"
                                 );
-                                now.set(now.get() + 100);
+                                now.set(now.get() + budget_ms / 10);
                             }
                         },
                         || {
