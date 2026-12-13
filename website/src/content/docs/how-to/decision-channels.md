@@ -6,9 +6,10 @@ question: "how do I inspect, raise, answer, and deliver decision requests?"
 ---
 
 A decision request is held work waiting on a human answer. You can answer one
-from the terminal or the dashboard. An agent can raise one on a human task. A
-transport plugin can deliver requests through a registered decision channel and
-return the human's reply. Agents can read and raise requests, never answer them.
+from the terminal or the dashboard. An agent can raise a choice on a human task
+or ask for approval to run acts on an option. A transport plugin can deliver
+requests through a registered decision channel and return the human's reply.
+Agents can read and raise requests, never answer them.
 
 ## Inspect requests or answer directly
 
@@ -28,12 +29,13 @@ The dashboard offers the same answers. Answering directly needs no channel and
 no token. Over MCP, `orbit.decision` has `list`, `show` and `raise`, and no
 answering action.
 
-## Decisions an agent raises on a human task
+## Decisions and acts an agent raises
 
 An agent that needs a person to choose can raise a multiple-choice decision on
-a task assigned to a [human crew](/reference/config/#human-crews), instead of
-filing a free-text task. Raising needs no transport plugin and no channel. The
-request shows in `orbit decision list` and on the task's dashboard detail.
+an open task assigned to a [human crew](/reference/config/#human-crews), instead
+of filing a free-text task. Raising needs no transport plugin or decision
+channel. The request shows in `orbit decision list` and on the task's dashboard
+detail.
 
 ```bash
 orbit decision raise --task '<task-id>' \
@@ -44,18 +46,59 @@ orbit decision raise --task '<task-id>' \
   ]'
 ```
 
+An option can also carry one to eight acts, which Orbit runs in order after an
+approver chooses that option. An `orbit` act calls a registered write tool with
+its input; a `script` act runs a workspace script with its manifest input as
+its own run; a `free_form` act runs one command line in an absolute checkout
+directory as its own unsandboxed run. A `script` or `free_form` act must be
+last in its option. With acts, `--options` may contain one option; Orbit adds a
+“Leave it” choice. You may omit `--task` only for an act request with no task.
+Orbit files a human-crew holder for that request in the host's configured
+`acts.host_workspace`.
+
+An act request has the `act_request` gate; find it with
+`orbit decision list --gate act_request`. `orbit attention` shows a waiting
+request as `act_open`. A failed or unknown run of a pre-approved command line
+can appear as `act_failed`.
+
+For example, this one-option request adds a task comment only after approval:
+
+```bash
+orbit decision raise --task '<task-id>' --host '<host-name-or-machine-id>' \
+  --question 'Add a reminder to check the billing migration?' \
+  --options '[
+    {"label": "Add reminder", "consequence": "Adds a comment asking the team to check billing after migration.", "recommended": true,
+     "acts": [{"kind": "orbit", "tool": "orbit.task.update",
+       "input": {"id": "<task-id>", "comment": "Check billing after the migration."},
+       "reason": "Record the reminder on the task."}]}
+  ]'
+```
+
 Over MCP the same call is `orbit.decision` action `raise`.
 
 | Input | Rules |
 |---|---|
-| `--task` | An open task assigned to a human crew. A done, rejected or archived task refuses the raise, as does one holding a different open request. Re-raising an identical open question returns the existing request. |
+| `--task` | An open task assigned to a human crew. Omit it only when raising acts with no task; Orbit creates a human-crew holder for that request. A done, rejected or archived task refuses the raise, as does one holding a different open request. Re-raising an identical open question returns the existing request. |
+| `--host` (optional) | Registered host name or machine ID where the request lives and its acts run. |
 | `--question` | One or two sentences, at most 600 characters. |
-| `--options` | A JSON array of two to four objects, each with a one-line `label`, a one-line `consequence` and a `recommended` boolean. Exactly one option is recommended. |
+| `--options` | A JSON array of two to four objects, or one object when it carries acts. Each has a one-line `label`, a one-line `consequence` and a `recommended` boolean; exactly one option is recommended. An option may carry one to eight acts. |
 | `risk_tier` (per option, optional) | `routine`, `reversible`, `irreversible`, `authority` or `spend`. Omitted means `unknown`. Any other value refuses the raise. The request takes the highest tier among its options, and `unknown` ranks above `spend`. |
 | `--topic` (optional) | A structured topic or corpus rule ID. See [Precedent for repeated decisions](#precedent-for-repeated-decisions) for the auto-answer conditions. An identical open question reuses the existing request unchanged. |
 
 A workspace holds at most 20 open agent-raised requests, and one filer at most
 5. Past either cap the raise is refused.
+
+By default, only the operator approves an act request, from `orbit decision
+answer` or the dashboard. A configured act council can approve when host
+configuration enables machine approval and the `act-council` routine is enabled
+in the workspace holding the request. The host sets the approval threshold
+separately for `orbit`, `script` and `free_form` acts; the operator can always
+approve directly.
+
+A single recommended `free_form` act can also settle automatically under the
+operator's [`acts.allow` rules](/reference/config/#task-ids-decisions-seeding-and-housekeeping)
+when no other option carries acts and all pre-approval conditions hold.
+A matching command alone is insufficient.
 
 ### Answer a raised decision
 
