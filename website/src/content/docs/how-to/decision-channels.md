@@ -61,16 +61,16 @@ An act request has the `act_request` gate; find it with
 request as `act_open`. A failed or unknown run of a pre-approved command line
 can appear as `act_failed`.
 
-For example, this one-option request applies a task update only after approval:
+For example, this one-option request adds a task comment only after approval:
 
 ```bash
 orbit decision raise --task '<task-id>' --host '<host-name-or-machine-id>' \
-  --question 'Apply the requested task update?' \
+  --question 'Add a reminder to check the billing migration?' \
   --options '[
-    {"label": "Apply update", "consequence": "Marks the task as reviewed.", "recommended": true,
+    {"label": "Add reminder", "consequence": "Adds a comment asking the team to check billing after migration.", "recommended": true,
      "acts": [{"kind": "orbit", "tool": "orbit.task.update",
-       "input": {"id": "<task-id>", "tags": ["reviewed"]},
-       "reason": "Apply the change selected by the operator."}]}
+       "input": {"id": "<task-id>", "comment": "Check billing after the migration."},
+       "reason": "Record the reminder on the task."}]}
   ]'
 ```
 
@@ -94,6 +94,11 @@ configuration enables machine approval and the `act-council` routine is enabled
 in the workspace holding the request. The host sets the approval threshold
 separately for `orbit`, `script` and `free_form` acts; the operator can always
 approve directly.
+
+A single recommended `free_form` act can also settle automatically under the
+operator's [`acts.allow` rules](/reference/config/#task-ids-decisions-seeding-and-housekeeping)
+when no other option carries acts and all pre-approval conditions hold.
+A matching command alone is insufficient.
 
 ### Answer a raised decision
 
