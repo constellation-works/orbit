@@ -498,7 +498,7 @@ function degradedGroupNode(group) {
 
 // Collapsed behind a one-line summary while actionable items follow it, so
 // the queue stays on the first screen; open when it is all there is to read.
-function degradedSectionNode(entries, expanded) {
+function degradedSectionNode(entries, expanded, revision) {
   const groups = groupDegraded(entries);
   const section = el("details", { class: "attention-degraded", "aria-label": "Degraded hosts and sources" }, [
     el("summary", { class: "attention-degraded-title" }, [
@@ -512,7 +512,8 @@ function degradedSectionNode(entries, expanded) {
   ]);
   section.open = expanded;
   section.dataset.key = "attention-degraded";
-  section.dataset.hash = JSON.stringify([expanded, entries]);
+  section.dataset.visit = String(revision);
+  section.dataset.hash = JSON.stringify([revision, entries]);
   return section;
 }
 
@@ -575,7 +576,9 @@ function renderBody() {
   const acknowledged = acknowledgedOf(envelope);
 
   if (degraded.length > 0) {
-    nodes.push(degradedSectionNode(degraded, items.length === 0));
+    const previous = body.querySelector(":scope > .attention-degraded");
+    const sameVisit = previous && previous.dataset.visit === String(current.visit.revision);
+    nodes.push(degradedSectionNode(degraded, sameVisit ? previous.open : items.length === 0, current.visit.revision));
   }
   if (acknowledged.length > 0) {
     nodes.push(acknowledgedSectionNode(acknowledged));
