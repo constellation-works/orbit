@@ -286,7 +286,7 @@ function taskMutationTemplates(sources) {
 
 /**
  * Concrete /api paths the checkout dashboard can request.
- * A trailing-slash prefix is not a request. A template segment is probed as
+ * A trailing-slash prefix and a bare host-forward prefix are not requests. A template segment is probed as
  * each checkout route that can serve it. A template that matches no checkout
  * route is probed as written, so an unresolved path cannot pass silently.
  */
@@ -319,8 +319,13 @@ export function candidateApiPaths(dashboardDir) {
     }
   }
   templates.push(...taskMutationTemplates(sources));
+  // A host-forward prefix (`/api/on/${host}`, `/api/on-id/${id}`) is completed
+  // with a variable suffix at its call sites; the bare prefix is not a request,
+  // and the forward answers it 404. Complete forwards stay in the list.
+  const bareHostForward = new RegExp(`^/api/on(?:-id)?/${PROBE_SEGMENT}$`);
   const routes = checkoutApiRoutes(dashboardDir);
   for (const template of templates) {
+    if (bareHostForward.test(template)) continue;
     const paths = composedBases.has(template)
       ? composedBases.get(template).map((suffix) => template + suffix) : [template];
     for (const candidate of paths) {
