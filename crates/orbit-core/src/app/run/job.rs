@@ -183,8 +183,9 @@ impl<'a> Command<'a, SubmittedJob> {
                     crate::app::run::require_operator_dispatch(core)?;
                 }
                 let runtime = core.runtime();
-                let invoke =
-                    crate::app::run::submit_job_run_with_binding(runtime, id, input, None, binding)?;
+                let invoke = crate::app::run::submit_job_run_with_binding(
+                    runtime, id, input, None, binding,
+                )?;
                 for message in [
                     runtime.base().unset_env_pass_warning(),
                     crate::app::run::unset_crew_env_warning(runtime),

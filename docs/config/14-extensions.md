@@ -473,14 +473,19 @@ A *run binding* is a named set of opaque strings the owner lets an authorized di
 # ~/.orbit/config.toml — owner only
 [run_bindings.governor]
 workspace = "ws_orbit"                          # the workspace ID it may be issued in
-plugin = "polity"                               # the one plugin namespace that receives it
+plugin = "policy"                               # the one plugin namespace that receives it
 subject = "ws_orbit/governor"                   # opaque
 role = "governor"                               # opaque; its definition is below
 mandate = "steward"                             # opaque
 ttl = "8h"                                      # how long an issued binding lasts
-dispatchers = ["operator", "routine:polity-cycle", "job:polity_council"]
+dispatchers = ["operator", "routine:policy-cycle", "job:policy_council"]
 
-[plugins.polity.roles.governor]                 # the role definition, opaque to Orbit
+```
+
+Store the role separately in `~/.orbit/protected/policy/roles.toml`. The owner must own the protected directories and file. Symlinks and group or world write access are refused. The role file is limited to 1 MiB.
+
+```toml
+[roles.governor]                 # the role definition, opaque to Orbit
 may = ["convene", "vote"]
 ```
 
@@ -494,7 +499,7 @@ may = ["convene", "vote"]
 
 The binding name is 1-64 ASCII letters, digits, `-`, `_` or `.`, starting with a letter or digit. An unknown key or a malformed value fails the load and names the key.
 
-**Revision.** Orbit computes each binding's revision as `sha256:<hex>` of the entry together with the role definition it names, read from the global `[plugins.<plugin>.roles.<role>]`. Changing any key of the entry, or that role definition, changes the revision. A binding whose role definition is missing cannot be issued.
+**Revision.** Orbit computes each binding's revision as `sha256:<hex>` of the entry together with the role definition it names, read from `[roles.<role>]` in the protected file. Changing any key of the entry, or that role definition, changes the revision. A binding whose role definition is missing cannot be issued.
 
 **Issuing a binding.** Only these dispatches issue one. Any other dispatch is refused with `run_binding_dispatch_unauthorized`, and nothing is submitted:
 
@@ -515,4 +520,6 @@ A `binding` key in the input of any other submission is refused, including `orbi
 | `run_binding_missing` | The entry or its role definition was removed, or the binding record cannot be read |
 | `run_binding_run_ended` | The run has ended |
 
-Every plugin call's audit row records the binding's name and revision in `plugin_binding`, whether the call was served or refused. This change configures no binding. Without a `[run_bindings]` table, every plugin call gets `context.binding: null`.
+The intended plugin receives the selected role as compact `context.binding.role_json` and the lowercase SHA-256 of those exact UTF-8 bytes as `role_revision`. Orbit sorts object keys recursively, keeps array order and rejects datetimes and non-finite numbers. No path is forwarded. Role bodies stay out of run records and audits.
+
+A bound call to the intended plugin has an audit row that records the binding's name and revision in `plugin_binding`, whether the call was served or refused. This change configures no binding. Without a `[run_bindings]` table, every plugin call gets `context.binding: null`.

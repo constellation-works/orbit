@@ -312,7 +312,8 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             );
             let submitted_at = Utc::now();
             let jobs = rt
-                .stored().stores()
+                .stored()
+                .stores()
                 .jobs()
                 .with_submission_trigger(trigger.clone())
                 .with_run_binding(run_binding.clone());
@@ -320,7 +321,8 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             let mut seed_after_insert = false;
             let run = if let Some(admission) = admission {
                 match rt
-                    .stored().stores()
+                    .stored()
+                    .stores()
                     .jobs()
                     .with_run_binding(run_binding.clone())
                     .admit_child_job_run(&ChildJobRunAdmissionParams {
@@ -332,8 +334,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                         attempt: 1,
                         scheduled_at: submitted_at,
                         input: Some(input.clone()),
-                    },
-                )? {
+                    })? {
                     ChildJobRunAdmissionOutcome::Admitted(run) => *run,
                     ChildJobRunAdmissionOutcome::AdmissionsStopped => {
                         return Ok(PipelineCrewAdmission::Resolved(ChildSubmission::Skipped(

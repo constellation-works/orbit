@@ -184,6 +184,10 @@ fn context_binding_reaches_only_the_bindings_own_plugin() {
             task_id: None,
         }),
         run_binding: Some(run_binding("demo")),
+        run_role: Some(orbit_types::workflow::RoleSnapshot {
+            role_json: "{}".into(),
+            role_revision: orbit_types::identity::sha256_hex("{}"),
+        }),
         ..Default::default()
     };
     let context = call_context(&spec, &bound, Some("demo.hello"), &secrets);
@@ -195,7 +199,7 @@ fn context_binding_reaches_only_the_bindings_own_plugin() {
 
     // A binding issued to another namespace never reaches this plugin.
     let other = crate::ToolContext {
-        run_binding: Some(run_binding("polity")),
+        run_binding: Some(run_binding("policy")),
         ..bound.clone()
     };
     let context = call_context(&spec, &other, None, &secrets);
@@ -203,7 +207,11 @@ fn context_binding_reaches_only_the_bindings_own_plugin() {
 
     // Interactive and unbound calls carry the key as null.
     let context = call_context(&spec, &crate::ToolContext::default(), None, &secrets);
-    assert!(context.get("binding").is_some_and(serde_json::Value::is_null));
+    assert!(
+        context
+            .get("binding")
+            .is_some_and(serde_json::Value::is_null)
+    );
 
     // A `binding` in tool input stays input and nothing else.
     let forged = json!({"binding": run_binding("demo")});

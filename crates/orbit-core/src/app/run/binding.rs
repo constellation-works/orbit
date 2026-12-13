@@ -24,7 +24,7 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use orbit_runtime::Run;
 
 /// A run's binding and whether it still admits its plugin's calls, as
 /// `orbit run show` reports it.
@@ -57,7 +57,7 @@ impl RunBindingView {
 /// are refused.
 pub(crate) fn require_operator_dispatch(core: &crate::Core) -> Result<(), OrbitError> {
     let process = CallerEnvelope::from_process_env(
-        core.runtime().env(),
+        core.runtime().base().env(),
         &orbit_types::tool::ToolSessionContext::default(),
     );
     let operator = core.caller() == crate::app::exec::Caller::CommandLine
@@ -75,8 +75,8 @@ pub(crate) fn require_operator_dispatch(core: &crate::Core) -> Result<(), OrbitE
 }
 
 /// The owner's declared bindings, read from the global config alone.
-fn owner_run_bindings(rt: &OrbitRuntime) -> Result<RunBindings, OrbitError> {
-    orbit_config::load_run_bindings(&rt.global_root())
+fn owner_run_bindings(rt: &Run) -> Result<RunBindings, OrbitError> {
+    orbit_config::load_run_bindings(&rt.base().global_root())
 }
 
 /// Resolve and authorize the binding a submission asks for, removing the
@@ -88,7 +88,7 @@ fn owner_run_bindings(rt: &OrbitRuntime) -> Result<RunBindings, OrbitError> {
 /// owner config names; every other surface, and a `binding` in input beside
 /// the operator flag, is refused.
 pub(crate) fn admit_submission_binding(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &mut Value,
     operator_binding: Option<&str>,
     trigger: &JobRunTrigger,
@@ -117,20 +117,28 @@ pub(crate) fn admit_submission_binding(
             (id, dispatcher)
         }
     };
-    let workspace = rt.workspace_id()?;
-    issue(&owner_run_bindings(rt)?, &id, &dispatcher, &workspace, Utc::now()).map(Some)
+    let workspace = rt.base().workspace_id()?;
+    issue(
+        &owner_run_bindings(rt)?,
+        &id,
+        &dispatcher,
+        &workspace,
+        Utc::now(),
+    )
+    .map(Some)
 }
 
 /// Who dispatched a submission whose job input names a binding: the routine
 /// that fired it, or the job of the parent run that dispatched it.
 fn input_dispatcher(
-    rt: &OrbitRuntime,
+    rt: &Run,
     trigger: &JobRunTrigger,
     parent_run_id: Option<&str>,
 ) -> Result<RunBindingDispatcher, OrbitError> {
     match (trigger.kind, parent_run_id) {
         (_, Some(parent_run_id)) => {
             let parent = rt
+                .stored()
                 .stores()
                 .jobs()
                 .get_job_run(parent_run_id)?
@@ -192,14 +200,14 @@ fn issue(
 /// record, or a typed refusal when the run ended or the binding expired,
 /// changed or went missing.
 pub(crate) fn plugin_call_binding(
-    rt: &OrbitRuntime,
+    rt: &Run,
     activity: Option<&ActivityBinding>,
     plugin: &str,
-) -> Result<Option<RunBinding>, OrbitError> {
+) -> Result<Option<(RunBinding, orbit_types::workflow::RoleSnapshot)>, OrbitError> {
     let Some(activity) = activity else {
         return Ok(None);
     };
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     let Some(binding) = jobs.get_run_binding(&activity.job_run_id)? else {
         return Ok(None);
     };
@@ -212,7 +220,9 @@ pub(crate) fn plugin_call_binding(
         .is_some_and(|state| !state.is_terminal());
     let bindings = owner_run_bindings(rt)?;
     let current = bindings.current(&binding.id).cloned();
-    admit_plugin_call(binding, current.as_ref(), run_live, Utc::now()).map(Some)
+    let binding = admit_plugin_call(binding, current.as_ref(), run_live, Utc::now())?;
+    let current = current.ok_or_else(|| unauthorized("run binding lost its role"))?;
+    Ok(Some((binding, current.snapshot().clone())))
 }
 
 /// Decide a bound run's call to its binding's plugin: the record when it
@@ -250,10 +260,10 @@ fn admit_plugin_call(
 
 /// The binding `run` was issued and its state now, for `orbit run show`.
 pub fn run_binding_view(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &orbit_types::workflow::JobRun,
 ) -> Result<Option<RunBindingView>, OrbitError> {
-    let Some(binding) = rt.stores().jobs().get_run_binding(&run.run_id)? else {
+    let Some(binding) = rt.stored().stores().jobs().get_run_binding(&run.run_id)? else {
         return Ok(None);
     };
     let bindings = owner_run_bindings(rt)?;

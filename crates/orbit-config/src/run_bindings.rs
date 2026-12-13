@@ -1,20 +1,13 @@
 //! `[run_bindings.<id>]`: owner-protected run binding definitions (design
 //! `docs/design/plugins/2_design.md` §4.2, "Run bindings").
 //!
-//! The table is read from the global `config.toml` alone. A workspace file
-//! that supplies it is refused at load, and so is a workspace
-//! `[plugins.<ns>.roles]` for a plugin a global binding names: the role
-//! definitions a revision digests are the owner's, and a checkout must not be
-//! able to shadow them in the plugin's effective config.
-//!
-//! Every string is opaque to Orbit. It validates shape and computes each
-//! binding's revision over the entry and the role definition it names, read
-//! from the global `[plugins.<plugin>.roles.<role>]`.
+//! The global document names opaque roles. Only a protected snapshot under
+//! the owner root supplies their content, never merged plugin settings.
 
 use orbit_common::OrbitError;
+use orbit_common::RunBindingRefusalCode;
 use orbit_common::protocol::tool_input::parse_duration_seconds;
 use orbit_common::security::redaction::redact_home_dir;
-use orbit_common::RunBindingRefusalCode;
 use orbit_types::workflow::{
     RunBindingDeclaration, RunBindingDefinition, RunBindingDispatcher, validate_run_binding_id,
 };
@@ -53,7 +46,7 @@ struct RunBindingEntry {
 
 impl RunBindings {
     /// Admit the global document's `[run_bindings]`, resolving each entry's
-    /// role definition from the same document.
+    /// role definition from protected owner storage.
     pub fn from_global_document(document: &toml::Value, path: &Path) -> Result<Self, OrbitError> {
         let Some(table) = document.get(RUN_BINDINGS_KEY) else {
             return Ok(Self::default());
@@ -62,10 +55,21 @@ impl RunBindings {
             invalid_runtime_config(path, format!("[{RUN_BINDINGS_KEY}] must be a table"))
         })?;
         let mut entries = BTreeMap::new();
+        let mut snapshots = BTreeMap::new();
         for (id, entry) in table {
-            let declaration = admit_entry(id, entry)
-                .map_err(|detail| invalid_runtime_config(path, detail))?;
-            let definition = role_definition(document, &declaration.plugin, &declaration.role)
+            let declaration =
+                admit_entry(id, entry).map_err(|detail| invalid_runtime_config(path, detail))?;
+            let plugin = &declaration.plugin;
+            if !snapshots.contains_key(plugin) {
+                snapshots.insert(plugin.clone(), read_roles(path, plugin)?);
+            }
+            let definition = snapshots
+                .get(plugin)
+                .and_then(Option::as_ref)
+                .and_then(|document| document.get("roles"))
+                .and_then(|roles| roles.get(&declaration.role))
+                .map(role_definition)
+                .transpose()?
                 .map(|role| RunBindingDefinition::new(declaration.clone(), &role))
                 .transpose()
                 .map_err(|detail| invalid_runtime_config(path, detail))?;
@@ -95,7 +99,7 @@ impl RunBindings {
                 RunBindingRefusalCode::Missing,
                 format!(
                     "run binding '{id}' names a role with no definition under \
-                     [plugins.{}.roles] in the global config",
+                     protected/{}/roles.toml",
                     entry.plugin
                 ),
             )
@@ -142,7 +146,7 @@ pub(crate) fn reject_workspace_run_bindings(
     if workspace.get(RUN_BINDINGS_KEY).is_some() {
         return Err(OrbitError::InvalidInput(format!(
             "[{RUN_BINDINGS_KEY}] is not a workspace setting: remove it from '{}'. Run bindings \
-             are owner-protected and live only in the global config.toml",
+             are owner-protected and live only in protected owner storage",
             display()
         )));
     }
@@ -167,7 +171,7 @@ pub(crate) fn reject_workspace_run_bindings(
             return Err(OrbitError::InvalidInput(format!(
                 "[plugins.{plugin}.roles] is not a workspace setting: remove it from '{}'. A \
                  global run binding names plugin '{plugin}', so its role definitions live only \
-                 in the global config.toml",
+                 in protected owner storage",
                 display()
             )));
         }
@@ -203,9 +207,7 @@ fn admit_entry(id: &str, entry: &toml::Value) -> Result<RunBindingDeclaration, S
     let dispatchers = table
         .get("dispatchers")
         .and_then(toml::Value::as_array)
-        .ok_or_else(|| {
-            format!("{RUN_BINDINGS_KEY}.{id}.dispatchers must be an array of strings")
-        })?
+        .ok_or_else(|| format!("{RUN_BINDINGS_KEY}.{id}.dispatchers must be an array of strings"))?
         .iter()
         .map(|value| {
             value
@@ -235,14 +237,76 @@ fn admit_entry(id: &str, entry: &toml::Value) -> Result<RunBindingDeclaration, S
     Ok(declaration)
 }
 
-/// The global `[plugins.<plugin>.roles.<role>]` as JSON, when declared.
-fn role_definition(document: &toml::Value, plugin: &str, role: &str) -> Option<serde_json::Value> {
-    let value = document
-        .get("plugins")?
-        .get(plugin)?
-        .get("roles")?
-        .get(role)?;
-    serde_json::to_value(value).ok()
+fn invalid_role() -> OrbitError {
+    OrbitError::run_binding_refused(
+        RunBindingRefusalCode::Missing,
+        "protected role is malformed or unavailable",
+    )
+}
+
+/// Only fixed descendants of the owner's global root are eligible. Never
+/// forward paths or parser diagnostics containing the protected document.
+fn read_roles(config: &Path, plugin: &str) -> Result<Option<toml::Value>, OrbitError> {
+    use std::io::Read;
+    let root = config.parent().ok_or_else(invalid_role)?;
+    let mut path = root.to_path_buf();
+    #[cfg(unix)]
+    let owner = {
+        use std::os::unix::fs::MetadataExt;
+        root.metadata().map_err(|_| invalid_role())?.uid()
+    };
+    let check = |metadata: &std::fs::Metadata| -> Result<(), OrbitError> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.uid() != owner || metadata.mode() & 0o022 != 0 {
+                return Err(invalid_role());
+            }
+        }
+        if metadata.is_symlink() {
+            return Err(invalid_role());
+        }
+        Ok(())
+    };
+    for part in ["protected", plugin, "roles.toml"] {
+        path.push(part);
+        let metadata = match path.symlink_metadata() {
+            Ok(metadata) => metadata,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(invalid_role()),
+        };
+        check(&metadata)?;
+    }
+    let file = orbit_common::fs::open_read_only_no_follow(&path).map_err(|_| invalid_role())?;
+    let metadata = file.metadata().map_err(|_| invalid_role())?;
+    check(&metadata)?;
+    if !metadata.is_file() {
+        return Err(invalid_role());
+    }
+    let mut raw = String::new();
+    file.take(1_048_577)
+        .read_to_string(&mut raw)
+        .map_err(|_| invalid_role())?;
+    if raw.len() > 1_048_576 {
+        return Err(invalid_role());
+    }
+    toml::from_str(&raw).map(Some).map_err(|_| invalid_role())
+}
+
+fn role_definition(value: &toml::Value) -> Result<serde_json::Value, OrbitError> {
+    fn supported(value: &toml::Value) -> bool {
+        match value {
+            toml::Value::Datetime(_) => false,
+            toml::Value::Float(number) => number.is_finite(),
+            toml::Value::Table(fields) => fields.values().all(supported),
+            toml::Value::Array(items) => items.iter().all(supported),
+            _ => true,
+        }
+    }
+    if !value.is_table() || !supported(value) {
+        return Err(invalid_role());
+    }
+    serde_json::to_value(value).map_err(|_| invalid_role())
 }
 
 #[cfg(test)]
@@ -252,16 +316,35 @@ mod tests {
     const GLOBAL: &str = r#"
 [run_bindings.governor]
 workspace = "ws_orbit"
-plugin = "polity"
+plugin = "policy"
 subject = "ws_orbit/governor"
 role = "governor"
 mandate = "steward"
 ttl = "8h"
-dispatchers = ["operator", "routine:polity-cycle"]
+dispatchers = ["operator", "routine:policy-cycle"]
 
-[plugins.polity.roles.governor]
+[plugins.policy.roles.governor]
 may = ["convene", "vote"]
 "#;
+
+    fn resolve(raw: &str) -> Result<RunBindings, OrbitError> {
+        let dir = tempfile::tempdir().unwrap();
+        let roles = dir.path().join("protected/policy");
+        std::fs::create_dir_all(&roles).unwrap();
+        std::fs::write(
+            roles.join("roles.toml"),
+            raw.replace("plugins.policy.roles.", "roles."),
+        )
+        .unwrap();
+        RunBindings::from_global_document(&document(raw), &dir.path().join("config.toml"))
+    }
+
+    #[test]
+    fn unsupported_role_values_are_refused() {
+        for value in ["nan", "inf", "2000-01-01"] {
+            assert!(resolve(&format!("{GLOBAL}extra = [{value}]")).is_err());
+        }
+    }
 
     fn document(raw: &str) -> toml::Value {
         toml::from_str(raw).unwrap()
@@ -269,19 +352,16 @@ may = ["convene", "vote"]
 
     #[test]
     fn global_entry_resolves_with_role_digest() {
-        let bindings =
-            RunBindings::from_global_document(&document(GLOBAL), Path::new("config.toml")).unwrap();
+        let bindings = resolve(GLOBAL).unwrap();
         let definition = bindings.resolve("governor").unwrap();
         assert_eq!(definition.declaration().ttl_seconds, 8 * 3600);
         assert!(definition.admits(&RunBindingDispatcher::Operator));
-        assert!(definition.admits(&RunBindingDispatcher::Routine("polity-cycle".into())));
-        assert!(!definition.admits(&RunBindingDispatcher::Job("polity-cycle".into())));
-        assert!(bindings.names_plugin("polity"));
+        assert!(definition.admits(&RunBindingDispatcher::Routine("policy-cycle".into())));
+        assert!(!definition.admits(&RunBindingDispatcher::Job("policy-cycle".into())));
+        assert!(bindings.names_plugin("policy"));
 
         let changed = GLOBAL.replace("\"convene\", \"vote\"", "\"vote\"");
-        let changed =
-            RunBindings::from_global_document(&document(&changed), Path::new("config.toml"))
-                .unwrap();
+        let changed = resolve(&changed).unwrap();
         assert_ne!(
             changed.resolve("governor").unwrap().revision(),
             definition.revision()
@@ -290,8 +370,7 @@ may = ["convene", "vote"]
 
     #[test]
     fn unknown_and_role_missing_bindings_are_typed_refusals() {
-        let bindings =
-            RunBindings::from_global_document(&document(GLOBAL), Path::new("config.toml")).unwrap();
+        let bindings = resolve(GLOBAL).unwrap();
         let unknown = bindings.resolve("chair").unwrap_err();
         assert!(matches!(
             unknown,
@@ -300,10 +379,8 @@ may = ["convene", "vote"]
                 ..
             }
         ));
-        let without_role = GLOBAL.replace("[plugins.polity.roles.governor]", "[plugins.polity]");
-        let bindings =
-            RunBindings::from_global_document(&document(&without_role), Path::new("config.toml"))
-                .unwrap();
+        let without_role = GLOBAL.replace("[plugins.policy.roles.governor]", "[plugins.policy]");
+        let bindings = resolve(&without_role).unwrap();
         assert!(bindings.current("governor").is_none());
         assert!(matches!(
             bindings.resolve("governor").unwrap_err(),
@@ -320,14 +397,13 @@ may = ["convene", "vote"]
             GLOBAL.replace("ttl = \"8h\"", "ttl = \"8\""),
             GLOBAL.replace("\"operator\", ", "\"agent\", "),
             GLOBAL.replace("mandate = \"steward\"", "mandate = \"\""),
-            GLOBAL.replace("mandate = \"steward\"", "mandate = \"steward\"\nscope = \"all\""),
-            GLOBAL.replace("plugin = \"polity\"", "plugin = \"Polity\""),
+            GLOBAL.replace(
+                "mandate = \"steward\"",
+                "mandate = \"steward\"\nscope = \"all\"",
+            ),
+            GLOBAL.replace("plugin = \"policy\"", "plugin = \"Policy\""),
         ] {
-            assert!(
-                RunBindings::from_global_document(&document(&broken), Path::new("config.toml"))
-                    .is_err(),
-                "{broken}"
-            );
+            assert!(resolve(&broken).is_err(), "{broken}");
         }
     }
 
@@ -335,14 +411,14 @@ may = ["convene", "vote"]
     fn workspace_cannot_supply_bindings_or_shadow_bound_roles() {
         let global = document(GLOBAL);
         let path = Path::new(".orbit/config.toml");
-        let supplies = document(
-            "[run_bindings.governor]\nworkspace = \"ws_orbit\"\nplugin = \"polity\"\n",
-        );
+        let supplies =
+            document("[run_bindings.governor]\nworkspace = \"ws_orbit\"\nplugin = \"policy\"\n");
         assert!(reject_workspace_run_bindings(Some(&global), &supplies, path).is_err());
         assert!(reject_workspace_run_bindings(None, &supplies, path).is_err());
-        let shadows = document("[plugins.polity.roles.governor]\nmay = [\"everything\"]\n");
+        let shadows = document("[plugins.policy.roles.governor]\nmay = [\"everything\"]\n");
         assert!(reject_workspace_run_bindings(Some(&global), &shadows, path).is_err());
-        let unrelated = document("[plugins.polity]\nlabel = \"x\"\n[plugins.graph.roles.a]\nx = 1\n");
+        let unrelated =
+            document("[plugins.policy]\nlabel = \"x\"\n[plugins.graph.roles.a]\nx = 1\n");
         assert!(reject_workspace_run_bindings(Some(&global), &unrelated, path).is_ok());
     }
 }

@@ -138,9 +138,32 @@ pub struct RunBindingDeclaration {
 pub struct RunBindingDefinition {
     declaration: RunBindingDeclaration,
     revision: String,
+    snapshot: RoleSnapshot,
+}
+
+/// Canonical owner role bytes for the intended plugin only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RoleSnapshot {
+    /// Compact, recursively sorted JSON.
+    pub role_json: String,
+    /// SHA-256 of the exact UTF-8 payload.
+    pub role_revision: String,
+}
+
+impl fmt::Debug for RoleSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RoleSnapshot")
+            .field("role_revision", &self.role_revision)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RunBindingDefinition {
+    /// Snapshot that contributed to this revision.
+    pub fn snapshot(&self) -> &RoleSnapshot {
+        &self.snapshot
+    }
+
     /// Validate `declaration` and compute its revision over the canonical
     /// declaration and `role_definition`, the role's owner-side definition.
     pub fn new(
@@ -172,10 +195,17 @@ impl RunBindingDefinition {
         }
         declaration.dispatchers.sort();
         declaration.dispatchers.dedup();
-        let revision = revision_of(&declaration, role_definition);
+        let role_json = sorted(role_definition).to_string();
+        let role_revision = sha256_hex(role_json.as_bytes());
+        let revision = revision_of(&declaration, &role_revision);
+        let snapshot = RoleSnapshot {
+            role_json,
+            role_revision,
+        };
         Ok(Self {
             declaration,
             revision,
+            snapshot,
         })
     }
 
@@ -209,7 +239,9 @@ impl RunBindingDefinition {
             role: declaration.role.clone(),
             mandate: declaration.mandate.clone(),
             issued_at,
-            expires_at: issued_at.checked_add_signed(ttl).unwrap_or(DateTime::<Utc>::MAX_UTC),
+            expires_at: issued_at
+                .checked_add_signed(ttl)
+                .unwrap_or(DateTime::<Utc>::MAX_UTC),
         }
     }
 }
@@ -340,7 +372,7 @@ fn ttl_duration(seconds: u64) -> Option<Duration> {
 
 /// `sha256:<hex>` over the canonical JSON of the declaration and role
 /// definition: keys sorted at every depth, dispatchers sorted.
-fn revision_of(declaration: &RunBindingDeclaration, role_definition: &Value) -> String {
+fn revision_of(declaration: &RunBindingDeclaration, role_revision: &str) -> String {
     let canonical = json!({
         "schema": RUN_BINDING_REVISION_SCHEMA,
         "id": declaration.id,
@@ -355,7 +387,7 @@ fn revision_of(declaration: &RunBindingDeclaration, role_definition: &Value) -> 
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>(),
-        "role_definition": role_definition,
+        "role_revision": role_revision,
     });
     format!("sha256:{}", sha256_hex(sorted(&canonical).to_string()))
 }
@@ -382,17 +414,42 @@ fn sorted(value: &Value) -> Value {
 mod tests {
     use super::*;
 
+    #[test]
+    fn role_bytes_and_digests_match_shared_vectors() {
+        let role = definition(
+            json!({"limits":{"notes":3,"archive":false},"capabilities":["read","append"]}),
+        );
+        assert_eq!(
+            role.snapshot().role_json.as_bytes(),
+            include_bytes!("../../../../docs/design/plugins/fixtures/role.json")
+        );
+        assert_eq!(
+            role.snapshot().role_revision,
+            "520b0ee7767811bf81fa87cae9405d2918f1206a5a1cacf695a90817f7f7f861"
+        );
+        let bytes = include_bytes!("../../../../docs/design/plugins/fixtures/advisory.json");
+        let advisory = definition(serde_json::from_slice(bytes).unwrap());
+        assert_eq!(advisory.snapshot().role_json.as_bytes(), bytes);
+        assert_eq!(
+            advisory.snapshot().role_revision,
+            "ab0ef915eb8e0268fd7e69ed2a8d2de38553cc4851a481dac06b5cf479586110"
+        );
+        let mut reordered: Value = serde_json::from_slice(bytes).unwrap();
+        reordered["grants"].as_array_mut().unwrap().reverse();
+        assert_ne!(definition(reordered).snapshot(), advisory.snapshot());
+    }
+
     fn declaration() -> RunBindingDeclaration {
         RunBindingDeclaration {
             id: "governor".into(),
             workspace: "ws_orbit".into(),
-            plugin: "polity".into(),
+            plugin: "policy".into(),
             subject: "ws_orbit/governor".into(),
             role: "governor".into(),
             mandate: "steward".into(),
             ttl_seconds: 3600,
             dispatchers: vec![
-                RunBindingDispatcher::Routine("polity-cycle".into()),
+                RunBindingDispatcher::Routine("policy-cycle".into()),
                 RunBindingDispatcher::Operator,
             ],
         }
@@ -467,8 +524,8 @@ mod tests {
         assert!(validate_run_binding_id("governor.v2").is_ok());
         assert!(validate_run_binding_id("-lead").is_err());
         assert_eq!(
-            RunBindingDispatcher::parse("routine:polity-cycle").unwrap(),
-            RunBindingDispatcher::Routine("polity-cycle".into())
+            RunBindingDispatcher::parse("routine:policy-cycle").unwrap(),
+            RunBindingDispatcher::Routine("policy-cycle".into())
         );
         assert_eq!(
             RunBindingDispatcher::parse("operator").unwrap(),

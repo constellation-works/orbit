@@ -42,11 +42,10 @@ pub use error::{
     NotFoundKind, NoticeRefusalCode, OrbitError, PrivateVcsFailure, PrivateVcsFailureClass,
     ProviderReadThrottle, REQUEUE_REASON_REQUIRED_MESSAGE, RecoverableVcsConflict, RemoteToolCode,
     ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
-    SourceRepairReaderText,
-    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
-    UnknownWorkspaceSelector, UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind,
-    WorkflowEvidenceUnavailable, WorkspaceClaimHeld, is_lock_busy_message,
-    source_repair_reader_text,
+    SourceRepairReaderText, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
+    TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
+    UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
+    is_lock_busy_message, source_repair_reader_text,
 };
 pub use model::pricing::derive_cost_usd;
 pub use tracing;

@@ -5,27 +5,41 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::{OrbitError, RunBindingRefusalCode};
 use orbit_config::RunBindings;
 use orbit_types::workflow::RunBindingDispatcher;
-use std::path::Path;
 
 use super::{admit_plugin_call, issue};
 
 const OWNER: &str = r#"
 [run_bindings.governor]
 workspace = "ws_orbit"
-plugin = "polity"
+plugin = "policy"
 subject = "ws_orbit/governor"
 role = "governor"
 mandate = "steward"
 ttl = "1h"
-dispatchers = ["operator", "routine:polity-cycle", "job:polity_council"]
+dispatchers = ["operator", "routine:policy-cycle", "job:policy_council"]
 
-[plugins.polity.roles.governor]
+[plugins.policy.roles.governor]
 may = ["convene"]
 "#;
 
+fn write_roles(root: &std::path::Path, raw: &str) {
+    let path = root.join("protected/policy");
+    std::fs::create_dir_all(&path).unwrap();
+    let roles = raw
+        .split_once("[plugins.policy.roles.")
+        .map(|(_, body)| format!("[roles.{body}"))
+        .unwrap_or_default();
+    std::fs::write(path.join("roles.toml"), roles).unwrap();
+}
+
 fn owner(raw: &str) -> RunBindings {
-    RunBindings::from_global_document(&toml::from_str(raw).unwrap(), Path::new("config.toml"))
-        .unwrap()
+    let dir = tempfile::tempdir().unwrap();
+    write_roles(dir.path(), raw);
+    RunBindings::from_global_document(
+        &toml::from_str(raw).unwrap(),
+        &dir.path().join("config.toml"),
+    )
+    .unwrap()
 }
 
 fn now() -> DateTime<Utc> {
@@ -44,8 +58,8 @@ fn only_dispatchers_the_owner_names_issue_the_binding() {
     let bindings = owner(OWNER);
     for dispatcher in [
         RunBindingDispatcher::Operator,
-        RunBindingDispatcher::Routine("polity-cycle".into()),
-        RunBindingDispatcher::Job("polity_council".into()),
+        RunBindingDispatcher::Routine("policy-cycle".into()),
+        RunBindingDispatcher::Job("policy_council".into()),
     ] {
         let binding = issue(&bindings, "governor", &dispatcher, "ws_orbit", now()).unwrap();
         assert_eq!(binding.id, "governor");
@@ -62,8 +76,8 @@ fn only_dispatchers_the_owner_names_issue_the_binding() {
         assert_eq!(code(error), RunBindingRefusalCode::DispatchUnauthorized);
     }
     let operator_only = owner(&OWNER.replace(
-        "[\"operator\", \"routine:polity-cycle\", \"job:polity_council\"]",
-        "[\"routine:polity-cycle\"]",
+        "[\"operator\", \"routine:policy-cycle\", \"job:policy_council\"]",
+        "[\"routine:policy-cycle\"]",
     ));
     let error = issue(
         &operator_only,
@@ -88,7 +102,7 @@ fn issue_refuses_unknown_missing_role_and_other_workspace() {
         code(issue(&bindings, "governor", &operator, "ws_other", now()).unwrap_err()),
         RunBindingRefusalCode::WorkspaceMismatch
     );
-    let no_role = owner(&OWNER.replace("[plugins.polity.roles.governor]", "[plugins.polity]"));
+    let no_role = owner(&OWNER.replace("[plugins.policy.roles.governor]", "[plugins.policy]"));
     assert_eq!(
         code(issue(&no_role, "governor", &operator, "ws_orbit", now()).unwrap_err()),
         RunBindingRefusalCode::Missing
@@ -109,8 +123,13 @@ fn a_bound_call_is_refused_once_expired_changed_missing_or_ended() {
     let current = bindings.current("governor");
 
     // Live run, same revision, before expiry: delivered unchanged.
-    let admitted =
-        admit_plugin_call(binding.clone(), current, true, now() + Duration::minutes(59)).unwrap();
+    let admitted = admit_plugin_call(
+        binding.clone(),
+        current,
+        true,
+        now() + Duration::minutes(59),
+    )
+    .unwrap();
     assert_eq!(admitted, binding);
 
     // Fake clock at and past expiry.
@@ -120,7 +139,8 @@ fn a_bound_call_is_refused_once_expired_changed_missing_or_ended() {
     }
 
     // The owner changes the role definition, then the binding itself.
-    let role_changed = owner(&OWNER.replace("may = [\"convene\"]", "may = [\"convene\", \"veto\"]"));
+    let role_changed =
+        owner(&OWNER.replace("may = [\"convene\"]", "may = [\"convene\", \"veto\"]"));
     let error = admit_plugin_call(
         binding.clone(),
         role_changed.current("governor"),
@@ -135,11 +155,11 @@ fn a_bound_call_is_refused_once_expired_changed_missing_or_ended() {
     assert_eq!(code(error), RunBindingRefusalCode::RevisionChanged);
 
     // The owner removes the binding, or the role definition it names.
-    let removed = owner("[plugins.polity.roles.governor]\nmay = [\"convene\"]\n");
+    let removed = owner("[plugins.policy.roles.governor]\nmay = [\"convene\"]\n");
     let error =
         admit_plugin_call(binding.clone(), removed.current("governor"), true, now()).unwrap_err();
     assert_eq!(code(error), RunBindingRefusalCode::Missing);
-    let no_role = owner(&OWNER.replace("[plugins.polity.roles.governor]", "[plugins.polity]"));
+    let no_role = owner(&OWNER.replace("[plugins.policy.roles.governor]", "[plugins.policy]"));
     let error =
         admit_plugin_call(binding.clone(), no_role.current("governor"), true, now()).unwrap_err();
     assert_eq!(code(error), RunBindingRefusalCode::Missing);
@@ -158,7 +178,8 @@ fn bound_runtime() -> (tempfile::TempDir, crate::OrbitRuntime) {
     std::fs::create_dir_all(&global_root).expect("global root");
     std::fs::create_dir_all(&workspace_root).expect("workspace root");
     let runtime = crate::composition::from_roots(&global_root, &workspace_root).expect("runtime");
-    let workspace = runtime.workspace_id().expect("workspace id");
+    write_roles(&global_root, OWNER);
+    let workspace = runtime.base().workspace_id().expect("workspace id");
     std::fs::write(
         global_root.join("config.toml"),
         OWNER.replace("ws_orbit", &workspace),
@@ -179,7 +200,7 @@ fn submissions_issue_a_binding_only_from_an_authorized_dispatcher() {
                  operator: Option<&str>,
                  trigger: JobRunTrigger,
                  parent: Option<&str>| {
-        admit_submission_binding(&runtime, input, operator, &trigger, parent)
+        admit_submission_binding(runtime.run(), input, operator, &trigger, parent)
     };
 
     // Tool input, an MCP session, the dashboard and a CLI submission cannot
@@ -195,8 +216,13 @@ fn submissions_issue_a_binding_only_from_an_authorized_dispatcher() {
         assert_eq!(code(error), RunBindingRefusalCode::DispatchUnauthorized);
     }
     let mut input = json!({"binding": {"id": "governor"}});
-    let error = admit(&mut input, None, JobRunTrigger::routine("polity-cycle", "slot"), None)
-        .unwrap_err();
+    let error = admit(
+        &mut input,
+        None,
+        JobRunTrigger::routine("policy-cycle", "slot"),
+        None,
+    )
+    .unwrap_err();
     assert_eq!(code(error), RunBindingRefusalCode::DispatchUnauthorized);
 
     // The named routine issues it, and the key leaves the stored input.
@@ -204,7 +230,7 @@ fn submissions_issue_a_binding_only_from_an_authorized_dispatcher() {
     let binding = admit(
         &mut input,
         None,
-        JobRunTrigger::routine("polity-cycle", "slot"),
+        JobRunTrigger::routine("policy-cycle", "slot"),
         None,
     )
     .unwrap()
@@ -224,9 +250,9 @@ fn submissions_issue_a_binding_only_from_an_authorized_dispatcher() {
     assert_eq!(code(error), RunBindingRefusalCode::DispatchUnauthorized);
 
     // A child is issued it only by a parent run of the named job.
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let council = jobs
-        .insert_job_run("polity_council", 1, Utc::now(), None, None)
+        .insert_job_run("policy_council", 1, Utc::now(), None, None)
         .unwrap();
     let other = jobs
         .insert_job_run("task_auto_pipeline", 1, Utc::now(), None, None)
@@ -243,7 +269,13 @@ fn submissions_issue_a_binding_only_from_an_authorized_dispatcher() {
         .is_some()
     );
     let mut input = json!({"binding": "governor"});
-    let error = admit(&mut input, None, JobRunTrigger::child(), Some(&other.run_id)).unwrap_err();
+    let error = admit(
+        &mut input,
+        None,
+        JobRunTrigger::child(),
+        Some(&other.run_id),
+    )
+    .unwrap_err();
     assert_eq!(code(error), RunBindingRefusalCode::DispatchUnauthorized);
 
     // No binding asked for: nothing issued, input untouched.
@@ -259,8 +291,8 @@ fn submissions_issue_a_binding_only_from_an_authorized_dispatcher() {
 #[test]
 fn a_run_records_its_binding_once_and_stamps_its_actor_once() {
     let (_root, runtime) = bound_runtime();
-    let workspace = runtime.workspace_id().unwrap();
-    let bindings = orbit_config::load_run_bindings(&runtime.global_root()).unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
+    let bindings = orbit_config::load_run_bindings(&runtime.base().global_root()).unwrap();
     let issued = issue(
         &bindings,
         "governor",
@@ -269,12 +301,15 @@ fn a_run_records_its_binding_once_and_stamps_its_actor_once() {
         now(),
     )
     .unwrap();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .with_run_binding(Some(issued.clone()))
-        .insert_job_run("polity_office", 1, Utc::now(), None, None)
+        .insert_job_run("policy_office", 1, Utc::now(), None, None)
         .unwrap();
-    assert_eq!(jobs.get_run_binding(&run.run_id).unwrap(), Some(issued.clone()));
+    assert_eq!(
+        jobs.get_run_binding(&run.run_id).unwrap(),
+        Some(issued.clone())
+    );
 
     let crew = |name: &str, model: &str| orbit_types::identity::Crew {
         name: name.into(),
@@ -289,8 +324,14 @@ fn a_run_records_its_binding_once_and_stamps_its_actor_once() {
         }))
         .unwrap()
     };
-    assert!(jobs.record_job_run_crew(&run.run_id, &crew("opus", "claude-opus")).unwrap());
-    assert!(jobs.record_job_run_crew(&run.run_id, &crew("sonnet", "claude-sonnet")).unwrap());
+    assert!(
+        jobs.record_job_run_crew(&run.run_id, &crew("opus", "claude-opus"))
+            .unwrap()
+    );
+    assert!(
+        jobs.record_job_run_crew(&run.run_id, &crew("sonnet", "claude-sonnet"))
+            .unwrap()
+    );
     let recorded = jobs.get_run_binding(&run.run_id).unwrap().unwrap();
     let actor = recorded.actor.expect("actor stamped");
     assert_eq!(actor.crew, "opus");
@@ -314,7 +355,7 @@ fn a_run_records_its_binding_once_and_stamps_its_actor_once() {
 
     // An unbound run has no record.
     let unbound = jobs
-        .insert_job_run("polity_office", 1, Utc::now(), None, None)
+        .insert_job_run("policy_office", 1, Utc::now(), None, None)
         .unwrap();
     assert!(jobs.get_run_binding(&unbound.run_id).unwrap().is_none());
 }
@@ -333,12 +374,18 @@ fn only_the_native_operator_passes_binding_on_the_command_line() {
         ("ORBIT_AGENT_NAME", None),
         ("ORBIT_AGENT_MODEL", None),
         ("ORBIT_TASK_ACTOR_KIND", None),
-        (crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV, None),
+        (
+            crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV,
+            None,
+        ),
     ]);
     let (_root, runtime) = bound_runtime();
-    assert!(require_operator_dispatch(&crate::composition::core_for_command(runtime.clone())).is_ok());
+    assert!(
+        require_operator_dispatch(&crate::composition::core_for_command(runtime.clone())).is_ok()
+    );
     // A tool entry (an MCP session or an agent's tool call) is refused.
-    let error = require_operator_dispatch(&crate::Core::within_tool_entry(runtime)).unwrap_err();
+    let error = require_operator_dispatch(&crate::Core::within_tool_entry(runtime.run().clone()))
+        .unwrap_err();
     assert_eq!(code(error), RunBindingRefusalCode::DispatchUnauthorized);
     drop(operator);
 
@@ -349,6 +396,7 @@ fn only_the_native_operator_passes_binding_on_the_command_line() {
         ("ORBIT_AGENT_NAME", Some("claude")),
     ]);
     let (_root, runtime) = bound_runtime();
-    let error = require_operator_dispatch(&crate::composition::core_for_command(runtime)).unwrap_err();
+    let error =
+        require_operator_dispatch(&crate::composition::core_for_command(runtime)).unwrap_err();
     assert_eq!(code(error), RunBindingRefusalCode::DispatchUnauthorized);
 }

@@ -160,6 +160,8 @@ pub struct ToolContext {
     /// receives it as `context.binding` (`plugin::envelope`). Tool input,
     /// the environment and the checkout never set it.
     pub run_binding: Option<orbit_types::workflow::RunBinding>,
+    /// Ephemeral role snapshot, never persisted or audited.
+    pub run_role: Option<orbit_types::workflow::RoleSnapshot>,
     /// Set only by a run's plugin broker, for a call it executes on a
     /// sandboxed agent's behalf: a plugin backend is then confined by the
     /// plugin profile narrowed to this caller

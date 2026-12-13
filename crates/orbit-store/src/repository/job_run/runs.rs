@@ -530,8 +530,9 @@ impl<Access> JobRunRepository<'_, Access> {
     ) -> Result<Option<(String, Option<String>)>, OrbitError> {
         self.conn
             .query_row(
-                "SELECT binding_json, actor_json FROM job_run_bindings \
-                 WHERE workspace_id = ?1 AND run_id = ?2",
+                "SELECT COALESCE(b.binding_json, ''), b.actor_json FROM job_runs r \
+                 LEFT JOIN job_run_bindings b USING(workspace_id, run_id) \
+                 WHERE r.binding_required = 1 AND r.workspace_id = ?1 AND r.run_id = ?2",
                 rusqlite::params![workspace_id, run_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -694,6 +695,12 @@ impl JobRunRepository<'_, Tx<'_>> {
                 "INSERT INTO job_run_bindings(workspace_id, run_id, binding_json) \
                  VALUES (?1, ?2, ?3)",
                 rusqlite::params![workspace_id, run_id, binding_json],
+            )
+            .map_err(sqlite_store_error)?;
+        self.conn
+            .execute(
+                "UPDATE job_runs SET binding_required = 1 WHERE workspace_id = ?1 AND run_id = ?2",
+                rusqlite::params![workspace_id, run_id],
             )
             .map_err(sqlite_store_error)?;
         Ok(())

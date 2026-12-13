@@ -123,7 +123,7 @@ pub fn submit_job_run(
 /// is issued `operator_binding` from the owner config, or refused. The caller
 /// has already required the native operator.
 pub(crate) fn submit_job_run_with_binding(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_ref: &str,
     input: Value,
     actor: Option<&str>,

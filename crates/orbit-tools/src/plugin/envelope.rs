@@ -278,7 +278,13 @@ fn delivered_run_binding(spec: &PluginBackendSpec, ctx: &ToolContext) -> Value {
     ctx.run_binding
         .as_ref()
         .filter(|binding| binding.plugin == spec.provenance.name)
-        .and_then(|binding| serde_json::to_value(binding).ok())
+        .and_then(|binding| {
+            let role = ctx.run_role.as_ref()?;
+            let mut value = serde_json::to_value(binding).ok()?;
+            value["role_revision"] = Value::String(role.role_revision.clone());
+            value["role_json"] = Value::String(role.role_json.clone());
+            Some(value)
+        })
         .unwrap_or(Value::Null)
 }
 

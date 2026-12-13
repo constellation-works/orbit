@@ -16,10 +16,9 @@ pub use kinds::{
     GithubCoreQuotaHold, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure,
     PrivateVcsFailureClass, ProviderReadThrottle, RecoverableVcsConflict, RemoteToolCode,
     ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
-    SourceRepairRunStateRefusal,
-    SqliteContention, StorageLayer, TaskPilotRefusalCode, UnknownWorkspaceSelector,
-    UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable,
-    WorkspaceClaimHeld,
+    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
+    UnknownWorkspaceSelector, UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind,
+    WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
 pub use orbit_error::{McpErrorSurface, OrbitError, REQUEUE_REASON_REQUIRED_MESSAGE};
 pub use reader::{SourceRepairReaderText, source_repair_reader_text};

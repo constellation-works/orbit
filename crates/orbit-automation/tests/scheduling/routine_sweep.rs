@@ -1461,7 +1461,10 @@ fn a_routine_naming_a_binding_is_never_submitted_unbound() {
     let store = Store::open_in_memory().expect("in-memory store");
     let mut bound = routine("office", "allow");
     bound.definition.binding = Some("governor".to_string());
-    bound.definition.validate().expect("a cron routine may name a binding");
+    bound
+        .definition
+        .validate()
+        .expect("a cron routine may name a binding");
     store
         .write(|tx| {
             tx.routine()

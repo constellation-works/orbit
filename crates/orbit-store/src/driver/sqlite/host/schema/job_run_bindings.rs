@@ -7,10 +7,11 @@ use rusqlite::Connection;
 /// bindings"). `binding_json` is written once, in the run's insert
 /// transaction, and never updated; `actor_json` is stamped once when the run's
 /// crew resolves. Additive: an older binary never reads the table, and a run
-/// without a row is unbound.
+/// marked as bound must have a matching row.
 pub(super) fn apply_job_run_bindings(conn: &Connection) -> Result<(), OrbitError> {
     conn.execute_batch(
         r#"
+            ALTER TABLE job_runs ADD COLUMN binding_required INTEGER NOT NULL DEFAULT 0;
             CREATE TABLE IF NOT EXISTS job_run_bindings (
                 workspace_id TEXT NOT NULL,
                 run_id TEXT NOT NULL,

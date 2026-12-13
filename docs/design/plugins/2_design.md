@@ -703,12 +703,20 @@ binding of the run the call serves, or `null`. A run binding is a named set of o
 `[run_bindings.<name>]` with a `ttl`, the one workspace it may be issued in, the one plugin
 namespace allowed to read it, and the dispatchers allowed to issue it (`operator`,
 `routine:<name>`, `job:<name>`). Orbit interprets none of the strings. Role semantics stay in the
-plugin's protected owner-side config, `[plugins.<ns>.roles.<role>]` in the global file; Orbit
+plugin's protected owner-side config, `[roles.<role>]` in `~/.orbit/protected/<ns>/roles.toml`. Orbit
 only digests the role definition. The binding's `revision` is `sha256:<hex>` of the canonical
 entry plus that role definition. A workspace `config.toml` cannot set `[run_bindings]`, nor
 `[plugins.<ns>.roles]` for a plugin a global binding names; both are refused at load
 ([config reference](../../config/14-extensions.md#declare-run-bindings)).
 
+- **Role snapshot.** Read each protected file once per resolution. Issue and revalidate
+  against the SHA-256 of the selected role. Send only its compact JSON string as
+  `role_json` and its lowercase digest as `role_revision` to the intended namespace.
+  Sort keys recursively by UTF-8 bytes and retain array order. Reject datetimes and
+  non-finite numbers. Never persist the role body in the run or audit.
+  [Generic bytes](fixtures/role.json) hash to `520b0ee7767811bf81fa87cae9405d2918f1206a5a1cacf695a90817f7f7f861`.
+  [Advisory bytes](fixtures/advisory.json) hash to `ab0ef915eb8e0268fd7e69ed2a8d2de38553cc4851a481dac06b5cf479586110`.
+  Both omit a trailing newline.
 - **Issue.** Only an authorized dispatch issues a binding: the operator's own
   `orbit run job --binding <name>`, a run the named routine fires with `binding` in its job
   input, or a child a parent run of the named job dispatches with `binding` in its input. The

@@ -344,11 +344,12 @@ fn execute_registered_tool_checked(
         // re-validated now, or is refused; it never proceeds unbound. Only a
         // host-attested activity names the run, and anything already on the
         // context is discarded first so no caller can supply one.
-        tool_context.run_binding = crate::app::run::plugin_call_binding(
+        (tool_context.run_binding, tool_context.run_role) = crate::app::run::plugin_call_binding(
             rt,
             tool_context.activity_binding.as_ref(),
             &plugin.provenance.name,
-        )?;
+        )?
+        .unzip();
         // Callback sessions inherit the workspace this host resolved.
         tool_context.session_context.workspace_id = rt.base().workspace_id().ok();
         if tool_context.trusted_actor_label.is_none() {
