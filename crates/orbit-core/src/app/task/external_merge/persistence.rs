@@ -141,7 +141,7 @@ fn write_revoked_handoff_settlement(
         return Err(refusal::refused(id, &owed));
     }
     task::ensure_mutation_proposals_applied(rt.stored(), observed)
-        .map_err(|error| refusal::refused(id, &error.to_string()))?;
+        .map_err(|error| refusal::refused_error(id, error))?;
     task::ensure_resolves_are_workspace_local(rt.stored(), observed)?;
     let history_actor = actor.unwrap_or(SYSTEM_ACTOR_LABEL).to_string();
     let context = external_handoff_settlement_context(
@@ -166,7 +166,7 @@ fn write_revoked_handoff_settlement(
             verified_candidate_head: revoked.candidate.as_ref().map(|_| landing.head_sha.clone()),
         },
     )
-    .map_err(|error| refusal::refused(id, &error.to_string()))?;
+    .map_err(|error| refusal::refused_error(id, error))?;
     let task = task::get_task(rt.stored(), id)?;
     tracing::info!(
         target: "orbit.core.external_merge",
@@ -325,7 +325,7 @@ pub(super) fn write_external_merge_settlement_as(
             .into_iter()
             .collect();
         task::ensure_mutation_proposals_applied(rt.stored(), &task)
-            .map_err(|error| refusal::refused(id, &error.to_string()))?;
+            .map_err(|error| refusal::refused_error(id, error))?;
         task::ensure_resolves_are_workspace_local(rt.stored(), &task)?;
         let mut external_refs = task.external_refs.clone();
         push_external_ref_if_missing(

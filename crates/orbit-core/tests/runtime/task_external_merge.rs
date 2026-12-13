@@ -230,13 +230,34 @@ fn external_merge_settlement_refuses_every_ineligible_status() {
             task::archive_task_as_operator(fx.runtime.run(), &task, false).unwrap();
         }
         fx.merge(105, &task, BOT, &fx.base.clone());
-        let error = fx.settle_err(&task, "ineligible status refuses");
+        let error = task::settle_externally_merged_task(fx.runtime.run(), &task)
+            .expect_err("ineligible status refuses");
+        let display = error.to_string();
         let condition = if status == TaskStatus::Backlog {
-            "backlog task has no preserved delivery requeue"
+            assert!(
+                matches!(&error, OrbitError::InvalidInput(_)),
+                "backlog refusal must retain invalid_input: {display}"
+            );
+            assert_eq!(
+                display.matches("invalid input:").count(),
+                1,
+                "backlog refusal must have one invalid_input prefix: {display}"
+            );
+            assert!(
+                display.contains("delivery pull request")
+                    && display.contains("settle-merged")
+                    && display.contains("outside Orbit"),
+                "backlog refusal must explain the missing delivery and next step: {display}"
+            );
+            assert!(
+                !display.contains("preserved delivery requeue"),
+                "backlog refusal must use operator terms: {display}"
+            );
+            "delivery pull request"
         } else {
             "only a blocked, in-progress, review or backlog task with a preserved delivery settles"
         };
-        assert!(error.contains(condition), "{status:?}: {error}");
+        assert!(display.contains(condition), "{status:?}: {display}");
         fx.assert_status(&task, status, "ineligible status unchanged");
     }
     assert!(
