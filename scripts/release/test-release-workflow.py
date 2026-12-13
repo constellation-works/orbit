@@ -757,6 +757,41 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assert_desktop_authenticated()
         self.assert_desktop_authenticated(root=other, remote=other_remote, version="9.9.9")
 
+    def test_cli_publisher_refuses_retry_and_lookup_failure(self):
+        self.prepare_desktop()
+        self.bindings["${{ steps.metadata.outputs.prerelease }}"] = "false"
+        dist = self.root / "dist"
+        (dist / "install.sh").write_bytes(b"candidate")
+        manifest = dist / "orbit-checksums.txt"
+        manifest.write_text(hashlib.sha256(b"candidate").hexdigest() + "  install.sh\n")
+        sign = next(step for step in self.jobs["prepare-release"]["steps"]
+                    if step.get("name") == "Sign checksums")
+        result = self.run_script(sign)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        gh = self.root / "bin/gh"
+        gh.write_text("""#!/bin/sh
+case "$1 $2" in
+  "api --paginate") echo "$EXISTING"; exit "$LOOKUP_STATUS" ;;
+  "api repos/owner/repo/commits/v1.2.3") echo abc ;;
+  *) echo "$@" >> ../writes ;;
+esac
+""")
+        publish = self.jobs["publish-release"]["steps"][-1]
+        writes = self.root / "writes"
+
+        def run(existing, status):
+            return self.run_script(publish, GITHUB_REF_NAME="v1.2.3", GITHUB_SHA="abc",
+                                   GITHUB_REPOSITORY="owner/repo", EXISTING=existing,
+                                   LOOKUP_STATUS=str(status), PATH=f"{gh.parent}:{self.env['PATH']}")
+
+        for existing, status in (("v1.2.3", 0), ("", 1)):
+            self.assertNotEqual(run(existing, status).returncode, 0)
+            self.assertFalse(writes.exists())
+        result = run("v1.2.2", 0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(writes.read_text().startswith("release create v1.2.3 "))
+        self.assertIn("install.sh orbit-checksums.txt orbit-checksums.txt.sig", writes.read_text())
+
     def test_metadata_accepts_release_and_prerelease_tags(self):
         for tag in ("v0.0.0", "v12.34.56", "v1.2.3-rc.1", "v1.2.3-alpha-beta.2"):
             with self.subTest(tag=tag):
@@ -782,7 +817,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                          "${{ steps.metadata.outputs.prerelease }}")
         # The release step runs inside publish-release, where the job's own
         # `needs` context is unavailable and would resolve to an empty flag.
-        self.assertEqual(release["with"].get("prerelease"),
+        self.assertEqual(release["env"].get("PRERELEASE"),
                          "${{ steps.metadata.outputs.prerelease }}",
                          "prerelease tags must create a GitHub Release flagged prerelease")
         self.assertEqual(self.tap.get("if"),

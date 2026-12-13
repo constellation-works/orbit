@@ -1,0 +1,16 @@
+# Machine checks — STD-16 Release engineering
+
+The gate that enforces each rule in [STD-16](STD-16.md), or `review-only`. Ship a change with the gate its rule names, or say it is review-only.
+
+| Rule | Gate |
+|---|---|
+| R1 | review-only |
+| R2 | review-only |
+| R3 | review-only |
+| R4 | review-only |
+| R5 | review-only |
+| R6 | review-only |
+| R7 | review-only |
+| R8 | review-only |
+| R9 | review-only |
+| R10 | review-only |

@@ -1133,25 +1133,12 @@ class PostHotfixPromotionTests(PromotionFixture):
         self.assertNotEqual(result.returncode, 0, self.describe(result))
         self.assertNotIn("Merged-tree differences:", result.stdout)
 
-    def test_bookkeeping_conflicts_allow_ours_promotion_and_postcheck(self):
+    def test_bookkeeping_conflicts_stop_promotion(self):
         self.prepare_release()
-        check = self.run_block("git merge-tree --write-tree --name-only")
-        self.assertEqual(check.returncode, 0, self.describe(check))
-        paths = set(check.stdout.splitlines()) - {"Conflicted paths:", "Merged-tree differences:", ""}
-        self.assertEqual(paths, {"version.txt", "CHANGELOG.md"})
-        result = self.run_block("git merge -s ours")
-        self.assertEqual(result.returncode, 0, self.describe(result))
-        self.assertEqual(self.rev(self.origin, "promote/v1.0.0^1"), self.release)
-        self.assertEqual(self.rev(self.origin, "promote/v1.0.0^{tree}"),
-                         self.rev(self.origin, f"{self.release}^{{tree}}"))
-        self.merge_pull_request("promote/v1.0.0")
-        script = postcheck_script(RELEASING.read_text(encoding="utf-8"), "1.0.0")
-        script = script.replace("origin/main^2'", "origin/main^2^1'")
-        check = self_test_hang.run(["bash", "-o", "pipefail", "-c", script],
-                                   step="post-hotfix postcheck", cwd=self.operator,
-                                   env=self.env, text=True, capture_output=True)
-        self.assertEqual(check.returncode, 0, self.describe(check))
-        self.assertIn(f"promoted {self.release}", check.stdout)
+        before = self.push_log()
+        result = self.promote("1.0.0")
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.push_log(), before)
 
 
 if __name__ == "__main__":

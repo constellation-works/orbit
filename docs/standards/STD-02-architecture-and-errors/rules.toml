@@ -104,6 +104,14 @@ refs = ["scribe standard-42", "ORB-32340"]
 check = "local"
 partial = true
 
+[R55]
+state = "live"
+cluster = "Layering and structure"
+added = { version = 15, date = "2026-12-12" }
+origin = "direction"
+refs = ["scribe standard-50", "ORB-35927"]
+check = "review"
+
 [R36]
 state = "live"
 cluster = "Idiom and naming"

@@ -74,7 +74,7 @@ For a major version bump, first follow [RELEASING.md's CHANGELOG archiving polic
 
 6. **Land the release preparation PR on `agent-main` (the integration branch).** Keep version bumps, lockfile refreshes and any smoke update together. Wait for all four required PR checks (`Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, `Test shard 3/3`). The ruleset blocks merge commits, so squash or rebase merge.
 
-7. **Tag the release commit on `agent-main`.** Squash or rebase writes a new commit, not the PR head or local `HEAD`. Read it with `gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid` and set `release`. Never push a wrong tag: it starts the release workflow and needs a patch release.
+7. **Tag the release commit on `agent-main`.** Squash or rebase writes a new commit, not the PR head or local `HEAD`. Read it with `gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid` and set `release`. Wait for all four required checks to pass on that exact merged commit before tagging. Never push a wrong tag: it starts the release workflow and needs a patch release.
 
    ```bash
    git fetch origin &&
@@ -86,7 +86,7 @@ For a major version bump, first follow [RELEASING.md's CHANGELOG archiving polic
 
 8. **Watch [`.github/workflows/release.yml`](../../.github/workflows/release.yml).** Review every job in [Release workflow jobs](#release-workflow-jobs). Verify an open repair task covers any failed job, or file one. Desktop failures never block steps 9, 10 or promotion. Promotion waits for all applicable CLI checks; prereleases skip `bump-homebrew-tap` by design.
 
-9. **Publish npm manually** from the merged commit, once step 8's `publish-release` job creates the GitHub Release. Tap and installer smokes need not finish first. Keep the gap short: plugin MCP configs pin `@orbit-tools/cli@<version>` and fail before npm publish. Manual publication cannot use GitHub OIDC provenance.
+9. **Publish npm manually** from the merged commit, once step 8's `publish-release` job creates the GitHub Release. The signed candidate must already have passed all four native installer checks. The tap update and public download checks can finish later. Keep the gap short: plugin MCP configs pin `@orbit-tools/cli@<version>` and fail before npm publish. Manual publication cannot use GitHub OIDC provenance.
 
    ```bash
    cd npm
@@ -138,7 +138,9 @@ Homebrew formula inputs pass through environment variables and are validated bef
 | Job | What it does |
 |---|---|
 | `build-release` | Builds four platform CLI tarballs. |
-| `publish-release` | Generates and signs the combined checksum manifest, then creates the GitHub Release. |
+| `prepare-release` | Checks required assets and signs the combined checksum manifest. |
+| `verify-install` | Installs the signed candidate and matches its version to the tag on each supported CLI target. |
+| `publish-release` | Rechecks the signed assets and tag commit before creating the GitHub Release. An existing release stops publication. |
 | `build-bundled-bwrap` | Builds static bundled Bubblewrap for Linux hosts missing `bwrap` or `--bind-fd` ([RB-11-linux-sandbox.md](RB-11-linux-sandbox.md)). |
 | `bump-homebrew-tap` | Updates the Homebrew tap on stable tags; skipped by design when `prerelease` is not `false`. |
 | `smoke-install-macos` / `smoke-install-ubuntu` | Smokes the tagged shell installer and `orbit search --help` on macOS and Ubuntu. |

@@ -266,7 +266,7 @@ The `agent-main` ruleset requires all four checks before merge:
 `Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, and
 `Test shard 3/3`. Wait for all four to pass, then have a release operator
 merge the PR using squash or rebase. The ruleset blocks merge commits. Do not
-tag the release until the preparation PR has merged.
+tag the release until the preparation PR has merged and all four required checks have passed again on the exact merged commit on `agent-main`.
 
 ### 10. Tag and publish
 
@@ -321,7 +321,7 @@ Promote the tagged commit, never the `agent-main` tip. The tag is the commit tha
 
 Why a merge commit: `main`'s ruleset requires a pull request and refuses non-fast-forward pushes, so a direct push cannot move `main`. The merge commit keeps the tagged commit reachable from `main` as the PR's second parent. Squash and rebase merges rewrite the SHA, so they drop that link; never use them for a promotion. `agent-main` never receives the merge, so it needs no back-merge and keeps its no-merge-commits ruleset. Restoring fast-forward promotion needs a ruleset and history change by a repository admin. Until that happens, this is the flow.
 
-If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is missing or not on `agent-main`: find out why first. A failed merge-tree command can signal conflicts or another Git error; inspect it, resolve any conflicts on `agent-main`, and tag a new release. Version-line conflicts left by a hotfix are the exception: see [Promoting the first release after a hotfix](#promoting-the-first-release-after-a-hotfix). A failed tree test means `main` holds content the release lacks, such as pending hotfix release bookkeeping or, in the main-first exception, an unbackported [hotfix](#hotfix-flow). Complete the appropriate back-port first. Don't force-push anything.
+If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is missing or not on `agent-main`: find out why first. A failed merge-tree command can signal conflicts or another Git error; inspect it, resolve any conflicts on `agent-main`, and tag a new release. For hotfix conflicts, stop and see [Promoting the first release after a hotfix](#promoting-the-first-release-after-a-hotfix). A failed tree test means `main` holds content the release lacks, such as pending hotfix release bookkeeping or, in the main-first exception, an unbackported [hotfix](#hotfix-flow). Complete the appropriate back-port first. Don't force-push anything.
 
 #### Promoting the first release after a hotfix
 
@@ -342,16 +342,7 @@ echo 'Merged-tree differences:' &&
 git diff --no-renames --name-only "$release" "$tree"
 ```
 
-A Git error stops the check: exit 1 can also indicate an error, so the result must contain a valid tree. Confirm that both lists contain only version files, lockfiles and `CHANGELOG.md`, and that the tag's CHANGELOG already holds the hotfix section. Conflicted paths matter even when the merged tree matches the tag for those files, and `--no-renames` ensures both paths of any rename are listed. The conflicted-paths `sed` reads its whole input: one that quits at the blank line closes the pipe while `printf` is still writing, and `pipefail` then fails the check with SIGPIPE (141). Then build the promotion branch from the tag with one `ours` merge of `main`, which keeps the tag's tree exactly:
-
-```sh
-git switch -c "promote/${tag}" "$release" &&
-git merge -s ours origin/main -m "Merge main into promote/${tag}, keeping ${tag}'s tree" &&
-git diff --quiet "$release" HEAD &&
-git push origin "promote/${tag}"
-```
-
-Any other file in either list requires inspection: stop and back-port the missing change instead. Merge the PR with **Create a merge commit** as usual. In 10c the promoted commit is then this `ours` merge, which is not on `agent-main`, so take `promoted` from `origin/main^2^1`, the tag.
+Use these lists only to diagnose the conflict. Stop even for version files, lockfiles or release notes. Reconcile the hotfix on `agent-main` through review and prepare a new release. Never substitute a conflict-resolution commit for the tag.
 
 ### 10c. Confirm `main` and `agent-main` agree
 
@@ -360,12 +351,13 @@ Do this in the same session, after the PR merges:
 ```sh
 git fetch origin &&
 promoted=$(git rev-parse --verify 'origin/main^2') &&
+test "$promoted" = "$(git rev-parse --verify 'refs/tags/v<X.Y.Z>^{commit}')" &&
 git merge-base --is-ancestor "$promoted" origin/agent-main &&
 git diff --quiet "$promoted" origin/main &&
 echo "promoted $promoted"
 ```
 
-`origin/main^2` is the PR head that the merge brought in. The check passes when that commit came from `agent-main` and `main`'s tree is exactly its tree. For a release, `promoted` must equal the tagged commit, `git rev-parse "refs/tags/${tag}^{commit}"`. After a hotfix promoted through an `ours` merge, run the check with `promoted=$(git rev-parse --verify 'origin/main^2^1')`: the `ours` merge is not on `agent-main`, and its first parent must equal the tag. A different commit means the wrong head was merged: stop and tell the operator. Don't force-push `main`.
+`origin/main^2` is the PR head that the merge brought in. The check passes when that commit came from `agent-main` and `main`'s tree is exactly its tree. For a release, `promoted` must equal the tagged commit, `git rev-parse "refs/tags/${tag}^{commit}"`. A different commit means the wrong head was merged: stop and tell the operator. Don't force-push `main`.
 
 Nothing printed means `main` holds content the promoted commit lacks, possibly hotfix release bookkeeping or, in the main-first exception, the fix itself. Don't revert `main` or force-push either branch. Complete the appropriate back-port to `agent-main` ([hotfix flow](#hotfix-flow), step 4). The next promotion's gate refuses until that lands.
 
@@ -400,7 +392,9 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`:
 |---|---|
 | `build-release` | `cargo build -p orbit-cli --release --locked` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, and `aarch64-unknown-linux-gnu` |
 | `build-bundled-bwrap` | Builds the static bundled Bubblewrap per architecture in a digest-pinned Alpine image and uploads it with its sources and recipe |
-| `publish-release` | Writes `orbit-checksums.txt`, signs it as `orbit-checksums.txt.sig`, and creates the GitHub Release with auto-generated notes |
+| `prepare-release` | Requires all CLI archives, installer and Bubblewrap assets, then signs the checksum manifest |
+| `verify-install` | Installs the signed candidate on all four native targets and checks the packaged version against the tag |
+| `publish-release` | Rechecks the signature, checksums and tag commit, then creates the release with generated notes. Retries refuse an existing release. |
 | `desktop-preflight` | Checks the six Apple secrets and plans the desktop build. Linux is always in the plan. macOS is added only when every secret is present; otherwise the run shows a warning naming the missing ones. Turns the desktop jobs off when `ORBIT_DESKTOP_RELEASE` is `false` |
 | `build-desktop` | Runs `cargo tauri build` in `desktop/` at the tag to make the `.deb` and `.AppImage` for Linux x86_64 and arm64, and, when the secrets are present, a signed, notarized universal macOS `.dmg` |
 | `publish-desktop` | Once `publish-release` has created the release and every planned desktop leg has succeeded, writes `orbit-desktop-version.txt`, signs `orbit-desktop-checksums.txt` over it and exactly the bundles built, and attaches them. A failed Linux leg stops it; a macOS leg the preflight left out does not. Tag pushes, manual backfills, and reruns for the same tag attach one at a time: the publisher already uploading finishes, and a different tag stays independent |
