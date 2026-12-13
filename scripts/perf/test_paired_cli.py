@@ -882,6 +882,9 @@ class PairedCliArgumentValidationTest(PairedCliTestCase):
                 result = self.run_invalid_arguments(surface=("--cli", value))
                 self.assertIn("argument --cli:", result.stderr)
 
+    def test_empty_http_path_cannot_pass_on_command_parity_alone(self) -> None:
+        self.run_invalid_arguments("--parity", "probe-same", surface=("--http", ""))
+
     def test_warmup_and_gap_reject_negative_integers(self) -> None:
         for flag in ("--warmup", "--gap-ms"):
             with self.subTest(flag=flag):
@@ -911,6 +914,19 @@ class PairedCliArgumentValidationTest(PairedCliTestCase):
 
 
 class PairedCliParityTest(PairedCliTestCase):
+    def test_ignored_clock_preload_cannot_admit_host_time(self) -> None:
+        # The loader can ignore a bad preload and still exit zero. Without a
+        # clock check, even identical probes could then agree at the wrong time.
+        manifest = self.snapshot / "snapshot-manifest.json"
+        capture = json.loads(manifest.read_text())
+        capture["snapshot_completed_epoch"] = capture["snapshot_epoch"] + 1
+        manifest.write_text(json.dumps(capture))
+        result, out = self.run_paired("--parity", "probe-same", "--snapshot-clock", sys.executable)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("snapshot clock failed", result.stderr)
+        self.assertFalse((out / "parity.json").exists())
+        self.assertFalse((out / "raw.json").exists())
+
     def assert_no_passing_verdict(
         self, result: subprocess.CompletedProcess[str], out: Path,
     ) -> dict:

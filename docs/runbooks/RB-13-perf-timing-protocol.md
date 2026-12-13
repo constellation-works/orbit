@@ -116,6 +116,8 @@ Both revisions build with the same command, profile and toolchain on the same ho
 
 The fixture's store schema must not be newer than the baseline binary understands. Snapshot a store the baseline can open; each arm migrates a copy that the harness resets from the pristine root before its observation or round.
 
+For a historical comparison, record the source locator, capture date in UTC, manifest SHA-256 and both commits. Keep the complete private capture or a reconstruction recipe for both consumers. A digest alone cannot recover deleted files. Check each release on its own fresh restore with `fixture.py prepare` before measuring. If a release rejects the layout or task envelopes, stop. Never strip fields to force compatibility. If the original capture is unavailable, record the missing source and obtain the owner's agreement on the narrower comparison and what it can establish.
+
 ### Identical binaries
 
 Do not pass the same commit twice to bypass the identical-binary refusal, and do not remove the check. Doing so makes the candidate silently measure the baseline.
@@ -246,6 +248,31 @@ Mask only timing fields and the time or host text named for a route. Never pass 
 - A selector matching no row in an arm's parity output refuses (`match` false, `observation_failures` names `row mask matched no row`), never a silent pass.
 - When `--parity` is set, selectors must match that command's output. The HTTP body is masked where rows match, and a non-doctor HTTP body does not fail the selector by itself.
 - Rows present in only one arm, or the same rows in a different order, still refuse.
+
+#### Check doctor and grouped-board admission without timing
+
+Use `--parity-only` to stop at the sampling gate. It runs the usual preparation, observations, masks and refusal checks for all three arms. A match exits 0 with the manifest summary and `parity.json`. There are no rounds, samples or timing verdict. Omit `--bound-ms` and use the same command for `--cli` and `--parity`. A small disposable workspace with review and proposed tasks can establish admission. Production timings still need the leaf's approved fixture and full protocol.
+
+On a frozen store, review deliveries can age past a health threshold during restore. The standing-drain totals and grouped board risk timestamps can also drift across arms. To compare the state at capture completion, use `--snapshot-clock` with a trusted Linux libfaketime library and dynamically linked binaries. Supply the same option to any manual `fixture.py prepare`. Run the harness on host time, without `LD_PRELOAD` or `FAKETIME*` overrides.
+
+The harness checks a child for frozen UTC wall time and advancing monotonic time. It gives the clock settings to the arm processes during preparation, parity, HTTP service and any authorized rounds. File timestamps and the harness timer retain their normal semantics. Timing includes preload overhead on every arm. Older manifests without a completion epoch support host time only. Taking a new snapshot of an old backup records today's capture time.
+
+For example, set `SNAPSHOT`, `DIGEST`, `BUILDS`, `LIB` and `OUT` to the disposable snapshot directory, recorded manifest SHA-256, release pair directory, trusted `libfaketimeMT.so.1` path and a fresh scratch output directory. Run in Bash with Git metadata included in the capture.
+
+```bash
+set -e
+printf '%s  %s\n' "$DIGEST" "$SNAPSHOT/snapshot-manifest.json" | sha256sum -c -
+admit=(python3 -I scripts/perf/paired.py --builds "$BUILDS" --snapshot "$SNAPSHOT"
+       --parity-only --reset-mode cached-checksum --snapshot-clock "$LIB"
+       --parity 'doctor --json' --parity-mask duration_ms
+       --parity-mask-row check=disk-space:message --parity-mask-row check=routine-freshness:message
+       --parity-mask-row check=store-retention:message --parity-mask-row check=provider-limits:muse:message)
+"${admit[@]}" --out "$OUT/doctor" --cli 'doctor --json'
+"${admit[@]}" --out "$OUT/board" \
+  --http '/api/tasks/all?status=in-progress,review,blocked,proposed,backlog&group=status&limit=25&status_limit=in-progress:200,review:200,blocked:200,proposed:200'
+```
+
+Verify the expected tasks appear in the returned sections. Keep the full standing-drain message and risk timestamps visible. A nonzero doctor exit, even identical across arms, disqualifies the fixture. Preserve the refusal and capture a healthy source. A later timing run repeats parity from scratch.
 
 #### How `paired.py` runs and scores the arms
 
@@ -465,6 +492,7 @@ The five attached protocol artifacts are JSON objects with `"schemaVersion": 1` 
 | `source` | `selector`, `registry_id`, `name`, `storage_id`, `global_root`, `home`, `repo_root` and `orbit_dir`. |
 | `source_access` | Statement that every SQLite source opened `mode=ro` and nothing wrote to or signalled it. |
 | `snapshot_epoch`, `snapshot_at` | When the snapshot was taken (Unix seconds, UTC). |
+| `snapshot_completed_epoch` | UTC Unix seconds after file inventory. Required for clock replay. |
 | `workspace_keys` | Workspace identifiers whose rows were kept. |
 | `databases` | Per database: `method` (`filtered-copy-single-read-transaction` or `online-backup-api`), `filtered`, `scope_columns`, `kept_whole` and `tables` (row counts). |
 | `state_distributions` | `job_runs_by_state`, `job_run_steps_by_state`, `routine_fires_by_state`, `routine_fires_by_routine`, `routine_cursors`, `routine_pauses`. |
@@ -499,6 +527,8 @@ The global store and task index are copied table by table inside one read transa
 | Field | Meaning |
 |---|---|
 | `command`, `http_path` | `--parity` string (`null` if omitted) and HTTP path (`null` in CLI mode). |
+| `parity_only`, `binary_sha256` | Whether the run stops at parity and the verified digest for each arm. |
+| `clock` | Mode `host` (default) or `snapshot` with `epoch` and `library_sha256`. Also in the timing summary and manual prepare output. |
 | `masks`, `row_masks` | `--parity-mask` names and ordered `--parity-mask-row` selectors. |
 | `limits` | `command_timeout_seconds` and `output_limit_bytes`. |
 | `fixture_reset` | Requested mode (or `null`), effective `mode`, selection or refusal `reason`, `setup_bytes_hashed` and per-reset `runs`. |
