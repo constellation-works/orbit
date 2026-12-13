@@ -43,7 +43,7 @@ mod render;   // a stem that a leaf binds as a test double needs `pub(super) mod
 
 ```rust
 // src/command/tests/skill.rs
-use super::super::skill::install_skill;            // up two: tests/ -> command -> command::skill
+use crate::command::skill::install_skill;
 
 #[test]
 fn installs_skill_into_workspace() { ... }
@@ -171,7 +171,7 @@ For each source file with an inline `#[cfg(test)] mod tests { ... }`:
 
 1. Identify the *parent* module — the directory the source file lives in.
 2. If `<parent>/tests/` doesn't exist yet, create it with a `mod.rs`. Add `#[cfg(test)] mod tests;` to the parent's declaring file (`<parent>/mod.rs` or `<parent>.rs`) — once, not per source file.
-3. Move the test body into `<parent>/tests/<source_filename>.rs`. Replace `use super::*;` with `use super::super::<source_module_name>::<item>;` — these must go through `pub` / `pub(crate)` / `pub(super)`.
+3. Move the test body into `<parent>/tests/<source_filename>.rs`. Replace `use super::*;` with an explicit crate-root path, `use crate::<path_to_parent>::<source_module_name>::<item>;` — these must go through `pub` / `pub(crate)` / `pub(super)`.
 4. Append `mod <source_filename_stem>;` to `<parent>/tests/mod.rs`.
 5. Delete the inline block from the source file.
 6. If a test requires a truly private item, check its admission and use an existing public boundary when possible. Preserve a qualifying private fault, security or platform harness in the sibling file. Reach an item that must stay private in production through a `#[cfg(test)]` probe (`pub(super)` or `pub(crate)`) that production builds do not compile. Give `pub(super)` only to a seam the parent module already shares, such as a trait the fixture implements. Do not fall back to the nested directory above or to a leaf `#[path]` module.
@@ -181,7 +181,7 @@ For each sibling `*_tests.rs` file:
 
 1. Move it to `<parent>/tests/<source_filename>.rs` (drop the `_tests` suffix; the directory says "tests" already).
 2. Append `mod <source_filename_stem>;` to `<parent>/tests/mod.rs` (create the dir and the parent's `#[cfg(test)] mod tests;` declaration if absent).
-3. Update imports: `use super::*;` becomes `use super::super::<source_module_name>::<item>;`.
+3. Update imports: `use super::*;` becomes an explicit crate-root path, `use crate::<path_to_parent>::<source_module_name>::<item>;`.
 4. `cargo test -p <crate>` must pass.
 
 For modules already migrated to the *nested* anti-pattern (`<file>/tests/<topic>.rs`):
@@ -189,14 +189,14 @@ For modules already migrated to the *nested* anti-pattern (`<file>/tests/<topic>
 1. For each `<file>/tests/<topic>.rs`, fold the contents into a single `<parent>/tests/<file>.rs` (one file per source, not one per concern).
 2. Delete the `<file>/tests/` directory entirely and remove `#[cfg(test)] mod tests;` from `<file>.rs`.
 3. Ensure `<parent>/mod.rs` declares `#[cfg(test)] mod tests;` once for the whole parent module.
-4. Update imports through the sibling path (`use super::super::<file>::<item>;`).
+4. Update imports through the sibling path with an explicit crate-root path (`use crate::<path_to_parent>::<file>::<item>;`).
 5. `cargo test -p <crate>` must pass.
 
 For each leaf `#[cfg(test)] #[path = "tests/<stem>.rs"] mod tests;` (see [Layout shapes](#layout-shapes)):
 
 1. Keep the test body at `<parent>/tests/<stem>.rs` when it already lives there. Otherwise move it to that path.
 2. Declare it from the parent, once: `#[cfg(test)] mod tests;` on the parent module root, and `mod <stem>;` in `<parent>/tests/mod.rs`, written `pub(super) mod <stem>;` when a leaf binds the sibling as a test double (step 4). Remove the leaf `#[path]` declaration in the same change. Declaring both compiles the file twice.
-3. Replace `use super::*;` and `use super::<item>` with `use super::super::<stem>::<item>;`. Those items must be `pub`, `pub(crate)` or `pub(super)`.
+3. Replace `use super::*;` and `use super::<item>` with an explicit crate-root path, `use crate::<path_to_parent>::<stem>::<item>;`. Those items must be `pub`, `pub(crate)` or `pub(super)`.
 4. When the harness calls, constructs or assigns a private item, add a `#[cfg(test)]` probe with `pub(super)` or `pub(crate)` and call that probe. Leave the production item private. A leaf that imported its own test module (`use tests as ...` under `cfg(test)`) imports `super::tests::<stem>` instead; its sibling declaration must be `pub(super) mod <stem>;` (step 2), or the import is E0603. The double's functions are `pub(crate)` inside the `#[cfg(test)]` sibling module.
 5. Carry the leaf declaration's `cfg` (platform gates included) onto the sibling `mod <stem>;`.
 6. `cargo test -p <crate>` must pass.

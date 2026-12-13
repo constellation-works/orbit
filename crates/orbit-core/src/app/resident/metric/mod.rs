@@ -41,3 +41,6 @@ pub(super) use window::parse_window_start;
 
 #[cfg(feature = "test-support")]
 pub use measure::resident_metrics;
+
+#[cfg(test)]
+mod tests;
