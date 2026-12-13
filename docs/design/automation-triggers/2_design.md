@@ -744,7 +744,10 @@ leaves the task without selectors ends the wait.
 
 The operator's `readiness-waived` tag or the absence of any enabled
 `preparation_eligible` routine waives the footprint rule and complexity gate.
-Admission gives selector-free work no file lock or whole-tree reservation, and
+Absence counts only when every routine definition was read and parsed. A
+definition that cannot be read or parsed keeps both guards, and the drain
+reports the configuration problem instead of the pilot-off waiver.
+When the waiver applies, admission gives selector-free work no file lock or whole-tree reservation, and
 counts it as editing work in its wave. Declared selectors still lock. Task
 readiness reports the waiver source, the write warning uses the same gap text,
 and the local drain records an `admitted_unprepared` history event for a task

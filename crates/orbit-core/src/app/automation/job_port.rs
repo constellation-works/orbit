@@ -31,7 +31,8 @@ impl JobAutomationPort for JobPort<'_> {
     }
 
     fn pilot_routine_warning(&self) -> Option<String> {
-        self.0.stored().automation_machine_identity()?;
+        // A catalog that cannot be loaded is reported without a machine
+        // identity. Ownership gaps still require one, inside the warning.
         task_pilot_warning(self.0.stored(), &FootprintPilots::load(self.0.stored()))
     }
 

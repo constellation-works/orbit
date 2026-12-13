@@ -134,7 +134,8 @@ ordinary entry using its own `context_files`, and sequencing is expressed with d
   edits are handled at landing by rebase and conflict repair.
 - An operator's `readiness-waived` tag or a checkout with no enabled
   `preparation_eligible` routine waives the whole-tree rule and unassessed-complexity gate
-  for backlog work. The local drain admits selector-free tasks beside other work without
+  for backlog work. A definition that cannot be read or parsed is not that absence: both
+  guards stay and the drain reports the configuration problem. The local drain admits selector-free tasks beside other work without
   reserving the tree, and still locks declared selectors. It records `admitted_unprepared`
   for admissions under the pilot-off rule. An enabled pilot owned elsewhere, paused on the
   host or ineligible for the task keeps the whole-tree rule in effect

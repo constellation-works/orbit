@@ -13,7 +13,7 @@ use std::{fmt, fs};
 
 use super::due::parse_cron;
 use crate::condition::{ConditionCarrier, check_condition, check_guard};
-use crate::definition_directory::{self, DefinitionDirectoryError};
+use crate::definition_directory::{self, DefinitionDirectoryError, DefinitionEntryError};
 
 /// Directory under a source workspace's `.orbit/` holding routine YAML files.
 pub const ROUTINES_DIR: &str = "routines";
@@ -87,6 +87,38 @@ const RETIRED_STATE_TRIGGERS: &[(StateTriggerKind, &str, &str)] = &[
          Triage action, which still runs escalation_triage_pipeline",
     ),
 ];
+
+/// A routine definition the catalog could not read or parse, or a routines
+/// directory it could not list. A missing routines directory is not a problem:
+/// that origin declares nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutineDefinitionProblem {
+    /// File or directory the catalog could not use.
+    pub path: PathBuf,
+    /// Why that path did not yield a definition.
+    pub message: String,
+}
+
+/// Parsed routine definitions plus the read, parse and listing failures that
+/// stopped the catalog from seeing every file.
+///
+/// Unreadable and invalid files are omitted from [`Self::parsed`], so a name
+/// collision check still treats them as claiming no name. Callers that decide
+/// whether a preparation pilot is absent must read [`Self::problems`]: those
+/// files are not absence.
+#[derive(Debug, Clone)]
+pub struct RoutineDefinitionScan {
+    /// Definitions that parsed, workspace origin first, then local, each
+    /// origin in path order.
+    pub parsed: Vec<(PathBuf, RoutineDefinition)>,
+    /// Read, parse and listing failures, in path order.
+    pub problems: Vec<RoutineDefinitionProblem>,
+}
+
+struct ListedDefinitions {
+    paths: Vec<PathBuf>,
+    entry_problems: Vec<RoutineDefinitionProblem>,
+}
 
 /// Where a routine definition was found on disk. The directory decides; git
 /// status is not consulted. Both locations are evaluated identically.
@@ -327,15 +359,18 @@ fn load_source_workspace(
     // Top-level YAML files. The `local/` subdirectory is a directory (never a
     // file) so it is skipped here and scanned separately for one release.
     match routine_definition_files(&source.orbit_dir, RoutineOrigin::Workspace) {
-        Ok(paths) => load_origin_files(
-            paths,
-            RoutineOrigin::Workspace,
-            source,
-            catalog,
-            skip,
-            &mut catalog_errors,
-            collection,
-        ),
+        Ok(listed) => {
+            record_entry_problems(source, listed.entry_problems, collection);
+            load_origin_files(
+                listed.paths,
+                RoutineOrigin::Workspace,
+                source,
+                catalog,
+                skip,
+                &mut catalog_errors,
+                collection,
+            );
+        }
         // A source with no routines directory is simply an empty source.
         Err(RoutinesDirectoryError::Missing) => return,
         Err(error) => {
@@ -350,7 +385,7 @@ fn load_source_workspace(
 
     // `.orbit/routines/local/` remains loadable as a plain subdirectory.
     match routine_definition_files(&source.orbit_dir, RoutineOrigin::Local) {
-        Ok(paths) => {
+        Ok(listed) => {
             let local_dir = source
                 .orbit_dir
                 .join(ROUTINES_DIR)
@@ -360,8 +395,9 @@ fn load_source_workspace(
                 path = %local_dir.display(),
                 ".orbit/routines/local/ is no longer a distinct origin; definitions there load as ordinary workspace routines and the subdirectory will be dropped as a special case in a later release"
             );
+            record_entry_problems(source, listed.entry_problems, collection);
             load_origin_files(
-                paths,
+                listed.paths,
                 RoutineOrigin::Local,
                 source,
                 catalog,
@@ -441,7 +477,7 @@ fn map_directory_error(error: DefinitionDirectoryError) -> RoutinesDirectoryErro
 fn routine_definition_files(
     orbit_dir: &Path,
     origin: RoutineOrigin,
-) -> Result<Vec<PathBuf>, RoutinesDirectoryError> {
+) -> Result<ListedDefinitions, RoutinesDirectoryError> {
     let root =
         definition_directory::canonical_definition_root(orbit_dir).map_err(map_directory_error)?;
     let routines = definition_directory::resolve_definition_child(&root, ROUTINES_DIR, "routines")
@@ -455,9 +491,103 @@ fn routine_definition_files(
         )
         .map_err(map_directory_error)?,
     };
-    definition_directory::list_definition_yaml(&dir)
-        .map(|(paths, _errors)| paths)
-        .map_err(RoutinesDirectoryError::List)
+    let (paths, errors) =
+        definition_directory::list_definition_yaml(&dir).map_err(RoutinesDirectoryError::List)?;
+    let entry_problems = errors
+        .into_iter()
+        .map(|error| entry_problem(&dir, error))
+        .collect();
+    Ok(ListedDefinitions {
+        paths,
+        entry_problems,
+    })
+}
+
+fn entry_problem(dir: &Path, error: DefinitionEntryError) -> RoutineDefinitionProblem {
+    match error {
+        DefinitionEntryError::Read(error) => RoutineDefinitionProblem {
+            path: dir.to_path_buf(),
+            message: format!("failed to read a directory entry: {error}"),
+        },
+        DefinitionEntryError::Inspect(path, error) => RoutineDefinitionProblem {
+            path,
+            message: format!("failed to inspect: {error}"),
+        },
+    }
+}
+
+fn record_entry_problems(
+    source: &RoutineSource,
+    problems: Vec<RoutineDefinitionProblem>,
+    collection: &mut RoutineCollection,
+) {
+    for problem in problems {
+        collection.errors.push(RoutineLoadError {
+            source_workspace: source.workspace.clone(),
+            path: Some(problem.path),
+            message: problem.message,
+        });
+    }
+}
+
+fn origin_directory(orbit_dir: &Path, origin: RoutineOrigin) -> PathBuf {
+    let routines = orbit_dir.join(ROUTINES_DIR);
+    match origin {
+        RoutineOrigin::Workspace => routines,
+        RoutineOrigin::Local => routines.join(LOCAL_ROUTINES_SUBDIR),
+    }
+}
+
+/// Read and parse every routine definition under `orbit_dir`.
+///
+/// A missing routines directory adds nothing. A directory that cannot be
+/// listed, and a file that cannot be read or parsed, are
+/// [`RoutineDefinitionProblem`]s. Parsed definitions are still returned so a
+/// caller can see the pilots it could load; the problems are what stop that
+/// caller from treating the catalog as empty.
+pub fn scan_routine_definitions(orbit_dir: &Path) -> RoutineDefinitionScan {
+    let mut scan = RoutineDefinitionScan {
+        parsed: Vec::new(),
+        problems: Vec::new(),
+    };
+    scan_origin(orbit_dir, RoutineOrigin::Workspace, &mut scan);
+    scan_origin(orbit_dir, RoutineOrigin::Local, &mut scan);
+    scan.problems.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then_with(|| left.message.cmp(&right.message))
+    });
+    scan
+}
+
+fn scan_origin(orbit_dir: &Path, origin: RoutineOrigin, scan: &mut RoutineDefinitionScan) {
+    let listed = match routine_definition_files(orbit_dir, origin) {
+        Ok(listed) => listed,
+        Err(RoutinesDirectoryError::Missing) => return,
+        Err(error) => {
+            scan.problems.push(RoutineDefinitionProblem {
+                path: origin_directory(orbit_dir, origin),
+                message: format!("failed to list routines: {error}"),
+            });
+            return;
+        }
+    };
+    scan.problems.extend(listed.entry_problems);
+    for path in listed.paths {
+        match fs::read_to_string(&path) {
+            Ok(raw) => match parse_routine_yaml(&raw) {
+                Ok(definition) => scan.parsed.push((path, definition)),
+                Err(error) => scan.problems.push(RoutineDefinitionProblem {
+                    path,
+                    message: format!("parse failed: {error}"),
+                }),
+            },
+            Err(error) => scan.problems.push(RoutineDefinitionProblem {
+                path,
+                message: format!("read failed: {error}"),
+            }),
+        }
+    }
 }
 
 /// Every routine name the workspace rooted at `orbit_dir` already claims,
@@ -466,33 +596,15 @@ fn routine_definition_files(
 /// Names must be unique across every routine source on a host, so a caller
 /// that is about to write new definitions uses this to detect a collision
 /// before it becomes a load-time error that drops *both* definitions. Files
-/// that fail to parse are skipped: [`collect_routines`] treats them as absent,
-/// so they claim no name.
+/// that fail to read or parse are skipped: [`collect_routines`] treats them
+/// as absent, so they claim no name. That skip is not evidence the file is
+/// absent. [`scan_routine_definitions`] reports it.
 pub fn declared_routine_names(orbit_dir: &Path) -> BTreeMap<String, PathBuf> {
     let mut declared = BTreeMap::new();
-
-    collect_declared_names(orbit_dir, RoutineOrigin::Workspace, &mut declared);
-    collect_declared_names(orbit_dir, RoutineOrigin::Local, &mut declared);
-
-    declared
-}
-
-fn collect_declared_names(
-    orbit_dir: &Path,
-    origin: RoutineOrigin,
-    declared: &mut BTreeMap<String, PathBuf>,
-) {
-    let Ok(paths) = routine_definition_files(orbit_dir, origin) else {
-        return;
-    };
-    for path in paths {
-        let Ok(raw) = fs::read_to_string(&path) else {
-            continue;
-        };
-        if let Ok(definition) = parse_routine_yaml(&raw) {
-            declared.entry(definition.name).or_insert(path);
-        }
+    for (path, definition) in scan_routine_definitions(orbit_dir).parsed {
+        declared.entry(definition.name).or_insert(path);
     }
+    declared
 }
 
 /// The routine file in the workspace rooted at `orbit_dir` that declares
@@ -505,10 +617,10 @@ pub fn find_routine_definition(
     name: &str,
 ) -> Option<(PathBuf, Result<RoutineDefinition, String>)> {
     for origin in [RoutineOrigin::Workspace, RoutineOrigin::Local] {
-        let Ok(paths) = routine_definition_files(orbit_dir, origin) else {
+        let Ok(listed) = routine_definition_files(orbit_dir, origin) else {
             continue;
         };
-        for path in paths {
+        for path in listed.paths {
             let parsed = fs::read_to_string(&path)
                 .map_err(|error| format!("read failed: {error}"))
                 .and_then(|raw| parse_routine_yaml(&raw).map_err(|error| error.to_string()));
