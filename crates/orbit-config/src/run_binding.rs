@@ -249,27 +249,30 @@ fn invalid_role() -> OrbitError {
 fn read_roles(config: &Path, plugin: &str) -> Result<Option<toml::Value>, OrbitError> {
     use std::io::Read;
     let root = config.parent().ok_or_else(invalid_role)?;
-    let mut path = root.to_path_buf();
-    #[cfg(unix)]
-    let owner = {
-        use std::os::unix::fs::MetadataExt;
-        root.metadata().map_err(|_| invalid_role())?.uid()
-    };
+    if !root.is_absolute()
+        || root
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+        || !orbit_types::plugin::is_valid_namespace(plugin)
+    {
+        return Err(invalid_role());
+    }
+    let root = root.canonicalize().map_err(|_| invalid_role())?;
+    let mut path = root.clone();
     let check = |metadata: &std::fs::Metadata| -> Result<(), OrbitError> {
-        #[cfg(unix)]
+        if metadata.is_symlink()
+            || !orbit_common::security::operator_env::owner_controlled(metadata)
         {
-            use std::os::unix::fs::MetadataExt;
-            if metadata.uid() != owner || metadata.mode() & 0o022 != 0 {
-                return Err(invalid_role());
-            }
-        }
-        if metadata.is_symlink() {
             return Err(invalid_role());
         }
         Ok(())
     };
+    check(&root.metadata().map_err(|_| invalid_role())?)?;
     for part in ["protected", plugin, "roles.toml"] {
         path.push(part);
+        if !path.starts_with(&root) {
+            return Err(invalid_role());
+        }
         let metadata = match path.symlink_metadata() {
             Ok(metadata) => metadata,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -337,6 +340,33 @@ may = ["convene", "vote"]
         )
         .unwrap();
         RunBindings::from_global_document(&document(raw), &dir.path().join("config.toml"))
+    }
+
+    #[test]
+    fn protected_role_paths_reject_symlinks_and_write_sharing() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("protected/policy");
+            std::fs::create_dir_all(&dir).unwrap();
+            let role = dir.join("roles.toml");
+            std::fs::write(&role, "[roles.governor]\nmay = []").unwrap();
+            let load = || {
+                RunBindings::from_global_document(
+                    &document(GLOBAL),
+                    &root.path().join("config.toml"),
+                )
+            };
+            assert!(load().unwrap().resolve("governor").is_ok());
+            std::fs::set_permissions(&role, std::fs::Permissions::from_mode(0o660)).unwrap();
+            assert!(load().is_err());
+            let target = root.path().join("other");
+            std::fs::rename(&role, &target).unwrap();
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+            symlink(target, role).unwrap();
+            assert!(load().is_err());
+        }
     }
 
     #[test]

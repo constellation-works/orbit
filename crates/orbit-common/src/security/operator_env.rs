@@ -91,6 +91,20 @@ pub fn read_env_file(
     Ok(Some(parse_env_text(&text, pass)))
 }
 
+/// Whether the effective user alone can modify this owner configuration entry.
+#[cfg(unix)]
+pub fn owner_controlled(metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid reads the process credentials without preconditions.
+    metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o022 == 0
+}
+
+/// Protected role loading needs an ownership check on this platform.
+#[cfg(not(unix))]
+pub fn owner_controlled(_metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// Read one credential from an owner-only file: the contents, with trailing
 /// newlines (and carriage returns) trimmed. `path` may start with `~/`, which
 /// expands to the invoking user's home directory.
