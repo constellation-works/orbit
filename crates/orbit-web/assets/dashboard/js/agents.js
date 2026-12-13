@@ -94,6 +94,15 @@ let rankWindow = "30d";
 let rankLive = false;
 // The selected row of each role, as `rowKey(row)`.
 const selected = new Map();
+const narrowDetail = window.matchMedia("(max-width: 1800px)");
+let detailDialog = null;
+let detailTrigger = null;
+
+function closeDetail() {
+  if (detailDialog?.open) detailDialog.close();
+}
+
+narrowDetail.addEventListener("change", closeDetail);
 let countsRequest = 0;
 // "How the score works" and the attribution strip stay as the reader left them
 // across polls and roles.
@@ -170,6 +179,7 @@ function crewsText(row) {
 }
 
 function resetView() {
+  closeDetail();
   clearTimeout(scanTimer);
   scanTimer = null;
   scorecard = null;
@@ -526,9 +536,49 @@ function syncSelection() {
 
 function selectRow(row) {
   const key = rowKey(row);
-  if (selected.get(role) === key) return;
-  selected.set(role, key);
-  render();
+  const wrap = document.querySelector(".agents-ranking .agents-table-wrap");
+  const scrollLeft = wrap?.scrollLeft || 0;
+  if (selected.get(role) !== key) {
+    selected.set(role, key);
+    render();
+  }
+  const ranking = document.querySelector(".agents-ranking");
+  const trigger = Array.from(ranking?.querySelectorAll(".agents-row") || [])
+    .find((item) => item.dataset.row === key)?.querySelector(".agents-row-select");
+  const updatedWrap = ranking?.querySelector(".agents-table-wrap");
+  if (updatedWrap) updatedWrap.scrollLeft = scrollLeft;
+  if (narrowDetail.matches && trigger) openDetail(trigger);
+}
+
+function openDetail(trigger) {
+  detailTrigger = trigger;
+  if (!detailDialog) {
+    detailDialog = el("dialog", { class: "agents-detail-dialog", "aria-label": "Agent details" });
+    detailDialog.addEventListener("close", () => {
+      const key = detailTrigger?.closest(".agents-row")?.dataset.row;
+      const current = Array.from(document.querySelectorAll(".agents-ranking .agents-row"))
+        .find((item) => item.dataset.row === key)?.querySelector(".agents-row-select");
+      (current || detailTrigger)?.focus({ preventScroll: true });
+      detailTrigger = null;
+    });
+    document.body.append(detailDialog);
+  }
+  updateDetailDialog();
+  if (!detailDialog.open) detailDialog.showModal();
+  detailDialog.querySelector(".agents-detail-close")?.focus({ preventScroll: true });
+}
+
+function updateDetailDialog() {
+  const row = selectedRow();
+  if (!detailDialog || !row) { closeDetail(); return; }
+  const detail = detailNode(row);
+  detail.removeAttribute("id");
+  if (detailDialog.querySelector(".agents-detail")?.dataset.hash === detail.dataset.hash) return;
+  const scrollTop = detailDialog.scrollTop;
+  const close = el("button", { class: "agents-detail-close", type: "button", text: "Close" });
+  close.addEventListener("click", closeDetail);
+  detailDialog.replaceChildren(close, detail);
+  detailDialog.scrollTop = scrollTop;
 }
 
 function number(value) {
@@ -800,6 +850,7 @@ function render() {
   nodes.push(howNode(), stripNode());
   if (role === "implementers" && scorecard.status === "ok") nodes.push(executionSplitNode());
   syncNodes(body, nodes);
+  if (detailDialog?.open) updateDetailDialog();
 }
 
 const EXECUTION_LABELS = { managed: "managed", all: "managed and interactive", interactive: "interactive" };
@@ -1003,12 +1054,12 @@ function rankingNode(ranking) {
       class: "agents-row-select",
       type: "button",
       "aria-pressed": isSelected ? "true" : "false",
-      "aria-description": `Show ${rowLabel(row)} in the detail column. Crews: ${crewsText(row)}. Completed invocations: ${effortSummary(row)}. ${INVOCATION_POPULATION}`,
+      "aria-description": `Show details for ${rowLabel(row)}. Crews: ${crewsText(row)}. Completed invocations: ${effortSummary(row)}. ${INVOCATION_POPULATION}`,
     }, [
       el("span", { class: "agents-crew", text: rowLabel(row) }),
       el("span", { class: "agents-model", text: crewsText(row) }),
     ]);
-    select.addEventListener("click", () => selectRow(row));
+    select.addEventListener("click", (event) => { event.stopPropagation(); selectRow(row); });
     const tags = [...(row.unjudged ? [unjudgedTag()] : []), ...(panel && panel.rowTags ? panel.rowTags(row) : [])];
     if (tags.length) select.append(el("span", { class: "agents-tags" }, tags));
     const nameCell = el("th", { class: "agents-name" }, [select]);
