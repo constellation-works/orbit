@@ -100,12 +100,17 @@ Over MCP the same call is `orbit.decision` action `raise`.
 | `--topic` (optional) | A structured topic or corpus rule ID. See [Precedent for repeated decisions](#precedent-for-repeated-decisions) for the auto-answer conditions. |
 
 Open requests have different reuse keys. Plain requests reuse by holder,
-normalized question (case- and whitespace-insensitive) and topic. Act requests
-reuse by act digests and filer; question wording is ignored. Supplying `--task`
-limits an act-request match to that holder. The same filer can retry the same
-acts with a revised question and get the existing request. If that holder
-already has a different open request — for example, the same question with
-changed acts — the raise is refused until it is answered.
+normalized question (case- and whitespace-insensitive), topic, and equal
+option count: each plain answer carries an empty act digest, and digests are
+compared per answer in order, so `[[], []]` does not match `[[], [], []]`.
+Retrying the same question and topic with a different number of options on the
+occupied holder is refused until the open request is answered. Act requests
+reuse by act digests (compared per answer in order) and filer; question
+wording is ignored. Supplying `--task` limits an act-request match to that
+holder. The same filer can retry the same acts with a revised question and get
+the existing request. If that holder already has a different open request —
+for example, the same question with changed acts — the raise is refused until
+it is answered.
 
 A workspace holds at most 20 open agent-raised requests, and one filer at most
 5. Past either cap the raise is refused.
