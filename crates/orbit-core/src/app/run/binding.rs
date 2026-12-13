@@ -384,6 +384,15 @@ fn recheck_plugin_call_binding_at(
         return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Changed);
     }
     let first_party = loaded.manifest.claims_first_party_namespace();
+    // Mirror the plugin host's admission: a row that cannot parse, no longer
+    // holds a grant the manifest requires, or disagrees with the manifest on
+    // first-party status leaves the plugin inactive, so it cannot commit.
+    if installed.first_party != first_party
+        || orbit_types::plugin::parse_stored_grants(&installed.grants).is_err()
+        || !loaded.manifest.missing_grants(&installed.grants).is_empty()
+    {
+        return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
+    }
     if !loaded
         .tools
         .iter()
