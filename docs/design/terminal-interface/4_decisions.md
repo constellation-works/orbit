@@ -179,3 +179,17 @@ Rejected alternative: **a thread-local rather than a `OnceLock`.** Correct for c
 - [T20260427-43] — Extend the earlier duplicated color vocabulary for friction status.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
+
+
+## Canon CLI exceptions and closed flag precedence
+
+**Recorded:** 2026-12-13 · delegated owner decision dr-6644258690fd0222
+
+The existing `audit export --format` selects export serialization rather than
+the global output format (STD-01@6 R4). The historical `--json` shorthand
+continues to pretty-print on pipes for byte compatibility, while `--format
+json` selects sink-dependent formatting (R7). These are scoped waivers.
+The previously listed R7 silent flag-precedence exception is closed: the
+central `requested_output` resolver rejects `--json` combined with a
+non-JSON output format across command levels. The R17 clap color and R34
+legacy task-list array exceptions remain recorded in `canon.toml`.

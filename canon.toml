@@ -1,95 +1,162 @@
 [adopt]
-canon = "https://github.com/constellation-works/constellation.git"
+canon = "https://github.com/constellation-works/constellation-hub.git"
 standards = ["STD-01", "STD-02", "STD-03", "STD-04", "STD-05", "STD-06", "STD-07", "STD-08", "STD-11", "STD-12", "STD-16"]
+
+format = 2
+profile = ["cli", "rust", "service", "stateful", "ui"]
+
+[[adopt.declined]]
+standard = "STD-09"
+version = 8
+reason = "Orbit has its own documentation index, release guards and doc-duty checks pending a dedicated migration"
+decision = "docs/design/orbit-core/4_decisions.md"
 
 [[adopt.deviation]]
 rule = "STD-01@6 §R17"
 decision = "docs/design/terminal-interface/4_decisions.md"
+kind = "waiver"
+scope = "clap help and usage error color detection"
 
 [[adopt.deviation]]
 rule = "STD-01@6 §R31"
 decision = "docs/design/activity-job/4_decisions.md"
+kind = "waiver"
+scope = "run history, show, logs and events may reconcile stale runs on read"
 
 [[adopt.deviation]]
 rule = "STD-01@6 §R34"
 decision = "docs/design/terminal-interface/4_decisions.md"
+kind = "waiver"
+scope = "task list --json retains a bare array with truncation on stderr"
 
 [[adopt.deviation]]
 rule = "STD-01@6 §R35"
 decision = "docs/design/state-compatibility/4_decisions.md"
+kind = "waiver"
+scope = "removed configuration keys in files shared across host upgrades"
 
 [[adopt.deviation]]
 rule = "STD-02@4 §R10"
 decision = "docs/design/activity-job/4_decisions.md"
+kind = "waiver"
+scope = "CLI failure classification by message substring"
 
 [[adopt.deviation]]
 rule = "STD-02@5 §R2"
 decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "remaining internal boundaries in orbit-cmd"
 
 [[adopt.deviation]]
 rule = "STD-02@5 §R6"
 decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "in-crate order outside guarded crates and remaining environment, owner-read and authorization boundaries"
 
 [[adopt.deviation]]
 rule = "STD-02@5 §R18"
 decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "remaining oversized files and dispersed implementations"
 
 [[adopt.deviation]]
 rule = "STD-02@5 §R39"
 decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "in-crate dependency order without a general cycle check"
 
 [[adopt.deviation]]
 rule = "STD-02@5 §R40"
 decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "domain rules still in the persistence crate"
 
 [[adopt.deviation]]
 rule = "STD-02@5 §R41"
 decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "operations still combining decisions and effects"
 
 [[adopt.deviation]]
 rule = "STD-02@5 §R43"
 decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "five catch-all module names outside foundation crates"
 
 [[adopt.deviation]]
 rule = "STD-02@5 §R44"
 decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "legacy and upgrade code outside a dedicated unit"
 
 [[adopt.deviation]]
 rule = "STD-02@8 §R7"
 decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "orbit-cli depends on eight internal crates rather than one"
 
 [[adopt.deviation]]
 rule = "STD-02@8 §R47"
 decision = "docs/design/orbit-core/4_decisions.md"
+kind = "waiver"
+scope = "policy YAML decoder split across units"
 
 [[adopt.deviation]]
 rule = "STD-02@14 §R10"
 decision = "docs/design/github-app-auth/4_decisions.md"
+kind = "waiver"
+scope = "classify_github_refusal permission detection"
 
 [[adopt.deviation]]
 rule = "STD-05@1 §R7"
 decision = "docs/design/plugins/4_decisions.md"
+kind = "waiver"
+scope = "exact-file write grants following an in-tree final symlink"
 
 [[adopt.deviation]]
 rule = "STD-05@1 §R16"
 decision = "docs/design/remote-access/4_decisions.md"
+kind = "waiver"
+scope = "trusted HTTPS hosts for remote access"
 
 [[adopt.deviation]]
 rule = "STD-05@1 §R17"
 decision = "docs/design/remote-access/4_decisions.md"
+kind = "waiver"
+scope = "matching HTTPS origins for remote access"
 
 [[adopt.deviation]]
 rule = "STD-12@4 §R1"
 decision = "docs/design/architecture-restructure/4_decisions.md"
+kind = "waiver"
+scope = "existing plural names under the differential source-style gate"
 
 [[adopt.deviation]]
 rule = "STD-12@4 §R13"
 decision = "docs/design/architecture-restructure/4_decisions.md"
+kind = "waiver"
+scope = "existing declaration order violations under the differential gate"
 
 [[adopt.deviation]]
 rule = "STD-12@4 §R22"
 decision = "docs/design/architecture-restructure/4_decisions.md"
+kind = "waiver"
+scope = "existing member order violations under the differential gate"
 
 [[adopt.deviation]]
 rule = "STD-12@7 §R1"
 decision = "docs/design/architecture-restructure/4_decisions.md"
+kind = "waiver"
+scope = "existing plural database table names"
+
+[[adopt.deviation]]
+rule = "STD-01@6 §R4"
+decision = "docs/design/terminal-interface/4_decisions.md"
+kind = "waiver"
+scope = "audit export --format selects file serialization"
+
+[[adopt.deviation]]
+rule = "STD-01@6 §R7"
+decision = "docs/design/terminal-interface/4_decisions.md"
+kind = "waiver"
+scope = "legacy --json keeps pretty printing even on pipes"
