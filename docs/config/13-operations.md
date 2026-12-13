@@ -634,7 +634,10 @@ Fleet notices have no configuration keys [ORB-22808]. Former `notice.*` keys or 
 
 For a resident warning with structured evidence, changing only the body does
 not renew the notice. Change the title when the ask changes. A new cycle
-can renew an unchanged warning after 24 hours. Checkpoints still record
+can renew an unchanged warning after 24 hours. Within those 24 hours, a
+repost of the same ask with the same expiry request (`expires_in_hours` or
+`expires_at`) writes nothing; a repost that names a different expiry applies
+it, so a shorter expiry takes effect at once. Checkpoints still record
 standing asks for escalation. Resident metrics report `warnings.actions`
 and `warnings.unique_issues` (distinct warning keys in the window).
 

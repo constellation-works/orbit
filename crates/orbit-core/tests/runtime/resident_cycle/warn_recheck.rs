@@ -315,3 +315,77 @@ fn reconcile_warning_applications_without_a_cycle() {
         Vec::new()
     });
 }
+
+/// A repost in a new cycle that names an explicit expiry. A changed expiry
+/// applies, in either form; a repeat of the expiry the warn already carries
+/// stays suppressed.
+#[test]
+fn a_changed_explicit_expiry_on_a_repost_applies_and_an_unchanged_repeat_stays_suppressed() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::warn_recheck::a_changed_explicit_expiry_on_a_repost_applies_and_an_unchanged_repeat_stays_suppressed",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let watched = fx.task("Hold the release window");
+    let mandate = fx.mandate(&watched);
+    let key = format!(
+        "{}warn:release-window",
+        resident_notice_key_prefix(&mandate)
+    );
+    let ask = "Decide the release window";
+    let start = Utc::now();
+    let at_hours = |hours: i64| start + Duration::hours(hours);
+    // (cycle index, when it posts, the expiry request it makes). Each
+    // expiry stays in force past the next cycle's post time.
+    let steps = [
+        (1, at_hours(0), json!({"expires_in_hours": 12})),
+        (2, at_hours(1), json!({"expires_in_hours": 3})),
+        (3, at_hours(2), json!({"expires_in_hours": 3})),
+        (
+            4,
+            at_hours(3),
+            json!({"expires_at": at_hours(9).to_rfc3339()}),
+        ),
+        (
+            5,
+            at_hours(4),
+            json!({"expires_at": at_hours(9).to_rfc3339()}),
+        ),
+    ];
+    let mut posts = Vec::new();
+    for (index, at, expiry) in steps {
+        cycle(&fx, &mandate, index, |_| {
+            let mut input = json!({"kind": "warn", "title": ask, "dedupe_key": key,
+                "evidence": [{"type": "task", "value": watched}]});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(expiry.as_object().unwrap().clone());
+            posts.push(orbit_core::test_support::with_notice_post_time(at, || {
+                fx.agent_call("orbit.notice.post", input).unwrap()
+            }));
+            vec![(key.clone(), ask.to_string())]
+        });
+    }
+
+    // Created with a 12-hour expiry, shortened to 3 hours from the second
+    // cycle, the third cycle repeats that unchanged, then the fourth and
+    // fifth cycles move the expiry to an absolute instant nine hours out.
+    let expected = [
+        (1, at_hours(12)),
+        (2, at_hours(4)),
+        (2, at_hours(4)),
+        (3, at_hours(9)),
+        (3, at_hours(9)),
+    ];
+    for (post, (revision, expires)) in posts.iter().zip(expected) {
+        assert_eq!(post["notice"]["revision"], json!(revision), "{post}");
+        let shown: DateTime<Utc> =
+            serde_json::from_value(post["notice"]["expires_at"].clone()).unwrap();
+        assert!(
+            (shown - expires).num_milliseconds().abs() < 1000,
+            "expires {shown}, wanted {expires}: {post}"
+        );
+    }
+}
