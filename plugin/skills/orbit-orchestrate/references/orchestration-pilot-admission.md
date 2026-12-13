@@ -147,11 +147,16 @@ crew, each auditing only its own group. The shipped pilot steps take their crew 
 `--crew` nor `--input crew=<name>` changes them. Inspect the effective job and pool
 before promising a provider; see [crew selection](loop-crew.md#select-an-allowed-crew).
 
-Zero-input mode discovers only `proposed`/`backlog` tasks in the invoking workspace
-needing a first assessment, skipping tasks tagged as needing no diff or with an
-applied assessment (ready or held), even after edits. It excludes tasks named by an
-active pilot run's durable prepare checkpoint and reports that run ID, so the
-expensive assessment never repeats.
+Zero-input mode discovers eligible `proposed`/`backlog` tasks in the invoking
+workspace needing a first assessment, and tasks whose applied assessment became
+stale after certified requirements, feasibility rules, or a qualifying selector
+edit changed. For eligible stale tasks, existing selectors and the prior applied
+assessment do not exclude rediscovery.
+
+A live execution claim or an unchanged
+failed repilot holds it; exempt tags, active preparations and forge feasibility
+requirements still apply. An unavailable assessment excludes that task. Active
+prepare checkpoints are reported with the owning run ID.
 
 Explicit `task_ids` audits exactly the named `proposed` and `backlog` tasks, even
 ones with selectors. Two layers treat a non-assessable named task differently:

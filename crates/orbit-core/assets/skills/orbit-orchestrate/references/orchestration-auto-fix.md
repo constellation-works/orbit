@@ -6,10 +6,13 @@
 
 ## Auto-fix authorization
 
-`orbit run auto --auto-fix` authorizes one drain to repair PRs its own runs
-opened. Default-off, never set by configuration, independent of `--complete`:
-it never merges; only `--complete` reaches `done`. Not combinable with
-`--pull` or `--stop`.
+`orbit run auto --auto-fix` authorizes one manual drain to repair its PRs and
+hand back eligible earlier Orbit delivery PRs to their owner leaves. It is
+default-off and independent of `--complete`: repair alone never merges or reaches
+`done`. An enabled standing-drain keeper can separately submit drains with
+`workflow.standing_drain.auto_fix` (default false); enabling the keeper does not
+authorize an operator action. The manual flag is not combinable with `--pull`
+or `--stop`.
 
 - The completion watcher (the only one) detects blockers. Pending checks wait.
   Failed required checks need conclusive candidate evidence (the failed head's

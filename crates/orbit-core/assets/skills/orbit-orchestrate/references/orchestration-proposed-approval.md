@@ -4,7 +4,10 @@
 
 `orbit run auto --approve-proposed` (MCP `orbit_workflow` action `auto` `start` with
 `approve_proposed: true`) explicitly authorizes one drain to approve `proposed`
-work, independent of `--complete`. Default-off; configuration never enables it.
+work, independent of `--complete`. The manual flag is default-off. An enabled
+standing-drain keeper can separately submit drains with
+`workflow.standing_drain.approve_proposed` (default false). Enabling the keeper
+does not authorize an operator action; follow the user's instructions.
 
 - When none of its pilots is running, a pass selects up to ten qualifying
   proposed tasks, including ones filed mid-window. A task qualifies with the
