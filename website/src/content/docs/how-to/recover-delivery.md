@@ -163,19 +163,30 @@ What happens next:
   retry; it answers with that run even after the task has left
   `blocked`/`review` or a newer run is bound. A changed payload under the same
   key is refused.
-- Each pull request has a bounded repair budget (three attempts, including
-  existing reservations on that pull request). A further attempt on the same
-  pull request is refused once the budget is spent, and a second reservation
-  on the same published head is refused — replay its request key instead.
+- Each pull request has a shared repair budget of three attempts, counting
+  existing automatic repairs and source-repair reservations on that pull
+  request. A fourth reservation is refused.
+  Ordinarily, a fresh reservation on the same published head is refused; replay
+  the same request key only to recover a run after a lost reply. There is one
+  exception: if a repair failed before implementation began with an
+  authenticated `blocked_adoption_conflict` handoff and final recovery left the
+  task `blocked`, make a fresh `resume_delivery` request targeting that failed
+  repair run's ID. Orbit verifies the conflict handoff and unchanged pull
+  request head. The new source run ID gives the request a fresh key, and its
+  reservation counts against the same three-attempt budget.
 
 Admission limits:
 
 - Owner-local only: the source must be conclusively stopped on this machine,
   unclaimed, for this single task; foreign, rebound, claimed, pulled, or
   still-active deliveries are refused, as are tasks with an unsettled
-  execution claim. A run that never published a candidate, or whose failure
-  handoff published an adoptable `[BLOCKED]` pull request, is directed to
-  `requeue` instead.
+  execution claim. Only some refusals append a `requeue` direction. Orbit adds
+  it only when the task is still `blocked` and bound to that exact stopped run,
+  no other delivery is active and no claim is unsettled, and either the run
+  published no candidate or Orbit verifies that its failure handoff published
+  an adoptable `[BLOCKED]` pull request. A review-state refusal gets no such
+  hint; neither does a pipeline-published pull request or an unverified or
+  unadoptable failure handoff.
 - Unlike a resident recovery, the pull request need not conflict with its
   base, there is no 24-hour per-task limit, and no review-policy restriction.
 - Only an operator holding the override can call this outside a cycle;
