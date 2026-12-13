@@ -126,6 +126,13 @@ def recovery_script(text, version):
     return block.replace("<X.Y.Z>", version).replace("vX.Y.Z", f"v{version}")
 
 
+def alignment_script(text, version):
+    """Return the post-hotfix bookkeeping alignment block for one release."""
+    body = section(text, "#### Align bookkeeping, then promote the tag", 4)
+    block = fenced_block(body, "refs/heads/align/", "bookkeeping alignment")
+    return block.replace("<X.Y.Z>", version)
+
+
 class GitFixtureCase(unittest.TestCase):
     def setUp(self):
         scratch = ROOT / ".orbit/tmp"
@@ -1139,6 +1146,153 @@ class PostHotfixPromotionTests(PromotionFixture):
         result = self.promote("1.0.0")
         self.assertNotEqual(result.returncode, 0, self.describe(result))
         self.assertEqual(self.push_log(), before)
+
+
+class HotfixBookkeepingAlignmentTests(PromotionFixture):
+    """The documented alignment makes the next exact-tag promotion merge clean."""
+
+    def alignment(self, version):
+        script = alignment_script(RELEASING.read_text(encoding="utf-8"), version)
+        self.log_before = len(self.push_log())
+        return self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="bookkeeping alignment",
+            cwd=self.operator,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+
+    def land_divergent_bookkeeping(self, main_only=False, source_conflict=False):
+        """Back-port hotfix bookkeeping, then tag a newer release that conflicts with it.
+
+        Returns the newer release commit. `main_only` adds a file that exists only
+        on main. `source_conflict` edits `feature.txt` on both sides.
+        """
+        self.build()
+        self.sync_agent_main()
+        self.commit_file(self.operator, "Cargo.toml", "0.1.0\n", "cargo 0.1.0")
+        self.commit_file(self.operator, "CHANGELOG.md", "v0.1.0\n", "notes 0.1.0")
+        self.git(self.operator, "push", "origin", "HEAD:agent-main")
+        with self.main_accepts_pull_requests():
+            self.git(self.operator, "push", "origin", "HEAD:main")
+
+        self.commit_file(self.operator, "Cargo.toml", "0.2.0\n", "cargo 0.2.0")
+        self.commit_file(self.operator, "CHANGELOG.md", "v0.2.0\n", "notes 0.2.0")
+        self.commit_file(self.operator, "feature.txt", "shipped\n", "feature")
+        self.git(self.operator, "tag", "-a", "v0.2.0", "-m", "release")
+        self.git(self.operator, "push", "origin", "HEAD:agent-main")
+        self.git(self.operator, "push", "origin", "v0.2.0")
+        first = self.promote("0.2.0")
+        self.assertEqual(first.returncode, 0, self.describe(first))
+        self.merge_pull_request(self.pr_branch("0.2.0"))
+
+        self.git(self.other, "fetch", "origin")
+        self.git(self.other, "checkout", "-B", "hotfix", "origin/main")
+        self.commit_file(self.other, "Cargo.toml", "0.2.1\n", "hotfix cargo")
+        self.commit_file(self.other, "CHANGELOG.md", "v0.2.1 hotfix\n", "hotfix notes")
+        self.git(self.other, "push", "origin", "HEAD:refs/heads/hotfix/book")
+        self.merge_pull_request("hotfix/book")
+
+        self.sync_agent_main()
+        self.commit_file(self.operator, "Cargo.toml", "0.2.1\n", "backport cargo")
+        self.commit_file(self.operator, "CHANGELOG.md", "v0.2.1 hotfix\n", "backport notes")
+        self.git(self.operator, "push", "origin", "HEAD:agent-main")
+
+        if main_only or source_conflict:
+            self.git(self.other, "fetch", "origin")
+            self.git(self.other, "checkout", "-B", "hotfix", "origin/main")
+            if source_conflict:
+                self.commit_file(self.other, "feature.txt", "main-side\n", "main feature")
+            if main_only:
+                self.commit_file(self.other, "extra.txt", "only-main\n", "main only")
+            self.git(self.other, "push", "origin", "HEAD:refs/heads/hotfix/extra")
+            self.merge_pull_request("hotfix/extra")
+            self.sync_agent_main()
+
+        self.commit_file(self.operator, "Cargo.toml", "0.3.0\n", "cargo 0.3.0")
+        self.commit_file(self.operator, "CHANGELOG.md", "v0.3.0\nv0.2.1 hotfix\n", "notes 0.3.0")
+        self.commit_file(self.operator, "feature.txt", "promoted\n", "feature update")
+        release = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "tag", "-a", "v0.3.0", "-m", "release")
+        self.git(self.operator, "push", "origin", "HEAD:agent-main")
+        self.git(self.operator, "push", "origin", "v0.3.0")
+        self.git(self.operator, "fetch", "origin")
+        return release
+
+    def test_alignment_promotes_the_exact_tag(self):
+        release = self.land_divergent_bookkeeping()
+        refused = self.promote("0.3.0")
+        self.assertNotEqual(refused.returncode, 0, self.describe(refused))
+        self.assertFalse(self.ref_exists("refs/heads/promote/v0.3.0"))
+
+        aligned = self.alignment("0.3.0")
+        self.assertEqual(aligned.returncode, 0, self.describe(aligned))
+        self.assertEqual(self.main_updates(), [], "alignment must not push main")
+        self.assertTrue(self.ref_exists("refs/heads/align/v0.3.0"))
+        self.assertNotEqual(self.rev(self.origin, "align/v0.3.0"), release)
+        self.assertNotEqual(
+            self.rev(self.origin, "align/v0.3.0^{tree}"),
+            self.rev(self.origin, f"{release}^{{tree}}"),
+        )
+        self.merge_pull_request("align/v0.3.0")
+
+        promoted = self.promote("0.3.0")
+        self.assertEqual(promoted.returncode, 0, self.describe(promoted))
+        self.assertEqual(self.rev(self.origin, self.pr_branch("0.3.0")), release)
+        self.merge_pull_request(self.pr_branch("0.3.0"))
+        self.assertEqual(self.rev(self.origin, "main^2"), release)
+        self.assertEqual(
+            self.rev(self.origin, "main^{tree}"),
+            self.rev(self.origin, f"{release}^{{tree}}"),
+        )
+        check = self.postcheck("0.3.0")
+        self.assertEqual(check.returncode, 0, self.describe(check))
+        self.assertEqual(self.show(self.origin, "main:Cargo.toml"), "0.3.0\n")
+        self.assertEqual(self.show(self.origin, "main:CHANGELOG.md"), "v0.3.0\nv0.2.1 hotfix\n")
+        self.assertEqual(self.show(self.origin, "main:feature.txt"), "promoted\n")
+
+        self.sync_agent_main()
+        self.commit_file(self.operator, "Cargo.toml", "0.4.0\n", "cargo 0.4.0")
+        self.commit_file(self.operator, "CHANGELOG.md", "v0.4.0\n", "notes 0.4.0")
+        later = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "tag", "-a", "v0.4.0", "-m", "release")
+        self.git(self.operator, "push", "origin", "HEAD:agent-main")
+        self.git(self.operator, "push", "origin", "v0.4.0")
+        later_promote = self.promote("0.4.0")
+        self.assertEqual(later_promote.returncode, 0, self.describe(later_promote))
+        self.assertEqual(self.rev(self.origin, self.pr_branch("0.4.0")), later)
+        self.merge_pull_request(self.pr_branch("0.4.0"))
+        self.assertEqual(self.rev(self.origin, "main^2"), later)
+        self.assertEqual(
+            self.rev(self.origin, "main^{tree}"),
+            self.rev(self.origin, f"{later}^{{tree}}"),
+        )
+
+    def test_alignment_refuses_non_bookkeeping_conflict(self):
+        self.land_divergent_bookkeeping(source_conflict=True)
+        main_before = self.rev(self.origin, "main")
+        result = self.alignment("0.3.0")
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertIn("refusing non-bookkeeping conflict: feature.txt", result.stderr)
+        self.assertFalse(self.ref_exists("refs/heads/align/v0.3.0"))
+        self.assertFalse(self.ref_exists("refs/heads/promote/v0.3.0"))
+        self.assertEqual(self.rev(self.origin, "main"), main_before)
+        refused = self.promote("0.3.0")
+        self.assertNotEqual(refused.returncode, 0, self.describe(refused))
+
+    def test_alignment_refuses_main_only_content(self):
+        self.land_divergent_bookkeeping(main_only=True)
+        main_before = self.rev(self.origin, "main")
+        result = self.alignment("0.3.0")
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertIn("do not resolve to the tagged tree", result.stderr)
+        self.assertFalse(self.ref_exists("refs/heads/align/v0.3.0"))
+        self.assertEqual(self.rev(self.origin, "main"), main_before)
+        self.assertEqual(self.main_updates(), [])
+        refused = self.promote("0.3.0")
+        self.assertNotEqual(refused.returncode, 0, self.describe(refused))
+        self.assertFalse(self.ref_exists("refs/heads/promote/v0.3.0"))
 
 
 if __name__ == "__main__":
