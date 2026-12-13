@@ -17,6 +17,9 @@
     },
     "orbit-cli": {
       "test_function_paths": [
+        "command/agents/tests/rank.rs::model_label_marks_only_rows_kept_below_band_1",
+        "command/agents/tests/rank.rs::rank_blocks_prints_the_top_band_reason",
+        "command/agents/tests/rank.rs::rank_blocks_stays_silent_without_a_top_band_reason",
         "command/clock/tests/command.rs::clock_status_state_token_for_each_status_combination",
         "command/clock/tests/tick.rs::deadline_failure_returns_nonzero_with_deferred_workspaces_in_both_views",
         "command/clock/tests/tick.rs::settled_tasks_list_with_pr_number_in_both_views",
