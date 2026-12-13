@@ -469,6 +469,10 @@ fn grouped_task_sections_share_one_index_freshness_validation() {
             add("Elsewhere", TaskStatus::Backlog);
             let detail = &backlog[4].id;
             let server = fixture.counted_task_server();
+            for filter in ["status=none,backlog", "status=none&status=backlog"] {
+                let page = json_ok(server.get(&format!("/api/tasks?{filter}")));
+                assert_eq!(page["total"], 6, "{filter}: {page}");
+            }
             let board = format!("{BOARD}&q=needle&tags=page&detail={detail}");
             let read = || {
                 json_ok(sent(

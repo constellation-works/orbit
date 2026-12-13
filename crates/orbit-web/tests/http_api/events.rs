@@ -316,7 +316,7 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
             let future = (chrono::Utc::now() + chrono::Duration::days(1))
                 .timestamp_millis()
                 .to_string();
-            for id in ["not-an-id", future.as_str()] {
+            for id in ["not-an-id", future.as_str(), "-8334601228800000"] {
                 let mut unknown = open(&server, Some(id));
                 let (_, resync, _) = await_notice(&mut unknown, "resync", |n| kind(n) == "resync");
                 assert_eq!(resync["reason"], "unknown_event_id", "{id}: {resync}");

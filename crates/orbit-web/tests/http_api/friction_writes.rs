@@ -780,6 +780,18 @@ fn date_filtered_stats_observes_settled_history_and_surfaces_pending_coverage() 
             let stats_url = format!("/api/frictions/stats{WORKSPACE}&month={month}");
             let server = fixture.server(true);
             let settled = json_ok(server.get(&stats_url));
+            let list = json_ok(server.get(&format!("/api/frictions{WORKSPACE}&month={month}")));
+            assert_eq!(list["stats"], settled);
+            for filter in [
+                "from=2000-01-01T00:00:00Z",
+                "to=2999-12-31T00:00:00Z",
+                "from=2000-01-01T00:00:00Z&to=2999-12-31T00:00:00Z",
+            ] {
+                let list = json_ok(server.get(&format!("/api/frictions{WORKSPACE}&{filter}")));
+                let stats =
+                    json_ok(server.get(&format!("/api/frictions/stats{WORKSPACE}&{filter}")));
+                assert_eq!(list["stats"], stats, "{filter}");
+            }
             assert!(settled.get("notes").is_none(), "{settled}");
             assert_eq!(
                 settled["by_family"]["codex"],

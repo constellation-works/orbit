@@ -957,3 +957,33 @@ fn owner_tool_and_console_project_the_same_claim_inspection() {
         },
     );
 }
+
+#[test]
+fn claim_recovery_reports_missing_task_as_not_found() {
+    isolated(
+        "distributed_contracts::claim_recovery_reports_missing_task_as_not_found",
+        || {
+            let fixture = Fixture::new();
+            owner_state_with_claims(
+                &fixture.runtime,
+                [(
+                    "claim-missing".into(),
+                    "ORB-999999".into(),
+                    ExecutionClaimPhase::Running,
+                )],
+            );
+            let server = fixture.server(true);
+            let response = server.send(
+                "POST",
+                "/api/distributed/claims/claim-missing/recover?workspace=ws_http_fixture",
+                serde_json::json!({
+                    "expected_phase": "running",
+                    "status": "blocked",
+                    "reason": "recover missing task",
+                    "request_id": "recover-missing"
+                }),
+            );
+            assert_eq!(response.status(), 404);
+        },
+    );
+}

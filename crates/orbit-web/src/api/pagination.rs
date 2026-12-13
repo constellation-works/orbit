@@ -339,6 +339,7 @@ impl TaskPageQuery {
                 .to_ascii_lowercase()
                 .parse::<TaskStatus>()
                 .map_err(|error| format!("invalid `status` value `{raw}`: {error}"))?;
+            self.no_statuses = false;
             if !self.statuses.contains(&status) {
                 self.statuses.push(status);
             }

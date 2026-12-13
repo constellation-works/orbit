@@ -1357,3 +1357,22 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
         },
     );
 }
+
+#[test]
+fn accepted_evidence_rejects_blank_workspace() {
+    isolated(
+        "automation::accepted_evidence_rejects_blank_workspace",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(true);
+            for workspace in ["", "%20"] {
+                let response = server.get(&format!(
+                    "/api/automation/routine/test/coverage/batch/evidence?workspace={workspace}"
+                ));
+                assert_eq!(response.status(), 400);
+                let body: Value = response.json().unwrap();
+                assert_eq!(body["error"], "select a workspace");
+            }
+        },
+    );
+}

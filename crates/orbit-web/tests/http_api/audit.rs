@@ -1026,3 +1026,37 @@ fn zero_limit_returns_an_empty_page_with_and_without_predicates() {
         },
     );
 }
+
+#[test]
+fn audit_summary_limits_distinct_cached_windows() {
+    isolated(
+        "audit::audit_summary_limits_distinct_cached_windows",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(false);
+            let base = Utc::now() - Duration::hours(1);
+            let path = |index| {
+                format!(
+                    "/api/audit/summary?workspace=ws_http_fixture&since={}",
+                    (base + Duration::milliseconds(index))
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                )
+            };
+            for index in 0..129 {
+                assert_eq!(server.get(&path(index)).status(), 200);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            let cached = server.get(&path(0));
+            assert!(
+                cached.headers()["age"]
+                    .to_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+                    >= 1
+            );
+            let overflow = server.get(&path(128));
+            assert_eq!(overflow.headers()["age"], "0");
+        },
+    );
+}

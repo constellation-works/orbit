@@ -58,7 +58,12 @@ pub(super) async fn accepted_evidence(
     Query(query): Query<OperationsQuery>,
     Path((kind, name, batch)): Path<(String, String, String)>,
 ) -> Response {
-    let Some(workspace) = query.workspace.as_deref() else {
+    let Some(workspace) = query
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|workspace| !workspace.is_empty())
+    else {
         return bad_request("select a workspace".to_string());
     };
     if !matches!(kind.as_str(), "auto-task" | "routine") {

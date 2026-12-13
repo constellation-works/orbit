@@ -788,7 +788,7 @@ fn forwarded_response(
         .headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.starts_with("text/event-stream"));
+        .is_some_and(is_event_stream);
     let body = ForwardedBody {
         inner: Body::new(incoming).into_data_stream(),
         deadline: (!event_stream).then(|| Box::pin(tokio::time::sleep_until(deadline))),
@@ -809,6 +809,15 @@ fn forwarded_response(
     }
     apply_local_response_policy(forwarded.headers_mut(), &parts.headers);
     forwarded
+}
+
+fn is_event_stream(value: &str) -> bool {
+    value
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case("text/event-stream")
 }
 
 /// Whether a forwarded response of this `Content-Type` may be rendered inline:

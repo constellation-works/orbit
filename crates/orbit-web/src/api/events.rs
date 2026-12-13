@@ -118,7 +118,9 @@ impl WorkspaceWatch {
         let Some(resume) = resume.filter(|at| *at <= self.scanned_at) else {
             return vec![resync_notice("unknown_event_id")];
         };
-        let since = resume - Duration::seconds(RESUME_SLACK_SECONDS);
+        let Some(since) = resume.checked_sub_signed(Duration::seconds(RESUME_SLACK_SECONDS)) else {
+            return vec![resync_notice("unknown_event_id")];
+        };
         let Some(tasks) = self.tasks.as_ref().map(|baseline| &baseline.by_id) else {
             return vec![resync_notice("unavailable")];
         };
@@ -451,10 +453,11 @@ fn stream_workspace_changes(
     resume: Option<Option<DateTime<Utc>>>,
     tx: &mpsc::Sender<String>,
 ) {
-    if tx
-        .blocking_send(format!("retry: {RECONNECT_DELAY_MS}\n\n"))
-        .is_err()
-    {
+    if !super::helpers::send_sse_frame(
+        tx,
+        format!("retry: {RECONNECT_DELAY_MS}\n\n"),
+        &SHUTTING_DOWN,
+    ) {
         return;
     }
     let env = state.env();
@@ -484,7 +487,7 @@ fn stream_workspace_changes(
                 // A comment keeps the connection's idle timers fed.
                 Err(_) => ": host resources unavailable\n\n".to_owned(),
             };
-            if tx.blocking_send(frame).is_err() {
+            if !super::helpers::send_sse_frame(tx, frame, &SHUTTING_DOWN) {
                 return;
             }
             next_host = Instant::now() + host_resources_every;
@@ -508,7 +511,7 @@ fn send_notices(tx: &mpsc::Sender<String>, at: DateTime<Utc>, notices: Vec<Value
     };
     notices
         .iter()
-        .all(|notice| tx.blocking_send(notice_frame(at, notice)).is_ok())
+        .all(|notice| super::helpers::send_sse_frame(tx, notice_frame(at, notice), &SHUTTING_DOWN))
 }
 
 fn notice_frame(at: DateTime<Utc>, notice: &Value) -> String {
