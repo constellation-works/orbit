@@ -94,8 +94,8 @@ Over MCP the same call is `orbit.decision` action `raise`.
 | `--task` | An open task assigned to a human crew. Omit it only when raising acts with no task; Orbit creates a human-crew holder for that request. A done, rejected or archived task refuses the raise. |
 | `--host` (optional) | Registered host name or machine ID where the request lives and its acts run. |
 | `--question` | One or two sentences, at most 600 characters. |
-| `--options` | A JSON array of two to four objects, or one object when it carries acts. Each has a one-line `label`, a one-line `consequence` and a `recommended` boolean; exactly one option is recommended. An option may carry one to eight acts. |
-| `risk_tier` (per option, optional) | `routine`, `reversible`, `irreversible`, `authority` or `spend`. Omitted means `unknown`. Any other value refuses the raise. The request takes the highest tier among its options, and `unknown` ranks above `spend`. |
+| `--options` | A JSON array of two to four objects, or one object when it carries acts. Each has a one-line `label`, a one-line `consequence` and a `recommended` boolean; exactly one option is recommended. An option may carry one to eight acts. When `--options` contains one act-bearing option and no others, Orbit recommends it automatically and adds a non-recommended `Leave it` choice. With multiple options, mark exactly one `recommended: true`; omitted flags default to `false`. |
+| `risk_tier` (per option, optional) | `routine`, `reversible`, `irreversible`, `authority` or `spend`. Omitted means `unknown`. Any other value refuses the raise. A plain agent decision takes the highest tier among its options, and `unknown` ranks above `spend`. For an act request, Orbit assigns `authority` to each act-bearing option and the request itself, even if a non-act option declares a higher tier. |
 | `--topic` (optional) | A structured topic or corpus rule ID. See [Precedent for repeated decisions](#precedent-for-repeated-decisions) for the auto-answer conditions. |
 
 Open requests have different reuse keys. Plain requests reuse by holder,
