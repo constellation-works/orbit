@@ -9,7 +9,10 @@ use orbit_types::task::{
     PilotAdmissionOperatorRecord, PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
 };
 
-use super::act::{ActCalled, admit_act_answer, complete_when_every_act_applied, run_act_apply};
+use super::act::{
+    ActCalled, admit_act_answer, complete_when_every_act_applied, preflight_backlog_returns,
+    run_act_apply,
+};
 #[cfg(feature = "test-support")]
 use super::answer_checkpoint;
 use super::fresh::{admit_derived_answer, evaluate_derived_answer};
@@ -41,6 +44,14 @@ struct AnswerAuthor {
     label: String,
     provenance: Option<String>,
     allowed: Option<ActAllowCitation>,
+}
+
+/// What an answer's apply step takes besides the request: the history its
+/// own status update records, and the backlog returns the delivery refused
+/// when read before the lock.
+struct AnswerAdmission {
+    resolution_history: Vec<TaskHistoryEntry>,
+    backlog_refusals: Vec<String>,
 }
 
 impl ActCouncils<'_> {
@@ -364,7 +375,8 @@ fn answer_decision_request_admitted(
     // review, which may fetch, is judged before the admission lock and again
     // before the pre-merge fence. Each lock only re-checks local inputs, and
     // the completion write takes the lock again after the merge.
-    let (task_id, _) = find_decision_request(rt, request_id, None, false)?.ok_or_else(not_found)?;
+    let (task_id, located) =
+        find_decision_request(rt, request_id, None, false)?.ok_or_else(not_found)?;
     // An answer derived from candidate, review or forge evidence is judged
     // eligible from fresh evidence now, with no lock held, whatever the
     // caller last saw; the lock below admits it only on unchanged inputs.
@@ -389,6 +401,9 @@ fn answer_decision_request_admitted(
         }
         _ => None,
     };
+    // An act's backlog return is judged against the forge and the remote
+    // now, with no lock held; the lock below only reads what this found.
+    let backlog_refusals = preflight_backlog_returns(rt, &located, answer_id, &actor_label)?;
     #[cfg(feature = "test-support")]
     answer_checkpoint::notify();
     let note = note
@@ -471,7 +486,10 @@ fn answer_decision_request_admitted(
                 note.as_deref(),
                 &actor_label,
                 provenance.as_deref(),
-                early.clone().unwrap_or_default(),
+                AnswerAdmission {
+                    resolution_history: early.clone().unwrap_or_default(),
+                    backlog_refusals: backlog_refusals.clone(),
+                },
             )?;
             deferred = effects.deferred_approval;
             plugin_apply = effects.plugin_apply;
@@ -615,7 +633,7 @@ fn answer_decision_request_admitted(
 /// stale or disallowed answer. The returned effects include any
 /// approval work deferred until that lock is released, and whether
 /// a rewrite may need a pilot once the resolution is recorded.
-/// `resolution_history` is
+/// `admission.resolution_history` is
 /// non-empty only for a blocked task's reject option, which writes it in
 /// its own status update; every other answer's caller records it after.
 fn apply_decision_answer(
@@ -625,8 +643,12 @@ fn apply_decision_answer(
     note: Option<&str>,
     actor_label: &str,
     provenance: Option<&str>,
-    resolution_history: Vec<TaskHistoryEntry>,
+    admission: AnswerAdmission,
 ) -> Result<DecisionAnswerEffects, OrbitError> {
+    let AnswerAdmission {
+        resolution_history,
+        backlog_refusals,
+    } = admission;
     let task_id = request.task_id.as_str();
     let via = provenance.unwrap_or("operator surface");
     let chosen = request
@@ -791,7 +813,15 @@ fn apply_decision_answer(
                 ));
             }
             let (update, effects) = if request.gate == DecisionGate::ActRequest {
-                admit_act_answer(rt, request, answer_id, note, actor_label, via)?
+                admit_act_answer(
+                    rt,
+                    request,
+                    answer_id,
+                    note,
+                    actor_label,
+                    via,
+                    backlog_refusals,
+                )?
             } else {
                 let consequence = request
                     .answer(answer_id)
