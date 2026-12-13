@@ -68,7 +68,7 @@ function resetUiFor(visit) {
   // the route. Any other change, such as a picker switch while the first
   // Residents read is pending, is the operator leaving: it drops the route.
   const keepRoute = Boolean(ui.selected && !ui.payload && ui.routedBeforeDiscovery
-    && ui.workspace == null && visit.workspace != null);
+    && ui.workspace == null && (visit.workspace != null || !isWorkspaceListReady()));
   const routeBeforePayload = keepRoute ? ui.selected : null;
   const routeDropped = ui.routeDropped || (Boolean(ui.selected) && !keepRoute);
   closeResidentStart();
@@ -76,7 +76,7 @@ function resetUiFor(visit) {
   Object.assign(ui, {
     revision: visit.revision,
     workspace: visit.workspace,
-    routedBeforeDiscovery: false,
+    routedBeforeDiscovery: keepRoute && visit.workspace == null,
     routeDropped,
     payload: null,
     selected: routeBeforePayload,
@@ -85,6 +85,11 @@ function resetUiFor(visit) {
     pending: null,
     inFlight: new Set(),
   });
+}
+
+/// Retire the initial-route exception even when discovery settles on All workspaces.
+export function finishResidentScopeDiscovery() {
+  ui.routedBeforeDiscovery = false;
 }
 
 function closeResidentStart() {

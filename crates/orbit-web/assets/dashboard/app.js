@@ -44,7 +44,7 @@ import { fetchAndRenderPlugins, initPlugins, syncPluginTabs } from './js/plugins
 import { getActivePluginPage, initPluginPage, leavePluginPageView, setPluginPageRoute } from './js/plugin-page.js';
 import { fetchAndRenderLeaseLandings, fetchAndRenderLeases, syncLeasesRailItem } from './js/leases.js';
 import { fetchAndRenderNoticeBanner, fetchAndRenderNotices } from './js/notices.js';
-import { fetchAndRenderResidents, residentDetailHash, setResidentDetailId } from './js/operations-residents.js';
+import { fetchAndRenderResidents, finishResidentScopeDiscovery, residentDetailHash, setResidentDetailId } from './js/operations-residents.js';
 import { checkHostConnection, chooseHost, hostLevelFailure, initHostSwitcher, showHostFailure } from './js/host-switch.js';
 import {
   RUN_EVENTS_LIMIT,
@@ -1519,6 +1519,7 @@ async function ensureHostScope() {
         // Rebuild scope chips after both cardinality and selection settle. A
         // shared id across hosts does not trigger a workspace-change listener.
         if (loaded) {
+          finishResidentScopeDiscovery();
           setWorkspaceNames(dashboardWorkspaces);
           syncLeasesRailItem(dashboardWorkspaces, getWorkspace());
           refreshChips(taskContext());
