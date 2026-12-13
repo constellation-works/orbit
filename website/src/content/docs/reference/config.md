@@ -452,10 +452,15 @@ orbit config get crews.sol.env
 orbit doctor --check env-pass --json
 ```
 
-Terminal runs read your shell. Dashboard runs, and jobs an MCP server starts
-on this machine, read that process and then fill admitted names it lacks from
-[clock.env](#scheduled-credentials-clockenv). Clock-started runs read the same
-file. A drain you start from a shell does not. What happens when a name is
+Terminal runs start with your shell environment. CLI-launched owner jobs,
+including drains, fill admitted names and crew sources missing or empty in
+that process from [clock.env](#scheduled-credentials-clockenv). Dashboard jobs
+and jobs an MCP server starts on this machine fill the same defaults from
+their service process; clock-started runs read the file too. A non-empty
+process value wins, and file values do not change that process. `orbit doctor`
+checks its own process; its `env-pass` row counts file values for pass-listed
+names and checks crew variable sources against that process, but does not
+inspect a particular job's resolved environment. What happens when a name is
 missing, and the `file:` source form, are in
 [Execution configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/10-execution.md)
 and [Crew accounts](https://github.com/constellation-works/orbit/blob/main/docs/config/19-crew-accounts.md).
@@ -467,13 +472,15 @@ On macOS, a Claude activity with neither `CLAUDE_CODE_OAUTH_TOKEN` nor
 
 ## Scheduled credentials: clock.env
 
-`~/.orbit/clock.env` supplies credentials to clock-started runs, to jobs the
-web service starts, and to jobs an MCP server starts on the owner. A drain
-you start from a shell does not read the file. Each line is `NAME=value`, and a name loads only when a
-workspace's `execution.env.pass` or a crew's `env` admits it. A non-empty
-value already in the process wins. The file must be owner-only (mode `600`).
-It is read when that workspace runtime opens; a later edit applies the next
-time the runtime opens. For setup, see
+`~/.orbit/clock.env` supplies credentials to clock-started runs, CLI-launched
+owner jobs, jobs the web service starts, and jobs an MCP server starts on the
+owner. A CLI-launched job uses its shell process as the base, then fills
+admitted names missing or empty there from the file. Each line is
+`NAME=value`, and a name loads only when a workspace's `execution.env.pass` or
+a crew's `env` admits it. A non-empty value already in the process wins. The
+file must be owner-only (mode `600`). It is read when that workspace runtime
+opens; a later edit applies on the next CLI launch or when a service runtime
+reopens. For setup, see
 [Schedule recurring work](/how-to/recurring-work/#scheduled-credentials); the
 file's format and checks are in
 [Execution configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/10-execution.md).
