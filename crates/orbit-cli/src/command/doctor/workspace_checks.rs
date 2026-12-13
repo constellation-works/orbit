@@ -29,6 +29,7 @@ impl DoctorCommand {
     /// reported alongside.
     pub(crate) fn degraded_report(
         &self,
+        env: &Env,
         root_override: Option<&std::path::Path>,
         bootstrap: &OrbitError,
     ) -> Option<CommandOut> {
@@ -38,6 +39,7 @@ impl DoctorCommand {
         let cwd = std::env::current_dir().ok()?;
         let global_root =
             orbit_cmd::registry_runtime::RegisteredRuntimeFactory::resolve_roots_for_cwd(
+                env,
                 &cwd,
                 root_override,
             )

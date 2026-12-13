@@ -22,8 +22,17 @@ use crate::task_store::{
 pub(crate) struct DoctorHost;
 
 impl Host for DoctorHost {
-    fn hosts_row(&self, global_root: &Path, owner: Option<&str>) -> WorkspaceDoctorResult {
-        orbit_core::app::host::doctor_hosts_row(crate::hosts::ports().probe, global_root, owner)
+    fn hosts_row(
+        &self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+        owner: Option<&str>,
+    ) -> WorkspaceDoctorResult {
+        orbit_core::app::host::doctor_hosts_row(
+            crate::hosts::HostServices(env).ports().probe,
+            global_root,
+            owner,
+        )
     }
 
     fn registered_mcp_clients(
@@ -36,8 +45,12 @@ impl Host for DoctorHost {
         crate::mcp_client::registered_clients_for_workspace(repo_root, workspace_id, home_dir, env)
     }
 
-    fn routine_statuses(&self, global_root: &Path) -> Result<RoutineStatusReport, OrbitError> {
-        crate::registry_routines::routine_statuses(global_root)
+    fn routine_statuses(
+        &self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+    ) -> Result<RoutineStatusReport, OrbitError> {
+        crate::registry_routines::routine_statuses(env, global_root)
     }
 
     fn crew_source_environment_warnings(

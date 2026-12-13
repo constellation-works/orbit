@@ -147,6 +147,7 @@ impl Fixture {
         let cwd = self.workspace.clone();
         let workspace_root = cwd.join(".orbit");
         UpdateEnvironment {
+            env: orbit_common::Env::capture(),
             admission_roots: vec![self._root.path().join("global")],
             executable: self.executable.clone(),
             current_version: self.installed_version.clone(),

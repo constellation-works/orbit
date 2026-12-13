@@ -74,6 +74,7 @@ impl Workspace {
         let mut workspace = Self::new();
         let global = workspace._root.path().join("home/.orbit");
         orbit_core::bootstrap::init::init_workspace_at_root(
+            &orbit_common::Env::capture(),
             &global,
             orbit_core::bootstrap::init::InitOptions {
                 global_only: true,

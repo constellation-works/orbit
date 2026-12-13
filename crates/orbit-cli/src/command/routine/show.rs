@@ -52,8 +52,12 @@ pub struct RoutineShowArgs {
 }
 
 impl RoutineShowArgs {
-    pub fn execute_without_runtime(self, global_root: &Path) -> CommandOut {
-        let report = routine_statuses(global_root)?;
+    pub fn execute_without_runtime(
+        self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+    ) -> CommandOut {
+        let report = routine_statuses(env, global_root)?;
         let Some(status) = report
             .statuses
             .iter()
@@ -81,11 +85,14 @@ impl RoutineShowArgs {
                 self.name
             )));
         };
-        let opener = orbit_core::app::workspace::store_opener();
-        let cron_fires = recent_fires(opener, global_root, &self.name, RECENT_FIRE_LIMIT)?;
+        let scheduler = orbit_core::app::routine::RoutineStore {
+            env,
+            opener: orbit_core::app::workspace::store_opener(),
+            global_root,
+        };
+        let cron_fires = recent_fires(scheduler, &self.name, RECENT_FIRE_LIMIT)?;
         let fires = merge_recent_fires(cron_fires, &status.recent_fires, RECENT_FIRE_LIMIT);
-        let breaker_events =
-            routine_breaker_events(opener, global_root, &self.name, BREAKER_EVENT_LIMIT)?;
+        let breaker_events = routine_breaker_events(scheduler, &self.name, BREAKER_EVENT_LIMIT)?;
         let definition = &status.routine.definition;
 
         let mut doc = Map::new();

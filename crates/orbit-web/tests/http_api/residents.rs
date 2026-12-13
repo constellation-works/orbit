@@ -1047,6 +1047,7 @@ fn resident_list_drops_colliding_routine_in_sync_with_routines_and_toggle() {
             }
 
             let scoped = orbit_cmd::registry_routines::routine_statuses_for_workspace(
+                &orbit_common::Env::capture(),
                 &fixture.global,
                 "ws_http_fixture",
             )

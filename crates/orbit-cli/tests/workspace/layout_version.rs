@@ -39,7 +39,8 @@ fn workspace_layout_newer_than_binary_refuses_to_open() {
 
     // The dry-run surface still inspects it and flags the mismatch.
     let status =
-        orbit_cmd::migrate_dry_run_at(&global_root, &workspace_root).expect("dry run status");
+        orbit_cmd::migrate_dry_run_at(&orbit_common::Env::capture(), &global_root, &workspace_root)
+            .expect("dry run status");
     assert_eq!(status.layout_version, 99);
     assert!(status.newer_than_binary());
     assert!(status.pending_layout.is_empty());

@@ -7,7 +7,7 @@ use crate::runtime::Base;
 /// operator sees whether a runaway leaf is bounded in memory and CPU.
 pub(super) fn worker_containment_row(runtime: &Base) -> WorkspaceDoctorResult {
     let settings = ResolvedConfig::load(
-        &crate::composition::composition_env(),
+        runtime.env(),
         &ConfigRoots::new(runtime.global_root(), runtime.shared_root()),
     )
     .map(|config| config.snapshot.worker_containment());

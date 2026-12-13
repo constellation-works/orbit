@@ -71,8 +71,12 @@ fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::Run {
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
     use orbit_core::runtime::context::ActorIdentity;
 
-    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
-        .unwrap();
+    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(
+        &orbit_common::Env::capture(),
+        &fixture.repo,
+        Some(&fixture.root),
+    )
+    .unwrap();
     assert!(roots.global_root.starts_with(fixture._temp.path()));
     // A source's `gh` child runs under the environment the runtime captured
     // at open, never this process's live one, so the substitute `gh`

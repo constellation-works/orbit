@@ -472,6 +472,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
     // Open through the real composition factory so `worker_coordination::attach`
     // installs the production `FederatedDrainOwner` transport.
     let owner = RegisteredRuntimeFactory::open_registered_checkout(
+        &orbit_common::Env::capture(),
         &global_root,
         &owner_ws,
         &owner_checkout,

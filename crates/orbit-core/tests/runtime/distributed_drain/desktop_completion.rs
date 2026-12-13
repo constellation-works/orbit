@@ -144,8 +144,12 @@ impl Delivery {
             refresh_defaults: true,
             ..Default::default()
         };
-        init_workspace_at_root(&pair.wire.owner.base().global_root(), opts)
-            .expect("seed shipped job");
+        init_workspace_at_root(
+            &orbit_common::Env::capture(),
+            &pair.wire.owner.base().global_root(),
+            opts,
+        )
+        .expect("seed shipped job");
         let owner = open_owner(&pair.wire.owner.base().global_root(), &repo);
         // The real dispatcher runs the reviewer on the configured crew; only
         // the provider's answer is fixed: the report in `review.json`, naming

@@ -318,6 +318,7 @@ pub fn register_checkout(
             }
 
             init_workspace_at_root(
+                env,
                 orbit_dir,
                 InitOptions {
                     refresh_defaults: true,

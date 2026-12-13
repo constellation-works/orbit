@@ -106,7 +106,7 @@ impl RunSubcommand {
             RunSubcommand::Events(command) => command.execute(core),
             RunSubcommand::Trace(command) => command.execute(core),
             RunSubcommand::Settlements(command) => command.execute(core),
-            RunSubcommand::SettlementsHydrate(command) => command.execute(core),
+            RunSubcommand::SettlementsHydrate(command) => command.execute_with_env(core, env),
             RunSubcommand::Cancel(command) => command.execute(core),
             RunSubcommand::Concurrency(command) => command.execute(core),
             RunSubcommand::Extend(command) => command.execute(core),

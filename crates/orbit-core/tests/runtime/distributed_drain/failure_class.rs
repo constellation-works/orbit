@@ -2737,6 +2737,7 @@ fn init_origin_and_worktree_job(pair: &Pair) -> PathBuf {
     }
 
     orbit_core::bootstrap::init::init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &pair.follower.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,

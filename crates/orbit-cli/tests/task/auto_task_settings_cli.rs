@@ -1150,8 +1150,12 @@ fn assert_contract_present(fixture: &Fixture, task: &Value) {
 fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::Run {
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 
-    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
-        .unwrap_or_else(|error| panic!("resolve roots: {error}"));
+    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(
+        &orbit_common::Env::capture(),
+        &fixture.repo,
+        Some(&fixture.root),
+    )
+    .unwrap_or_else(|error| panic!("resolve roots: {error}"));
     orbit_core::runtime::with_actor(
         orbit_cmd::test_support::open_resolved_roots(roots)
             .and_then(orbit_core::composition::Opening::into_run)

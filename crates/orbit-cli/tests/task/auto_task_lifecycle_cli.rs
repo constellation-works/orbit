@@ -1212,8 +1212,12 @@ pub(crate) fn baselined_delivery_consumer(
         "on",
         "--json",
     ]);
-    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
-        .unwrap();
+    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(
+        &orbit_common::Env::capture(),
+        &fixture.repo,
+        Some(&fixture.root),
+    )
+    .unwrap();
     assert!(roots.global_root.starts_with(fixture._temp.path()));
     assert!(roots.shared_root.starts_with(fixture._temp.path()));
     let runtime = orbit_core::runtime::with_actor(

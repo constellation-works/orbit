@@ -48,8 +48,11 @@ fn machine() -> RoutineMachineIdentity {
 
 fn automation(workspace: &Workspace, now: chrono::DateTime<Utc>) -> Value {
     let report = routine_statuses_with_providers(
-        orbit_core::composition::store_opener(),
-        &workspace.runtime.base().global_root(),
+        orbit_core::app::routine::RoutineStore {
+            env: workspace.runtime.base().env(),
+            opener: orbit_core::composition::store_opener(),
+            global_root: &workspace.runtime.base().global_root(),
+        },
         machine(),
         &SingleWorkspace(workspace.runtime.clone()),
         now,
@@ -421,8 +424,11 @@ fn status_reports_the_duplicate_skip_the_sweep_records_for_a_state_routine() {
     }
 
     let report = routine_statuses_with_providers(
-        orbit_core::composition::store_opener(),
-        &workspace.runtime.base().global_root(),
+        orbit_core::app::routine::RoutineStore {
+            env: workspace.runtime.base().env(),
+            opener: orbit_core::composition::store_opener(),
+            global_root: &workspace.runtime.base().global_root(),
+        },
         machine(),
         &SingleWorkspace(workspace.runtime.clone()),
         Utc::now(),

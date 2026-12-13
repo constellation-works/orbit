@@ -197,6 +197,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     // The shipped job and activities, as `orbit init` deploys them. No worker
     // without this claim's binding runs the leaf.
     orbit_core::bootstrap::init::init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &owner.pair.wire.owner.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,

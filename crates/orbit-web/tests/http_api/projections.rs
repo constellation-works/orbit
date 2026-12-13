@@ -1068,8 +1068,11 @@ projections_test!(
             fs::write(routines.join(format!("{name}.yaml")), yaml).unwrap();
         }
         pause_routine(
-            orbit_core::composition::store_opener(),
-            &fixture.global,
+            orbit_core::app::routine::RoutineStore {
+                env: &orbit_common::Env::capture(),
+                opener: orbit_core::composition::store_opener(),
+                global_root: &fixture.global,
+            },
             "paused",
             "http-fixture",
         )

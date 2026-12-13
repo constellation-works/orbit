@@ -51,18 +51,25 @@ impl RoutineBreakerArgs {
         }
     }
 
-    pub fn execute_without_runtime(self, global_root: &Path) -> CommandOut {
+    pub fn execute_without_runtime(
+        self,
+        env: &orbit_common::Env,
+        global_root: &Path,
+    ) -> CommandOut {
         let (name, action) = match self.command {
             RoutineBreakerSubcommand::Reset(target) => (target.name, RoutineBreakerAction::Reset),
             RoutineBreakerSubcommand::Bypass(target) => (target.name, RoutineBreakerAction::Bypass),
         };
-        let report = routine_statuses(global_root)?;
+        let report = routine_statuses(env, global_root)?;
         // The shared routine selection; a breaker is host-local, so no source
         // workspace narrows it. A misspelt name is refused rather than
         // reported as not tripped.
         let changed = control_listed_routine_breaker(
-            orbit_core::app::workspace::store_opener(),
-            global_root,
+            orbit_core::app::routine::RoutineStore {
+                env,
+                opener: orbit_core::app::workspace::store_opener(),
+                global_root,
+            },
             &report,
             &name,
             None,

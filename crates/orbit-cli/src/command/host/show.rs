@@ -6,11 +6,18 @@ use super::support::{host_block, run, to_json};
 use super::target::HostShowArgs;
 use crate::command::{CommandOut, Payload};
 
-pub(super) fn execute(args: HostShowArgs, global_root: &Path) -> CommandOut {
-    run(Command::Show {
-        global_root: global_root.to_path_buf(),
-        host: args.host,
-    })
+pub(super) fn execute(
+    env: &orbit_common::Env,
+    args: HostShowArgs,
+    global_root: &Path,
+) -> CommandOut {
+    run(
+        env,
+        Command::Show {
+            global_root: global_root.to_path_buf(),
+            host: args.host,
+        },
+    )
 }
 
 pub(super) fn show_payload(detail: HostDetail) -> CommandOut {
