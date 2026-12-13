@@ -467,7 +467,7 @@ The six slices of the store split are built. The commit protocol, claim rules, t
 - **Resolved values flow down.** Composition turns `Env`, flags and config into resolved settings (STD-02 §R3). Code below composition receives a value: `Base`'s settings, the engine's `RunSettings` (§6), the output sink's settings. It does not read the environment.
 - **Test hooks** (the 17 `ORBIT_TEST_*` names) are read only behind the `test-support` feature and are marked as such in the table.
 - **The gate** is `clippy.toml`: `disallowed-methods` for `std::env::var`, `var_os`, `vars`, `vars_os`, `set_var` and `remove_var`, with the one module that implements `Env::capture` exempt by a module-level `#![expect]` with its reason (STD-02 §R6).
-- **End state.** No function returns the environment from a static: `main` captures it, the entry passes it to composition, and `composition_env`, `captured_env` and `CAPTURED_ENV` do not exist once the restructure is built. Until then the ratchet holds `env_global_accessor_calls` and `env_process_env_method_calls` so they can only fall.
+- **End state.** The entry passes its snapshot to composition. The static snapshot and its free accessors are gone. The ratchet holds `env_global_accessor_calls` at zero and limits the remaining runtime method calls with `env_process_env_method_calls`.
 
 ## 9. Composition and `orbit-cmd`
 
@@ -495,7 +495,7 @@ Each rule gets the strongest mechanism available (STD-02 §R6).
 | The process's role is asked once | the worker invocation and the coordination owner are private to `orbit-runtime`: `base/role.rs`, `stored/task_access.rs` and `run/transport.rs`, which hands a worker's binding to the code that sends its owner a call | visibility |
 | The store is opened once | `Store::open` disallowed outside composition | `clippy.toml` |
 | The environment is read once | `std::env` readers disallowed outside `Env::capture` | `clippy.toml` |
-| No function returns the environment from a static | `composition_env`, `captured_env` and `CAPTURED_ENV` do not exist | architecture ratchet (`env_global_accessor_calls`, `env_process_env_method_calls`) |
+| No function returns the environment from a static | Composition receives the entry snapshot from its caller | architecture ratchet (`env_global_accessor_calls`, `env_process_env_method_calls`) |
 
 **Ratchets while the work is in flight.** Each end-state gate can be switched on when its own count is zero, and Orbit lands many unrelated changes a day. So the first task adds one CI check with a checked-in baseline, the pattern `scripts/dashboard/dashboard-css-literals-baseline.json` already uses: a count may fall, and the baseline is lowered in the same change; it may not rise. The counts: wrong-direction app/frame places; files with an `impl OrbitRuntime` block; files in each surface crate that name `OrbitRuntime`; `ApplicationPort` methods; `*Backend` traits; `Store::open` calls outside composition; writer locks outside `Store::write`; calls of the global environment accessors; `.process_env()` method calls; places that read the worker invocation or the coordination owner; top-level modules of `orbit-runtime` outside the four layers.
 

@@ -166,9 +166,11 @@ pub(super) fn report(
         // `hosts` is judged for the selected owner alone: another owner's
         // skew does not stop this replica pulling.
         if let (HOSTS_CHECK, Some(owner)) = (check, owner.as_deref()) {
-            return Some(vec![
-                host.hosts_row(&runtime.base().global_root(), Some(owner)),
-            ]);
+            return Some(vec![host.hosts_row(
+                runtime.base().env(),
+                &runtime.base().global_root(),
+                Some(owner),
+            )]);
         }
         doctor_report_probes()
             .find(|probe| probe.name == check)

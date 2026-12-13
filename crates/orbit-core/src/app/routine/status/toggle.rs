@@ -226,48 +226,18 @@ pub(crate) fn rewrite_enabled_line(raw: &str, enabled: bool) -> Result<String, O
 /// Pause a routine on this host (host-local, never synced). Returns `false`
 /// when it was already paused.
 pub fn pause_routine(
-    opener: StoreOpener,
-    global_root: &Path,
+    scheduler: RoutineStore<'_>,
     name: &str,
     actor: &str,
 ) -> Result<bool, OrbitError> {
-    let store = crate::app::routine::store::open_routine_store(opener, global_root)?;
+    let store = scheduler.open()?;
     store.write(|tx| tx.routine().insert_pause(name, actor))
 }
 
 /// Clear a host-local pause. Returns `false` when it was not paused.
-pub fn resume_routine(
-    opener: StoreOpener,
-    global_root: &Path,
-    name: &str,
-) -> Result<bool, OrbitError> {
-    let store = crate::app::routine::store::open_routine_store(opener, global_root)?;
+pub fn resume_routine(scheduler: RoutineStore<'_>, name: &str) -> Result<bool, OrbitError> {
+    let store = scheduler.open()?;
     store.write(|tx| tx.routine().delete_pause(name))
-}
-
-/// Close a routine's open circuit breaker now, recording the reset under
-/// `actor`. Returns `false` when it was not open.
-fn reset_routine_breaker(
-    opener: StoreOpener,
-    global_root: &Path,
-    name: &str,
-    actor: &str,
-) -> Result<bool, OrbitError> {
-    let store = crate::app::routine::store::open_routine_store(opener, global_root)?;
-    orbit_automation::routines::breaker::reset_breaker(&store, name, actor)
-}
-
-/// Let one fire of a routine through its open circuit breaker on the next
-/// sweep, recording the bypass under `actor`. Returns `false` when it was not
-/// open.
-fn bypass_routine_breaker(
-    opener: StoreOpener,
-    global_root: &Path,
-    name: &str,
-    actor: &str,
-) -> Result<bool, OrbitError> {
-    let store = crate::app::routine::store::open_routine_store(opener, global_root)?;
-    orbit_automation::routines::breaker::request_breaker_bypass(&store, name, actor)
 }
 
 /// Select routine `name` from `report` and reset or bypass its circuit
@@ -280,8 +250,7 @@ fn bypass_routine_breaker(
 /// refusal is one [`RoutineEditRefusal`]; the outer error is a failed store
 /// write.
 pub fn control_listed_routine_breaker(
-    opener: StoreOpener,
-    global_root: &Path,
+    scheduler: RoutineStore<'_>,
     report: &RoutineStatusReport,
     name: &str,
     source: Option<(&str, Option<&Path>)>,
@@ -291,9 +260,14 @@ pub fn control_listed_routine_breaker(
     if let Err(refusal) = select_listed_routine_in(report, name, source) {
         return Ok(Err(refusal));
     }
+    let store = scheduler.open()?;
     let changed = match action {
-        RoutineBreakerAction::Reset => reset_routine_breaker(opener, global_root, name, actor)?,
-        RoutineBreakerAction::Bypass => bypass_routine_breaker(opener, global_root, name, actor)?,
+        RoutineBreakerAction::Reset => {
+            orbit_automation::routines::breaker::reset_breaker(&store, name, actor)?
+        }
+        RoutineBreakerAction::Bypass => {
+            orbit_automation::routines::breaker::request_breaker_bypass(&store, name, actor)?
+        }
     };
     Ok(Ok(if changed {
         RoutineBreakerOutcome::Changed
@@ -305,11 +279,10 @@ pub fn control_listed_routine_breaker(
 /// Newest circuit-breaker events of one routine on this host, newest first
 /// (for `routine show`). Read-only, like [`super::recent_fires`].
 pub fn routine_breaker_events(
-    opener: StoreOpener,
-    global_root: &Path,
+    scheduler: RoutineStore<'_>,
     name: &str,
     limit: usize,
 ) -> Result<Vec<orbit_store::contract::RoutineBreakerEvent>, OrbitError> {
-    let store = crate::app::routine::store::open_existing_routine_store(opener, global_root)?;
+    let store = scheduler.open_existing()?;
     store.read()?.routine().breaker_events(name, limit)
 }

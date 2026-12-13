@@ -341,9 +341,12 @@ fn seed_if_requested() -> bool {
     let (tasks, response): (Vec<TaskSeed>, PathBuf) =
         serde_json::from_slice(&fs::read(request).unwrap()).unwrap();
     let work = std::env::current_dir().unwrap();
-    let roots =
-        orbit_cmd::registry_runtime::RegisteredRuntimeFactory::resolve_roots_for_cwd(&work, None)
-            .unwrap();
+    let roots = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::resolve_roots_for_cwd(
+        &orbit_common::Env::capture(),
+        &work,
+        None,
+    )
+    .unwrap();
     assert_eq!(roots.local_root, work.join(".orbit"));
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     assert!(

@@ -72,7 +72,7 @@ impl RoutineCommand {
     ) -> CommandOut {
         let global_root = selected_global_root(root_override, env, resolved)?;
         self.command
-            .execute_without_runtime(&global_root, workspace_selector, core)
+            .execute_without_runtime(env, &global_root, workspace_selector, core)
     }
 }
 
@@ -99,18 +99,19 @@ pub enum RoutineSubcommand {
 impl RoutineSubcommand {
     fn execute_without_runtime(
         self,
+        env: &Env,
         global_root: &Path,
         workspace_selector: Option<&str>,
         core: Option<&Core>,
     ) -> CommandOut {
         match self {
-            Self::List(args) => args.execute_without_runtime(global_root, workspace_selector),
-            Self::Show(args) => args.execute_without_runtime(global_root),
-            Self::Enable(args) => args.execute_without_runtime(global_root, core),
-            Self::Disable(args) => args.execute_without_runtime(global_root, core),
-            Self::Pause(args) => args.execute_without_runtime(global_root),
-            Self::Resume(args) => args.execute_without_runtime(global_root),
-            Self::Breaker(args) => args.execute_without_runtime(global_root),
+            Self::List(args) => args.execute_without_runtime(env, global_root, workspace_selector),
+            Self::Show(args) => args.execute_without_runtime(env, global_root),
+            Self::Enable(args) => args.execute_without_runtime(env, global_root, core),
+            Self::Disable(args) => args.execute_without_runtime(env, global_root, core),
+            Self::Pause(args) => args.execute_without_runtime(env, global_root),
+            Self::Resume(args) => args.execute_without_runtime(env, global_root),
+            Self::Breaker(args) => args.execute_without_runtime(env, global_root),
             Self::Init(args) => args.execute_without_runtime(global_root),
         }
     }
@@ -127,7 +128,7 @@ fn selected_global_root(
         .is_some_and(|root| !root.trim().is_empty());
     if root_override.is_some() || has_env_override {
         let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
-        return RegisteredRuntimeFactory::resolve_roots_for_cwd(&cwd, root_override)
+        return RegisteredRuntimeFactory::resolve_roots_for_cwd(env, &cwd, root_override)
             .map(|roots| roots.global_root);
     }
     resolved.global_orbit_dir().map(Path::to_path_buf)

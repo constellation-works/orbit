@@ -327,7 +327,11 @@ pub mod test_support {
             crate::composition::store_opener(),
             crate::app::routine::SweepContext {
                 now_utc: now,
-                ..crate::app::routine::SweepContext::production(global_root, workspace_provider)
+                ..crate::app::routine::SweepContext::production(
+                    &orbit_common::Env::capture(),
+                    global_root,
+                    workspace_provider,
+                )
             },
             options,
             local_machine,

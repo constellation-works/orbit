@@ -26,7 +26,8 @@ impl WorkspaceInitArgs {
         resolved: &Resolved,
     ) -> CommandOut {
         let cwd = std::env::current_dir().map_err(|e| OrbitError::Io(e.to_string()))?;
-        let roots = RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(&cwd, root_override)?;
+        let roots =
+            RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(env, &cwd, root_override)?;
         let orbit_dir = roots.shared_root;
         let global_root = roots.global_root;
 
@@ -63,7 +64,7 @@ impl WorkspaceInitArgs {
         let init_result =
             self.execute_at_path(&cwd, &orbit_dir, &global_root, preset.clone(), env)?;
         let preset = preset
-            .map(|preset| apply_preset_definitions(&global_root, &init_result, preset))
+            .map(|preset| apply_preset_definitions(env, &global_root, &init_result, preset))
             .transpose()?;
         // Offered after registration, so a declined or failed install never
         // undoes the workspace.
@@ -134,6 +135,7 @@ impl WorkspaceInitArgs {
 /// Enable the plugin-seeded definitions `preset` names through the registered
 /// checkout's runtime, then record the preset as applied.
 fn apply_preset_definitions(
+    env: &Env,
     global_root: &Path,
     init_result: &WorkspaceInitResult,
     preset: WorkspacePreset,
@@ -162,6 +164,7 @@ fn apply_preset_definitions(
                 ))
             })?;
         let core = RegisteredRuntimeFactory::open_registered_checkout_core_for(
+            env,
             global_root,
             workspace,
             checkout,

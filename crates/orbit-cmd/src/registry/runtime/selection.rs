@@ -67,28 +67,6 @@ pub(crate) struct OpenedSelectorInputs {
     pub(crate) registry: WorkspaceRegistry,
 }
 
-/// Use one captured process environment for a workspace selector's Git lookups.
-struct CheckoutGit(Env);
-
-impl CheckoutGit {
-    fn for_selection() -> Self {
-        Self(orbit_core::app::host::composition_env())
-    }
-
-    /// The canonical Git common dir of `path`, or `None` when Git cannot say. A
-    /// Git that timed out is logged and, like any `None`, matches no checkout.
-    fn common_dir(&self, path: &Path) -> Option<PathBuf> {
-        let common = orbit_common::fs::git::git_common_dir(&self.0, path)
-            .inspect_err(|error| {
-                if matches!(error, OrbitError::ProcessTimeout { .. }) {
-                    tracing::warn!("cannot resolve the Git common dir: {error}");
-                }
-            })
-            .ok()?;
-        Some(canonical_path(&common))
-    }
-}
-
 type WorkerCell = OnceCell<Result<Option<WorkerInvocation>, OrbitError>>;
 
 /// The process's worker binding, read before any workspace opens, so the
@@ -204,13 +182,13 @@ pub(super) fn load_registry_for_selector_resolution(
 /// This is the single answer to "which registry does `--root` select?", shared
 /// by every root-aware surface — including the dashboard, which used to load
 /// the machine-global registry unconditionally (ORB-11388).
-pub fn global_root_for(root_override: Option<&Path>) -> Result<PathBuf, OrbitError> {
+pub fn global_root_for(env: &Env, root_override: Option<&Path>) -> Result<PathBuf, OrbitError> {
     let root = match root_override {
         Some(root) if root.is_absolute() => Ok(root.to_path_buf()),
         Some(root) => std::env::current_dir()
             .map(|cwd| cwd.join(root))
             .map_err(|error| OrbitError::Io(error.to_string())),
-        None => orbit_runtime::resolve_global_root(&orbit_core::app::host::composition_env()),
+        None => orbit_runtime::resolve_global_root(env),
     }?;
     Ok(orbit_runtime::resolve_existing_root_traversal(root))
 }
@@ -233,6 +211,7 @@ pub(super) fn cli_workspace_selector(input: &Value) -> Result<Option<String>, Or
 }
 
 pub(super) fn resolve_cli_workspace_target<'a>(
+    env: &Env,
     registry: &'a WorkspaceRegistry,
     repo_root: &Path,
     selector: &str,
@@ -240,7 +219,7 @@ pub(super) fn resolve_cli_workspace_target<'a>(
 ) -> Result<CliWorkspaceTarget<'a>, OrbitError> {
     let selector = local_workspace_selector(selector, local_machine_id)?;
     if selector_looks_like_path(selector) {
-        return resolve_cli_workspace_path(registry, Some(repo_root), selector);
+        return resolve_cli_workspace_path(env, registry, Some(repo_root), selector);
     }
     let (workspace, checkout, forwarded_from) = resolve_named_cli_checkout(registry, selector)?;
     Ok(CliWorkspaceTarget::Checkout {
@@ -253,6 +232,7 @@ pub(super) fn resolve_cli_workspace_target<'a>(
 }
 
 pub(super) fn resolve_cli_workspace_binding<'a>(
+    env: &Env,
     registry: &'a WorkspaceRegistry,
     selector: &str,
     local_machine_id: Option<&str>,
@@ -267,7 +247,7 @@ pub(super) fn resolve_cli_workspace_binding<'a>(
 > {
     let selector = local_workspace_selector(selector, local_machine_id)?;
     match if selector_looks_like_path(selector) {
-        resolve_cli_workspace_path(registry, None, selector)?
+        resolve_cli_workspace_path(env, registry, None, selector)?
     } else {
         let (workspace, checkout, forwarded_from) = resolve_named_cli_checkout(registry, selector)?;
         CliWorkspaceTarget::Checkout {
@@ -327,11 +307,11 @@ pub(super) fn resolve_named_cli_checkout<'a>(
 }
 
 pub(super) fn resolve_cli_workspace_path<'a>(
+    env: &Env,
     registry: &'a WorkspaceRegistry,
     repo_root: Option<&Path>,
     selector: &str,
 ) -> Result<CliWorkspaceTarget<'a>, OrbitError> {
-    let git = CheckoutGit::for_selection();
     let raw = Path::new(selector);
     let candidate = if raw.is_absolute() {
         raw.to_path_buf()
@@ -344,7 +324,7 @@ pub(super) fn resolve_cli_workspace_path<'a>(
         && canonical.is_dir()
     {
         if let Some(checkout) = find_checkout_for_canonical_path(registry, &canonical)
-            .or_else(|| find_checkout_for_git_common_dir(registry, &canonical, &git))
+            .or_else(|| find_checkout_for_git_common_dir(registry, &canonical, env))
         {
             let workspace =
                 workspace_registry::find_workspace_by_id(registry, &checkout.workspace_id)
@@ -374,7 +354,7 @@ pub(super) fn resolve_cli_workspace_path<'a>(
             forwarded_from: None,
         });
     }
-    if let Some(owner) = unregistered_record_owner(&git.0, registry, &candidate) {
+    if let Some(owner) = unregistered_record_owner(env, registry, &candidate) {
         return Err(OrbitError::WorkspaceError(format!(
             "workspace path '{}' is unregistered; {owner}",
             candidate.display()
@@ -406,12 +386,25 @@ pub(super) fn find_checkout_for_raw_path<'a>(
         .or_else(|| workspace_registry::find_checkout_by_path(registry, &normalized))
 }
 
+/// The canonical Git common dir of `path`, or `None` when Git cannot say. A
+/// Git that timed out is logged and, like any `None`, matches no checkout.
+fn common_dir(env: &Env, path: &Path) -> Option<PathBuf> {
+    let common = orbit_common::fs::git::git_common_dir(env, path)
+        .inspect_err(|error| {
+            if matches!(error, OrbitError::ProcessTimeout { .. }) {
+                tracing::warn!("cannot resolve the Git common dir: {error}");
+            }
+        })
+        .ok()?;
+    Some(canonical_path(&common))
+}
+
 fn find_checkout_for_git_common_dir<'a>(
     registry: &'a WorkspaceRegistry,
     selected: &Path,
-    git: &CheckoutGit,
+    env: &Env,
 ) -> Option<&'a WorkspaceCheckout> {
-    let selected_common = git.common_dir(selected)?;
+    let selected_common = common_dir(env, selected)?;
     let mut recorded = registry.checkouts.iter().filter(|checkout| {
         recorded_git_common_dir(checkout).is_some_and(|common| common == selected_common)
     });
@@ -421,8 +414,7 @@ fn find_checkout_for_git_common_dir<'a>(
     // Recorded `.git` missed every checkout (for example a gitfile worktree
     // registered as the catalog checkout). Spawn only on that zero-hit path.
     let mut spawned = registry.checkouts.iter().filter(|checkout| {
-        git.common_dir(&checkout.repo_root)
-            .is_some_and(|common| common == selected_common)
+        common_dir(env, &checkout.repo_root).is_some_and(|common| common == selected_common)
     });
     let first = spawned.next()?;
     spawned.next().is_none().then_some(first)
@@ -459,11 +451,12 @@ pub(super) fn local_root_for_selected_path(
 /// opens keep the registered primary so a linked path selector from another
 /// cwd cannot retarget mutations [ORB-12665].
 pub(super) fn local_root_for_runtime_open(
+    env: &Env,
     selected: &ResolvedWorkspaceSelection,
     cwd: &Path,
     read_only: bool,
 ) -> PathBuf {
-    if let Some(local_root) = linked_worktree_local_root(&selected.checkout, cwd) {
+    if let Some(local_root) = linked_worktree_local_root(env, &selected.checkout, cwd) {
         return local_root;
     }
     if read_only {
@@ -480,6 +473,7 @@ pub(super) fn local_root_for_runtime_open(
 /// `<repo>/.orbit/state/worktrees/**`, so a path-prefix test is not enough;
 /// Git's common directory is the identity.
 pub(super) fn linked_worktree_local_root(
+    env: &Env,
     checkout: &WorkspaceCheckout,
     cwd: &Path,
 ) -> Option<PathBuf> {
@@ -487,10 +481,9 @@ pub(super) fn linked_worktree_local_root(
     if canonical_path(&worktree) == canonical_path(&checkout.repo_root) {
         return None;
     }
-    let git = CheckoutGit::for_selection();
-    let worktree_common = git.common_dir(&worktree)?;
+    let worktree_common = common_dir(env, &worktree)?;
     let registered_common =
-        recorded_git_common_dir(checkout).or_else(|| git.common_dir(&checkout.repo_root))?;
+        recorded_git_common_dir(checkout).or_else(|| common_dir(env, &checkout.repo_root))?;
     (worktree_common == registered_common).then(|| worktree.join(".orbit"))
 }
 

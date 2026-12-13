@@ -26,6 +26,7 @@ fn open_runtime(global: &Path, workspace: &Path) -> Run {
 
 fn seed_global(global: &Path) {
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         global,
         InitOptions {
             global_only: true,

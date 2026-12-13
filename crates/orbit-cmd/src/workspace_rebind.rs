@@ -126,6 +126,7 @@ pub(crate) fn refuse_pending_checkout_rebind(
 /// replay from it, and runtime construction refuses while it exists. Task
 /// bundles and logical catalog/partition records are never rewritten.
 pub fn rebind_checkout_directory(
+    env: &orbit_common::Env,
     global_root: &Path,
     selector: &str,
     target: &Path,
@@ -155,7 +156,7 @@ pub fn rebind_checkout_directory(
                 workspace.id
             ))
         })?;
-    validate_target_git(&target, workspace.git_remote.as_deref())?;
+    validate_target_git(env, &target, workspace.git_remote.as_deref())?;
     let orbit_dir = target.join(".orbit");
     let canonical_orbit_dir = orbit_dir.canonicalize().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -213,7 +214,7 @@ pub fn rebind_checkout_directory(
             "this checkout uses an external Orbit data root; checkout rebind requires a checkout-local .orbit directory",
         ));
     }
-    reject_managed_worktrees(&target, old)?;
+    reject_managed_worktrees(env, &target, old)?;
     let decision = RebindDecision {
         schema_version: 1,
         execution_id: audit_execution_id("workspace-rebind"),
@@ -297,9 +298,12 @@ pub fn rebind_checkout_directory(
     })
 }
 
-fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitError> {
-    let env = orbit_core::app::host::composition_env();
-    let root = run_git(&env, target, &["rev-parse", "--show-toplevel"])?;
+fn validate_target_git(
+    env: &orbit_common::Env,
+    target: &Path,
+    remote: Option<&str>,
+) -> Result<(), OrbitError> {
+    let root = run_git(env, target, &["rev-parse", "--show-toplevel"])?;
     if !root.success
         || Path::new(root.stdout.trim()).canonicalize()? != target
         || !target.join(".git").is_dir()
@@ -309,7 +313,7 @@ fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitE
             target.display()
         )));
     }
-    let origin = run_git(&env, target, &["remote", "get-url", "origin"])?;
+    let origin = run_git(env, target, &["remote", "get-url", "origin"])?;
     let Some(remote) = remote else {
         return Err(refused(
             "workspace has no registered source remote; bind its source identity before moving it",
@@ -326,12 +330,12 @@ fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitE
     Ok(())
 }
 
-fn reject_managed_worktrees(target: &Path, old: &WorkspaceCheckout) -> Result<(), OrbitError> {
-    let listing = run_git(
-        &orbit_core::app::host::composition_env(),
-        target,
-        &["worktree", "list", "--porcelain", "-z"],
-    )?;
+fn reject_managed_worktrees(
+    env: &orbit_common::Env,
+    target: &Path,
+    old: &WorkspaceCheckout,
+) -> Result<(), OrbitError> {
+    let listing = run_git(env, target, &["worktree", "list", "--porcelain", "-z"])?;
     if !listing.success {
         return Err(refused(
             "cannot inspect Git worktrees; resolve the Git error before rebinding",

@@ -45,12 +45,10 @@ pub struct RegistryWorkspaceCatalog {
 }
 
 impl RegistryWorkspaceCatalog {
-    pub fn new(global_root: impl Into<PathBuf>) -> Self {
+    pub fn new(env: &Env, global_root: impl Into<PathBuf>) -> Self {
         Self {
             global_root: global_root.into(),
-            env: orbit_core::app::host::captured_env()
-                .cloned()
-                .unwrap_or_default(),
+            env: env.clone(),
             resolved: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
@@ -100,8 +98,12 @@ impl RegistryWorkspaceCatalog {
         let mut failed = Vec::new();
         let mut seen_failed = std::collections::BTreeSet::new();
         for selector in selectors {
-            match RegisteredRuntimeFactory::resolve_selector_in(&registry, selector, identity.id())
-            {
+            match RegisteredRuntimeFactory::resolve_selector_in(
+                &self.env,
+                &registry,
+                selector,
+                identity.id(),
+            ) {
                 Ok(entry) => selected.push(RegisteredCheckout {
                     workspace: entry.workspace,
                     checkout: entry.checkout,
@@ -148,6 +150,7 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
         machine_id: &str,
     ) -> Option<Arc<dyn orbit_tools::DrainOwnerTransport>> {
         Some(crate::worker_coordination::drain_owner_transport(
+            &self.env,
             self.global_root.clone(),
             machine_id.to_owned(),
         ))
@@ -255,6 +258,7 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
     fn open_observational(&self, target: &FederatedWorkspaceTarget) -> Result<Stored, OrbitError> {
         let resolved = self.resolve_target(target)?;
         RegisteredRuntimeFactory::open_registered_checkout_observational(
+            &self.env,
             &self.global_root,
             &resolved.workspace,
             &resolved.checkout,
@@ -265,6 +269,7 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
     fn open(&self, target: &FederatedWorkspaceTarget) -> Result<Stored, OrbitError> {
         let resolved = self.resolve_target(target)?;
         RegisteredRuntimeFactory::open_registered_checkout(
+            &self.env,
             &self.global_root,
             &resolved.workspace,
             &resolved.checkout,
@@ -315,7 +320,6 @@ fn dedupe_by_workspace_id(selected: Vec<RegisteredCheckout>) -> Vec<RegisteredCh
 
 /// Attach registry-backed federated search to a runtime this crate opened.
 pub(crate) fn attach(runtime: Opening, global_root: &Path) -> Opening {
-    runtime.with_workspace_catalog(std::sync::Arc::new(RegistryWorkspaceCatalog::new(
-        global_root,
-    )))
+    let catalog = RegistryWorkspaceCatalog::new(runtime.env(), global_root);
+    runtime.with_workspace_catalog(Arc::new(catalog))
 }

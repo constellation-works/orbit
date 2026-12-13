@@ -26,7 +26,7 @@ pub fn workspace_for_process(
             .orbit_root()
             .and_then(OsStr::to_str)
             .is_some_and(|root| !root.trim().is_empty());
-    let roots = RegisteredRuntimeFactory::try_resolve_initialized_roots(&cwd, root_override)?;
+    let roots = RegisteredRuntimeFactory::try_resolve_initialized_roots(env, &cwd, root_override)?;
     Ok(roots.map(|roots| {
         let root_argument = root_was_explicit.then(|| roots.shared_root.clone());
         UpdateWorkspace {
@@ -53,9 +53,9 @@ pub fn workspace_for_preflight(
     let Some(explicit) = explicit_root_specification(root_override, env) else {
         return workspace_for_process(None, env);
     };
-    match RegisteredRuntimeFactory::try_initialized_explicit_root(&cwd, &explicit)? {
+    match RegisteredRuntimeFactory::try_initialized_explicit_root(env, &cwd, &explicit)? {
         Some(_) => workspace_for_process(root_override, env),
-        None => cwd_convergence_workspace(&cwd),
+        None => cwd_convergence_workspace(env, &cwd),
     }
 }
 
@@ -113,10 +113,12 @@ fn assemble(
 ) -> Result<UpdateEnvironment, OrbitError> {
     let workspace = workspace_for_process(root_override, env)?;
     let admission_roots = admission_authorities(
+        env,
         root_override,
         workspace.as_ref().map(|workspace| workspace.root.as_path()),
     )?;
     Ok(UpdateEnvironment {
+        env: env.clone(),
         admission_roots,
         executable,
         current_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -148,8 +150,8 @@ fn explicit_root_specification(root_override: Option<&Path>, env: &Env) -> Optio
 }
 
 /// Initialized workspace selected from `cwd`, ignoring an explicit generation root.
-fn cwd_convergence_workspace(cwd: &Path) -> Result<Option<UpdateWorkspace>, OrbitError> {
-    let roots = RegisteredRuntimeFactory::try_resolve_initialized_cwd_roots(cwd)?;
+fn cwd_convergence_workspace(env: &Env, cwd: &Path) -> Result<Option<UpdateWorkspace>, OrbitError> {
+    let roots = RegisteredRuntimeFactory::try_resolve_initialized_cwd_roots(env, cwd)?;
     Ok(roots.map(|roots| UpdateWorkspace {
         cwd: cwd.to_path_buf(),
         root: roots.shared_root,

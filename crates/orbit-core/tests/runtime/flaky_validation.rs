@@ -38,7 +38,9 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
     let repo = repo.canonicalize().unwrap();
     let workspace = workspace.canonicalize().unwrap();
     let global = global.canonicalize().unwrap();
-    let roots = orbit_core::composition::resolve_roots_for_cwd(&repo, None).unwrap();
+    let roots =
+        orbit_core::composition::resolve_roots_for_cwd(&orbit_common::Env::capture(), &repo, None)
+            .unwrap();
     assert_eq!(roots.shared_root, workspace);
     assert_eq!(roots.local_root, workspace);
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();

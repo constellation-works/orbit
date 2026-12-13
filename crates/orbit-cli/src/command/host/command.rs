@@ -28,9 +28,13 @@ pub struct HostCommand {
 }
 
 impl HostCommand {
-    pub fn execute_without_runtime(self, resolved: &Resolved) -> CommandOut {
+    pub fn execute_without_runtime(
+        self,
+        env: &orbit_common::Env,
+        resolved: &Resolved,
+    ) -> CommandOut {
         let global_root = resolved.generation_root()?;
-        self.command.execute_without_runtime(global_root)
+        self.command.execute_without_runtime(env, global_root)
     }
 }
 
@@ -53,15 +57,15 @@ pub enum HostSubcommand {
 }
 
 impl HostSubcommand {
-    fn execute_without_runtime(self, global_root: &Path) -> CommandOut {
+    fn execute_without_runtime(self, env: &orbit_common::Env, global_root: &Path) -> CommandOut {
         match self {
-            Self::Add(args) => add::execute(args, global_root),
-            Self::List(args) => list::execute(args, global_root),
-            Self::Show(args) => show::execute(args, global_root),
-            Self::Rename(args) => rename::execute(args, global_root),
-            Self::Offline(args) => offline::execute(args, global_root),
-            Self::Online(args) => online::execute(args, global_root),
-            Self::Remove(args) => remove::execute(args, global_root),
+            Self::Add(args) => add::execute(env, args, global_root),
+            Self::List(args) => list::execute(env, args, global_root),
+            Self::Show(args) => show::execute(env, args, global_root),
+            Self::Rename(args) => rename::execute(env, args, global_root),
+            Self::Offline(args) => offline::execute(env, args, global_root),
+            Self::Online(args) => online::execute(env, args, global_root),
+            Self::Remove(args) => remove::execute(env, args, global_root),
         }
     }
 }

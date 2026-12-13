@@ -347,8 +347,11 @@ impl ServerMcpHost {
     }
 
     fn workspace_crews(&self, workspace_id: &str) -> Result<Value, OrbitError> {
-        let selected =
-            RegisteredRuntimeFactory::resolve_workspace_selector(&self.global_root, workspace_id)?;
+        let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+            &self.env,
+            &self.global_root,
+            workspace_id,
+        )?;
         let core = self.open_selected_runtime(&selected)?;
         agent::exec(
             &core,
@@ -452,6 +455,7 @@ impl ServerMcpHost {
             host_plugins,
             || {
                 let core = RegisteredRuntimeFactory::open_registered_checkout_observational_core(
+                    &self.env,
                     &self.global_root,
                     &selected.workspace,
                     &selected.checkout,
@@ -481,6 +485,7 @@ impl ServerMcpHost {
         self.workspace_runtimes
             .resolve(&self.global_root, selected, host_plugins, || {
                 let core = RegisteredRuntimeFactory::open_mcp_serve_checkout_core_for(
+                    &self.env,
                     &self.global_root,
                     &selected.workspace,
                     &selected.checkout,
@@ -541,6 +546,7 @@ impl ServerMcpHost {
         }
         if let Some(selector) = Self::workspace_selector(explicit, context) {
             return RegisteredRuntimeFactory::resolve_workspace_selector(
+                &self.env,
                 &self.global_root,
                 selector,
             )
@@ -549,6 +555,7 @@ impl ServerMcpHost {
                     && explicit.is_some()
                     && let Some(bound) = Self::workspace_selector(None, context)
                     && let Ok(workspace) = RegisteredRuntimeFactory::resolve_workspace_selector(
+                        &self.env,
                         &self.global_root,
                         bound,
                     )
@@ -609,6 +616,7 @@ impl ServerMcpHost {
         }
         if let Some(selector) = explicit {
             return RegisteredRuntimeFactory::resolve_workspace_selector(
+                &self.env,
                 &self.global_root,
                 selector,
             )
@@ -616,6 +624,7 @@ impl ServerMcpHost {
                 if error.unknown_workspace_selector_details().is_some()
                     && let Some(bound) = Self::workspace_selector(None, context)
                     && let Ok(workspace) = RegisteredRuntimeFactory::resolve_workspace_selector(
+                        &self.env,
                         &self.global_root,
                         bound,
                     )
@@ -645,6 +654,7 @@ impl ServerMcpHost {
                 {
                     if let Some(bound) = Self::workspace_selector(None, context) {
                         return RegisteredRuntimeFactory::resolve_workspace_selector(
+                            &self.env,
                             &self.global_root,
                             bound,
                         );
@@ -656,6 +666,7 @@ impl ServerMcpHost {
         if !federated::decision_raise_has_proposed_acts(input) {
             if let Some(bound) = Self::workspace_selector(None, context) {
                 return RegisteredRuntimeFactory::resolve_workspace_selector(
+                    &self.env,
                     &self.global_root,
                     bound,
                 );
@@ -667,8 +678,11 @@ impl ServerMcpHost {
         if requested_host.is_none()
             && let Some(bound) = Self::workspace_selector(None, context)
         {
-            let selected =
-                RegisteredRuntimeFactory::resolve_workspace_selector(&self.global_root, bound)?;
+            let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+                &self.env,
+                &self.global_root,
+                bound,
+            )?;
             if orbit_cmd::hosts::checkout_owned_by_local_host(&self.global_root, &selected)? {
                 return Ok(selected);
             }
@@ -725,7 +739,11 @@ impl ServerMcpHost {
         let Some(workspace_id) = local else {
             return Err(self.workspace_required(name));
         };
-        RegisteredRuntimeFactory::resolve_workspace_selector(&self.global_root, &workspace_id)
+        RegisteredRuntimeFactory::resolve_workspace_selector(
+            &self.env,
+            &self.global_root,
+            &workspace_id,
+        )
     }
 
     pub(super) fn audit_global_failure(
@@ -932,8 +950,11 @@ impl ServerMcpHost {
             )?
             .unwrap_or_default();
             let mut forward_warnings: Vec<String> = Vec::new();
-            let selected =
-                RegisteredRuntimeFactory::resolve_workspace_selector(&self.global_root, &bound)?;
+            let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+                &self.env,
+                &self.global_root,
+                &bound,
+            )?;
             if let Some(warning) = selected.forward_warning() {
                 forward_warnings.push(warning);
             }
@@ -943,6 +964,7 @@ impl ServerMcpHost {
             }
             for selector in &selectors {
                 let other = RegisteredRuntimeFactory::resolve_workspace_selector(
+                    &self.env,
                     &self.global_root,
                     selector,
                 )
@@ -969,6 +991,7 @@ impl ServerMcpHost {
         } else {
             let read = orbit_cmd::hosts::read_local_attention(
                 orbit_cmd::hosts::LocalAttentionHost {
+                    env: &self.env,
                     global_root: &self.global_root,
                     process_machine_id: &self.process_machine_id,
                     process_machine_name: &self.process_machine_name,

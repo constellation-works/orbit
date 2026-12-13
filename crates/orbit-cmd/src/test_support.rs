@@ -12,7 +12,7 @@ use crate::registry_runtime::RegisteredRuntimeFactory;
 
 /// Open resolved roots with the registry context a command open attaches.
 pub fn open_resolved_roots(roots: OrbitRuntimeRoots) -> Result<Opening, OrbitError> {
-    RegisteredRuntimeFactory::open_resolved_roots(roots)
+    RegisteredRuntimeFactory::open_resolved_roots(&orbit_common::Env::capture(), roots)
 }
 
 /// Open a registered checkout for writing.
@@ -21,7 +21,12 @@ pub fn open_registered_checkout(
     workspace: &Workspace,
     checkout: &WorkspaceCheckout,
 ) -> Result<Opening, OrbitError> {
-    RegisteredRuntimeFactory::open_registered_checkout(global_root, workspace, checkout)
+    RegisteredRuntimeFactory::open_registered_checkout(
+        &orbit_common::Env::capture(),
+        global_root,
+        workspace,
+        checkout,
+    )
 }
 
 /// Open a registered checkout's existing state with no incidental writes.
@@ -31,6 +36,7 @@ pub fn open_registered_checkout_observational(
     checkout: &WorkspaceCheckout,
 ) -> Result<Opening, OrbitError> {
     RegisteredRuntimeFactory::open_registered_checkout_observational(
+        &orbit_common::Env::capture(),
         global_root,
         workspace,
         checkout,

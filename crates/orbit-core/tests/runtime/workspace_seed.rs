@@ -306,6 +306,7 @@ fn reconcile_during_lifecycle_change(create_only: bool, restoring: bool) {
     seed_absent_workspace_managed_artifacts(&global, &workspace, &identity(), "main")
         .expect("later seed");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &workspace,
         InitOptions {
             refresh_defaults: true,
@@ -365,6 +366,7 @@ fn seeded_host(dir: &Path) -> (PathBuf, PathBuf) {
     let global = dir.join("global");
     let workspace = dir.join("repo/.orbit");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &global,
         InitOptions {
             global_only: true,
@@ -374,6 +376,7 @@ fn seeded_host(dir: &Path) -> (PathBuf, PathBuf) {
     )
     .expect("global defaults");
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &workspace,
         InitOptions {
             refresh_defaults: true,
@@ -599,8 +602,12 @@ fn implicit_runtime_open_and_workspace_init_preserve_legacy_skill_trees() {
         shared_root: workspace.clone(),
         local_root: workspace.clone(),
     };
-    orbit_core::composition::initialize_from_resolved_roots(roots, None)
-        .expect("implicit runtime open");
+    orbit_core::composition::initialize_from_resolved_roots(
+        &orbit_common::Env::capture(),
+        roots,
+        None,
+    )
+    .expect("implicit runtime open");
 
     for (layout, path, expected) in &expected_files {
         assert_eq!(
@@ -614,6 +621,7 @@ fn implicit_runtime_open_and_workspace_init_preserve_legacy_skill_trees() {
     }
 
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         &workspace,
         InitOptions {
             global_root_override: Some(global),
@@ -1039,6 +1047,7 @@ fn unmanifested_pilot_warning_triage_is_retired_by_sync_with_recovery_copy() {
 /// Re-run `orbit workspace init` over an existing workspace.
 fn reinit_workspace(global: &Path, workspace: &Path) {
     init_workspace_at_root(
+        &orbit_common::Env::capture(),
         workspace,
         InitOptions {
             refresh_defaults: true,

@@ -80,6 +80,7 @@ impl MigrateCommand {
     /// opening a runtime would auto-apply the very migrations being listed.
     pub fn execute_without_runtime(
         self,
+        env: &orbit_common::Env,
         root_override: Option<&std::path::Path>,
         workspace_selector: Option<&str>,
     ) -> CommandOut {
@@ -88,9 +89,12 @@ impl MigrateCommand {
             .filter(|selector| !selector.is_empty())
         {
             Some(selector) => {
-                let global_root = global_root_for(root_override)?;
-                let selected =
-                    RegisteredRuntimeFactory::resolve_workspace_selector(&global_root, selector)?;
+                let global_root = global_root_for(env, root_override)?;
+                let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+                    env,
+                    &global_root,
+                    selector,
+                )?;
                 // Validate the checkout-local identity without opening a
                 // runtime: missing or malformed identity is a re-homing
                 // boundary, not permission to inspect a different root.
@@ -99,28 +103,35 @@ impl MigrateCommand {
             }
             None => {
                 let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-                let Some(resolved) =
-                    RegisteredRuntimeFactory::try_resolve_initialized_roots(&cwd, root_override)?
+                let Some(resolved) = RegisteredRuntimeFactory::try_resolve_initialized_roots(
+                    env,
+                    &cwd,
+                    root_override,
+                )?
                 else {
                     return Err(OrbitError::WorkspaceError(
                         "no initialized orbit workspace found from the current directory; run `orbit init` first"
                             .to_string(),
                     ));
                 };
-                let global_root =
-                    RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(&cwd, root_override)?
-                        .global_root;
+                let global_root = RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(
+                    env,
+                    &cwd,
+                    root_override,
+                )?
+                .global_root;
                 (global_root, resolved.shared_root)
             }
         };
         if let Some(claimed) = self.adopt_authority.as_deref() {
             return adoption_payload(&RegisteredRuntimeFactory::adopt_workspace_authority(
+                env,
                 &global_root,
                 &orbit_dir,
                 claimed,
             )?);
         }
-        let status = migrate_dry_run_at(&global_root, &orbit_dir)?;
+        let status = migrate_dry_run_at(env, &global_root, &orbit_dir)?;
 
         // `--dry-run` exits nonzero when there is anything pending, and a
         // failing command has no payload — stdout carries records only

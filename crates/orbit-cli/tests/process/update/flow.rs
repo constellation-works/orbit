@@ -489,7 +489,10 @@ fn a_hanging_candidate_probe_times_out_without_holding_an_authority() {
                     let (result_tx, result_rx) = std::sync::mpsc::sync_channel(1);
                     let roots = clock_roots.clone();
                     let probe = std::thread::spawn(move || {
-                        let available = match orbit_cmd::update::acquire_admissions(&roots) {
+                        let available = match orbit_cmd::update::acquire_admissions(
+                            &orbit_common::Env::capture(),
+                            &roots,
+                        ) {
                             Ok(admissions) => {
                                 drop(admissions);
                                 true
@@ -562,7 +565,7 @@ fn a_hanging_candidate_probe_times_out_without_holding_an_authority() {
     );
     assert!(!super::integrity::backup_path(&fixture.executable).exists());
     drop(
-        orbit_cmd::update::acquire_admissions(&environment.admission_roots)
+        orbit_cmd::update::acquire_admissions(&environment.env, &environment.admission_roots)
             .expect("the timed-out update must release every authority"),
     );
 }

@@ -76,7 +76,7 @@ pub struct RunHydrateSettlementsArgs {
 }
 
 impl RunHydrateSettlementsArgs {
-    pub(super) fn execute(self, core: &Core) -> CommandOut {
+    pub(super) fn execute_with_env(self, core: &Core, env: &orbit_common::Env) -> CommandOut {
         let report = exec(
             core,
             drain::hydrate(move |global_root, caller| {
@@ -90,6 +90,7 @@ impl RunHydrateSettlementsArgs {
                     after_claim_id: self.after,
                 };
                 let observer = OperatorRunObserver {
+                    env: env.clone(),
                     global_root,
                     caller,
                     workspace: self.follower_workspace,
@@ -133,6 +134,7 @@ impl RunHydrateSettlementsArgs {
 /// federated client, opened as the operator, asking the follower for
 /// `orbit.run` action `observe` in the workspace the operator named.
 struct OperatorRunObserver {
+    env: orbit_common::Env,
     global_root: PathBuf,
     caller: String,
     workspace: String,
@@ -144,6 +146,7 @@ impl FollowerRunObserver for OperatorRunObserver {
     fn observe_run(&self, machine_id: &str, run_id: &str) -> Result<Value, OrbitError> {
         if self.client.borrow().is_none() {
             let client = orbit_cmd::hosts::routed_client(
+                &self.env,
                 &self.global_root,
                 &self.caller,
                 McpSessionAuthority::Operator,

@@ -132,6 +132,7 @@ impl RegistryFileIdentity {
 /// command works from a foreign checkout and from a directory that is no
 /// workspace at all.
 pub fn initialize_for_task_show(
+    env: &orbit_common::Env,
     root_override: Option<&Path>,
     workspace_selector: Option<&str>,
     task_id: &str,
@@ -142,12 +143,13 @@ pub fn initialize_for_task_show(
         .filter(|value| !value.is_empty());
     if selector.is_some() {
         return RegisteredRuntimeFactory::initialize_read_only_with_overrides(
+            env,
             root_override,
             selector,
             actor,
         );
     }
-    let global_root = global_root_for(root_override)?;
+    let global_root = global_root_for(env, root_override)?;
     // `task show` only reads the registry, so look the owner up through a
     // read-only handle. A registry that cannot be opened that way (missing, or
     // needing a writable migration) takes the ordinary writable open, which
@@ -157,6 +159,7 @@ pub fn initialize_for_task_show(
         Err(_) => resolve_task_owner(&global_root, task_id)?,
     };
     RegisteredRuntimeFactory::open_registered_checkout_read_only(
+        env,
         &global_root,
         &selected.workspace,
         &selected.checkout,

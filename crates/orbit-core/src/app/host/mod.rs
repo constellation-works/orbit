@@ -54,8 +54,7 @@ pub use mutate::{
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::composition::{
-    captured_env, compiled_compatibility, composition_env, host_resource_monitor,
-    install_captured_env, pin_executable_generation_as,
+    compiled_compatibility, host_resource_monitor, pin_executable_generation_as,
 };
 pub use orbit_exec::browser_kit::{KitInspection, KitLayout, PLAYWRIGHT_VERSION};
 #[cfg(target_os = "linux")]
@@ -293,7 +292,11 @@ pub struct PullDrainDependent {
 /// Run one machine-global host command without selecting a workspace. A
 /// dependents read may inspect matching replica checkouts read-only; this app
 /// writes no audit row.
-pub fn run(ports: Ports<'_>, command: Command) -> Result<Outcome, crate::Error> {
+pub fn run(
+    env: &orbit_common::Env,
+    ports: Ports<'_>,
+    command: Command,
+) -> Result<Outcome, crate::Error> {
     Ok(match command {
         Command::List { global_root, probe } => {
             Outcome::Listed(list_hosts(ports, &global_root, probe)?)
@@ -324,7 +327,12 @@ pub fn run(ports: Ports<'_>, command: Command) -> Result<Outcome, crate::Error> 
             let offline = offline
                 .as_ref()
                 .map(|(reason, until)| (reason.as_str(), until.as_deref()));
-            Outcome::Changed(Box::new(set_host_offline(&global_root, &host, offline)?))
+            Outcome::Changed(Box::new(set_host_offline(
+                env,
+                &global_root,
+                &host,
+                offline,
+            )?))
         }
         Command::Remove {
             global_root,

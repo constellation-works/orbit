@@ -36,6 +36,8 @@ use crate::unit::store_opener::StoreOpener;
 /// against. Production builds it with [`SweepContext::production`]; a test
 /// sets the instant or the probe it needs.
 pub struct SweepContext<'a> {
+    /// Entry snapshot for the scheduler store and clock child defaults.
+    pub env: &'a orbit_common::Env,
     /// The global root. The sweep lock and the host's scheduler state live
     /// under it.
     pub global_root: &'a Path,
@@ -51,10 +53,12 @@ impl<'a> SweepContext<'a> {
     /// The default context: this host's shutdown probe and the wall clock.
     #[must_use]
     pub fn production(
+        env: &'a orbit_common::Env,
         global_root: &'a Path,
         workspace_provider: &'a dyn RoutineWorkspaceProvider,
     ) -> Self {
         Self {
+            env,
             global_root,
             workspace_provider,
             host_signals: default_host_signal_probe(),
@@ -106,7 +110,7 @@ pub fn run_sweep(
     );
     run_sweep_pass(
         opener,
-        SweepContext::production(&global_root, workspace_provider),
+        SweepContext::production(env, &global_root, workspace_provider),
         options,
         local_machine,
     )
@@ -121,6 +125,7 @@ pub fn run_sweep_pass(
     local_machine: RoutineMachineIdentity,
 ) -> Result<SweepOutcome, OrbitError> {
     let SweepContext {
+        env,
         global_root,
         workspace_provider,
         host_signals,
@@ -148,7 +153,12 @@ pub fn run_sweep_pass(
         });
     };
 
-    let store = crate::app::routine::store::open_routine_store(opener, global_root)?;
+    let store = crate::app::routine::RoutineStore {
+        env,
+        opener,
+        global_root,
+    }
+    .open()?;
     // The OS unit and due calculation share this host-local setting. A
     // configured five-minute clock therefore keeps a slot natural for two
     // five-minute intervals instead of retaining the old 120-second default.
@@ -217,6 +227,7 @@ pub fn run_sweep_pass(
         clock_env_loaded,
         external_merge_settlements,
     } = run_pre_admission_maintenance(
+        env,
         global_root,
         scope,
         &mut discovered,
@@ -310,6 +321,7 @@ pub fn run_sweep_pass(
 /// lease-lifetime sweeps happen here, and the external-merge settlements it
 /// makes are returned for the outcome. Skips and load errors update in place.
 fn run_pre_admission_maintenance(
+    env: &orbit_common::Env,
     global_root: &Path,
     scope: TickScope,
     discovered: &mut DiscoveredWorkspaces,
@@ -345,7 +357,8 @@ fn run_pre_admission_maintenance(
     // Lifetime maintenance starts no work and must also run during an
     // admission hold. Load the clock credentials before checking the forge or
     // reading provider usage.
-    report.clock_env_loaded = workspaces::load_clock_env_for(global_root, discovered, load_errors);
+    report.clock_env_loaded =
+        workspaces::load_clock_env_for(env, global_root, discovered, load_errors);
     provider_usage::refresh_direct_provider_usage(global_root, discovered, now_utc, deadline);
     sweep_owner_lease_lifetimes(discovered, deadline, skipped_workspaces);
 

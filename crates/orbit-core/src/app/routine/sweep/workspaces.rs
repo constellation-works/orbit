@@ -18,6 +18,7 @@ use crate::runtime::host_signal::{HostSignalProbe, ScheduledShutdown};
 /// and a Claude activity without its token then fails fast with an
 /// actionable error.
 pub(super) fn load_clock_env_for(
+    env: &orbit_common::Env,
     global_root: &Path,
     discovered: &mut DiscoveredWorkspaces,
     load_errors: &mut Vec<RoutineLoadError>,
@@ -29,11 +30,7 @@ pub(super) fn load_clock_env_for(
         .flat_map(|(_, runtime)| runtime.base().child_env_default_names())
         .collect();
     let pass: Vec<String> = pass.into_iter().collect();
-    match orbit_common::security::operator_env::load_clock_env(
-        &orbit_common::Env::capture(),
-        global_root,
-        &pass,
-    ) {
+    match orbit_common::security::operator_env::load_clock_env(env, global_root, &pass) {
         Ok(defaults) => {
             for (_, runtime) in discovered
                 .entries

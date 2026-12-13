@@ -116,7 +116,7 @@ pub(in crate::api) async fn register_workspace(
     };
     let joined = tokio::task::spawn_blocking(move || {
         register_replica(
-            orbit_cmd::hosts::ports(),
+            orbit_cmd::hosts::HostServices(state.env()).ports(),
             state.global_root(),
             state.env(),
             audit,
