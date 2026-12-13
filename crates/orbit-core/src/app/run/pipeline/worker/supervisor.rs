@@ -147,7 +147,7 @@ impl PipelineRunHost for Run {
     }
 
     fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
-        self.base().register_worker_process(pid)
+        self.stored().register_worker_process(pid)
     }
 
     fn reconciled_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {

@@ -287,7 +287,7 @@ fn forwarded_port(call: &Value) -> u16 {
 /// B's task with an HTML artifact, which the dashboard serves as a sandboxed download.
 fn seed_task(fixture: &Fixture) -> String {
     let task = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: "Remote task".into(),
             description: "Lives on B.".into(),
@@ -297,7 +297,7 @@ fn seed_task(fixture: &Fixture) -> String {
     )
     .unwrap();
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &task.id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact {
@@ -599,7 +599,7 @@ fn reads_through_the_forward_match_the_remote_dashboard() {
             let mut events = BufReader::new(events);
             await_event(&mut events, r#""kind":"drain""#);
             task::update_task_as_human(
-                b.runtime.run(),
+                &b.runtime,
                 &task,
                 TaskUpdateParams {
                     status: Some(TaskStatus::InProgress),

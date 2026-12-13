@@ -25,7 +25,7 @@ fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {
     let (_root, runtime) = test_runtime();
     let add = |title: &str| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: title.into(),
                 description: "A candidate.".into(),
@@ -41,15 +41,15 @@ fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {
     std::thread::sleep(Duration::from_millis(20));
     let newer = add("newer");
 
-    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root()))
+    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root()))
         .expect("task registry");
     let bundle = registry
-        .canonical_task_bundle_path(&runtime.workspace_id().expect("workspace"), &newer)
+        .canonical_task_bundle_path(&runtime.base().workspace_id().expect("workspace"), &newer)
         .expect("bundle");
     std::fs::remove_file(bundle.join(TASK_DESCRIPTION_FILE_NAME)).expect("drop the later body");
 
     let output = prepare_batch(
-        runtime.run(),
+        &runtime,
         "test.prepare",
         &json!({"max_tasks": 1}),
         None,
@@ -57,7 +57,7 @@ fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {
             claim: None,
             source_revision: None,
             source: json!({}),
-            workspace_path: runtime.paths().repo_root.clone(),
+            workspace_path: runtime.base().paths().repo_root.clone(),
             automatic_filter: TaskListFilter {
                 statuses: Some(vec![TaskStatus::Proposed]),
                 ..Default::default()

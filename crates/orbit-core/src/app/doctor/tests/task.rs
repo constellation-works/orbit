@@ -106,11 +106,11 @@ fn stale_lock_cleanup_preserves_mutual_exclusion_for_queued_openers() {
 /// nothing in flight.
 #[test]
 fn blocked_task_checks_wait_for_a_held_bundle_and_answer_unchanged() {
-    use crate::OrbitRuntime;
     use crate::app::doctor::task::{
         doctor_check_blocked_task_recovery, doctor_check_infra_blocked_tasks,
     };
     use crate::app::task::{self, TaskAddParams, TaskUpdateParams};
+    use crate::runtime::Run;
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     use orbit_types::task::TaskStatus;
     use std::sync::mpsc;
@@ -145,7 +145,7 @@ backend = "cli"
     .expect("config");
     let runtime = crate::composition::from_roots(&global, &workspace).expect("runtime");
     let added = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "held bundle".to_string(),
             description: "A blocked task another writer holds.".to_string(),
@@ -156,7 +156,7 @@ backend = "cli"
     )
     .expect("add task");
     task::update_task(
-        runtime.run(),
+        &runtime,
         &added.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Blocked),
@@ -165,7 +165,7 @@ backend = "cli"
     )
     .expect("block task");
 
-    let answer = |runtime: &OrbitRuntime| {
+    let answer = |runtime: &Run| {
         let shape = |result: crate::app::doctor::WorkspaceDoctorResult| {
             (
                 result.check_name,
@@ -184,9 +184,12 @@ backend = "cli"
     // remembers is served without taking the bundle's lock.
     let cold = crate::composition::from_roots(&global, &workspace).expect("second runtime");
 
-    let bundle = TaskRegistryStore::open(&task_registry_path(&runtime.global_root()))
+    let bundle = TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root()))
         .expect("registry")
-        .canonical_task_bundle_path(&runtime.workspace_id().expect("workspace"), &added.id)
+        .canonical_task_bundle_path(
+            &runtime.base().workspace_id().expect("workspace"),
+            &added.id,
+        )
         .expect("bundle");
     let (held_tx, held) = mpsc::sync_channel(1);
     let (release_tx, release) = mpsc::sync_channel::<()>(1);

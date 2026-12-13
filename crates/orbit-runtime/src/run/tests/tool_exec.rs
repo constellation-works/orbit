@@ -97,7 +97,7 @@ mod checkout_root {
 
     #[test]
     fn linked_worktree_checkout_resolves_without_spawning_git() {
-        if crate::tests::lib::run_isolated_test(std::any::type_name_of_val(
+        if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
             &linked_worktree_checkout_resolves_without_spawning_git,
         )) {
             return;
@@ -199,7 +199,7 @@ mod checkout_root {
     /// ancestor's own bytes still name that directory.
     #[test]
     fn non_utf8_ancestor_does_not_match_replacement_character_ceiling() {
-        if crate::tests::lib::run_isolated_test(std::any::type_name_of_val(
+        if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
             &non_utf8_ancestor_does_not_match_replacement_character_ceiling,
         )) {
             return;
@@ -276,7 +276,7 @@ mod checkout_root {
 
     #[test]
     fn source_inspection_checkout_second_call_spawns_no_git() {
-        if crate::tests::lib::run_isolated_test(std::any::type_name_of_val(
+        if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
             &source_inspection_checkout_second_call_spawns_no_git,
         )) {
             return;

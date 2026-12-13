@@ -106,7 +106,7 @@ fn unchanged_thirty_second_poll_reuses_task_metadata_and_changes_refresh_it() {
 
             let fixture = Fixture::new();
             let task = task::add_task(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 TaskAddParams {
                     title: "Attribution fixture".into(),
                     description: "Count the completed task".into(),
@@ -135,13 +135,13 @@ fn unchanged_thirty_second_poll_reuses_task_metadata_and_changes_refresh_it() {
             );
 
             orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.friction.add",
                 json!({"body":"external change", "model":"grok"}),
             )
             .unwrap();
             task::force_update_task_with_identity(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 &task.id,
                 TaskUpdateParams {
                     status: Some(TaskStatus::Done),
@@ -169,7 +169,7 @@ fn frictions_list_avoids_repeat_import_and_taxonomy_work_and_matches_tool_json()
             let fixture = Fixture::new();
             for index in 0..3 {
                 orbit_core::adapter::tool_execution::run_tool(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     "orbit.friction.add",
                     json!({
                         "title": format!("Open friction {index}"),
@@ -182,7 +182,7 @@ fn frictions_list_avoids_repeat_import_and_taxonomy_work_and_matches_tool_json()
             }
             for index in 0..2 {
                 let added = orbit_core::adapter::tool_execution::run_tool(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     "orbit.friction.add",
                     json!({
                         "title": format!("Triaged friction {index}"),
@@ -193,7 +193,7 @@ fn frictions_list_avoids_repeat_import_and_taxonomy_work_and_matches_tool_json()
                 )
                 .unwrap();
                 orbit_core::adapter::tool_execution::run_tool(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     "orbit.friction.update",
                     json!({
                         "id": added["id"].as_str().unwrap(),
@@ -203,7 +203,7 @@ fn frictions_list_avoids_repeat_import_and_taxonomy_work_and_matches_tool_json()
                 .unwrap();
             }
             let resolved = orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.friction.add",
                 json!({
                     "title": "Resolved friction",
@@ -214,7 +214,7 @@ fn frictions_list_avoids_repeat_import_and_taxonomy_work_and_matches_tool_json()
             )
             .unwrap();
             orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.friction.resolve",
                 json!({"id": resolved["id"].as_str().unwrap()}),
             )
@@ -222,19 +222,19 @@ fn frictions_list_avoids_repeat_import_and_taxonomy_work_and_matches_tool_json()
 
             // Capture authoritative tool JSON for both statuses before serving.
             let expected_stats = orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.friction.stats",
                 json!({}),
             )
             .unwrap();
             let expected_tags = orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.friction.tags",
                 json!({}),
             )
             .unwrap();
             let expected_open_list = orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.friction.list",
                 json!({
                     "status": "open",
@@ -245,7 +245,7 @@ fn frictions_list_avoids_repeat_import_and_taxonomy_work_and_matches_tool_json()
             )
             .unwrap();
             let expected_triaged_list = orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.friction.list",
                 json!({
                     "status": "triaged",
@@ -471,6 +471,7 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
             let joined_path = std::env::join_paths(paths).expect("join PATH");
             let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> = fixture
                 .runtime
+                .base()
                 .env()
                 .vars()
                 .filter(|(key, _)| {
@@ -484,10 +485,9 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
                 std::ffi::OsString::from("GIT_CEILING_DIRECTORIES"),
                 std::ffi::OsString::from(git_ceiling_env),
             ));
-            let runtime = orbit_core::runtime::from_kernel(
-                (*fixture.runtime)
-                    .clone()
-                    .with_test_env(orbit_common::Env::from_vars(vars)),
+            let runtime = orbit_core::test_support::with_runtime_env(
+                fixture.runtime.clone(),
+                orbit_common::Env::from_vars(vars),
             );
             let _git_ceiling_guard = orbit_common::test_env::scoped([(
                 "GIT_CEILING_DIRECTORIES",
@@ -503,7 +503,7 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
             std::env::set_current_dir(&non_git).expect("chdir non-git");
             for _ in 0..3 {
                 orbit_core::adapter::tool_execution::run_tool(
-                    runtime.run(),
+                    &runtime,
                     "orbit.friction.list",
                     json!({"status": "open", "limit": 10}),
                 )
@@ -517,7 +517,7 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
 
             std::env::set_current_dir(&other_repo).expect("chdir other repo");
             orbit_core::adapter::tool_execution::run_tool(
-                runtime.run(),
+                &runtime,
                 "orbit.friction.list",
                 json!({"status": "open", "limit": 10}),
             )
@@ -525,7 +525,7 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
             std::fs::write(&count_file, "").expect("reset count");
             for _ in 0..3 {
                 orbit_core::adapter::tool_execution::run_tool(
-                    runtime.run(),
+                    &runtime,
                     "orbit.friction.list",
                     json!({"status": "open", "limit": 10}),
                 )

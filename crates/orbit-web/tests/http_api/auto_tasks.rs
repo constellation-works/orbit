@@ -31,7 +31,7 @@ pub(super) fn seed_auto_task_with_schedule(
     schedule: AutoTaskSchedule,
 ) {
     orbit_core::app::auto_task::auto_task_add(
-        fixture.runtime.run(),
+        &fixture.runtime,
         AutoTaskAddParams {
             name: name.into(),
             description: "HTTP instance projection fixture".into(),
@@ -57,7 +57,7 @@ pub(super) fn seed_auto_task_with_schedule(
 
 fn instance(fixture: &Fixture, tags: Vec<String>, status: TaskStatus) -> Task {
     let task = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: "Instance fixture".into(),
             description: "Task body not needed by the instance projection".repeat(50),
@@ -72,7 +72,7 @@ fn instance(fixture: &Fixture, tags: Vec<String>, status: TaskStatus) -> Task {
     )
     .unwrap();
     if status == TaskStatus::Archived {
-        task::archive_task_as_operator(fixture.runtime.run(), &task.id, false).unwrap();
+        task::archive_task_as_operator(&fixture.runtime, &task.id, false).unwrap();
         task::get_task(fixture.runtime.stored(), &task.id).unwrap()
     } else {
         task
@@ -244,7 +244,9 @@ fn instance_projection_preserves_status_order_cursor_and_scheduler_dedupe() {
             }
             cursors.get_mut("cursor-only").unwrap()["last_task_id"] = json!(cursor_id);
             write_json(
-                &orbit_core::app::auto_task::cursor_state_path(&fixture.runtime.paths().state_dir),
+                &orbit_core::app::auto_task::cursor_state_path(
+                    &fixture.runtime.base().paths().state_dir,
+                ),
                 json!({"definitions":cursors}),
             );
             expected.insert("empty".into(), (None, None, false));
@@ -276,7 +278,7 @@ fn instance_projection_preserves_status_order_cursor_and_scheduler_dedupe() {
                 expected.len()
             );
             let outcome =
-                run_auto_task_scheduler_at(fixture.runtime.run(), now, SchedulerOptions::default())
+                run_auto_task_scheduler_at(&fixture.runtime, now, SchedulerOptions::default())
                     .unwrap();
             assert_eq!(
                 outcome
@@ -327,10 +329,10 @@ fn list_reports_effective_enabled_and_the_ownership_skip() {
                 .unwrap();
                 seed_auto_task_with_schedule(&fixture, name, schedule);
             }
-            orbit_core::app::auto_task::auto_task_toggle(fixture.runtime.run(), "elsewhere", true)
+            orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, "elsewhere", true)
                 .unwrap();
             orbit_core::app::auto_task::auto_task_toggle(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "delivery-code-review",
                 true,
             )
@@ -420,7 +422,7 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
                 ("inactive", Some("hm_elsewhere"), true),
             ] {
                 seed_auto_task_with_schedule(&fixture, name, deliveries(owner));
-                orbit_core::app::auto_task::auto_task_toggle(fixture.runtime.run(), name, enabled)
+                orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, name, enabled)
                     .unwrap();
             }
             definition(&fixture, "interval");
@@ -433,8 +435,9 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
                 format!("# provenance: plugin:fixture-missing@1.0.0\n{body}"),
             )
             .unwrap();
-            let cursor =
-                orbit_core::app::auto_task::cursor_state_path(&fixture.runtime.paths().state_dir);
+            let cursor = orbit_core::app::auto_task::cursor_state_path(
+                &fixture.runtime.base().paths().state_dir,
+            );
             fs::create_dir_all(cursor.parent().unwrap()).unwrap();
             fs::write(&cursor, "{broken").unwrap();
 
@@ -496,7 +499,7 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
                     name,
                 )
                 .unwrap();
-                fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+                fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                     tx.connection().execute(
                         "INSERT INTO automation_consumers (consumer, generation, state_json) VALUES (?1, 1, ?2)",
                         [consumer.as_str(), "{broken-trigger"],
@@ -980,7 +983,7 @@ fn listing_profile_preserves_http_fields_and_condition_presence() {
             ] {
                 definitions.push(
                     orbit_core::app::auto_task::auto_task_add(
-                        fixture.runtime.run(), AutoTaskAddParams {
+                        &fixture.runtime, AutoTaskAddParams {
                             name: name.into(),
                             description: raw.clone(),
                             schedule,

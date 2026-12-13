@@ -1,17 +1,14 @@
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::timestamp::UtcTimestamp;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use tempfile::tempdir_in;
 
-pub(crate) fn seed_executor(
-    runtime: &OrbitRuntime,
-    name: &str,
-    sandbox: Option<ExecutorSandboxKind>,
-) {
+pub(crate) fn seed_executor(runtime: &Run, name: &str, sandbox: Option<ExecutorSandboxKind>) {
     let now = UtcTimestamp::try_from(std::time::SystemTime::now()).expect("executor timestamp");
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: name.to_string(),
             executor_type: ExecutorType::DirectAgent,
@@ -34,7 +31,7 @@ pub(crate) fn seed_executor(
         .expect("seed executor");
 }
 
-pub(crate) fn runtime_with_workspace_layout() -> (tempfile::TempDir, OrbitRuntime, PathBuf) {
+pub(crate) fn runtime_with_workspace_layout() -> (tempfile::TempDir, Run, PathBuf) {
     runtime_with_workspace_config(None)
 }
 
@@ -43,7 +40,7 @@ pub(crate) fn runtime_with_workspace_layout() -> (tempfile::TempDir, OrbitRuntim
 /// resolved configuration reads once at open.
 pub(crate) fn runtime_with_workspace_config(
     config_toml: Option<&str>,
-) -> (tempfile::TempDir, OrbitRuntime, PathBuf) {
+) -> (tempfile::TempDir, Run, PathBuf) {
     let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("create tempdir");
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");

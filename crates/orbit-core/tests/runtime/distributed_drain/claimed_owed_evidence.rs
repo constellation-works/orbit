@@ -269,7 +269,7 @@ fn a_security_tagged_leaf_owes_a_tag_rule_without_a_matching_path() {
         );
         let mut leaf = ReviewedLeaf::admit_launched(&owner, "", |pair, drain| {
             task::update_task_as_human(
-                pair.wire.owner.run(),
+                &pair.wire.owner,
                 &pair.tasks[0],
                 orbit_core::app::task::TaskUpdateParams {
                     tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
@@ -745,7 +745,7 @@ fn owner_fulfilment_resumes_the_held_mac_candidate_without_rework() {
         "workspace_path": resumed.worktree, "base": "main", "base_sync": "local",
         "base_sha": resumed.base_sha, "mode": "pr", "skipped_no_diff_expected": false,
     });
-    let admitted = orbit_core::test_support::EngineHost::new(owner.run())
+    let admitted = orbit_core::test_support::EngineHost::new(&owner)
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -756,7 +756,7 @@ fn owner_fulfilment_resumes_the_held_mac_candidate_without_rework() {
     assert_eq!(admitted["decision"], "evidence_received", "{admitted}");
     assert_eq!(admitted["held_attempt_id"], hold.attempt_id.as_str());
     gate_input["admission"] = admitted;
-    let settled = orbit_core::test_support::EngineHost::new(owner.run())
+    let settled = orbit_core::test_support::EngineHost::new(&owner)
         .run_deterministic(
             "review_gate_settle",
             &json!({}),
@@ -825,8 +825,8 @@ pub(super) struct ResumedRun {
 pub(super) fn owner_resumes(leaf: &ReviewedLeaf, timing: ReviewTiming) -> ResumedRun {
     let owner = &leaf.pair.wire.owner;
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let admission = orbit_types::workflow::ReviewAdmission {
         contract_version: orbit_types::workflow::REVIEW_CONTRACT_VERSION,
@@ -872,7 +872,7 @@ pub(super) fn owner_resumes(leaf: &ReviewedLeaf, timing: ReviewTiming) -> Resume
         }),
     );
     task::update_task_with_identity(
-        owner.run(),
+        owner,
         &leaf.task,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(orbit_types::task::TaskStatus::InProgress),
@@ -900,9 +900,9 @@ pub(super) fn owner_resumes(leaf: &ReviewedLeaf, timing: ReviewTiming) -> Resume
 /// The owner's run of the deterministic action `name`, as its executor
 /// dispatches it.
 #[cfg(unix)]
-pub(super) fn owner_action(owner: &OrbitRuntime, name: &str, input: &Value) -> Value {
+pub(super) fn owner_action(owner: &Run, name: &str, input: &Value) -> Value {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(owner.run()),
+        &orbit_core::test_support::EngineHost::new(owner),
         name,
         &json!({}),
         input,
@@ -918,7 +918,7 @@ pub(super) fn owner_action(owner: &OrbitRuntime, name: &str, input: &Value) -> V
 #[cfg(target_os = "linux")]
 fn fulfil_or_attach(
     leaf: &ReviewedLeaf,
-    owner: &OrbitRuntime,
+    owner: &Run,
     hold: &ReviewEvidenceHold,
     root: &Path,
     test: &str,
@@ -926,7 +926,7 @@ fn fulfil_or_attach(
     let log_artifact = "evidence/codeql-rust-linux.log.json";
     let probe = orbit_exec::probe_bwrap();
     if probe.available {
-        let resources = owner.paths().global_dir.join("resources");
+        let resources = owner.base().paths().global_dir.join("resources");
         std::fs::create_dir_all(resources.join("activities")).unwrap();
         std::fs::create_dir_all(resources.join("jobs")).unwrap();
         std::fs::write(
@@ -942,12 +942,11 @@ fn fulfil_or_attach(
         .unwrap();
         let released = root.join("released");
         crate::worker_fixture::install(&released, "created");
-        let tick =
-            orbit_core::app::review::run_review_evidence_fulfilment_tick(owner.run(), Utc::now())
-                .unwrap();
+        let tick = orbit_core::app::review::run_review_evidence_fulfilment_tick(owner, Utc::now())
+            .unwrap();
         assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
         let executed =
-            orbit_core::app::run::execute_pipeline_run_worker(owner.run(), &tick.dispatched[0].1);
+            orbit_core::app::run::execute_pipeline_run_worker(owner, &tick.dispatched[0].1);
         std::fs::write(&released, "").unwrap();
         executed.unwrap();
         let log: Value =
@@ -968,7 +967,7 @@ fn fulfil_or_attach(
 /// An operator's attachment of a passed result, and its log, for the one
 /// owed check `hold` names: the other writer the hold accepts.
 #[cfg(unix)]
-pub(super) fn attach_result(leaf: &ReviewedLeaf, owner: &OrbitRuntime, hold: &ReviewEvidenceHold) {
+pub(super) fn attach_result(leaf: &ReviewedLeaf, owner: &Run, hold: &ReviewEvidenceHold) {
     let [required] = hold.requirements.as_slice() else {
         panic!("one owed check: {hold:?}");
     };
@@ -980,7 +979,7 @@ pub(super) fn attach_result(leaf: &ReviewedLeaf, owner: &OrbitRuntime, hold: &Re
 #[cfg(unix)]
 fn attach_passed_command(
     leaf: &ReviewedLeaf,
-    owner: &OrbitRuntime,
+    owner: &Run,
     hold: &ReviewEvidenceHold,
     command: &str,
 ) {
@@ -1007,11 +1006,10 @@ fn attach_passed_command(
         created_by: None,
     };
     task::update_task_with_identity(
-        (orbit_core::runtime::with_actor(
+        &orbit_core::runtime::with_actor(
             owner.clone(),
             orbit_core::runtime::context::ActorIdentity::human("human:operator"),
-        ))
-        .run(),
+        ),
         &leaf.task,
         orbit_core::app::task::TaskUpdateParams {
             upsert_artifacts: vec![
@@ -1126,7 +1124,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
         "base_sha": resumed.base_sha, "mode": "pr", "skipped_no_diff_expected": false,
         "before_landing": true,
     });
-    let admitted = orbit_core::test_support::EngineHost::new(owner.run())
+    let admitted = orbit_core::test_support::EngineHost::new(&owner)
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -1139,7 +1137,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
     assert_eq!(admitted["timing"], "before-landing", "{admitted}");
     assert_eq!(admitted["held_attempt_id"], hold.attempt_id.as_str());
     gate_input["admission"] = admitted;
-    let settled = orbit_core::test_support::EngineHost::new(owner.run())
+    let settled = orbit_core::test_support::EngineHost::new(&owner)
         .run_deterministic(
             "review_gate_settle",
             &json!({}),

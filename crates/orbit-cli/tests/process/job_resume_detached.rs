@@ -155,7 +155,7 @@ mod unix {
                         local_root: self.repo.join(".orbit"),
                     },
                 )
-                .map(orbit_core::composition::Opening::into_runtime)
+                .and_then(orbit_core::composition::Opening::into_run)
                 .expect("registered terminal observer")
             });
             loop {

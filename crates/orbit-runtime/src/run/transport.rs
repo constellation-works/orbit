@@ -14,7 +14,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::Run;
-use crate::RuntimeKernel;
 use crate::stored::Stored;
 use crate::stored::task_access::{OwnerRoute, worker_binding_missing};
 
@@ -80,7 +79,10 @@ impl Run {
     /// The transport a follower drain reaches its owner through, when
     /// composition supplied one.
     pub fn drain_owner_transport(&self) -> Option<&Arc<dyn orbit_tools::DrainOwnerTransport>> {
-        self.drain_owner_transport.as_ref()
+        match &self.drain_route {
+            super::DrainRoute::Local => None,
+            super::DrainRoute::Federated(transport) => Some(transport),
+        }
     }
 
     /// [`ClaimOwner::call`], refused when this process holds no claim.
@@ -114,38 +116,15 @@ impl Run {
     }
 }
 
-impl RuntimeKernel {
+impl crate::Run {
     /// Install the transport a follower drain reaches its owner through
     /// [ORB-13625]. Composition supplies it; nothing in a payload can.
     pub fn with_drain_owner_transport(
         mut self,
         transport: Arc<dyn orbit_tools::DrainOwnerTransport>,
     ) -> Self {
-        self.run_mut().drain_owner_transport = Some(transport);
+        self.drain_route = super::DrainRoute::Federated(transport);
         self
-    }
-
-    pub fn drain_owner_transport(&self) -> Option<&Arc<dyn orbit_tools::DrainOwnerTransport>> {
-        self.run().drain_owner_transport()
-    }
-
-    pub fn bind_worker_session(&self, session: &mut ToolSessionContext) -> Result<(), OrbitError> {
-        self.stored().bind_worker_session(session)
-    }
-
-    /// [`ClaimOwner::call`], refused when this process holds no claim.
-    pub fn route_worker_tool(
-        &self,
-        name: &str,
-        input: Value,
-        session: ToolSessionContext,
-    ) -> Result<Value, OrbitError> {
-        self.run().route_worker_tool(name, input, session)
-    }
-
-    /// [`ClaimOwner::host_call`], refused when this process holds no claim.
-    pub fn route_worker_host_tool(&self, name: &str, input: Value) -> Result<Value, OrbitError> {
-        self.run().route_worker_host_tool(name, input)
     }
 }
 

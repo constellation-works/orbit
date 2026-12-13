@@ -18,7 +18,7 @@ pub enum RunOwnerLiveness {
 }
 
 /// Dispatch seam for the sweep. The production impl
-/// (in Core) wraps one `OrbitRuntime` per source workspace and
+/// (in Core) wraps one `Run` per source workspace and
 /// dispatches through `submit_pipeline_run` / `show_job_run`; tests supply a
 /// fake so the sweep's fire / retry / overlap / outcome-sync orchestration is
 /// exercised deterministically without spawning pipeline workers.

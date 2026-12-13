@@ -2,7 +2,7 @@
 //! reads it, and the time window shared by the dashboard's windowed metrics.
 //!
 //! The accounting is built from the invocation store by
-//! `RuntimeKernel::managed_execution_cost`. It replaced the agent-family
+//! `Run::managed_execution_cost`. It replaced the agent-family
 //! scoreboard summary, which carried this projection as its `orchestration`
 //! field; the JSON shape of that field is unchanged.
 

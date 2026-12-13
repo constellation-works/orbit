@@ -52,7 +52,7 @@ impl RunLifecycle for EngineHost<'_> {
     }
 
     fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
-        self.runtime.base().register_worker_process(pid)
+        self.runtime.stored().register_worker_process(pid)
     }
 
     fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {

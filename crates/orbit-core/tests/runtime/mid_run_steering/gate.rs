@@ -12,7 +12,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::activity_job::load_job_asset;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{Dispatch, RunLifecycle};
@@ -140,6 +140,31 @@ impl<'a> Pipeline<'a> {
         }
     }
 
+    /// The runtime this run's host steps use: `fx`'s own, or with an
+    /// [`Self::owner`] the claimed leaf's, bound to that owner.
+    fn runtime(&self) -> Run {
+        let Some(owner) = &self.owner else {
+            return self.fx.runtime.clone();
+        };
+        orbit_core::runtime::with_worker_invocation(
+            self.fx.runtime.clone(),
+            WorkerInvocation {
+                owner_machine_id: "hm_owner".into(),
+                owner_workspace_id: "ws_owner".into(),
+                owner_destination: "owner".into(),
+                task_id: self.fx.task.clone(),
+                claim_id: "claim-steering".into(),
+                execution: ExecutionLocation {
+                    machine_id: "hm_follower".into(),
+                    machine_name: None,
+                },
+                bound_run_id: self.run.clone(),
+            },
+            owner.clone(),
+        )
+        .unwrap()
+    }
+
     /// Carry `source`'s candidate past `implement_bundle`, as
     /// `candidate_resume` does for a completed candidate.
     fn carry(&mut self, source: &str) {
@@ -195,31 +220,6 @@ impl<'a> Pipeline<'a> {
     pub(super) fn execute(&self, job: &JobV2, resume: Option<&PipelineState>) -> JobOutcome {
         self.try_execute(job, resume).unwrap()
     }
-
-    /// The runtime this run's host steps use: `fx`'s own, or with an
-    /// [`Self::owner`] the claimed leaf's, bound to that owner.
-    fn runtime(&self) -> OrbitRuntime {
-        let Some(owner) = &self.owner else {
-            return self.fx.runtime.clone();
-        };
-        orbit_core::runtime::with_worker_invocation(
-            self.fx.runtime.clone(),
-            WorkerInvocation {
-                owner_machine_id: "hm_owner".into(),
-                owner_workspace_id: "ws_owner".into(),
-                owner_destination: "owner".into(),
-                task_id: self.fx.task.clone(),
-                claim_id: "claim-steering".into(),
-                execution: ExecutionLocation {
-                    machine_id: "hm_follower".into(),
-                    machine_name: None,
-                },
-                bound_run_id: self.run.clone(),
-            },
-            owner.clone(),
-        )
-        .unwrap()
-    }
 }
 
 impl_test_host! {
@@ -261,7 +261,7 @@ impl_test_host! {
                         input["task_id"].as_str().unwrap()
                     };
                     let prompt = Dispatch::task_context_for_agent_input(
-                        &orbit_core::test_support::EngineHost::new(self.runtime().run()),
+                        &orbit_core::test_support::EngineHost::new(&self.runtime()),
                         &self.run,
                         "implement_one",
                         &json!({ "task_id": task }),
@@ -277,7 +277,7 @@ impl_test_host! {
                 }
                 "commit" if self.candidate.is_some() => {
                     return orbit_engine::execute_deterministic_action(
-                        &orbit_core::test_support::EngineHost::new(self.runtime().run()),
+                        &orbit_core::test_support::EngineHost::new(&self.runtime()),
                         "git_commit",
                         &json!({}),
                         input,
@@ -303,7 +303,7 @@ impl_test_host! {
                 task_id
             };
             let reading = Dispatch::steering_gate(
-                &orbit_core::test_support::EngineHost::new(self.runtime().run()),
+                &orbit_core::test_support::EngineHost::new(&self.runtime()),
                 run_id,
                 task,
                 candidate_source,
@@ -323,7 +323,7 @@ impl_test_host! {
             candidate_source: Option<&str>,
         ) -> Result<SteeringRoundAdmission, OrbitError> {
             Dispatch::admit_steering_round(
-                &orbit_core::test_support::EngineHost::new(self.fx.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&self.fx.runtime),
                 run_id,
                 task_id,
                 outstanding,
@@ -345,7 +345,7 @@ impl_test_host! {
             update: TaskAutomationUpdate,
         ) -> Result<(), OrbitError> {
             RunLifecycle::apply_task_automation_update(
-                &orbit_core::test_support::EngineHost::new(self.fx.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&self.fx.runtime),
                 task_id,
                 update,
             )
@@ -366,7 +366,7 @@ pub(super) fn admitted(config: &str) -> Fixture {
     let fx = Fixture::new(config);
     for status in [TaskStatus::Backlog, TaskStatus::InProgress] {
         task::update_task_as_human(
-            fx.runtime.run(),
+            &fx.runtime,
             &fx.task,
             TaskUpdateParams {
                 status: Some(status),
@@ -516,7 +516,7 @@ fn a_refusal_spends_one_round_whose_prompt_delivers_and_then_commits() {
         assert_eq!(rounds(&fx, &run), 1, "{pipeline}");
         assert_eq!(
             Dispatch::steering_gate(
-                &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&fx.runtime),
                 &run,
                 &fx.task,
                 None
@@ -660,7 +660,7 @@ fn a_fresh_run_carrying_a_candidate_delivers_guidance_written_after_its_source_p
         assert_eq!(fx.deliveries().len(), 1, "{pipeline}");
         assert_eq!(
             Dispatch::steering_gate(
-                &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&fx.runtime),
                 &run,
                 &fx.task,
                 Some(&source)
@@ -950,7 +950,7 @@ fn an_unreadable_gate_fails_closed_and_a_later_comment_waits_for_the_next_gate()
             .len()
             - 1;
         let SteeringGateReading::Outstanding(outstanding) = Dispatch::steering_gate(
-            &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&fx.runtime),
             &run,
             &fx.task,
             None,
@@ -977,7 +977,7 @@ fn a_terminal_task_stops_the_run_and_reports_its_outstanding_steering() {
         host.on_implement = Box::new(|fx, _| {
             fx.operator_comment("STEER: never mind, this is done elsewhere.");
             RunLifecycle::apply_task_automation_update(
-                &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&fx.runtime),
                 &fx.task,
                 TaskAutomationUpdate {
                     status: Some(TaskStatus::Archived),

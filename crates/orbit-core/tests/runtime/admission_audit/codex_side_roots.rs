@@ -26,10 +26,10 @@ struct CodexSideRootFixture {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl CodexSideRootFixture {
-    fn new(runtime: &orbit_core::runtime::OrbitRuntime) -> Self {
+    fn new(runtime: &orbit_core::runtime::Run) -> Self {
         let canonical = |path: &std::path::Path| path.canonicalize().expect("canonical root");
-        let orbit = canonical(&runtime.paths().orbit_dir);
-        let global = canonical(&runtime.paths().global_dir);
+        let orbit = canonical(&runtime.base().paths().orbit_dir);
+        let global = canonical(&runtime.base().paths().global_dir);
         let file = |path: std::path::PathBuf| {
             std::fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
             std::fs::write(&path, "host").expect("write fixture file");
@@ -86,8 +86,8 @@ impl CodexSideRootFixture {
 
 /// The side roots must be in play, or the reachability assertions are vacuous.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn assert_codex_side_roots_configured(runtime: &orbit_core::runtime::OrbitRuntime) {
-    let config = HostEnvironment::agent_provider_config(&EngineHost::new(runtime.run()));
+fn assert_codex_side_roots_configured(runtime: &orbit_core::runtime::Run) {
+    let config = HostEnvironment::agent_provider_config(&EngineHost::new(runtime));
     let dirs: Vec<String> = serde_json::from_str(
         config
             .get("writable_dirs_json")
@@ -151,7 +151,7 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
     assert_codex_side_roots_configured(&runtime);
 
     for cwd in [&fixture.worktree, &fixture.recovery] {
-        let resolved = EngineHost::new(runtime.run())
+        let resolved = EngineHost::new(&runtime)
             .resolve_executor_sandbox("codex", None, Some(cwd))
             .expect("resolve Codex sandbox")
             .expect("descriptor");
@@ -195,9 +195,9 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
 /// as the real SQLite file set a sandbox grant must lease. Returns the
 /// canonical semantic.db path.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn seed_indexed_task(runtime: &orbit_core::runtime::OrbitRuntime) -> std::path::PathBuf {
+fn seed_indexed_task(runtime: &orbit_core::runtime::Run) -> std::path::PathBuf {
     task::add_task(
-        runtime.run(),
+        runtime,
         orbit_core::app::task::TaskAddParams {
             title: "Resident indexing fixture quasarbeacon".into(),
             description: "Seeded so the lexical index file set exists.".into(),
@@ -206,6 +206,7 @@ fn seed_indexed_task(runtime: &orbit_core::runtime::OrbitRuntime) -> std::path::
     )
     .expect("seed indexed task");
     runtime
+        .base()
         .paths()
         .orbit_dir
         .canonicalize()
@@ -239,7 +240,7 @@ fn linux_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
     let semantic_db = seed_indexed_task(&runtime);
     let fixture = CodexSideRootFixture::new(&runtime);
 
-    let resolved = EngineHost::new(runtime.run())
+    let resolved = EngineHost::new(&runtime)
         .resolve_executor_sandbox("claude", Some("reviewer"), Some(&fixture.worktree))
         .expect("resolve reviewer sandbox")
         .expect("descriptor");
@@ -301,7 +302,7 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
     assert_codex_side_roots_configured(&runtime);
 
     for cwd in [&fixture.worktree, &fixture.recovery] {
-        let resolved = EngineHost::new(runtime.run())
+        let resolved = EngineHost::new(&runtime)
             .resolve_executor_sandbox("codex", None, Some(cwd))
             .expect("resolve Codex sandbox")
             .expect("descriptor");
@@ -354,7 +355,7 @@ fn macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
     let semantic_db = seed_indexed_task(&runtime);
     let fixture = CodexSideRootFixture::new(&runtime);
 
-    let resolved = EngineHost::new(runtime.run())
+    let resolved = EngineHost::new(&runtime)
         .resolve_executor_sandbox("claude", Some("reviewer"), Some(&fixture.worktree))
         .expect("resolve reviewer sandbox")
         .expect("descriptor");

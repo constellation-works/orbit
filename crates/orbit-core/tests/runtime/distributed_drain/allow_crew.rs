@@ -99,10 +99,9 @@ fn a_restricted_pull_drain_claims_only_allowed_crews_on_every_refill_and_resume(
             "{idle:#?}"
         );
     }
-    let window =
-        orbit_core::unit::distributed::pull_drain_crew_window(pair.follower.run(), &resumed)
-            .unwrap()
-            .expect("a pull drain has a crew window");
+    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &resumed)
+        .unwrap()
+        .expect("a pull drain has a crew window");
     assert_eq!(
         window.allowed,
         Some(vec!["luna".to_string(), "sol".to_string()])
@@ -195,7 +194,7 @@ fn an_unknown_or_blank_restriction_refuses_before_the_probe() {
         ),
     ] {
         let refused = orbit_core::unit::distributed::submit_workspace_pull_run(
-            pair.follower.run(),
+            &pair.follower,
             orbit_core::unit::distributed::WorkspacePullRequest {
                 selector: &selector,
                 for_seconds: Some(60),

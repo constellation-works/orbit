@@ -5,7 +5,7 @@ use orbit_common::process::identity::process_is_alive;
 use orbit_common::process::identity::{
     ProbeOutcome, STABLE_TOKEN_PREFIX, probe_process_start_identity,
 };
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::V2AuditEventInsertParams;
 use orbit_types::workflow::JobRun;
 use rusqlite::{Connection, params};
@@ -135,13 +135,14 @@ fn spawn_bystander() -> ReapingChild {
     ReapingChild(child.spawn().expect("spawn bystander"))
 }
 
-fn set_run_pid_start_time(runtime: &OrbitRuntime, run: &JobRun, token: &str) {
-    let conn = Connection::open(runtime.global_root().join("orbit.db")).expect("open orbit db");
+fn set_run_pid_start_time(runtime: &Run, run: &JobRun, token: &str) {
+    let conn =
+        Connection::open(runtime.base().global_root().join("orbit.db")).expect("open orbit db");
     conn.execute(
         "UPDATE job_runs SET pid_start_time = ?3 \
          WHERE workspace_id = ?1 AND run_id = ?2",
         params![
-            runtime.workspace_id().expect("workspace id"),
+            runtime.base().workspace_id().expect("workspace id"),
             run.run_id,
             token,
         ],
@@ -151,7 +152,7 @@ fn set_run_pid_start_time(runtime: &OrbitRuntime, run: &JobRun, token: &str) {
 
 /// Record a provider process the run spawned, as the agent step's audit
 /// envelope does.
-fn write_provider_spawn(runtime: &OrbitRuntime, run_id: &str, pid: u32, pid_start_time: &str) {
+fn write_provider_spawn(runtime: &Run, run_id: &str, pid: u32, pid_start_time: &str) {
     let event_id = "provider-recycled";
     let parent_event_id = format!("{event_id}-invocation");
     let event = serde_json::json!({
@@ -166,8 +167,9 @@ fn write_provider_spawn(runtime: &OrbitRuntime, run_id: &str, pid: u32, pid_star
         "pid_start_time": pid_start_time,
     });
     runtime
+        .stored()
         .insert_v2_audit_event(&V2AuditEventInsertParams {
-            workspace_id: runtime.workspace_id().expect("workspace id"),
+            workspace_id: runtime.base().workspace_id().expect("workspace id"),
             event_id: event_id.to_string(),
             source: "v2_envelope".to_string(),
             schema_version: 1,
@@ -203,8 +205,7 @@ fn cancel_job_run_does_not_signal_reused_pid_identity_mismatch() -> Outcome {
         &format!("{STABLE_TOKEN_PREFIX}definitely-not-the-sentinel-start-token"),
     );
 
-    let result =
-        orbit_core::app::run::cancel_job_run(runtime.run(), &run.run_id).expect("cancel run");
+    let result = orbit_core::app::run::cancel_job_run(&runtime, &run.run_id).expect("cancel run");
 
     assert!(result.signal_attempted);
     assert_eq!(
@@ -258,8 +259,7 @@ fn cancel_job_run_leaves_a_process_that_only_reuses_the_provider_pid() -> Outcom
         &format!("{STABLE_TOKEN_PREFIX}the-original-provider-started-earlier"),
     );
 
-    let result =
-        orbit_core::app::run::cancel_job_run(runtime.run(), &run.run_id).expect("cancel run");
+    let result = orbit_core::app::run::cancel_job_run(&runtime, &run.run_id).expect("cancel run");
 
     assert_eq!(result.provider_processes_stopped, 0);
     assert!(

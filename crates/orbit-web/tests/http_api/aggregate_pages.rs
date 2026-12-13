@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{JobRun, JobRunState};
@@ -28,7 +28,7 @@ fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, Path
         ActorIdentity::human("human"),
     );
     task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: format!("{name} task"),
             description: "seed".to_string(),
@@ -127,7 +127,7 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
             );
             std::fs::write(bravo_repo.join("ready.rs"), "fixture").unwrap();
             task::add_task(
-                bravo.run(),
+                &bravo,
                 TaskAddParams {
                     title: "Idle ready work".into(),
                     description: "Ready work must remain visible without a drain".into(),
@@ -219,7 +219,7 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
             // A waiting task gets a reason in the fleet, rather than looking
             // identical to an empty workspace.
             task::add_task(
-                bravo.run(),
+                &bravo,
                 TaskAddParams {
                     title: "Needs preparation".into(),
                     description: "Incomplete task waits for preparation".into(),
@@ -320,12 +320,13 @@ fn fleet_drains_preserves_hosts_health_for_ten_workspaces() {
             // No reconciliation or mutation of live run records is authorized by this GET.
             assert_eq!(
                 runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .read()
                     .unwrap()
                     .job_run()
-                    .get(&runtime.workspace_id().unwrap(), &drain.run_id)
+                    .get(&runtime.base().workspace_id().unwrap(), &drain.run_id)
                     .unwrap()
                     .unwrap()
                     .state,
@@ -400,10 +401,9 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
                 }
             };
             let blocker =
-                task::add_task(bravo.run(), ready_task("Blocker", &bravo_repo, Vec::new()))
-                    .unwrap();
+                task::add_task(&bravo, ready_task("Blocker", &bravo_repo, Vec::new())).unwrap();
             task::add_task(
-                alpha.run(),
+                &alpha,
                 ready_task("Dependent", &alpha_repo, vec![blocker.id.clone()]),
             )
             .unwrap();
@@ -453,7 +453,7 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
             // No read cache stands between the dependency's change and the row.
             for status in [TaskStatus::InProgress, TaskStatus::Review, TaskStatus::Done] {
                 task::update_task_as_human(
-                    bravo.run(),
+                    &bravo,
                     &blocker.id,
                     orbit_core::app::task::TaskUpdateParams {
                         status: Some(status),
@@ -477,12 +477,13 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
             );
             assert_eq!(
                 alpha
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .read()
                     .unwrap()
                     .job_run()
-                    .get(&alpha.workspace_id().unwrap(), &drain.run_id)
+                    .get(&alpha.base().workspace_id().unwrap(), &drain.run_id)
                     .unwrap()
                     .unwrap()
                     .state,
@@ -675,7 +676,7 @@ fn check_aggregate_job_runs_pages(measure_latency: bool) {
     write_registry(&global_root, &bindings);
     let alpha = orbit_core::composition::from_roots(&global_root, &repos[0].join(".orbit"))
         .expect("alpha runtime");
-    let store = alpha.sqlite_store().expect("store");
+    let store = alpha.stored().sqlite_store().expect("store");
     {
         let connection = store.connection();
         let conn = connection.lock().expect("store connection");
@@ -929,7 +930,7 @@ fn aggregate_task_page_opens_only_the_returned_bundles() {
             );
             for title in ["alpha newer", "alpha newest"] {
                 task::add_task(
-                    alpha.run(),
+                    &alpha,
                     TaskAddParams {
                         title: title.to_string(),
                         description: "page".to_string(),
@@ -1037,7 +1038,7 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
                     ActorIdentity::human("human"),
                 );
                 let task = task::add_task(
-                    runtime.run(),
+                    &runtime,
                     TaskAddParams {
                         title: "ops backlog".into(),
                         description: "assigned to ops".into(),
@@ -1106,7 +1107,7 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
     );
 }
 
-fn seed_run(runtime: &OrbitRuntime, run_id: &str, job_id: &str, state: JobRunState) -> JobRun {
+fn seed_run(runtime: &Run, run_id: &str, job_id: &str, state: JobRunState) -> JobRun {
     let now = Utc::now();
     let run = JobRun {
         build: None,
@@ -1141,9 +1142,10 @@ fn seed_run(runtime: &OrbitRuntime, run_id: &str, job_id: &str, state: JobRunSta
     run
 }
 
-fn write_seeded_run(runtime: &OrbitRuntime, run: &JobRun) {
-    let workspace_id = runtime.workspace_id().expect("workspace id");
+fn write_seeded_run(runtime: &Run, run: &JobRun) {
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
     runtime
+        .stored()
         .sqlite_store()
         .expect("sqlite store")
         .write(|tx| tx.job_run().put(&workspace_id, run, None))
@@ -1211,11 +1213,10 @@ fn task_detail_under_all_resolves_the_owning_workspace() {
             let (bravo_orbit, bravo_repo) = seed_workspace(&global, tmp.path(), "bravo");
             let add = |orbit_dir: &Path, title: &str, status: TaskStatus| {
                 task::add_task(
-                    (orbit_core::runtime::with_actor(
+                    &orbit_core::runtime::with_actor(
                         orbit_core::composition::from_roots(&global, orbit_dir).expect("runtime"),
                         ActorIdentity::human("human"),
-                    ))
-                    .run(),
+                    ),
                     TaskAddParams {
                         title: title.into(),
                         description: "owned by one workspace".into(),
@@ -1390,15 +1391,14 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
                     .find(|checkout| checkout.workspace_id == workspace_id)
                     .expect("checkout");
                 task::add_task(
-                    (orbit_core::runtime::with_actor(
+                    &orbit_core::runtime::with_actor(
                         orbit_cmd::test_support::open_registered_checkout(
                             &global, workspace, checkout,
                         )
-                        .map(orbit_core::composition::Opening::into_runtime)
+                        .and_then(orbit_core::composition::Opening::into_run)
                         .expect("open registered checkout"),
                         ActorIdentity::human("human"),
-                    ))
-                    .run(),
+                    ),
                     TaskAddParams {
                         title: title.into(),
                         description: "owned by one workspace".into(),

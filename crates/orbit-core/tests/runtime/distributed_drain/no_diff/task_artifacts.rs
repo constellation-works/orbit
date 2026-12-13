@@ -20,7 +20,7 @@ fn assert_owner_artifact(fixture: &CleanLeaf, path: &str, content: &[u8], media:
 
     let owner = &fixture.pair.wire.owner;
     let public = orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.artifact.get",
         json!({"id": fixture.task, "path": path}),
     )
@@ -138,7 +138,7 @@ fn claimed_artifact_refusals_name_path_and_attach_nothing() {
     ] {
         let mut fixture = CleanLeaf::new(false, "done");
         task_artifact(&mut fixture, "ledger.json", b"{}");
-        let claim = orbit_core::test_support::EngineHost::new(fixture.bound.run())
+        let claim = orbit_core::test_support::EngineHost::new(&fixture.bound)
             .claim_execution_context()
             .unwrap()
             .claim_id;

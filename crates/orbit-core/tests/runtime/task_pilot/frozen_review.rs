@@ -23,7 +23,7 @@ const NAME: &str = "frozen-review";
 
 fn definition(workspace: &Workspace) -> orbit_types::workflow::AutoTaskDefinition {
     orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.auto_task.add",
         json!({
             "name": NAME,
@@ -35,7 +35,7 @@ fn definition(workspace: &Workspace) -> orbit_types::workflow::AutoTaskDefinitio
         }),
     )
     .unwrap();
-    orbit_core::app::auto_task::auto_task_toggle(workspace.runtime.run(), NAME, true).unwrap();
+    orbit_core::app::auto_task::auto_task_toggle(&workspace.runtime, NAME, true).unwrap();
     orbit_core::app::auto_task::auto_task_show(workspace.runtime.base(), NAME)
         .unwrap()
         .unwrap()
@@ -45,6 +45,7 @@ fn state(workspace: &Workspace) -> AutomationState {
     let consumer = consumer_key(workspace.runtime.stored(), "auto-task", NAME).unwrap();
     workspace
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .read()
@@ -66,11 +67,12 @@ fn put_coverage(
     use orbit_types::task::TaskArtifact;
 
     let registry =
-        TaskRegistryStore::open(&task_registry_path(&workspace.runtime.global_root())).unwrap();
+        TaskRegistryStore::open(&task_registry_path(&workspace.runtime.base().global_root()))
+            .unwrap();
     let stores = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        workspace.runtime.workspace_id().unwrap(),
-        workspace.runtime.sqlite_store().unwrap(),
+        workspace.runtime.base().workspace_id().unwrap(),
+        workspace.runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap()
     .task;
@@ -119,7 +121,7 @@ fn executor_run_owned_by(workspace: &Workspace, task: &str, pid: u32) -> String 
         .jobs
         .mark_job_run_running(&run.run_id, Utc::now(), pid)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+    orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -150,7 +152,7 @@ fn admit_incomplete_review(
     pid: u32,
 ) -> IncompleteReview {
     let now = Utc::now();
-    let baseline = evaluate_auto_task(workspace.runtime.run(), definition, false, now).unwrap();
+    let baseline = evaluate_auto_task(&workspace.runtime, definition, false, now).unwrap();
     assert_eq!(baseline.reason, "baselined", "{baseline:?}");
     let base = baseline.state.unwrap();
 
@@ -207,7 +209,7 @@ fn admit_incomplete_review(
     admitted.pending_commits = vec![after.commit.clone()];
     admitted.pending = vec![delivery];
     admitted.active = Some(attempt.clone());
-    let store = workspace.runtime.sqlite_store().unwrap();
+    let store = workspace.runtime.stored().sqlite_store().unwrap();
     assert!(
         store
             .write(|tx| orbit_automation::checkpoint::commit_state(tx, &base, &admitted, None))
@@ -228,7 +230,7 @@ fn admit_incomplete_review(
 /// `workflow_run_failed` event whatever the state.
 fn end_run(workspace: &Workspace, review: &IncompleteReview, state: JobRunState) {
     orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &review.run_id,
         state,
         Utc::now(),
@@ -254,7 +256,7 @@ fn assert_attempt_one_stays_admitted(
     review: &IncompleteReview,
 ) {
     let settled = evaluate_auto_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         definition,
         false,
         review.now + Duration::minutes(1),
@@ -278,7 +280,7 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     let now = incomplete.now;
     let batch = incomplete.batch.clone();
     let after = batch.through_inclusive.clone();
-    let store = workspace.runtime.sqlite_store().unwrap();
+    let store = workspace.runtime.stored().sqlite_store().unwrap();
     // The executor's run fails: the task blocks through the real
     // run-terminalization path.
     end_run(&workspace, &incomplete, JobRunState::Failed);
@@ -286,7 +288,7 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
 
     // Settlement claims attempt 2 over the same frozen batch.
     let settled = evaluate_auto_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &definition,
         false,
         now + Duration::minutes(1),
@@ -312,7 +314,7 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     // Past the retry backoff the same batch mints its second action, whose
     // complete evidence settles coverage.
     evaluate_auto_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &definition,
         false,
         now + Duration::minutes(7),
@@ -326,7 +328,7 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     // Minted action tasks await approval. Approve this one so the executor
     // starts it from backlog, as a drain does.
     task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &second_task,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -351,7 +353,7 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     put_coverage(&workspace, &second_task, &second_run, &complete);
 
     evaluate_auto_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &definition,
         false,
         now + Duration::minutes(8),
@@ -399,7 +401,7 @@ fn an_operator_block_after_a_failed_frozen_review_is_not_that_failures_stop() {
         (TaskStatus::Backlog, "operator_requeue"),
         (TaskStatus::Blocked, "operator_block"),
     ] {
-        orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .apply_task_automation_update(
                 &review.review,
                 TaskAutomationUpdate {

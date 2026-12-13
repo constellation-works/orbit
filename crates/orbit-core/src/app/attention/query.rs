@@ -496,9 +496,9 @@ impl WorkspaceRead {
             let Some(catalog) = runtime.stored().workspace_catalog() else {
                 return WorkspaceCandidates::Unopened(Vec::new());
             };
-            match catalog.open_observational(target) {
-                Ok(kernel) => {
-                    opened = kernel.into_run();
+            match catalog.open_observational(target).and_then(Run::open) {
+                Ok(run) => {
+                    opened = run;
                     &opened
                 }
                 Err(error) => {

@@ -11,7 +11,7 @@ use orbit_core::app::doctor::{
     WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
 };
 use orbit_core::app::routine::RoutineStatusReport;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
 use orbit_exec::browser_kit::KitLayout;
 use orbit_types::identity::CrewEnvVar;
@@ -86,7 +86,7 @@ impl Host for ServiceHost {
 
 /// A workspace whose `execution.env.pass` names a variable this process lacks.
 /// `sandboxed` lays the sentinel an agent sandbox binds over the plugin state.
-fn runtime(root: &Path, sandboxed: bool) -> OrbitRuntime {
+fn runtime(root: &Path, sandboxed: bool) -> Run {
     let global = root.join("home/.orbit");
     let orbit = root.join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
@@ -110,11 +110,11 @@ fn runtime(root: &Path, sandboxed: bool) -> OrbitRuntime {
     orbit_core::composition::from_roots(&global, &orbit).unwrap()
 }
 
-fn env_pass_rows(runtime: &OrbitRuntime, host: &dyn Host) -> Vec<WorkspaceDoctorResult> {
+fn env_pass_rows(runtime: &Run, host: &dyn Host) -> Vec<WorkspaceDoctorResult> {
     let probe = doctor_report_probes()
         .find(|probe| probe.name == "env-pass")
         .expect("the doctor reports env-pass");
-    probe.run(runtime.run(), &Env::capture(), false, host)
+    probe.run(runtime, &Env::capture(), false, host)
 }
 
 #[test]
@@ -163,8 +163,8 @@ fn attention_keeps_verified_and_unverified_rows_apart() {
     let home = runtime(root.path(), true);
     let catalog = Arc::new(DoctoredWorkspace {
         target: FederatedWorkspaceTarget {
-            workspace_id: home.workspace_id().unwrap(),
-            name: home.workspace_label(),
+            workspace_id: home.base().workspace_id().unwrap(),
+            name: home.base().workspace_label(),
             repo_root: root.path().join("repo"),
         },
         runtime: home.clone(),

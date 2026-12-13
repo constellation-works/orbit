@@ -53,10 +53,10 @@ fn replica_gates() -> ValidationGates {
 
 /// The commands `host`'s implementer envelope for `task` leaves to final
 /// validation, with or without the pipeline's `final_validation` input.
-fn final_validation_commands(host: &OrbitRuntime, task: &str, final_validation: bool) -> Value {
+fn final_validation_commands(host: &Run, task: &str, final_validation: bool) -> Value {
     let input = json!({"task_id": task, "final_validation": final_validation});
     Dispatch::task_context_for_agent_input(
-        &orbit_core::test_support::EngineHost::new(host.run()),
+        &orbit_core::test_support::EngineHost::new(host),
         "jrun-envelope",
         "implement",
         &input,
@@ -111,20 +111,19 @@ fn a_claimed_leaf_applies_the_owners_captured_gates_over_its_own() {
     assert!(receipt.request.ship.review.is_none(), "review is off");
     assert_eq!(receipt.gates, Some(owner_gates()));
 
-    let gates = HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(
-        leaf.bound.run(),
-    ));
+    let gates =
+        HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(&leaf.bound));
     assert_eq!(gates.source, ValidationGateSource::OwnerContract);
     assert_eq!(gates.gates, owner_gates());
     assert_eq!(
         HostEnvironment::required_validation_commands(&orbit_core::test_support::EngineHost::new(
-            leaf.bound.run()
+            &leaf.bound
         )),
         vec!["make owner-check".to_string()]
     );
     assert_eq!(
         HostEnvironment::review_baseline_commands(&orbit_core::test_support::EngineHost::new(
-            leaf.bound.run()
+            &leaf.bound
         )),
         vec!["make owner-affected".to_string()]
     );
@@ -135,7 +134,7 @@ fn a_claimed_leaf_applies_the_owners_captured_gates_over_its_own() {
     // The owner itself still validates its own runs against its own config.
     assert_eq!(
         HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(
-            leaf.pair.wire.owner.run()
+            &leaf.pair.wire.owner
         ))
         .source,
         ValidationGateSource::LocalConfig
@@ -161,11 +160,11 @@ fn a_claimed_leaf_applies_the_owners_captured_gates_over_its_own() {
     );
     let owner = &leaf.pair.wire.owner;
     let no_diff = orbit_core::adapter::tool_execution::run_tool(
-        owner.run(), "orbit.task.add", json!({
+        owner, "orbit.task.add", json!({
         "title": "Read-only envelope fixture", "description": "Inspect without a candidate change.",
         "acceptance_criteria": ["Inspection recorded"], "type": "chore", "tags": ["no-diff-expected"],
         "complexity": "low", "model": "codex",
-        "workspace": leaf.pair.wire.owner.paths().repo_root,
+        "workspace": leaf.pair.wire.owner.base().paths().repo_root,
     })).unwrap();
     assert_eq!(
         final_validation_commands(&leaf.pair.wire.owner, no_diff["id"].as_str().unwrap(), true),
@@ -184,9 +183,8 @@ fn a_claim_without_captured_gates_falls_back_to_the_replica_config() {
     });
     assert_eq!(leaf.pair.admission(&leaf.leaf).receipt.unwrap().gates, None);
 
-    let gates = HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(
-        leaf.bound.run(),
-    ));
+    let gates =
+        HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(&leaf.bound));
     assert_eq!(gates.source, ValidationGateSource::ReplicaConfig);
     assert_eq!(gates.gates, replica_gates());
     assert!(

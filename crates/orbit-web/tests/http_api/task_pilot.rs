@@ -19,7 +19,7 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
             fixture.job("task_auto_pipeline");
             let add = |title: &str, status: TaskStatus| {
                 task::add_task(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     TaskAddParams {
                         title: title.into(),
                         description: "run pilot refusal fixture".into(),
@@ -32,7 +32,7 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
             let held = add("held by a pilot", TaskStatus::Proposed);
             let admitted = add("admitted to delivery", TaskStatus::Backlog);
             let retired = add("retired", TaskStatus::Proposed);
-            task::archive_task_as_operator(fixture.runtime.run(), &retired.id, false).unwrap();
+            task::archive_task_as_operator(&fixture.runtime, &retired.id, false).unwrap();
             let mut pilot = fixture.seed_run(
                 "jrun-pilot-live",
                 "task_pilot_pipeline",
@@ -46,11 +46,9 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
             fixture.save_run(&ship);
 
             let operator = fixture.server(true);
-            let before = orbit_core::app::run::list_job_runs(
-                fixture.runtime.run(),
-                JobRunListParams::default(),
-            )
-            .unwrap();
+            let before =
+                orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
+                    .unwrap();
             let pilot_uri = |id: &str| format!("/api/tasks/{id}/pilot?workspace=ws_http_fixture");
 
             let payload = error_code(
@@ -90,11 +88,8 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
             );
 
             assert_eq!(
-                orbit_core::app::run::list_job_runs(
-                    fixture.runtime.run(),
-                    JobRunListParams::default()
-                )
-                .unwrap(),
+                orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
+                    .unwrap(),
                 before,
                 "a refused Run pilot must not persist a run"
             );

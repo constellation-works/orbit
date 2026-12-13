@@ -361,19 +361,18 @@ impl<'a> App for DoctorApp<'a> {
             Command::Providers => Outcome::Providers(run::providers(core)?),
             Command::FsAccess { profile, path } => run::fs_access(core, &profile, &path)?,
             Command::Probe { probe, env, host } => {
-                Outcome::Probed(probe.run(core.runtime(), &env, false, host.as_ref()))
+                Outcome::Probed(probe.run(core.run()?, &env, false, host.as_ref()))
             }
             Command::StoreWritable => {
-                core.runtime().base().check_sqlite_store_writable()?;
+                core.base().check_sqlite_store_writable()?;
                 Outcome::StoreWritable("store database accepts writes".to_string())
             }
             Command::RemediationCard { check, env, host } => {
-                let runtime = core.runtime();
                 let rows =
-                    remediation::check_probe(&check)?.run(runtime, &env, false, host.as_ref());
+                    remediation::check_probe(&check)?.run(core.run()?, &env, false, host.as_ref());
                 Outcome::Remediation(remediation::remediation_card(
-                    runtime.host(),
-                    runtime,
+                    core.host()?,
+                    core.run()?,
                     &check,
                     rows,
                 )?)
@@ -386,12 +385,11 @@ impl<'a> App for DoctorApp<'a> {
                 host,
                 origin: _,
             } => {
-                let runtime = core.runtime();
                 let rows =
-                    remediation::check_probe(&check)?.run(runtime, &env, false, host.as_ref());
+                    remediation::check_probe(&check)?.run(core.run()?, &env, false, host.as_ref());
                 Outcome::Remediation(remediation::run_remediation(
-                    runtime.host(),
-                    runtime,
+                    core.host()?,
+                    core.run()?,
                     remediation::RemediationPress {
                         check: &check,
                         tool: &tool,

@@ -40,7 +40,7 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
         )
         .unwrap();
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Task with dangling evidence".into(),
                 ..Default::default()
@@ -48,7 +48,7 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
         )
         .unwrap();
         task::update_task_with_identity(
-            runtime.run(),
+            &runtime,
             &task.id,
             orbit_core::app::task::TaskUpdateParams {
                 upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
@@ -67,7 +67,7 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
         let bundle = fixture
             .root
             .join("tasks/workspaces")
-            .join(runtime.workspace_id().unwrap())
+            .join(runtime.base().workspace_id().unwrap())
             .join(&task.id);
         std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();
         task.id
@@ -138,7 +138,7 @@ fn decision_cli_filters_plugin_request_gate() {
             ActorIdentity::human("decision-fixture"),
         );
         let plugin_task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Plugin object awaiting a decision".into(),
                 status: Some(TaskStatus::Backlog),
@@ -173,7 +173,7 @@ fn decision_cli_filters_plugin_request_gate() {
             requested_by: Some("reviewer".into()),
         });
         let plugin_request_id = plugin_request.id.clone();
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &plugin_task.id,
                 TaskAutomationUpdate {
@@ -184,7 +184,7 @@ fn decision_cli_filters_plugin_request_gate() {
             .unwrap();
 
         let other_task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Review awaiting a decision".into(),
                 status: Some(TaskStatus::Review),
@@ -201,7 +201,7 @@ fn decision_cli_filters_plugin_request_gate() {
             now,
         );
         let other_request_id = other_request.id.clone();
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &other_task.id,
                 TaskAutomationUpdate {
@@ -253,7 +253,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
             ActorIdentity::human("decision-fixture"),
         );
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Blocked awaiting a decision".into(),
                 description: "decision CLI fixture".into(),
@@ -305,7 +305,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
             answer.as_object_mut().unwrap().remove("risk_tier");
         }
         entry.note = Some(legacy.to_string());
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -316,7 +316,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
             .expect("record the decision request");
         // The proposal comment that raised the request carries the option's
         // target and replacement, which an answer applies.
-        task::force_update_task_with_identity(runtime.run(),
+        task::force_update_task_with_identity(&runtime,
                 &task.id,
                 orbit_core::app::task::TaskUpdateParams {
                     comment: Some(
@@ -466,7 +466,7 @@ fn decision_raise_cli_raises_lists_and_completes_on_answer() {
             ActorIdentity::human("decision-fixture"),
         );
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Sign off the price".into(),
                 crew: Some("dk".into()),
@@ -563,7 +563,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             ActorIdentity::human("decision-fixture"),
         );
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Blocked awaiting a channel decision".into(),
                 description: "decision channel CLI fixture".into(),
@@ -606,7 +606,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             chrono::Utc::now(),
         );
         let request_id = request.id.clone();
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -617,7 +617,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             .expect("record the decision request");
         // The proposal comment that raised the request carries the option's
         // target and replacement, which an answer applies.
-        task::force_update_task_with_identity(runtime.run(),
+        task::force_update_task_with_identity(&runtime,
                 &task.id,
                 orbit_core::app::task::TaskUpdateParams {
                     comment: Some(
@@ -638,14 +638,14 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             vec![],
         )
         .unwrap();
-        let token = task::mint_decision_token(runtime.run(), "email", &request_id).unwrap();
+        let token = task::mint_decision_token(&runtime, "email", &request_id).unwrap();
 
         // A second, still-outstanding request on its own blocked task:
         // the revoke check below submits its fresh token, so only a
         // working revocation (not the first token's consumption) can
         // refuse it.
         let fresh_task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Blocked awaiting a revoked channel".into(),
                 description: "decision channel revoke fixture".into(),
@@ -688,7 +688,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             chrono::Utc::now(),
         );
         let fresh_request_id = fresh_request.id.clone();
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &fresh_task.id,
                 TaskAutomationUpdate {
@@ -697,8 +697,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                 },
             )
             .expect("record the fresh decision request");
-        let fresh_token =
-            task::mint_decision_token(runtime.run(), "email", &fresh_request_id).unwrap();
+        let fresh_token = task::mint_decision_token(&runtime, "email", &fresh_request_id).unwrap();
         (
             request_id,
             token,
@@ -908,7 +907,7 @@ fn decision_digest_cli_raises_and_refuses_agents() {
             ActorIdentity::human("decision-fixture"),
         );
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Proposed awaiting the digest".into(),
                 description: "decision digest CLI fixture".into(),
@@ -1115,7 +1114,7 @@ fn decision_cli_shows_and_answers_a_script_grant_request() {
     let refused = format!(
         "{:?}",
         orbit_core::app::run::run_job_v2_from_yaml(
-            runtime().run(),
+            &runtime(),
             &repo.join("sweep.yaml"),
             serde_json::json!({})
         )
@@ -1151,6 +1150,7 @@ fn decision_cli_shows_and_answers_a_script_grant_request() {
         .assert()
         .success();
     let grant = runtime()
+        .stored()
         .verified_script_grant("report")
         .unwrap()
         .expect("the answer wrote the grant");
@@ -1181,7 +1181,7 @@ fn attention_preserves_review_decisions_bound_to_nonempty_requirements() {
             ActorIdentity::human("decision-fixture"),
         );
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Review with requirements".into(),
                 description: "The completed candidate still needs a human decision.".into(),
@@ -1199,7 +1199,7 @@ fn attention_preserves_review_decisions_bound_to_nonempty_requirements() {
             "digest".into(),
             chrono::Utc::now(),
         );
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -1269,7 +1269,7 @@ fn resident_grant_from_an_unidentified_cli_caller_raises_a_request() {
             ActorIdentity::human("decision-fixture"),
         );
         let id = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "[orchestration]: resident grant fixture".into(),
                 tags: vec!["resident".into()],
@@ -1284,12 +1284,12 @@ fn resident_grant_from_an_unidentified_cli_caller_raises_a_request() {
             "goal": "Exercise the grant request path",
             "exit_criteria": ["The request is answered"],
             "deadline": "2099-01-01T00:00:00Z",
-            "workspaces": [runtime.workspace_id().unwrap()],
+            "workspaces": [runtime.base().workspace_id().unwrap()],
             "crew": "sol",
             "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
         });
         task::update_task_as_human(
-            runtime.run(),
+            &runtime,
             &id,
             TaskUpdateParams {
                 upsert_artifacts: vec![TaskArtifact::from_text(
@@ -1408,7 +1408,7 @@ fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
         let opened = chrono::Utc::now() - chrono::Duration::hours(3);
         with_notice_post_time(opened, || {
             post_notice(
-                runtime.run(),
+                &runtime,
                 &caller,
                 NoticePostRequest {
                     kind: NoticeKind::Warn,
@@ -1521,7 +1521,7 @@ fn decision_cli_shows_script_act_output_caps() {
             ActorIdentity::human("decision-fixture"),
         );
         let holder = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Run the capped report".into(),
                 description: "script act output caps fixture".into(),
@@ -1531,6 +1531,7 @@ fn decision_cli_shows_script_act_output_caps() {
         )
         .unwrap();
         let digest = runtime
+            .stored()
             .script_status("report")
             .unwrap()
             .unwrap()
@@ -1561,7 +1562,7 @@ fn decision_cli_shows_script_act_output_caps() {
         .with_summary("Run the capped report?".into(), Some("1".into()))
         .with_topic_and_filer(None, "codex".into());
         let request_id = request.id.clone();
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &holder.id,
                 TaskAutomationUpdate {
@@ -1596,6 +1597,7 @@ fn decision_cli_shows_script_act_output_caps() {
         );
         let runtime = orbit_core::composition::from_roots(&fixture.root, &workspace_root).unwrap();
         runtime
+            .stored()
             .grant_script(
                 "report",
                 &ScriptGrantOptions {

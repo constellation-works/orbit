@@ -4,7 +4,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskLintFinding, TaskLintSeverity};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 
 /// Token classes a description names legitimately but that never sit in the
 /// checkout.
@@ -15,9 +15,9 @@ const NON_REPOSITORY_TOKENS: &[(&str, &str)] = &[
     ("absolute host path", "/tmp/u.json"),
 ];
 
-fn lint_description(runtime: &OrbitRuntime, description: &str) -> Vec<TaskLintFinding> {
+fn lint_description(runtime: &Run, description: &str) -> Vec<TaskLintFinding> {
     let task = task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: "Mentions paths".into(),
             description: description.into(),
@@ -149,7 +149,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
 
     // Declaring the context file covers the absolute mention
     let declared_task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Declared context".into(),
             description: format!("Edits {}.", abs_existing.display()),
@@ -176,7 +176,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
     std::fs::write(&root_lib, "// root\n").unwrap();
 
     let suffix_task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Same suffix different path".into(),
             description: format!("Edits {}.", nested_source.display()),
@@ -205,7 +205,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
     std::fs::write(&nested_docs, "# docs\n").unwrap();
 
     let docs_task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Nested docs directory".into(),
             description: format!("Edits {}.", nested_docs.display()),

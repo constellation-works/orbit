@@ -69,6 +69,7 @@ fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
         assert!(
             fixture
                 .runtime
+                .stored()
                 .stores()
                 .host_store()
                 .read()
@@ -100,6 +101,7 @@ fn a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it() {
         assert!(
             fixture
                 .runtime
+                .stored()
                 .stores()
                 .host_store()
                 .read()

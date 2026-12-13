@@ -35,7 +35,7 @@ pub(super) struct Owned<'a> {
 
 pub(super) fn add(fixture: &Fixture, task: Owned<'_>) -> String {
     let id = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: task.title.into(),
             description: "agent scorecard fixture".into(),
@@ -52,7 +52,7 @@ pub(super) fn add(fixture: &Fixture, task: Owned<'_>) -> String {
     .to_string();
     if task.status != TaskStatus::Backlog {
         task::force_update_task_with_identity(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &id,
             TaskUpdateParams {
                 status: Some(task.status),
@@ -118,7 +118,7 @@ pub(super) fn sited_regression(
 }
 
 pub(super) fn bundle_dir(fixture: &Fixture, task_id: &str) -> PathBuf {
-    let partition = fixture.runtime.workspace_id().unwrap();
+    let partition = fixture.runtime.base().workspace_id().unwrap();
     orbit_core::test_support::fixture_store::maintenance::task_registry::task_workspaces_dir(
         &fixture.global,
     )
@@ -205,7 +205,7 @@ pub(super) fn implementation_run(
 /// operator retagging it now — after any attempt the fixture started.
 pub(super) fn retag(fixture: &Fixture, task_id: &str, tags: Vec<String>) {
     task::update_task_as_human(
-        fixture.runtime.run(),
+        &fixture.runtime,
         task_id,
         TaskUpdateParams {
             tags: Some(tags),
@@ -218,7 +218,7 @@ pub(super) fn retag(fixture: &Fixture, task_id: &str, tags: Vec<String>) {
 
 pub(super) fn comment(fixture: &Fixture, task_id: &str, message: &str) {
     task::update_task_as_human(
-        fixture.runtime.run(),
+        &fixture.runtime,
         task_id,
         TaskUpdateParams {
             comment: Some(message.into()),
@@ -304,15 +304,17 @@ fn implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cos
                 );
                 fixture
                     .runtime
+                    .stored()
                     .insert_invocation_trace_record(&InvocationInsertParams {
                         agent_execution_id: Some(
                             fixture
                                 .runtime
+                                .stored()
                                 .sqlite_store()
                                 .unwrap()
                                 .write(|tx| {
                                     tx.invocation().insert_agent_execution(
-                                        fixture.runtime.stores().jobs().workspace_id(),
+                                        fixture.runtime.stored().stores().jobs().workspace_id(),
                                         &run,
                                         "implement_one",
                                         "codex",
@@ -343,7 +345,7 @@ fn implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cos
                 ids.push(id);
             }
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
-            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let card = agent_scorecard(
                 &facts,
                 AgentRole::Implementers,
@@ -392,15 +394,17 @@ fn implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cos
             }
             fixture
                 .runtime
+                .stored()
                 .insert_invocation_trace_record(&InvocationInsertParams {
                     agent_execution_id: Some(
                         fixture
                             .runtime
+                            .stored()
                             .sqlite_store()
                             .unwrap()
                             .write(|tx| {
                                 tx.invocation().insert_agent_execution(
-                                    fixture.runtime.stores().jobs().workspace_id(),
+                                    fixture.runtime.stored().stores().jobs().workspace_id(),
                                     "jrun-model-0",
                                     "implement_one",
                                     "codex",
@@ -428,7 +432,7 @@ fn implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cos
                     },
                 })
                 .unwrap();
-            let next_facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
+            let next_facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let detail = agent_detail(
                 &next_facts,
                 AgentRole::Implementers,
@@ -489,6 +493,7 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             let priced_cost = |fixture: &Fixture, run: &str, cost: f64, task: &str| {
                 fixture
                     .runtime
+                    .stored()
                     .insert_invocation_trace_record(&InvocationInsertParams {
                         agent_execution_id: None,
                         job_run_id: run.into(),
@@ -615,7 +620,7 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             priced_cost(&fixture, "jrun-zero", 0.0, &zero);
 
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
-            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let card = agent_scorecard(
                 &facts,
                 AgentRole::Implementers,
@@ -704,7 +709,7 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                 unpriced_task.as_deref().unwrap(),
             );
             let next = agent_scorecard(
-                &orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap(),
+                &orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap(),
                 AgentRole::Implementers,
                 &query,
                 std::time::Duration::ZERO,
@@ -789,6 +794,7 @@ fn implementer_counts_default_to_managed_tasks_and_show_interactive_work_per_cre
             );
             fixture
                 .runtime
+                .stored()
                 .insert_invocation_trace_record(&InvocationInsertParams {
                     agent_execution_id: None,
                     job_run_id: "jrun-split-managed".into(),
@@ -854,7 +860,7 @@ fn implementer_counts_default_to_managed_tasks_and_show_interactive_work_per_cre
                 Some(TaskStatus::InProgress),
             );
 
-            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let row = |execution: Option<&str>| {
                 let query = AgentQuery::parse(Some("30d"), Some(1))
                     .unwrap()
@@ -1234,7 +1240,7 @@ fn agent_scorecards_attribute_each_problem_once_and_serve_selections_from_one_sc
             );
 
             let query = orbit_core::app::agent::AgentQuery::parse(Some("30d"), Some(1)).unwrap();
-            let before_no_test = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
+            let before_no_test = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let implemented_before = orbit_core::app::agent::agent_scorecard(
                 &before_no_test,
                 AgentRole::Implementers,
@@ -1255,7 +1261,7 @@ fn agent_scorecards_attribute_each_problem_once_and_serve_selections_from_one_sc
             );
 
             // The runtime API: one owner per problem.
-            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let owner_of = |task: &str, problem: Problem| -> Vec<(Owner, Option<String>)> {
                 facts
                     .charges()

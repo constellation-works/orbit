@@ -181,7 +181,7 @@ fn discover_registered_workspaces_until(
         if checkout.role == Some(WorkspaceCheckoutRole::Replica) {
             // A replica that cannot be opened only defers its settlement
             // delivery and local GC, so it never reads as a broken workspace.
-            match open(global_root, workspace, checkout) {
+            match open(global_root, workspace, checkout).and_then(|opening| opening.into_run()) {
                 Ok(opened) => discovered.push_replica(workspace.clone(), opened),
                 Err(error) => tracing::warn!(
                     target: "orbit.cmd.sweep",
@@ -192,7 +192,7 @@ fn discover_registered_workspaces_until(
             }
             continue;
         }
-        match open(global_root, workspace, checkout) {
+        match open(global_root, workspace, checkout).and_then(|opening| opening.into_run()) {
             Ok(opened) => discovered.push_entry(workspace.clone(), opened),
             Err(error) => discovered.errors.push(RoutineLoadError {
                 source_workspace: workspace.name.clone(),
@@ -242,7 +242,7 @@ fn discover_registered_name_collision_peers(
         {
             continue;
         }
-        match open(global_root, workspace, checkout) {
+        match open(global_root, workspace, checkout).and_then(|opening| opening.into_run()) {
             Ok(opened) if checkout.role == Some(WorkspaceCheckoutRole::Replica) => {
                 peers.push_replica(workspace.clone(), opened);
             }

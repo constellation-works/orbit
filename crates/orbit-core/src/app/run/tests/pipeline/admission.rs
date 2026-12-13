@@ -1,11 +1,11 @@
-use crate::OrbitRuntime;
 use crate::app::run::run_definition_snapshot_path;
 use crate::app::task;
+use crate::runtime::Run;
 
 const SNAPSHOT_YAML: &str = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: snapshot_fixture\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: pinned_step\n      spec:\n        type: deterministic\n        action: sleep\n        config: {}\n";
 
 #[cfg(unix)]
-fn test_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn test_runtime() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir().expect("create tempdir");
     let global_root = root.path().join("global");
     let workspace_root = root.path().join("repo").join(".orbit");
@@ -25,7 +25,7 @@ fn definition_snapshot_refuses_external_internal_and_dangling_symlinks() {
         return;
     }
     let (root, runtime) = test_runtime();
-    let dir = &runtime.paths().job_runs_dir;
+    let dir = &runtime.base().paths().job_runs_dir;
     std::fs::create_dir_all(dir).unwrap();
     let outside = root.path().join("outside.yaml");
     let inside = dir.join("other.job.yaml");
@@ -77,20 +77,20 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
             let mut parent_run_id = None;
             let result = fixture.capture(|| match entry {
                 "catalog" => crate::app::run::submit_pipeline_run(
-                    runtime.run(),
+                    runtime,
                     "audit_fixture",
                     json!({}),
                     None,
                     Some("operator"),
                 ),
                 "direct" => crate::app::run::submit_job_run(
-                    runtime.run(),
+                    runtime,
                     fixture.job_path.to_str().unwrap(),
                     json!({}),
                     Some("operator"),
                 ),
                 "automation" => crate::app::run::submit_automation_pipeline_run(
-                    runtime.run(),
+                    runtime,
                     "audit_fixture",
                     json!({}),
                     "audit-retry",
@@ -98,6 +98,7 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                 ),
                 "child" => {
                     let parent = runtime
+                        .stored()
                         .stores()
                         .jobs()
                         .insert_job_run(
@@ -109,6 +110,7 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                         )
                         .unwrap();
                     runtime
+                        .stored()
                         .stores()
                         .jobs()
                         .mark_job_run_running(&parent.run_id, Utc::now(), std::process::id())
@@ -121,7 +123,7 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                     .unwrap();
                     parent_run_id = Some(parent.run_id.clone());
                     crate::app::run::submit_child_pipeline_run(
-                        runtime.run(),
+                        runtime,
                         "audit_fixture",
                         json!({}),
                         None,
@@ -140,22 +142,25 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                 }
                 "resume" => {
                     let source = runtime
+                        .stored()
                         .stores()
                         .jobs()
                         .insert_job_run("audit_fixture", 1, Utc::now(), Some(json!({})), None)
                         .unwrap();
                     runtime
+                        .stored()
                         .stores()
                         .jobs()
                         .mark_job_run_running(&source.run_id, Utc::now(), std::process::id())
                         .unwrap();
                     runtime
+                        .stored()
                         .stores()
                         .jobs()
                         .finalize_job_run(&source.run_id, JobRunState::Failed, Utc::now(), Some(0))
                         .unwrap();
                     crate::app::run::submit_resume_run(
-                        runtime.run(),
+                        runtime,
                         &source.run_id,
                         Some("operator"),
                         None,
@@ -168,6 +173,7 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                     panic!("{entry}: an audit failure must not hide the admitted run: {error}")
                 });
                 let run = runtime
+                    .stored()
                     .stores()
                     .jobs()
                     .get_job_run(&result.run_id)
@@ -224,7 +230,7 @@ fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
     }
 
     let (_root, runtime) = test_runtime();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let orbit_store::contract::KeyedJobRunAdmission::Admitted(run) = jobs
         .insert_automation_job_run("trigger_fixture", json!({}), "action")
         .unwrap()
@@ -248,7 +254,7 @@ fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
         requested_at: Utc::now(),
     });
 
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let path = store
         .connection()
         .lock()
@@ -265,7 +271,7 @@ fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
             "UPDATE job_run_states SET pipeline_state_json = ?1 WHERE workspace_id = ?2 AND run_id = ?3",
             rusqlite::params![
                 serde_json::to_string(&expected).unwrap(),
-                runtime.workspace_id().unwrap(),
+                runtime.base().workspace_id().unwrap(),
                 run.run_id
             ],
         )
@@ -328,13 +334,13 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
     use serde_json::json;
 
     let (_root, runtime) = test_runtime();
-    let jobs_dir = runtime.global_root().join("resources/jobs");
+    let jobs_dir = runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs_dir).unwrap();
     std::fs::write(jobs_dir.join("snapshot_fixture.yaml"), SNAPSHOT_YAML).unwrap();
     crate::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
     let routine_trigger = JobRunTrigger::routine("snapshot", "2026-11-01T00:00:00Z");
     let admitted = crate::app::run::submit_automation_pipeline_run(
-        runtime.run(),
+        &runtime,
         "snapshot_fixture",
         json!({}),
         "action",
@@ -353,7 +359,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
         orbit_types::identity::RecordActorKind::Routine
     );
     assert_eq!(actor.routine.as_deref(), Some("snapshot"));
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let orbit_store::contract::KeyedJobRunAdmission::Admitted(run) = jobs
         .insert_automation_job_run("snapshot_fixture", json!({"guard": true}), "repeat-action")
         .unwrap()
@@ -392,6 +398,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
             _ => {}
         }
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .connection()
@@ -405,7 +412,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
             )
             .unwrap();
         let repeated = crate::app::run::submit_automation_pipeline_run(
-            runtime.run(),
+            &runtime,
             "snapshot_fixture",
             json!({"guard": true}),
             "repeat-action",
@@ -420,6 +427,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
             "repeated {state:?} admission must preserve the original trigger and every checkpoint"
         );
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .connection()
@@ -448,7 +456,7 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
     use serde_json::json;
 
     let (_root, runtime) = test_runtime();
-    let jobs_dir = runtime.global_root().join("resources/jobs");
+    let jobs_dir = runtime.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs_dir).unwrap();
     let job_path = jobs_dir.join("snapshot_fixture.yaml");
     std::fs::write(&job_path, SNAPSHOT_YAML).unwrap();
@@ -456,6 +464,7 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
     // The admission transaction inserts the first state with the starter.
     // Fault its next write while the run is pending, after admission commits.
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -469,7 +478,7 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
         )
         .unwrap();
     let input = json!({"fail_after_insert": true});
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
 
     let assert_terminalized = |entry: &str, error: OrbitError| {
         assert!(
@@ -495,8 +504,9 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
         reset_runs(&runtime, &run.run_id);
     };
     // Each entry observes only its own run.
-    fn reset_runs(runtime: &OrbitRuntime, run_id: &str) {
+    fn reset_runs(runtime: &Run, run_id: &str) {
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .connection()
@@ -508,7 +518,7 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
 
     // Seed failure on the plain detached insert.
     let error = crate::app::run::submit_pipeline_run(
-        runtime.run(),
+        &runtime,
         "snapshot_fixture",
         input.clone(),
         None,
@@ -519,7 +529,7 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
 
     // Trigger-recording failure on a freshly admitted automation run.
     let error = crate::app::run::submit_automation_pipeline_run(
-        runtime.run(),
+        &runtime,
         "snapshot_fixture",
         input.clone(),
         "fail-action",
@@ -529,7 +539,7 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
     assert_terminalized("automation", error);
 
     // The foreground path inserts and seeds in this process, with no worker.
-    let error = crate::app::run::run_job_v2_from_yaml(runtime.run(), &job_path, input)
+    let error = crate::app::run::run_job_v2_from_yaml(&runtime, &job_path, input)
         .expect_err("seed failure must fail the foreground run");
     assert_terminalized("foreground", error);
 }
@@ -580,7 +590,7 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
     write_pool("medium_complexity_crews = [\"luna\"]");
     let runtime = crate::composition::from_roots(&global, &workspace).expect("build runtime");
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Keyed delivery crew fixture".into(),
             complexity: TaskComplexity::Medium,
@@ -590,20 +600,20 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
     )
     .expect("add task")
     .id;
-    let keyed = |runtime: &OrbitRuntime| {
+    let keyed = |runtime: &Run| {
         crate::app::run::submit_automation_pipeline_run(
-            runtime.run(),
+            runtime,
             "task_local_pipeline",
             json!({ "task_id": task }),
             "delivery-key",
             JobRunTrigger::cli(),
         )
     };
-    let crew_of = |runtime: &OrbitRuntime| {
+    let crew_of = |runtime: &Run| {
         let task = task::get_task(runtime.stored(), &task).expect("read task");
         (task.crew, task.crew_source)
     };
-    let assigned = |runtime: &OrbitRuntime| {
+    let assigned = |runtime: &Run| {
         task::get_task_history(runtime.stored(), &task)
             .expect("read task history")
             .iter()

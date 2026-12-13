@@ -21,14 +21,7 @@ const CONSUMER: &str = "delivery-code-review";
 
 /// Mint real keyed tasks, retain an accepted receipt from an earlier batch,
 /// and simulate either side of the action-id checkpoint crash window.
-fn claimed(
-    checkpointed_id: bool,
-) -> (
-    Fixture,
-    orbit_core::runtime::OrbitRuntime,
-    AutomationState,
-    String,
-) {
+fn claimed(checkpointed_id: bool) -> (Fixture, orbit_core::runtime::Run, AutomationState, String) {
     let fixture = Fixture::new();
     enable_review_crew(&fixture);
     git(&fixture, &["checkout", "-b", "fixture-delivery"]);
@@ -37,7 +30,7 @@ fn claimed(
     toggle(&fixture, "on");
     let runtime = open_runtime(&fixture);
     let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
 
     let first = land_and_evaluate(&fixture, &runtime, "covered landing\n").unwrap();
     let before = store
@@ -159,7 +152,7 @@ fn terminal_claim_adopts_settings_and_doctor_reports_its_status() {
         (true, "deleted"),
     ] {
         let (fixture, runtime, before, action_id) = claimed(checkpointed_id);
-        let store = runtime.sqlite_store().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
         let receipts = store
             .read()
             .and_then(|snapshot| snapshot.automation().receipts(&before.consumer, 100))
@@ -237,7 +230,7 @@ fn terminal_claim_adopts_settings_and_doctor_reports_its_status() {
 fn archived_claim_reissues_the_same_obligations_as_a_new_task() {
     for checkpointed_id in [true, false] {
         let (fixture, runtime, before, action_id) = claimed(checkpointed_id);
-        let store = runtime.sqlite_store().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
         let receipts = store
             .read()
             .and_then(|snapshot| snapshot.automation().receipts(&before.consumer, 100))
@@ -276,7 +269,7 @@ fn archived_claim_reissues_the_same_obligations_as_a_new_task() {
         let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
-        let evaluated = evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
+        let evaluated = evaluate_auto_task(&runtime, &definition, false, Utc::now())
             .unwrap()
             .state
             .unwrap();
@@ -323,7 +316,7 @@ fn archived_claim_reissues_the_same_obligations_as_a_new_task() {
 fn unminted_retry_recovers_after_a_legacy_task_closed_and_settings_changed() {
     for status in ["archived", "deleted"] {
         let (fixture, runtime, legacy, action_id) = claimed(false);
-        let store = runtime.sqlite_store().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
         let receipts = store
             .read()
             .and_then(|snapshot| snapshot.automation().receipts(&legacy.consumer, 100))
@@ -336,7 +329,7 @@ fn unminted_retry_recovers_after_a_legacy_task_closed_and_settings_changed() {
         let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
-        let before = evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
+        let before = evaluate_auto_task(&runtime, &definition, false, Utc::now())
             .unwrap()
             .state
             .unwrap();
@@ -473,7 +466,7 @@ fn unminted_retry_recovers_after_a_legacy_task_closed_and_settings_changed() {
 fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
     for checkpointed_id in [true, false] {
         let (fixture, runtime, before, action_id) = claimed(checkpointed_id);
-        let store = runtime.sqlite_store().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
         let receipts = store
             .read()
             .and_then(|snapshot| snapshot.automation().receipts(&before.consumer, 100))
@@ -503,8 +496,7 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
                 .unwrap()
                 .unwrap();
             let diagnostic =
-                evaluate_auto_task(runtime.run(), &definition, !checkpointed_id, Utc::now())
-                    .unwrap();
+                evaluate_auto_task(&runtime, &definition, !checkpointed_id, Utc::now()).unwrap();
             assert_eq!(diagnostic.reason, "definition_changed");
             assert_eq!(diagnostic.refusals, ["active_execution"]);
         }
@@ -515,8 +507,7 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
         let archived = task::get_task(runtime.stored(), &action_id).unwrap();
         retune(&fixture, 15);
         let now = Utc::now();
-        let tick =
-            run_auto_task_scheduler_at(runtime.run(), now, SchedulerOptions::default()).unwrap();
+        let tick = run_auto_task_scheduler_at(&runtime, now, SchedulerOptions::default()).unwrap();
         assert!(tick.errors.is_empty(), "{tick:?}");
         let report = tick
             .reports
@@ -557,13 +548,8 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
         let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
-        let resumed = evaluate_auto_task(
-            runtime.run(),
-            &definition,
-            false,
-            now + Duration::minutes(6),
-        )
-        .unwrap();
+        let resumed =
+            evaluate_auto_task(&runtime, &definition, false, now + Duration::minutes(6)).unwrap();
         let resumed_state = resumed.state.unwrap();
         assert_ne!(resumed_state.epoch, after.epoch);
         assert_debt_unchanged(&before, &resumed_state);
@@ -585,13 +571,13 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
 /// A receipt accepted under evidence schema 1 stays settled and still reads
 /// as the task's accepted coverage [ORB-15186].
 fn version_one_receipts_still_read_as_accepted_coverage(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     receipts: &[AcceptedCoverage],
 ) {
     assert_eq!(receipts.len(), 1);
     let evidence =
         orbit_core::test_support::fixture_engine::RunLifecycle::accepted_automation_coverage(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(runtime),
             &receipts[0].action_id,
         )
         .unwrap()

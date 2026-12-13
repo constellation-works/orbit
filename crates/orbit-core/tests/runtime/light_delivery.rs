@@ -56,7 +56,7 @@ fn git(fixture: &Fixture, args: &[&str]) -> String {
 fn tagged_fixture(required: &str, paths: &[&str]) -> Fixture {
     let fixture = Fixture::new_with_required_commands(&[required]);
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task_id,
         TaskUpdateParams {
             tags: Some(vec![SKIP_REVIEW_TAG.into(), SKIP_VALIDATION_TAG.into()]),
@@ -75,7 +75,7 @@ fn validate(fixture: &Fixture) -> Value {
     input["base_sha"] = json!(git(fixture, &["rev-parse", "main"]));
     input["base_ref"] = json!("main");
     execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "candidate_validate",
         &json!({}),
         &input,
@@ -167,7 +167,7 @@ fn delivery_state(fixture: &Fixture, consumer: &str) -> Value {
             )
         })
         .collect::<std::collections::BTreeMap<_, _>>();
-    let store = fixture.runtime.sqlite_store().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
     json!({
         "tasks": tasks,
         "histories": histories,
@@ -194,7 +194,7 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
         Some("hm_preview".into()),
     );
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task_id,
         TaskUpdateParams {
             tags: Some(vec!["mapped".into()]),
@@ -217,7 +217,7 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
         git(&fixture, &["commit", "--quiet", "-m", "base guard"]);
     }
     orbit_core::adapter::tool_execution::run_tool(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "orbit.auto_task.add",
         json!({
             "name": "preview-review",
@@ -229,8 +229,7 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
         }),
     )
     .unwrap();
-    orbit_core::app::auto_task::auto_task_toggle(fixture.runtime.run(), "preview-review", true)
-        .unwrap();
+    orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, "preview-review", true).unwrap();
     let definition =
         orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "preview-review")
             .unwrap()
@@ -239,7 +238,7 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
         let now = std::time::Instant::now();
         orbit_core::test_support::with_delivery_source_clock(
             move || now,
-            || evaluate_auto_task(fixture.runtime.run(), &definition, dry_run, Utc::now()).unwrap(),
+            || evaluate_auto_task(&fixture.runtime, &definition, dry_run, Utc::now()).unwrap(),
         )
     };
     let baseline = evaluate(false);
@@ -258,7 +257,7 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
     git(&fixture, &["add", "."]);
     git(&fixture, &["commit", "--quiet", "-m", "landed candidate"]);
     let after = git(&fixture, &["rev-parse", "HEAD"]);
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .record_direct_landing_intent(&DirectLandingRequest {
             run_id: fixture.input["job_run_id"].as_str().unwrap().into(),
             branch: "main".into(),
@@ -325,6 +324,7 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
     assert_eq!(
         fixture
             .runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -360,7 +360,7 @@ fn a_mapped_guard_sees_the_candidate_not_the_owners_checkout() {
     const TAG: &str = "docs-review";
     let fixture = Fixture::new_with_required_commands(&["true"]);
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task_id,
         TaskUpdateParams {
             tags: Some(vec![TAG.into()]),
@@ -403,7 +403,7 @@ fn a_mapped_guard_sees_the_candidate_not_the_owners_checkout() {
 
     let decide = |head: &str| {
         orbit_engine::review_skip_decision(
-            &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
             &fixture.repo,
             &base,
             head,
@@ -496,7 +496,7 @@ fn seeded_mapped_fixture(tag: &str, paths: &[&str]) -> Fixture {
     fixture.runtime =
         orbit_core::composition::from_roots(&global, &fixture.repo.join(".orbit")).unwrap();
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task_id,
         TaskUpdateParams {
             tags: Some(vec![tag.into()]),
@@ -513,7 +513,7 @@ fn seeded_mapped_fixture(tag: &str, paths: &[&str]) -> Fixture {
 fn seeded_review_skip_tags_cover_grouped_ci_and_reject_unrelated_scripts() {
     let mut allowed =
         seeded_mapped_fixture("auto-task:delivery-code-review", MOVED_AND_FLAT_CI_PATHS);
-    let profiles = allowed.runtime.review_skip_settings();
+    let profiles = allowed.runtime.base().review_skip_settings();
     let expected: Vec<String> = DEFAULT_LIGHT_DELIVERY_PATHS
         .iter()
         .map(|pattern| (*pattern).to_string())

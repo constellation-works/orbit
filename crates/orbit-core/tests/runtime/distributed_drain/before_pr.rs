@@ -75,12 +75,14 @@ fn an_accepted_before_pr_handoff_covers_its_landing() {
     assert_eq!(
         reviewed
             .owner
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
-            .and_then(|snapshot| snapshot
-                .review()
-                .certificate(&reviewed.owner.workspace_id().unwrap(), "follower-attempt"))
+            .and_then(|snapshot| snapshot.review().certificate(
+                &reviewed.owner.base().workspace_id().unwrap(),
+                "follower-attempt"
+            ))
             .unwrap(),
         Some(reviewed.certificate.clone()),
         "the owner's review store holds the follower's certificate"
@@ -105,7 +107,7 @@ fn an_accepted_before_pr_handoff_covers_its_landing() {
 /// sent is recorded in the owner's review store.
 pub(super) struct ReviewedHandoff {
     _root: TempDir,
-    pub(super) owner: OrbitRuntime,
+    pub(super) owner: Run,
     pub(super) repo: PathBuf,
     definition: AutoTaskDefinition,
     pub(super) branch: String,
@@ -154,7 +156,7 @@ impl ReviewedHandoff {
         );
         install_pull_lookup();
         orbit_core::adapter::tool_execution::run_tool(
-            owner.run(),
+            &owner,
             "orbit.auto_task.add",
             json!({
                 "name": CONSUMER,
@@ -171,7 +173,7 @@ impl ReviewedHandoff {
             }),
         )
         .expect("consumer");
-        orbit_core::app::auto_task::auto_task_toggle(owner.run(), CONSUMER, true).unwrap();
+        orbit_core::app::auto_task::auto_task_toggle(&owner, CONSUMER, true).unwrap();
         let definition = orbit_core::app::auto_task::auto_task_show(owner.base(), CONSUMER)
             .unwrap()
             .unwrap();
@@ -202,9 +204,9 @@ impl ReviewedHandoff {
             ..admission_ship_contract()
         };
         let boundary = TaskCoordination::open(
-            owner.sqlite_store().unwrap(),
-            TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap(),
-            owner.workspace_id().unwrap(),
+            owner.stored().sqlite_store().unwrap(),
+            TaskRegistryStore::open(&task_registry_path(&owner.base().global_root())).unwrap(),
+            owner.base().workspace_id().unwrap(),
         )
         .unwrap();
         let request = AdmissionRequest {
@@ -382,7 +384,7 @@ impl ReviewedHandoff {
         };
         let mut handoff = TaskHandoff {
             schema_version: 1,
-            workspace_id: owner.workspace_id().unwrap(),
+            workspace_id: owner.base().workspace_id().unwrap(),
             task_id: task_id.clone(),
             claim_id: claim.claim_id.clone(),
             machine_id: FOLLOWER.into(),
@@ -423,7 +425,7 @@ impl ReviewedHandoff {
                 );
                 let log = orbit_types::workflow::handoff::HandoffValidationLog {
                     schema_version: 1,
-                    workspace_id: owner.workspace_id().unwrap(),
+                    workspace_id: owner.base().workspace_id().unwrap(),
                     task_id: task_id.clone(),
                     claim_id: claim.claim_id.clone(),
                     machine_id: FOLLOWER.into(),
@@ -476,7 +478,7 @@ impl ReviewedHandoff {
             light_delivery: Vec::new(),
         };
         orbit_core::app::review::accept_task_handoff(
-            owner.run(),
+            &owner,
             &worker,
             "handoff",
             handoff,

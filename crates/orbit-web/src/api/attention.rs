@@ -109,7 +109,7 @@ pub(super) async fn list_attention(
         let mut envelope =
             orbit_cmd::hosts::attention_read(&global_root, &env, workspace.as_deref(), operator)?;
         if let Some(core) = registry_core(&state, workspace.as_deref()) {
-            attention::annotate_next_writes(&core, &mut envelope);
+            attention::annotate_next_writes(&core, &mut envelope)?;
         }
         Ok(envelope)
     })

@@ -99,7 +99,7 @@ fn in_isolated_child_with_provider_paths(test: &str) -> bool {
     false
 }
 
-pub(super) fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
+pub(super) fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::Run {
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
     use orbit_core::runtime::context::ActorIdentity;
 
@@ -108,7 +108,7 @@ pub(super) fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRunti
     assert!(roots.global_root.starts_with(fixture._temp.path()));
     orbit_core::runtime::with_actor(
         orbit_cmd::test_support::open_resolved_roots(roots)
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .unwrap(),
         ActorIdentity::human("fixture"),
     )
@@ -190,7 +190,7 @@ fn append_global_config(fixture: &Fixture, toml: &str) {
 /// evaluate the consumer until it settles; the review task it minted, if any.
 pub(super) fn land_and_evaluate(
     fixture: &Fixture,
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     content: &str,
 ) -> Option<String> {
     land_tasks_and_evaluate(fixture, runtime, content, &[])
@@ -200,16 +200,16 @@ pub(super) fn land_and_evaluate(
 /// unattributed one when there are none.
 pub(super) fn land_tasks_and_evaluate(
     fixture: &Fixture,
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::runtime::Run,
     content: &str,
     task_ids: &[String],
 ) -> Option<String> {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(runtime, &definition, false, Utc::now()).unwrap();
     let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let before = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -238,7 +238,7 @@ pub(super) fn land_tasks_and_evaluate(
             .unwrap();
     }
     for _ in 0..3 {
-        let diagnostic = evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
+        let diagnostic = evaluate_auto_task(runtime, &definition, false, Utc::now()).unwrap();
         if let Some(minted) = diagnostic
             .state
             .and_then(|state| state.active)
@@ -462,7 +462,7 @@ fn after_landing_review_mints_exactly_when_the_auto_task_is_enabled() {
     toggle(&fixture, "on");
     let runtime = open_runtime(&fixture);
     let listed = orbit_core::adapter::tool_execution::run_tool_as_human(
-        runtime.run(),
+        &runtime,
         "orbit.auto_task",
         json!({"action": "list"}),
     )
@@ -582,9 +582,9 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let baselined = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -705,9 +705,9 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let baselined = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))
@@ -739,7 +739,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     let recoveries = store
         .read()
         .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
@@ -809,7 +809,7 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    let held = evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
+    let held = evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     assert_eq!(held.reason, "definition_changed");
     assert!(held.refusals.contains(&"branch_changed".to_string()));
     assert_eq!(
@@ -1289,7 +1289,7 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
         )
         .unwrap();
         let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-        let before = runtime.operation_policy().clone();
+        let before = runtime.base().operation_policy().clone();
         let repaired = remove_retired_config_keys(runtime.base()).unwrap();
         assert!(
             repaired
@@ -1301,7 +1301,7 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
             toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(document["review"]["timing"].as_str(), Some(canonical));
         let reloaded = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-        assert_eq!(reloaded.operation_policy(), &before, "{alias}");
+        assert_eq!(reloaded.base().operation_policy(), &before, "{alias}");
         let saved = std::fs::read(&path).unwrap();
         assert!(
             remove_retired_config_keys(reloaded.base())

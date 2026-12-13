@@ -739,6 +739,7 @@ fn agents_scorecard_plain_by_type_and_per_task_distinguish_effort_rows() {
         if let Some(effort) = effort {
             let execution_id = agents.begin_execution(&run_id, "fixture", crew, *effort);
             runtime
+                .stored()
                 .insert_invocation_trace_record(
                     &orbit_core::test_support::fixture_store::InvocationInsertParams {
                         agent_execution_id: Some(execution_id),
@@ -1295,7 +1296,7 @@ fn migrate_backfill_dispatch_effort_attributes_pre_identity_invocations() {
     assert_eq!(rows(), after, "a second run changes nothing");
 
     let runtime = agents.reopen();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let executions = |run_id: &str| {
         store
             .read()
@@ -1400,7 +1401,7 @@ fn migrate_backfill_keeps_unreadable_sibling_on_the_dispatch_row() {
         JobRunState::Failed,
         (now, now + chrono::Duration::seconds(50)),
     );
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     agents.begin_execution(run_id, "claude", "review-crew", Some(ReasoningEffort::Low));
     let dispatch_at = store
         .read()
@@ -1476,7 +1477,7 @@ fn migrate_backfill_keeps_unreadable_sibling_on_the_dispatch_row() {
     );
 
     let runtime = agents.reopen();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let rows = store
         .read()
         .unwrap()
@@ -1687,7 +1688,7 @@ fn migrate_backfill_records_a_launch_its_causal_links_prove() {
     );
 
     let runtime = agents.reopen();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let mut rows: Vec<_> = store
         .read()
         .unwrap()

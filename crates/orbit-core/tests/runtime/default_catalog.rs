@@ -65,6 +65,7 @@ fn published_lists_cover_initialized_defaults_and_owner_pinned_routines() {
     let runtime = orbit_core::composition::from_roots(&global, &workspace)
         .expect("initialized public runtime");
     runtime
+        .host()
         .v2_activity_catalog()
         .expect("the shipped activity catalog must load");
 

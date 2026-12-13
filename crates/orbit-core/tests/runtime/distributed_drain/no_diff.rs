@@ -24,7 +24,7 @@ fn assert_settles_to_review(fixture: &CleanLeaf, handoff: &TaskHandoff, case: &s
 
 fn add_regression_culprit(fixture: &CleanLeaf, title: &str, description: &str) -> String {
     orbit_core::adapter::tool_execution::run_tool(
-        fixture.pair.wire.owner.run(),
+        &fixture.pair.wire.owner,
         "orbit.task.add",
         json!({
             "title": title, "description": description,
@@ -40,7 +40,7 @@ fn add_regression_culprit(fixture: &CleanLeaf, title: &str, description: &str) -
 
 fn unfiled_findings(fixture: &CleanLeaf) -> Value {
     let attached = orbit_core::adapter::tool_execution::run_tool(
-        fixture.pair.wire.owner.run(),
+        &fixture.pair.wire.owner,
         "orbit.task.artifact.get",
         json!({"id": fixture.task, "path": "unfiled-findings.json"}),
     )
@@ -107,7 +107,7 @@ fn a_follower_claims_no_diff_expected_work_files_findings_and_completes_without_
     );
 
     let filed = orbit_core::adapter::tool_execution::run_tool(
-        fixture.bound.run(),
+        &fixture.bound,
         "orbit.task.add",
         json!({
             "title": "Finding from the review chore",
@@ -121,7 +121,7 @@ fn a_follower_claims_no_diff_expected_work_files_findings_and_completes_without_
     let prefix = |id: &str| id.split('-').next().unwrap().to_string();
     assert_eq!(prefix(id), prefix(&fixture.task), "owner prefix: {filed}");
     let stored = orbit_core::adapter::tool_execution::run_tool(
-        fixture.pair.wire.owner.run(),
+        &fixture.pair.wire.owner,
         "orbit.task.show",
         json!({"id": id}),
     )
@@ -173,7 +173,7 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
     coverage.delivery_examinations[0].rationale =
         "The delivery adds an empty function that nothing calls yet.".into();
     fixture.attach(COVERAGE_ARTIFACT, serde_json::to_value(&coverage).unwrap());
-    let refused = orbit_core::test_support::EngineHost::new(fixture.bound.run())
+    let refused = orbit_core::test_support::EngineHost::new(&fixture.bound)
         .attach_claim_validation_log(EVIDENCE_AUTHORITY_ARTIFACT, b"{}".to_vec())
         .expect_err("a worker cannot write the owner's witness");
     assert!(refused.to_string().contains("reserved"), "{refused}");
@@ -209,8 +209,9 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
 
     // Settlement prunes a landed claim's receipts after a week; the proof
     // must not need them, nor the follower's run, which this store lacks.
-    let workspace = owner.workspace_id().unwrap();
+    let workspace = owner.base().workspace_id().unwrap();
     let pruned = owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -224,18 +225,21 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
         })
         .unwrap();
     assert!(pruned > 0, "the claim's mutation receipts existed");
-    assert!(orbit_core::app::run::show_job_run(owner.run(), &fixture.leaf).is_err());
+    assert!(orbit_core::app::run::show_job_run(owner, &fixture.leaf).is_err());
     let accepted_coverage = || {
         RunLifecycle::accepted_automation_coverage(
-            &orbit_core::test_support::EngineHost::new(owner.run()),
+            &orbit_core::test_support::EngineHost::new(owner),
             &fixture.task,
         )
     };
     assert_eq!(accepted_coverage().unwrap(), Some(coverage.clone()));
 
-    let witness_path = find_file(&owner.paths().global_dir, EVIDENCE_AUTHORITY_ARTIFACT)
-        .or_else(|| find_file(&owner.paths().orbit_dir, EVIDENCE_AUTHORITY_ARTIFACT))
-        .expect("the witness file");
+    let witness_path = find_file(
+        &owner.base().paths().global_dir,
+        EVIDENCE_AUTHORITY_ARTIFACT,
+    )
+    .or_else(|| find_file(&owner.base().paths().orbit_dir, EVIDENCE_AUTHORITY_ARTIFACT))
+    .expect("the witness file");
     let foreign = |edit: fn(&mut EvidenceSubmission)| {
         let mut forged = witness.clone();
         edit(&mut forged);
@@ -263,12 +267,12 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
     // itself carry no claimed witness.
     let mut replaced = coverage.clone();
     replaced.findings = vec!["ORB-1".into()];
-    let late = orbit_core::test_support::EngineHost::new(fixture.bound.run())
+    let late = orbit_core::test_support::EngineHost::new(&fixture.bound)
         .attach_claim_validation_log(COVERAGE_ARTIFACT, serde_json::to_vec(&replaced).unwrap())
         .expect_err("a landed claim refuses its worker's put");
     assert!(late.to_string().contains("stale_claim"), "{late}");
     task::update_task_as_human(
-        owner.run(),
+        owner,
         &fixture.task,
         orbit_core::app::task::TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact {
@@ -384,7 +388,7 @@ fn a_claimed_no_diff_expected_skip_runs_no_validation_and_the_owner_lands_it() {
                 "{job}"
             );
             orbit_core::app::review::approve_handoff_as_operator(
-                owner.run(),
+                owner,
                 &accepted.handoff_id,
                 &ExpectedCandidate {
                     candidate_commit: fixture.base.clone(),
@@ -443,7 +447,7 @@ fn an_owner_accepts_a_tagged_skip_that_still_carries_logs_and_checks_them() {
         };
         let path = format!("validation/{}/0.json", handoff.claim_id);
         let content = serde_json::to_vec(&log).unwrap();
-        orbit_core::test_support::EngineHost::new(fixture.bound.run())
+        orbit_core::test_support::EngineHost::new(&fixture.bound)
             .attach_claim_validation_log(&path, content.clone())
             .unwrap();
         handoff.validation.push(HandoffArtifactRef {
@@ -551,7 +555,7 @@ fn a_claimed_delivery_review_files_regression_findings_and_hands_off_the_rest() 
     };
     let file = |culprit: &str| {
         orbit_core::adapter::tool_execution::run_tool(
-            fixture.bound.run(),
+            &fixture.bound,
             "orbit.task.add",
             json!({
                 "title": "Finding from the delivery review",
@@ -568,7 +572,7 @@ fn a_claimed_delivery_review_files_regression_findings_and_hands_off_the_rest() 
         fixture.pair.owner_task(id)["relations"],
         relations(&culprit)
     );
-    let binding = orbit_core::runtime::worker_invocation(fixture.bound.run())
+    let binding = orbit_core::runtime::worker_invocation(&fixture.bound)
         .unwrap()
         .clone();
     assert!(
@@ -819,7 +823,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                 fixture.attach("no-diff.json", report);
             }
             "oversize_log" => {
-                orbit_core::test_support::EngineHost::new(fixture.bound.run())
+                orbit_core::test_support::EngineHost::new(&fixture.bound)
                     .attach_claim_validation_log(
                         "implementation-validation.json",
                         vec![b' '; 1_048_577],
@@ -874,8 +878,8 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
             }
             "removed_tag" => {
                 let owner = &fixture.pair.wire.owner;
-                let path = find_file(&owner.paths().global_dir, "task.yaml")
-                    .or_else(|| find_file(&owner.paths().orbit_dir, "task.yaml"))
+                let path = find_file(&owner.base().paths().global_dir, "task.yaml")
+                    .or_else(|| find_file(&owner.base().paths().orbit_dir, "task.yaml"))
                     .unwrap();
                 let mut envelope: orbit_types::task::TaskEnvelopeV2 =
                     serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -890,7 +894,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                     panic!("NoDiff")
                 };
                 let content = vec![b' '; 1_048_577];
-                orbit_core::test_support::EngineHost::new(fixture.bound.run())
+                orbit_core::test_support::EngineHost::new(&fixture.bound)
                     .attach_claim_validation_log(&evidence.path, content.clone())
                     .unwrap();
                 evidence.sha256 = sha256_hex(&content);
@@ -915,8 +919,8 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                     .unwrap();
                 // Resolve the selected manifest blob in the disposable owner store.
                 let name = Path::new(&file.blob).file_name().unwrap().to_str().unwrap();
-                let blob = find_file(&fixture.pair.wire.owner.paths().global_dir, name)
-                    .or_else(|| find_file(&fixture.pair.wire.owner.paths().orbit_dir, name))
+                let blob = find_file(&fixture.pair.wire.owner.base().paths().global_dir, name)
+                    .or_else(|| find_file(&fixture.pair.wire.owner.base().paths().orbit_dir, name))
                     .unwrap();
                 restore_blob = Some((blob.clone(), std::fs::read(&blob).unwrap()));
                 std::fs::write(blob, b"{").unwrap();
@@ -1039,7 +1043,7 @@ fn claimed_no_diff_requires_a_verifier_checkpoint_and_passing_logs() {
             .unwrap()
             .is_some()
     );
-    let mut binding = orbit_core::runtime::worker_invocation(fixture.bound.run())
+    let mut binding = orbit_core::runtime::worker_invocation(&fixture.bound)
         .unwrap()
         .clone();
     binding.claim_id = "another-claim".into();
@@ -1245,13 +1249,13 @@ fn a_replica_lacking_the_owners_baseline_gate_accepts_and_replays_its_deferral()
         let gate = fixture.gate.as_ref().unwrap().command();
         assert!(
             HostEnvironment::review_baseline_commands(&orbit_core::test_support::EngineHost::new(
-                fixture.pair.follower.run()
+                &fixture.pair.follower
             ))
             .is_empty(),
             "{job}: the replica's own configuration names no baseline gate"
         );
         let gates = HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(
-            fixture.bound.run(),
+            &fixture.bound,
         ));
         assert_eq!(
             gates.source,
@@ -1292,7 +1296,7 @@ fn a_deferral_of_a_replica_only_gate_is_refused_naming_the_owners_gates() {
         let refusal = check_deferral(
             &fixture.deferral(false),
             &HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(
-                fixture.bound.run(),
+                &fixture.bound,
             )),
             &fixture.base,
         )
@@ -1343,7 +1347,7 @@ fn a_claimed_known_red_log_is_accepted_only_on_the_owners_own_base_run() {
         let handoff = fixture.run_clean_pipeline("task_claimed_pr_pipeline");
         let owner = &fixture.pair.wire.owner;
         let artifacts = RunLifecycle::get_task_artifacts(
-            &orbit_core::test_support::EngineHost::new(owner.run()),
+            &orbit_core::test_support::EngineHost::new(owner),
             &fixture.task,
         )
         .unwrap();
@@ -1564,7 +1568,7 @@ fn a_cross_os_known_red_report_from_off_the_owners_branch_is_refused() {
     // The fixture's URL redirect gives the published bare origin its own
     // repository identity; carry the identity the public observer reads.
     delivered.candidate = orbit_engine::observe_published_candidate(
-        &orbit_core::test_support::EngineHost::new(pair.wire.owner.run()),
+        &orbit_core::test_support::EngineHost::new(&pair.wire.owner),
         &pair.owner_repo,
         &delivered.candidate,
     )
@@ -1617,7 +1621,7 @@ fn a_cross_os_known_red_report_from_off_the_owners_branch_is_refused() {
         }),
     )
     .unwrap();
-    let error = orbit_core::test_support::EngineHost::new(pair.wire.owner.run())
+    let error = orbit_core::test_support::EngineHost::new(&pair.wire.owner)
         .run_tool_with_context(
             "orbit.drain.claim.settle",
             json!({"claim_id": delivered.claim_id, "run_id": leaf,
@@ -1698,7 +1702,7 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
         let leaf_runs = red.runs();
         red.runs_as(base);
 
-        deliver_recorded_pull_settlements(pair.follower.run());
+        deliver_recorded_pull_settlements(&pair.follower);
         assert_eq!(
             pair.wire.calls("orbit.drain.claim.settle").len(),
             1,
@@ -1742,7 +1746,7 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
             // The follower delivers the same settlement again once its
             // backoff elapses, and the owner answers the same.
             pair.elapse_settlement_backoff(&fixture.leaf);
-            deliver_recorded_pull_settlements(pair.follower.run());
+            deliver_recorded_pull_settlements(&pair.follower);
             assert_eq!(
                 pair.wire.calls("orbit.drain.claim.settle").len(),
                 2,
@@ -1861,8 +1865,8 @@ fn a_slow_known_red_base_run_converges_to_one_cut_over_settle_retries() {
         })),
         ..SupervisorSeam::default()
     };
-    let settle = |owner: &OrbitRuntime| {
-        orbit_core::test_support::EngineHost::new(owner.run())
+    let settle = |owner: &Run| {
+        orbit_core::test_support::EngineHost::new(owner)
             .run_tool_with_context(
                 "orbit.drain.claim.settle",
                 json!({
@@ -1918,8 +1922,8 @@ fn a_slow_known_red_base_run_converges_to_one_cut_over_settle_retries() {
         let reopened = orbit_core::runtime::with_claim_known_red_budget(
             orbit_core::runtime::with_automation_machine_identity(
                 orbit_core::composition::from_roots(
-                    &owner.paths().global_dir,
-                    &owner.paths().orbit_dir,
+                    &owner.base().paths().global_dir,
+                    &owner.base().paths().orbit_dir,
                 )
                 .unwrap(),
                 Some(OWNER.to_string()),

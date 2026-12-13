@@ -16,7 +16,7 @@ fn windows_style_query_paths_match_canonical_selectors() {
     }
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Selector match".into(),
             description: "A task scoped to one source file.".into(),

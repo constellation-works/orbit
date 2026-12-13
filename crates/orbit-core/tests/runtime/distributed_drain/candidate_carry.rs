@@ -47,9 +47,9 @@ const CARRIED: &str = "fn work() { carried(); }\n";
 /// preserved; resuming it would be reading the wrong machine's run.
 const UNRELATED: &str = "0123456789abcdef0123456789abcdef01234567";
 
-pub(super) fn engine_action(host: &OrbitRuntime, action: &str, input: &Value) -> Value {
+pub(super) fn engine_action(host: &Run, action: &str, input: &Value) -> Value {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host.run()),
+        &orbit_core::test_support::EngineHost::new(host),
         action,
         &json!({}),
         input,
@@ -362,7 +362,7 @@ fn an_uncarried_candidate_is_fresh_elsewhere_with_a_typed_reason() {
 /// documented procedure for a follower's review failure does.
 fn returned_to_backlog(pair: &Pair, task: &str) {
     task::update_task_as_human(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         task,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -375,8 +375,8 @@ fn returned_to_backlog(pair: &Pair, task: &str) {
 
 fn owner_jobs(pair: &Pair) -> Arc<JobRuns> {
     orbit_core::runtime::JobRuns::shared(
-        pair.wire.owner.sqlite_store().unwrap(),
-        pair.wire.owner.workspace_id().unwrap(),
+        pair.wire.owner.stored().sqlite_store().unwrap(),
+        pair.wire.owner.base().workspace_id().unwrap(),
     )
 }
 
@@ -389,8 +389,9 @@ fn owner_run_named(pair: &Pair, run_id: &str, task: &str) {
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .unwrap()
         .run_id;
-    let workspace_id = owner.workspace_id().unwrap();
+    let workspace_id = owner.base().workspace_id().unwrap();
     owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -468,7 +469,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
     let (_, leaf, head, carry) = committed_then_stopped(&pair, &follower, &base, true);
     assert_eq!(carry["carry"], "durable", "{carry}");
     task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "keep claim A",
         task::OperatorRequeueDisposition::Resume,
@@ -482,7 +483,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
     owner_jobs(&pair)
         .finalize_job_run(&local, JobRunState::Cancelled, Utc::now(), None)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(pair.wire.owner.run())
+    orbit_core::test_support::EngineHost::new(&pair.wire.owner)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -492,7 +493,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
         )
         .unwrap();
     let report = task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "local attempt stopped without a candidate",
         task::OperatorRequeueDisposition::Resume,
@@ -529,7 +530,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
     owner_jobs(&pair)
         .finalize_job_run(&current, JobRunState::Cancelled, Utc::now(), None)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(pair.wire.owner.run())
+    orbit_core::test_support::EngineHost::new(&pair.wire.owner)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -539,7 +540,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
         )
         .unwrap();
     task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "use the claim route",
         task::OperatorRequeueDisposition::Resume,
@@ -702,7 +703,7 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
             "dependency_delivery": "ignore",
         }),
     );
-    orbit_core::test_support::EngineHost::new(owner.run())
+    orbit_core::test_support::EngineHost::new(owner)
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -778,7 +779,7 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
 fn hold_superseded(pair: &Pair, task: &str) {
     for status in [TaskStatus::Blocked, TaskStatus::Backlog] {
         task::update_task_as_human(
-            pair.wire.owner.run(),
+            &pair.wire.owner,
             task,
             orbit_core::app::task::TaskUpdateParams {
                 status: Some(status),
@@ -983,7 +984,7 @@ fn a_requeued_claim_continues_its_published_branch_and_pull_request() {
         "the record names the commit, its branch and pull request: {recorded}"
     );
     let requeued = task::requeue_task_as_operator(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task,
         "keep the reviewed candidate",
         task::OperatorRequeueDisposition::Resume,

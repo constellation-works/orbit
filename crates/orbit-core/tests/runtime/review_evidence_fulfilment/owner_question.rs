@@ -153,7 +153,7 @@ exit 0
     );
     std::fs::write(fixture.repo.join("candidate.txt"), "later\n").unwrap();
     git(&fixture, &["commit", "-q", "-am", "moved on"]);
-    EngineHost::new(fixture.runtime.run())
+    EngineHost::new(&fixture.runtime)
         .apply_task_automation_update(
             &fixture.task_id,
             TaskAutomationUpdate {
@@ -199,7 +199,7 @@ fn raise_requeue(fixture: &Fixture) -> DecisionRequest {
         "block_triage".to_string(),
         Utc::now().max(blocked_at),
     );
-    EngineHost::new(fixture.runtime.run())
+    EngineHost::new(&fixture.runtime)
         .apply_task_automation_update(
             &fixture.task_id,
             TaskAutomationUpdate {
@@ -213,7 +213,7 @@ fn raise_requeue(fixture: &Fixture) -> DecisionRequest {
 
 fn answer_requeue(fixture: &Fixture, request: &DecisionRequest) {
     task::answer_decision_request_as_human(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &request.id,
         "1",
         None,
@@ -250,13 +250,13 @@ fn linux_host_requirements_are_recorded_and_fulfilled_while_the_question_is_open
             &probe.detail,
         );
         let deferred = orbit_core::app::review::run_review_evidence_fulfilment_tick(
-            fixture.runtime.run(),
+            &fixture.runtime,
             Utc::now(),
         )
         .unwrap();
         assert!(deferred.dispatched.is_empty(), "{deferred:?}");
         let run = orbit_core::app::run::submit_pipeline_run(
-            fixture.runtime.run(),
+            &fixture.runtime,
             REVIEW_EVIDENCE_FULFILMENT_JOB,
             json!({
                 "task_id": fixture.task_id,
@@ -324,7 +324,7 @@ fn an_answered_question_stays_blocked_until_the_host_evidence_is_recorded() {
             &probe.detail,
         );
         let run = orbit_core::app::run::submit_pipeline_run(
-            fixture.runtime.run(),
+            &fixture.runtime,
             REVIEW_EVIDENCE_FULFILMENT_JOB,
             json!({
                 "task_id": fixture.task_id,

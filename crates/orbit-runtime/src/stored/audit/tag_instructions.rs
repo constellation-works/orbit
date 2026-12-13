@@ -11,7 +11,6 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use crate::RuntimeKernel;
 use crate::stored::Stored;
 
 /// Most activity dispatches one read lists. A run dispatches a handful of
@@ -185,15 +184,6 @@ impl RunTagInstructions {
             .chain(pilot_notes)
             .chain(arms)
             .collect()
-    }
-}
-
-impl RuntimeKernel {
-    pub fn collect_run_tag_instructions(
-        &self,
-        run_id: &str,
-    ) -> Result<RunTagInstructions, OrbitError> {
-        self.stored().collect_run_tag_instructions(run_id)
     }
 }
 

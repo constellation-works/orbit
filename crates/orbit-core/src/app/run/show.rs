@@ -88,7 +88,7 @@ impl<'a> Command<'a, ShownRun> {
     ) -> Self {
         Self::new(
             Operation::command("run", "show").target(Some("job_run"), run_id.map(str::to_owned)),
-            move |core| inspect_run(core.runtime(), run_id, step_id, read, &mut warn),
+            move |core| inspect_run(core.run()?, run_id, step_id, read, &mut warn),
         )
     }
 }

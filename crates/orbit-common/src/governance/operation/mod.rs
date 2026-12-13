@@ -15,7 +15,7 @@
 //! # Layering
 //!
 //! The kernel is deliberately transport-agnostic and runtime-agnostic: it holds
-//! no clap types, no axum types, and no `OrbitRuntime` handle, so it can live in
+//! no clap types, no axum types, and no runtime handle, so it can live in
 //! the leaf crate where every surface can read it. Each surface owns its own
 //! translation:
 //!

@@ -220,6 +220,17 @@ impl PluginBrokerHandle for PluginBroker {
     }
 }
 
+impl crate::Host {
+    /// Each provider launch owns its socket and peer anchor until teardown.
+    pub fn plugin_broker(
+        &self,
+        run_id: &str,
+        dispatch: Arc<dyn BrokerDispatch>,
+    ) -> Result<PluginBroker, OrbitError> {
+        PluginBroker::start(&self.base().global_root(), run_id, dispatch)
+    }
+}
+
 /// Whether `tool` is a built-in read the broker runs on the host.
 pub fn is_host_credentialed_read(tool: &str) -> bool {
     HOST_CREDENTIALED_READS.contains(&tool)

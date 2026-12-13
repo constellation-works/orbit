@@ -3,7 +3,7 @@
 //! other unscoped write stays refused by the claim fence: a comment combined
 //! with any other change, and any write from an agent identity.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -23,10 +23,10 @@ type Refusal<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 /// Put `id` under a follower's live execution claim, as the owner's pull
 /// admission leaves it: in progress, `pulled_by` the claim, with the claim
 /// row in the owner's coordination journal.
-fn claim(runtime: &OrbitRuntime, id: &str) {
+fn claim(runtime: &Run, id: &str) {
     let claim_id = format!("claim-{id}");
     let request_id = format!("request-{id}");
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             id,
             TaskAutomationUpdate {
@@ -61,13 +61,13 @@ fn claim(runtime: &OrbitRuntime, id: &str) {
         "reservation_expires_at": "2099-01-01T00:00:00Z",
         "phase": "claimed"
     });
-    rusqlite::Connection::open(runtime.global_root().join("orbit.db"))
+    rusqlite::Connection::open(runtime.base().global_root().join("orbit.db"))
         .unwrap()
         .execute(
             "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
              VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
             rusqlite::params![
-                runtime.workspace_id().unwrap(),
+                runtime.base().workspace_id().unwrap(),
                 claim_id,
                 claim.to_string(),
                 chrono::Utc::now().to_rfc3339()
@@ -77,8 +77,9 @@ fn claim(runtime: &OrbitRuntime, id: &str) {
 }
 
 /// Every coordination row the owner holds: claims, receipts, reservations.
-fn coordination(runtime: &OrbitRuntime) -> Vec<(String, String, String)> {
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+fn coordination(runtime: &Run) -> Vec<(String, String, String)> {
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     let mut statement = connection
         .prepare(
             "SELECT kind, row_id, payload_json FROM task_coordination_rows
@@ -86,7 +87,7 @@ fn coordination(runtime: &OrbitRuntime) -> Vec<(String, String, String)> {
         )
         .unwrap();
     statement
-        .query_map([runtime.workspace_id().unwrap()], |row| {
+        .query_map([runtime.base().workspace_id().unwrap()], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
         .unwrap()

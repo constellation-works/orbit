@@ -29,8 +29,9 @@ fn verdict_note(schema_version: u32) -> String {
     .to_string()
 }
 
-fn append_verdict(runtime: &crate::OrbitRuntime, task_id: &str, note: String) {
+fn append_verdict(runtime: &crate::runtime::Run, task_id: &str, note: String) {
     runtime
+        .stored()
         .stores()
         .task_records()
         .update(
@@ -66,7 +67,7 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
     }
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "A review finding".into(),
             description: "The review claims a defect.".into(),

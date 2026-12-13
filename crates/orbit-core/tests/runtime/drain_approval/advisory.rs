@@ -33,7 +33,7 @@ fn advisory_findings_are_approved_and_reach_the_worker() {
     // Its artifact keeps advisory findings accessible without spending the
     // brief's comment budget on the full assessment.
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.show",
         json!({"id": task.id}),
     )
@@ -51,7 +51,7 @@ fn advisory_findings_are_approved_and_reach_the_worker() {
     assert_eq!(audit["assessment"]["surface_warnings"], json!([surface]));
     assert_eq!(audit["assessment"]["utility_warnings"], json!([utility]));
     let context = Dispatch::task_context_for_agent_input(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &drain,
         "implement",
         &json!({"task_id": task.id}),
@@ -171,7 +171,7 @@ fn both_promotion_authorities_keep_real_warning_holds() {
             }
             if index == 1 {
                 let shown = orbit_core::adapter::tool_execution::run_tool(
-                    workspace.runtime.run(),
+                    &workspace.runtime,
                     "orbit.task.show",
                     json!({"id": task.id}),
                 )
@@ -225,7 +225,7 @@ fn both_promotion_authorities_keep_real_warning_holds() {
                 assert_eq!(covered[key][0]["decision"], "promote", "{covered}");
                 assert_eq!(workspace.status(&task), TaskStatus::Backlog);
                 let shown = orbit_core::adapter::tool_execution::run_tool(
-                    workspace.runtime.run(),
+                    &workspace.runtime,
                     "orbit.task.show",
                     json!({"id": task.id}),
                 )
@@ -337,7 +337,7 @@ fn dependency_warnings_agree_across_promotion_projection_and_triage() {
         let unfinished =
             workspace.task("unrecorded", &[], &["file:README.md"], TaskComplexity::Low);
         let done = task::add_task(
-            workspace.runtime.run(),
+            &workspace.runtime,
             TaskAddParams {
                 title: "landed prerequisite".into(),
                 description: "Already landed.".into(),
@@ -405,7 +405,7 @@ fn dependency_warnings_agree_across_promotion_projection_and_triage() {
                 assert_eq!(applied["status"], "succeeded", "{applied}");
                 assert_eq!(workspace.status(&task), TaskStatus::Proposed);
                 let shown = orbit_core::adapter::tool_execution::run_tool(
-                    workspace.runtime.run(),
+                    &workspace.runtime,
                     "orbit.task.show",
                     json!({"id": task.id}),
                 )
@@ -566,7 +566,7 @@ fn foreign_prerequisite_warning_hold_releases_after_completion() {
             "{selection}"
         );
         let shown = orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.show",
             json!({"id": held_task.id}),
         )
@@ -598,12 +598,12 @@ fn foreign_prerequisite_warning_hold_releases_after_completion() {
     );
     let row = task::get_task_row(workspace.runtime.stored(), &task.id).unwrap();
     assert!(
-        orbit_core::app::run::escalation_triage_eligibility_json(workspace.runtime.run(), &row)
+        orbit_core::app::run::escalation_triage_eligibility_json(&workspace.runtime, &row)
             .unwrap()
             .is_none()
     );
     let submitted = orbit_core::app::run::submit_explicit_escalation_triage(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         Some("operator"),
         JobRunTrigger::cli(),
@@ -617,14 +617,14 @@ fn foreign_prerequisite_warning_hold_releases_after_completion() {
     for held_task in [&missing, &still_held] {
         let row = task::get_task_row(workspace.runtime.stored(), &held_task.id).unwrap();
         let eligibility =
-            orbit_core::app::run::escalation_triage_eligibility_json(workspace.runtime.run(), &row)
+            orbit_core::app::run::escalation_triage_eligibility_json(&workspace.runtime, &row)
                 .unwrap()
                 .unwrap();
         assert_eq!(eligibility["available"], true, "{eligibility}");
         assert_eq!(eligibility["reason"], "qualifies", "{eligibility}");
     }
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.show",
         json!({"id": task.id}),
     )
@@ -655,7 +655,7 @@ fn foreign_prerequisite_warning_hold_releases_after_completion() {
             "{selection}"
         );
         let shown = orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.show",
             json!({"id": held_task.id}),
         )
@@ -719,7 +719,7 @@ fn explicit_start_prerequisites_hold_until_repilot_clears_them() {
     );
     assert_eq!(workspace.status(&task), TaskStatus::Proposed);
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.show",
         json!({"id": task.id}),
     )
@@ -737,7 +737,7 @@ fn explicit_start_prerequisites_hold_until_repilot_clears_them() {
             .any(|w| w["text"].as_str().unwrap().contains("Experiment verdict"))
     );
     orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(), "orbit.task.update", json!({
+        &workspace.runtime, "orbit.task.update", json!({
         "id": task.id, "description": "The operator lifted the start requirements.", "model": "codex"
     })).unwrap();
     let current = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
@@ -868,7 +868,7 @@ fn transitive_dependency_warnings_agree_and_release_warning_holds() {
                 assert_eq!(workspace.status(&task), TaskStatus::Proposed);
 
                 let shown = orbit_core::adapter::tool_execution::run_tool(
-                    workspace.runtime.run(),
+                    &workspace.runtime,
                     "orbit.task.show",
                     json!({"id": task.id}),
                 )
@@ -1000,7 +1000,7 @@ fn transitive_dependency_warnings_agree_and_release_warning_holds() {
             "{selection}"
         );
         let shown = orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.show",
             json!({"id": held_task.id}),
         )
@@ -1031,7 +1031,7 @@ fn transitive_dependency_warnings_agree_and_release_warning_holds() {
         },
     );
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.show",
         json!({"id": task.id}),
     )
@@ -1062,7 +1062,7 @@ fn transitive_dependency_warnings_agree_and_release_warning_holds() {
             "{selection}"
         );
         let shown = orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.show",
             json!({"id": held_task.id}),
         )

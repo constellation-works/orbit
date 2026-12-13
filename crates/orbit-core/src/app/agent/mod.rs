@@ -339,7 +339,6 @@ impl App for AgentApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(
                 core,
@@ -347,30 +346,29 @@ impl App for AgentApp {
                 input,
                 |runtime, input, caller| operation::dispatch(runtime, verb, input, caller),
             )?),
-            Command::Rank(query) => Outcome::Value(rank::rank(runtime, &query)?),
+            Command::Rank(query) => Outcome::Value(rank::rank(core.run()?, &query)?),
             Command::RankCalibrate(query) => {
-                Outcome::Value(rank::agent_rank_calibrate(runtime, &query)?)
+                Outcome::Value(rank::agent_rank_calibrate(core.run()?, &query)?)
             }
             Command::VisionProbe {
                 crews,
                 timeout_seconds,
             } => Outcome::VisionProbe(crate::app::agent::vision_probe(
-                runtime,
+                core.run()?,
                 &crews,
                 timeout_seconds,
             )?),
-            Command::Scan => Outcome::Scan(Box::new(api::agent_scan(runtime)?)),
-            Command::TaskTypes => Outcome::TaskTypes(runtime.base().task_types().to_vec()),
-            Command::RankSeasons => Outcome::RankSeasons(rank::agent_rank_seasons(runtime.base())?),
+            Command::Scan => Outcome::Scan(Box::new(api::agent_scan(core.run()?)?)),
+            Command::TaskTypes => Outcome::TaskTypes(core.base().task_types().to_vec()),
+            Command::RankSeasons => Outcome::RankSeasons(rank::agent_rank_seasons(core.base())?),
             Command::CiFailures(query) => {
-                Outcome::Value(ci_failure::ci_failure_records(runtime.stored(), &query)?)
+                Outcome::Value(ci_failure::ci_failure_records(core.stored()?, &query)?)
             }
             Command::CrewDiscovery {
                 workspace_id,
                 owner_machine_id,
             } => Outcome::CrewDiscovery(
-                runtime
-                    .base()
+                core.base()
                     .crew_discovery(&workspace_id, owner_machine_id)?,
             ),
         })

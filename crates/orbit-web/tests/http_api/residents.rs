@@ -131,15 +131,15 @@ fn resident_reads_report_checkpoint_comment_time_and_keep_empty_state_with_notic
             });
             let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
                 &fixture_store::maintenance::task_registry::task_registry_path(
-                    &fixture.runtime.global_root(),
+                    &fixture.runtime.base().global_root(),
                 ),
             )
             .unwrap();
             let history =
                 fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
                     registry,
-                    fixture.runtime.workspace_id().unwrap(),
-                    fixture.runtime.sqlite_store().unwrap(),
+                    fixture.runtime.base().workspace_id().unwrap(),
+                    fixture.runtime.stored().sqlite_store().unwrap(),
                 )
                 .unwrap()
                 .task
@@ -292,7 +292,7 @@ fn operator_sets_up_an_active_mandate_from_the_dashboard_alone() {
                 "a widening needs your words authorizing it; they are recorded verbatim on the grant request",
                 "{unquoted}"
             );
-            let untouched = resident::show_resident_mandate(fixture.runtime.run(), &id).unwrap();
+            let untouched = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
             assert_eq!(untouched["authority"]["revision"], 0, "{untouched}");
             assert_eq!(untouched["open_requests"], json!([]), "{untouched}");
             assert_eq!(
@@ -330,7 +330,7 @@ fn operator_sets_up_an_active_mandate_from_the_dashboard_alone() {
             assert_eq!(toggled["changed"], true, "{toggled}");
 
             // `orbit resident show` reads the same tool.
-            let shown = resident::show_resident_mandate(fixture.runtime.run(), &id).unwrap();
+            let shown = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
             assert_eq!(shown["state"], "active", "{shown}");
             assert_eq!(
                 shown["effective_authority"],
@@ -472,7 +472,7 @@ fn dashboard_grant_with_add_and_deadline_records_two_changes() {
             ));
             assert_eq!(granted["outcome"], "granted_and_narrowed", "{granted}");
 
-            let shown = resident::show_resident_mandate(fixture.runtime.run(), &id).unwrap();
+            let shown = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
             assert_eq!(
                 shown["effective_authority"],
                 json!({"rights": ["dispatch"], "workspaces": ["fixture"]}),
@@ -538,7 +538,7 @@ fn dashboard_mixed_grant_reports_applied_widening_when_deadline_is_refused() {
                     json!({"rights": ["dispatch"], "workspaces": ["fixture"]}),
                     "{result}"
                 );
-                let shown = resident::show_resident_mandate(fixture.runtime.run(), id).unwrap();
+                let shown = resident::show_resident_mandate(&fixture.runtime, id).unwrap();
                 assert_eq!(shown["effective_authority"], result["effective_authority"]);
                 assert_eq!(shown["mandate"]["deadline"], "2030-01-01T00:00:00Z");
                 assert_eq!(shown["authority"]["granted"].as_array().unwrap().len(), 1);
@@ -600,7 +600,7 @@ fn dashboard_mixed_grant_with_already_held_widening_reports_unchanged_when_deadl
                        "quote": "Dispatch in fixture."}),
             ));
             assert_eq!(granted["outcome"], "granted", "{granted}");
-            let before = resident::show_resident_mandate(fixture.runtime.run(), &id).unwrap();
+            let before = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
             assert_eq!(before["authority"]["revision"], 1, "{before}");
             assert_eq!(before["mandate"]["deadline"], "2030-01-01T00:00:00Z");
 
@@ -628,7 +628,7 @@ fn dashboard_mixed_grant_with_already_held_widening_reports_unchanged_when_deadl
                     json!({"rights": ["dispatch"], "workspaces": ["fixture"]}),
                     "{result}"
                 );
-                let shown = resident::show_resident_mandate(fixture.runtime.run(), &id).unwrap();
+                let shown = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
                 assert_eq!(shown["authority"], before["authority"], "{shown}");
                 assert_eq!(shown["mandate"]["deadline"], "2030-01-01T00:00:00Z");
             }
@@ -776,7 +776,7 @@ fn every_resident_action_is_audited_at_the_dashboard_boundary() {
             // A request another caller raised is answered from the view's
             // decision action, which an agent session may not use.
             let raised = orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.resident.grant",
                 json!({"task_id": id, "add": ["merge"], "quote": "Merge reviewed PRs."}),
             )
@@ -802,7 +802,7 @@ fn every_resident_action_is_audited_at_the_dashboard_boundary() {
             ));
             assert_eq!(control("stop", json!({}))["state"], "ended");
 
-            let shown = resident::show_resident_mandate(fixture.runtime.run(), &id).unwrap();
+            let shown = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
             assert_eq!(shown["state"], "ended", "{shown}");
             assert_eq!(shown["status"], "review", "{shown}");
             assert_eq!(
@@ -845,7 +845,7 @@ fn ended_resident_reads_use_the_ending_event() {
                 &format!("/api/residents/{archived}/control{WS}"),
                 json!({"action": "wake", "reason": "Earlier wake"}),
             ));
-            task::archive_task_as_operator(fixture.runtime.run(), &archived, false).unwrap();
+            task::archive_task_as_operator(&fixture.runtime, &archived, false).unwrap();
             let history = task::get_task_history(fixture.runtime.stored(), &archived).unwrap();
             let archive_at = history
                 .iter()
@@ -905,7 +905,7 @@ fn resident_list_routine_ignores_unrelated_registered_workspaces() {
 
             // One workspace holds a distinct valid resident-cycle routine.
             let twin = add_workspace(&fixture, "ws_twin", "twin");
-            let twin_routines = twin.paths().orbit_dir.join("routines");
+            let twin_routines = twin.base().paths().orbit_dir.join("routines");
             fs::create_dir_all(&twin_routines).unwrap();
             fs::write(
                 twin_routines.join("resident_cycle.yaml"),
@@ -916,7 +916,7 @@ fn resident_list_routine_ignores_unrelated_registered_workspaces() {
             // even declaring the same name; neither loads into the host
             // scheduler, so neither may collide with the selected routine.
             let malformed = add_workspace(&fixture, "ws_malformed", "malformed");
-            let malformed_routines = malformed.paths().orbit_dir.join("routines");
+            let malformed_routines = malformed.base().paths().orbit_dir.join("routines");
             fs::create_dir_all(&malformed_routines).unwrap();
             fs::write(malformed_routines.join("broken.yaml"), "not: [valid: yaml").unwrap();
             fs::write(
@@ -929,7 +929,11 @@ fn resident_list_routine_ignores_unrelated_registered_workspaces() {
             .unwrap();
             // Another has a routines directory that cannot be read.
             let broken = add_workspace(&fixture, "ws_broken", "broken");
-            fs::write(broken.paths().orbit_dir.join("routines"), "not a directory").unwrap();
+            fs::write(
+                broken.base().paths().orbit_dir.join("routines"),
+                "not a directory",
+            )
+            .unwrap();
 
             let with_others_all =
                 json_ok(server.get("/api/residents?all=true&workspace=ws_http_fixture"));
@@ -988,7 +992,7 @@ fn resident_list_drops_colliding_routine_in_sync_with_routines_and_toggle() {
             // Register a second active local workspace defining a loadable
             // routine with the exact same name and job (even while disabled).
             let twin = add_workspace(&fixture, "ws_twin", "twin");
-            let twin_routines = twin.paths().orbit_dir.join("routines");
+            let twin_routines = twin.base().paths().orbit_dir.join("routines");
             fs::create_dir_all(&twin_routines).unwrap();
             fs::copy(
                 fixture.work.join("routines/resident_cycle.yaml"),
@@ -1171,7 +1175,7 @@ fn resident_routine_resolves_catalog_id_when_partition_id_differs() {
             let server = fixture.server(true);
 
             let twin = add_workspace(&fixture, "ws_twin", "twin");
-            let twin_routines = twin.paths().orbit_dir.join("routines");
+            let twin_routines = twin.base().paths().orbit_dir.join("routines");
             fs::create_dir_all(&twin_routines).unwrap();
             let template =
                 fs::read_to_string(fixture.work.join("routines/resident_cycle.yaml")).unwrap();

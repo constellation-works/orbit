@@ -160,7 +160,7 @@ fn lexical_task_candidates(
     let candidate_limit = limit.saturating_mul(2).max(limit);
     let mut seen = BTreeSet::new();
     let mut candidates = Vec::with_capacity(candidate_limit);
-    let lexical = match rt.stores().lexical_index().store() {
+    let lexical = match rt.stores().lexical_index()?.store() {
         Ok(index) if index.has_source_kind(SOURCE_KIND_TASK)? => Some(index),
         _ => None,
     };

@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_store::contract::{
     AdmissionRunContext, ClaimInspection, ExecutionClaim, ExecutionClaimPhase,
 };
@@ -11,11 +11,15 @@ use serde_json::Value;
 use super::support::{Fixture, Server, error_code, isolated};
 
 pub(super) fn owner_state_with_claims(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     claims: impl IntoIterator<Item = (String, String, ExecutionClaimPhase)>,
 ) {
-    let workspace_id = runtime.workspace_id().expect("workspace id");
-    let connection = runtime.sqlite_store().expect("sqlite store").connection();
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
+    let connection = runtime
+        .stored()
+        .sqlite_store()
+        .expect("sqlite store")
+        .connection();
     let connection = connection.lock().expect("sqlite connection");
     for (claim_id, task_id, phase) in claims {
         let now = Utc::now().to_rfc3339();
@@ -551,7 +555,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                 let fixture = Fixture::new();
                 let runtime = &fixture.runtime;
                 let task = task::add_task(
-                    runtime.run(),
+                    runtime,
                     TaskAddParams {
                         title: "Review handoff".into(),
                         status: Some(TaskStatus::Backlog),
@@ -561,7 +565,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                 .unwrap();
                 for status in [TaskStatus::InProgress, TaskStatus::Review] {
                     task::update_task_as_human(
-                        runtime.run(),
+                        runtime,
                         &task.id,
                         TaskUpdateParams {
                             status: Some(status),
@@ -575,7 +579,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                 super::support::bind_task_run_to_host(&fixture, &task.id, "run-fixture");
                 let mut pulled = TaskHistoryEntry::new(Utc::now(), "fixture", "pulled_by");
                 pulled.note = Some(json!({"claim_id":"claim-fixture"}).to_string());
-                orbit_core::test_support::EngineHost::new(runtime.run())
+                orbit_core::test_support::EngineHost::new(runtime)
                     .apply_task_automation_update(
                         &task.id,
                         TaskAutomationUpdate {
@@ -601,7 +605,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                     Utc::now(),
                 );
                 if has_decision {
-                    orbit_core::test_support::EngineHost::new(runtime.run())
+                    orbit_core::test_support::EngineHost::new(runtime)
                         .apply_task_automation_update(
                             &task.id,
                             TaskAutomationUpdate {
@@ -619,7 +623,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                         ExecutionClaimPhase::HandedOff,
                     )],
                 );
-                let workspace = runtime.workspace_id().unwrap();
+                let workspace = runtime.base().workspace_id().unwrap();
                 let candidate = json!({
                     "repository": "owner/repo", "source_branch": "orbit/task",
                     "base_branch": "agent-main", "landing_branch": "agent-main",
@@ -636,7 +640,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                     "execution_summary": "Ready", "validation": []
                 });
                 let now = Utc::now().to_rfc3339();
-                let store = runtime.sqlite_store().unwrap();
+                let store = runtime.stored().sqlite_store().unwrap();
                 {
                     let conn = store.connection();
                     let conn = conn.lock().unwrap();
@@ -780,8 +784,12 @@ fn handoff_approval_respects_open_revision_decisions() {
     );
 }
 
-fn coordination_row_count(runtime: &OrbitRuntime) -> i64 {
-    let connection = runtime.sqlite_store().expect("sqlite store").connection();
+fn coordination_row_count(runtime: &Run) -> i64 {
+    let connection = runtime
+        .stored()
+        .sqlite_store()
+        .expect("sqlite store")
+        .connection();
     let connection = connection.lock().expect("sqlite connection");
     connection
         .query_row("SELECT COUNT(*) FROM task_coordination_rows", [], |row| {
@@ -792,8 +800,12 @@ fn coordination_row_count(runtime: &OrbitRuntime) -> i64 {
 
 /// Give a fixture claim's lifecycle row raw-only evidence: a steering
 /// watermark the console never renders.
-fn add_raw_steering_evidence(runtime: &OrbitRuntime, claim_id: &str) {
-    let connection = runtime.sqlite_store().expect("sqlite store").connection();
+fn add_raw_steering_evidence(runtime: &Run, claim_id: &str) {
+    let connection = runtime
+        .stored()
+        .sqlite_store()
+        .expect("sqlite store")
+        .connection();
     let connection = connection.lock().expect("sqlite connection");
     let payload: String = connection
         .query_row(
@@ -849,7 +861,7 @@ fn owner_tool_and_console_project_the_same_claim_inspection() {
             let rows_before = coordination_row_count(&fixture.runtime);
 
             let raw = orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.drain.claims",
                 serde_json::json!({}),
             )
@@ -945,7 +957,7 @@ fn owner_tool_and_console_project_the_same_claim_inspection() {
 
             let replica = Fixture::replica_of("hm_fixture_remote");
             let refused = orbit_core::adapter::tool_execution::run_tool(
-                replica.runtime.run(),
+                &replica.runtime,
                 "orbit.drain.claims",
                 serde_json::json!({}),
             )

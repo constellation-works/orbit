@@ -4,13 +4,13 @@ use orbit_common::protocol::yaml::parse_auto_task_yaml;
 use orbit_types::task::{TaskArtifact, TaskStatus};
 use orbit_types::workflow::{SWEEP_CURSOR_ARTIFACT, SkipIfUnchanged, SweepCursorSelector};
 
-use crate::OrbitRuntime;
 use crate::app::auto_task::change_probe::newest_completed_sweep;
 use crate::app::auto_task::{DEFAULT_AUTO_TASK_FILES, render_default_auto_task};
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
+use crate::runtime::Run;
 
-fn runtime() -> OrbitRuntime {
+fn runtime() -> Run {
     crate::composition::in_memory().expect("build in-memory runtime")
 }
 
@@ -25,9 +25,9 @@ fn precondition(tags: &[&str], legacy_tags: &[&str]) -> SkipIfUnchanged {
 }
 
 /// One completed sweep chore carrying `tags`, with an optional cursor artifact.
-fn completed_sweep(runtime: &OrbitRuntime, tags: &[&str], cursor: Option<&str>) -> String {
+fn completed_sweep(runtime: &Run, tags: &[&str], cursor: Option<&str>) -> String {
     let task = task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: "Review recently merged changes".to_string(),
             tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
@@ -38,7 +38,7 @@ fn completed_sweep(runtime: &OrbitRuntime, tags: &[&str], cursor: Option<&str>) 
     .expect("add sweep");
     if let Some(content) = cursor {
         task::update_task(
-            runtime.run(),
+            runtime,
             &task.id,
             TaskUpdateParams {
                 upsert_artifacts: vec![TaskArtifact::from_text(
@@ -51,7 +51,7 @@ fn completed_sweep(runtime: &OrbitRuntime, tags: &[&str], cursor: Option<&str>) 
         .expect("attach cursor artifact");
     }
     task::force_update_task_with_identity(
-        runtime.run(),
+        runtime,
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),

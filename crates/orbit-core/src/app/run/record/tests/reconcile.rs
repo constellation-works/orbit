@@ -17,7 +17,6 @@ use std::process::{Child, Command, Stdio};
 
 use super::drain_cancel::in_progress_task;
 use super::run::{insert_pending_run, test_runtime};
-use crate::OrbitRuntime;
 use crate::app::run::JobRunCancelOutcome;
 use crate::app::run::WORKER_EXIT_AUDIT;
 use crate::app::run::record::WORKER_TERMINATED_ERROR_CODE;
@@ -25,6 +24,7 @@ use crate::app::run::record::action::{CANCELLATION_REQUEST_AUDIT, CancellationRe
 use crate::app::run::record::owner::signal_run_owner_process;
 use crate::app::run::record::root_cause::{RunFailureContextProfile, RunFailureRead};
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::run_isolated_test;
 
 /// What preservation must not change: the branch, both distinct file versions,
@@ -53,8 +53,8 @@ pub(super) fn spawn_process() -> Child {
 }
 
 /// `run` owned by `owner`, past the startup grace that shields a new owner.
-pub(super) fn mark_running(runtime: &OrbitRuntime, run: &JobRun, owner: &Child) -> JobRun {
-    let jobs = runtime.stores().jobs();
+pub(super) fn mark_running(runtime: &Run, run: &JobRun, owner: &Child) -> JobRun {
+    let jobs = runtime.stored().stores().jobs();
     jobs.mark_job_run_running(
         &run.run_id,
         Utc::now() - chrono::Duration::seconds(30),
@@ -87,7 +87,7 @@ fn reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller() 
     });
 
     let result = crate::app::run::record::drain_cancel::cancel_job_run_with_options_and_signal(
-        runtime.run(),
+        &runtime,
         &run.run_id,
         CancellationRequest {
             actor: "dashboard",
@@ -100,7 +100,7 @@ fn reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller() 
         |target| {
             let outcome = signal_run_owner_process(target)?;
             supervisor.join().expect("supervisor thread");
-            let observed = crate::app::run::show_job_run(runtime.run(), &target.run_id)?;
+            let observed = crate::app::run::show_job_run(&runtime, &target.run_id)?;
             assert_eq!(
                 observed.state,
                 JobRunState::Running,
@@ -118,7 +118,7 @@ fn reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller() 
         Some("terminated_process_group")
     );
     assert_eq!(
-        crate::app::run::show_job_run(runtime.run(), &run.run_id)
+        crate::app::run::show_job_run(&runtime, &run.run_id)
             .expect("show run")
             .state,
         JobRunState::Cancelled
@@ -204,8 +204,7 @@ fn reconciliation_interrupts_a_dead_owner_once_its_cancellation_cannot_finish() 
             .expect("record failure");
         }
 
-        let reconciled =
-            crate::app::run::show_job_run(runtime.run(), &run.run_id).expect("show run");
+        let reconciled = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
         assert_eq!(reconciled.state, JobRunState::Interrupted, "{case}");
         assert_eq!(
             reconciled
@@ -304,9 +303,9 @@ fn reconciliation_keeps_a_rescue_candidate_for_a_host_manager_stopped_worker() {
 
 /// Reconcile a dead worker whose stop `record_stop` records, and check the
 /// run is held with its candidate kept under the rescue ref.
-fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&OrbitRuntime, &JobRun)) {
+fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&Run, &JobRun)) {
     let (_root, runtime) = test_runtime();
-    let repo = runtime.paths().repo_root.clone();
+    let repo = runtime.base().paths().repo_root.clone();
     git(&repo, &["init", "-q", "-b", "main"]);
     std::fs::write(repo.join("tracked.txt"), "base\n").expect("tracked file");
     git(&repo, &["add", "tracked.txt"]);
@@ -348,7 +347,7 @@ fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&OrbitR
     owner.wait().expect("reap owner");
     record_stop(&runtime, &running);
 
-    let shown = crate::app::run::show_job_run(runtime.run(), &run.run_id).expect("show run");
+    let shown = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
     assert_eq!(shown.state, JobRunState::Held);
     assert_eq!(
         shown
@@ -398,14 +397,14 @@ fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&OrbitR
     assert!(!worktree.exists());
     assert_eq!(git(&repo, &["rev-parse", &rescue_ref]), commit);
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         crate::app::task::TaskAddParams {
             title: "Stopped worker task".into(),
             ..Default::default()
         },
     )
     .expect("add task");
-    let retained = task::retained_candidate(runtime.run(), &task, Some(&run.run_id), Some(&shown));
+    let retained = task::retained_candidate(&runtime, &task, Some(&run.run_id), Some(&shown));
     assert!(
         retained.summary().contains(&rescue_ref),
         "{}",
@@ -520,8 +519,7 @@ fn reconciliation_holds_a_worker_the_host_manager_stopped() {
         )
         .expect("record worker exit");
 
-        let reconciled =
-            crate::app::run::show_job_run(runtime.run(), &run.run_id).expect("show run");
+        let reconciled = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
         let code = reconciled
             .steps
             .last()
@@ -532,7 +530,7 @@ fn reconciliation_holds_a_worker_the_host_manager_stopped() {
             .and_then(|step| step.error_message.as_deref())
             .unwrap_or("");
         let context = crate::app::run::run_failure_context(
-            runtime.run(),
+            &runtime,
             &reconciled,
             None,
             RunFailureContextProfile::AllFailedLeaves(RunFailureRead::Observe),
@@ -592,7 +590,7 @@ fn init_candidate_repo(root: &std::path::Path, name: &str) -> std::path::PathBuf
     repo
 }
 
-fn bind_candidate_run(runtime: &OrbitRuntime, repo: &std::path::Path) -> JobRun {
+fn bind_candidate_run(runtime: &Run, repo: &std::path::Path) -> JobRun {
     let run = insert_pending_run(runtime, "task_pr_pipeline");
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
     state.pipeline["worktree"] = json!({"workspace_path": repo});

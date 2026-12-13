@@ -5,9 +5,9 @@
 mod accessors;
 pub mod admission;
 mod authorization;
-pub(crate) mod context;
 pub mod exec;
 pub mod forge;
+mod open;
 pub mod plugin;
 mod probes;
 pub mod resource;
@@ -79,11 +79,11 @@ pub struct Host {
     pub(crate) execution: OrbitExecutionAssets,
     /// Host lifecycle signals unattended admission consults before starting
     /// new work [ORB-12968]. The platform probe by default; tests inject one.
-    pub(crate) host_signals: Arc<dyn HostSignalProbe>,
+    pub(crate) host_signals: Arc<OnceLock<Arc<dyn HostSignalProbe>>>,
     /// Forge that closes a task's Orbit-authored PRs on its terminal
     /// decision. `gh` by default; tests inject a fake.
-    pub(crate) task_pr_forge: Arc<dyn TaskPrForge>,
-    pub(crate) host_resources: Arc<HostResourceMonitor>,
+    pub(crate) task_pr_forge: Arc<OnceLock<Arc<dyn TaskPrForge>>>,
+    pub(crate) host_resources: Arc<OnceLock<Arc<HostResourceMonitor>>>,
     /// The host's resource profiles, shared by clones and kept across
     /// admission passes until a delivery finishes.
     pub(crate) resource_profiles: Arc<ResourceProfileCache>,
@@ -111,7 +111,7 @@ pub struct Host {
     /// before the recheck interval. Held in this process; shared by clones.
     pub(crate) pr_repair_checks: PrRepairChecks,
     // Declared last so the probes stop before the stores below close.
-    stored: Stored,
+    stored: Arc<Stored>,
 }
 
 impl Host {
@@ -120,16 +120,13 @@ impl Host {
     pub(crate) fn new(
         stored: Stored,
         execution: OrbitExecutionAssets,
-        host_resources: Arc<HostResourceMonitor>,
-        host_signals: Arc<dyn HostSignalProbe>,
-        task_pr_forge: Arc<dyn TaskPrForge>,
         browser_kit_home: Option<PathBuf>,
     ) -> Self {
         Self {
             execution,
-            host_signals,
-            task_pr_forge,
-            host_resources,
+            host_signals: Arc::default(),
+            task_pr_forge: Arc::default(),
+            host_resources: Arc::default(),
             resource_profiles: Arc::default(),
             host_load: Arc::default(),
             admission_policy: Arc::default(),
@@ -140,7 +137,7 @@ impl Host {
             claim_known_red_budget: Duration::from_secs(600),
             validated_trees: Arc::default(),
             pr_repair_checks: Arc::default(),
-            stored,
+            stored: Arc::new(stored),
         }
     }
 
@@ -155,6 +152,11 @@ impl Host {
     }
 
     pub(crate) fn stored_mut(&mut self) -> &mut Stored {
-        &mut self.stored
+        Arc::make_mut(&mut self.stored)
+    }
+
+    pub fn map_stored(mut self, update: impl FnOnce(Stored) -> Stored) -> Self {
+        self.stored = Arc::new(update(Arc::unwrap_or_clone(self.stored)));
+        self
     }
 }

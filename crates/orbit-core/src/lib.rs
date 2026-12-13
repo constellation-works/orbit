@@ -1,7 +1,7 @@
 //! Directional apps, units, adapters, bootstrap, and composition over the
 //! `orbit-runtime` kernel.
 //!
-//! This crate assembles all subsystems into the `OrbitRuntime` and owns the
+//! This crate composes runtime layers on demand and owns the
 //! use cases. Composition loads resolved config and joins bootstrap, apps,
 //! adapters, and the runtime kernel.
 //!
@@ -14,9 +14,8 @@
 //! `orbit-cmd` names is re-exported from the app that owns its subject.
 //!
 //! Shared use cases live in `unit`, one-shot data migrations in `migrate`,
-//! protocol translation in `adapter`, and the runtime kernel is the
-//! `orbit-runtime` crate, which `runtime` re-exports inside this crate beside
-//! the `OrbitRuntime` that owns it. The kernel never calls a use case: a
+//! protocol translation in `adapter`, and the four runtime layers in the
+//! `orbit-runtime` crate, re-exported internally by `runtime`. A
 //! mechanism that needs a use case's answer takes it as an argument, and a
 //! flow that needs both lives here. These modules are crate-private in a
 //! shipped build.
@@ -215,7 +214,7 @@ pub mod test_support {
 
     /// The workspace handle a fixture seeds and inspects directly, beneath
     /// the `Core` its server is given.
-    pub type FixtureRuntime = crate::OrbitRuntime;
+    pub type FixtureRuntime = crate::runtime::Run;
 
     /// Whether a persisted CI sweep provides resolution evidence.
     pub fn has_ci_sweep_resolution(
@@ -262,7 +261,9 @@ pub mod test_support {
 
     /// The workspace handle beneath `core`, for a fixture's assertions.
     pub fn fixture_runtime(core: &crate::Core) -> FixtureRuntime {
-        crate::runtime::from_run(core.runtime().clone())
+        core.run()
+            .unwrap_or_else(|err| panic!("open fixture run: {err}"))
+            .clone()
     }
 
     /// Open a runtime over `global_root` and the workspace `.orbit` directory
@@ -270,16 +271,16 @@ pub mod test_support {
     pub fn runtime_from_roots(
         global_root: &std::path::Path,
         workspace_root: &std::path::Path,
-    ) -> Result<crate::OrbitRuntime, crate::OrbitError> {
+    ) -> Result<crate::runtime::Run, crate::OrbitError> {
         crate::composition::from_roots(global_root, workspace_root)
     }
 
     /// Supply a different caller snapshot while keeping the fixture's runtime state.
     pub fn with_runtime_env(
-        runtime: crate::OrbitRuntime,
+        runtime: crate::runtime::Run,
         env: orbit_common::Env,
-    ) -> crate::OrbitRuntime {
-        crate::runtime::from_kernel(crate::runtime::into_kernel(runtime).with_test_env(env))
+    ) -> crate::runtime::Run {
+        runtime.map_host(|host| host.with_test_env(env))
     }
 
     /// Serve the production broker dispatch in an isolated test whose peer is the test process.
@@ -288,16 +289,14 @@ pub mod test_support {
         runtime: &crate::runtime::Run,
         run: orbit_engine::PluginBrokerRun,
     ) -> Result<crate::runtime::plugin::broker::PluginBroker, orbit_common::OrbitError> {
-        use crate::runtime::plugin::broker::{PeerAnchor, PluginBroker};
+        use crate::runtime::plugin::broker::PeerAnchor;
         let peer = orbit_common::process::ancestry::process_start_key(std::process::id())
             .ok_or_else(|| orbit_common::OrbitError::Execution("test process has exited".into()))?;
         let run_id = run.run_id.clone();
         let dispatch = crate::adapter::command::RunDispatch::new(runtime.clone(), run);
-        let broker = PluginBroker::start(
-            &runtime.base().global_root(),
-            &run_id,
-            std::sync::Arc::new(dispatch),
-        )?;
+        let broker = runtime
+            .host()
+            .plugin_broker(&run_id, std::sync::Arc::new(dispatch))?;
         broker.bind_anchor(PeerAnchor::Ancestor(peer));
         Ok(broker)
     }
@@ -360,7 +359,6 @@ pub(crate) use orbit_store::V2AuditEventFilter;
 pub(crate) use orbit_store::skill_store as skill_catalog;
 pub(crate) use orbit_types::task::{DEFAULT_TASK_LIST_LIMIT, Task, TaskStatus};
 pub(crate) use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
-pub(crate) use runtime::OrbitRuntime;
 pub(crate) use runtime::engine::ResolvedCrewProjection;
 pub(crate) use unit::workspace_auto::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 

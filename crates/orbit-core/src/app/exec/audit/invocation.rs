@@ -10,7 +10,6 @@ use std::time::Instant;
 
 use crate::app::exec::Operation;
 use crate::app::exec::operation::AuditRole;
-use crate::runtime::Run;
 use crate::{Core, Error};
 
 thread_local! {
@@ -42,7 +41,7 @@ impl StreamAudit {
 /// or a panic still leaves it. Until [`Self::finished`] is called the row says
 /// the command failed with exit code -1.
 pub(in crate::app) struct AuditGuard {
-    runtime: Run,
+    runtime: Core,
     operation: Operation,
     execution_id: String,
     start: Instant,
@@ -54,7 +53,7 @@ pub(in crate::app) struct AuditGuard {
 impl AuditGuard {
     pub(in crate::app::exec) fn start(core: &Core, operation: Operation) -> Self {
         Self {
-            runtime: core.runtime().clone(),
+            runtime: core.clone(),
             operation,
             execution_id: audit_execution_id("exec"),
             start: Instant::now(),
@@ -167,7 +166,7 @@ impl Drop for AuditGuard {
     fn drop(&mut self) {
         let row = self.row();
         let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::app::exec::record_audit_event(self.runtime.stored(), &row)
+            crate::app::exec::record_audit_event(self.runtime.stored()?, &row)
         }));
         // A row that was not written stays owed: the command line's
         // invocation scope then writes it, and reports the failure if it

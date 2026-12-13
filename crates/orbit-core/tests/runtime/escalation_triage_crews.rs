@@ -51,7 +51,7 @@ fn triage_fixture(purposes: &str) -> Fixture {
 
 /// `prepare_escalation_triage` for `subject` over `task`.
 fn prepare(fx: &Fixture, subject: &str, task: &str) -> Value {
-    let prepared = orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    let prepared = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .run_deterministic(
             "prepare_escalation_triage",
             &json!({}),
@@ -95,7 +95,7 @@ fn drawn(prepared: &Value, task: &str) -> (String, String, Vec<String>) {
 /// warning, written by the pilot run `author` drew for (`None`: no run).
 pub(super) fn held_pilot_warning(fx: &Fixture, author: Option<&str>) -> String {
     let created = orbit_core::adapter::tool_execution::run_tool(
-        fx.runtime.run(),
+        &fx.runtime,
         "orbit.task.add",
         json!({
             "title": "A task its pilot held on a warning",
@@ -121,8 +121,8 @@ pub(super) fn held_pilot_warning(fx: &Fixture, author: Option<&str>) -> String {
     });
     if let Some(author) = author {
         let jobs = orbit_core::runtime::JobRuns::shared(
-            fx.runtime.sqlite_store().unwrap(),
-            fx.runtime.workspace_id().unwrap(),
+            fx.runtime.stored().sqlite_store().unwrap(),
+            fx.runtime.base().workspace_id().unwrap(),
         );
         let run = jobs
             .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
@@ -143,11 +143,10 @@ pub(super) fn held_pilot_warning(fx: &Fixture, author: Option<&str>) -> String {
     }
     // A comment is a pilot receipt only when the task pilot wrote it.
     orbit_core::adapter::tool_execution::run_tool(
-        (orbit_core::runtime::with_actor(
+        &orbit_core::runtime::with_actor(
             orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
             ActorIdentity::human("task-pilot"),
-        ))
-        .run(),
+        ),
         "orbit.task.update",
         json!({
             "id": task,
@@ -191,7 +190,7 @@ fn the_retired_block_subject_is_refused_and_points_at_final_recovery() {
     let fx = triage_fixture("");
     let task = fx.task(&[]);
     fx.escalate(&task);
-    let error = orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .run_deterministic(
             "prepare_escalation_triage",
             &json!({}),
@@ -229,7 +228,7 @@ fn partitions_stay_crew_homogeneous_with_at_most_five_tasks_each() {
         .iter()
         .map(|author| held_pilot_warning(&fx, Some(author)))
         .collect::<Vec<_>>();
-    let prepared = orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    let prepared = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .run_deterministic(
             "prepare_escalation_triage",
             &json!({}),
@@ -291,7 +290,7 @@ fn a_capped_automatic_pass_reports_its_tail_as_unexamined() {
     let selected = held_pilot_warning(&fx, None);
     let qualifying_tail = held_pilot_warning(&fx, None);
     let not_held = orbit_core::adapter::tool_execution::run_tool(
-        fx.runtime.run(),
+        &fx.runtime,
         "orbit.task.add",
         json!({
             "title": "A proposed task without a pilot hold",
@@ -308,8 +307,8 @@ fn a_capped_automatic_pass_reports_its_tail_as_unexamined() {
         .to_string();
     let already_triaging = held_pilot_warning(&fx, None);
     let jobs = orbit_core::runtime::JobRuns::shared(
-        fx.runtime.sqlite_store().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run("escalation_triage_pipeline", 1, Utc::now(), None, None)
@@ -330,7 +329,7 @@ fn a_capped_automatic_pass_reports_its_tail_as_unexamined() {
     orbit_core::app::run::write_run_state(fx.runtime.stored(), &run.run_id, &state).unwrap();
 
     let prepare_automatic = |max_tasks| {
-        orbit_core::test_support::EngineHost::new(fx.runtime.run())
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .run_deterministic(
                 "prepare_escalation_triage",
                 &json!({}),
@@ -388,11 +387,10 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
         "assessment_sha256": "deadbeef",
     });
     orbit_core::adapter::tool_execution::run_tool(
-        (orbit_core::runtime::with_actor(
+        &orbit_core::runtime::with_actor(
             orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
             ActorIdentity::human("task-pilot"),
-        ))
-        .run(),
+        ),
         "orbit.task.update",
         json!({
             "id": task,
@@ -403,15 +401,14 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
     .unwrap();
 
     let row = task::get_task_row(fx.runtime.stored(), &task).unwrap();
-    let eligibility =
-        orbit_core::app::run::escalation_triage_eligibility_json(fx.runtime.run(), &row)
-            .unwrap()
-            .expect("the detail readout stays up");
+    let eligibility = orbit_core::app::run::escalation_triage_eligibility_json(&fx.runtime, &row)
+        .unwrap()
+        .expect("the detail readout stays up");
     assert_eq!(eligibility["available"], json!(false));
     assert_eq!(eligibility["subject"], json!("pilot_warning"));
     assert_eq!(eligibility["reason"], json!("comments_unreadable"));
     let submitted = orbit_core::app::run::submit_explicit_escalation_triage(
-        fx.runtime.run(),
+        &fx.runtime,
         &task,
         Some("operator"),
         JobRunTrigger::cli(),
@@ -424,12 +421,12 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
     let plain = proposed_task(&fx, "A proposed task with no pilot warning");
     let plain_row = task::get_task_row(fx.runtime.stored(), &plain).unwrap();
     assert!(
-        orbit_core::app::run::escalation_triage_eligibility_json(fx.runtime.run(), &plain_row)
+        orbit_core::app::run::escalation_triage_eligibility_json(&fx.runtime, &plain_row)
             .unwrap()
             .is_none()
     );
     let not_held = orbit_core::app::run::submit_explicit_escalation_triage(
-        fx.runtime.run(),
+        &fx.runtime,
         &plain,
         Some("operator"),
         JobRunTrigger::cli(),
@@ -445,7 +442,7 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
 
 fn proposed_task(fx: &Fixture, title: &str) -> String {
     orbit_core::adapter::tool_execution::run_tool(
-        fx.runtime.run(),
+        &fx.runtime,
         "orbit.task.add",
         json!({
             "title": title,
@@ -499,7 +496,7 @@ fn a_triage_without_an_inspection_capable_crew_records_the_typed_step_code() {
     let job = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/jobs/escalation_triage_pipeline.yaml");
     let outcome = orbit_core::app::run::run_job_v2_from_yaml(
-        fx.runtime.run(),
+        &fx.runtime,
         &job,
         json!({
             "subject": "pilot_warning", "task_ids": [task],
@@ -508,7 +505,7 @@ fn a_triage_without_an_inspection_capable_crew_records_the_typed_step_code() {
     )
     .unwrap();
     assert!(!outcome.success, "no crew can triage: {outcome:?}");
-    let stored = orbit_core::app::run::show_job_run(fx.runtime.run(), &outcome.run_id).unwrap();
+    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &outcome.run_id).unwrap();
     assert_eq!(stored.state, JobRunState::Failed, "{:?}", stored.steps);
     let step = stored.steps.last().expect("a failure step");
     assert_eq!(

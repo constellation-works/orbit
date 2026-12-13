@@ -1,7 +1,7 @@
 //! Host-output controls driven by the existing public CLI and GC routine.
 
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::OrbitRuntimeRoots;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_engine;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::workflow::JobRunState;
@@ -15,7 +15,7 @@ pub(super) struct HostOutput {
     source_head: String,
     primary_head: String,
     controls: Vec<(PathBuf, &'static str)>,
-    runtime: OrbitRuntime,
+    runtime: Run,
     active_run: String,
     owner: crate::child_guard::ChildGuard,
     _lease: fixture_engine::review_gate::ScratchHostTargetLease,
@@ -52,11 +52,11 @@ impl HostOutput {
             shared_root: workspace.orbit_dir.clone(),
             local_root: workspace.orbit_dir.clone(),
         })
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap();
         let build = |checkout: &Path| {
             let result = fixture_engine::review_gate::run_required_validation(
-                &orbit_core::test_support::EngineHost::new(runtime.run()), checkout,
+                &orbit_core::test_support::EngineHost::new(&runtime), checkout,
                 "mkdir -p \"$BUILD_OUTPUT_DIR/debug\" && printf 'fixture host output' > \"$BUILD_OUTPUT_DIR/debug/output\"",
             ).unwrap();
             assert!(result.passed, "{}", result.output);
@@ -241,7 +241,7 @@ impl HostOutput {
             );
         }
         let active_run =
-            orbit_core::app::run::show_job_run(self.runtime.run(), &self.active_run).unwrap();
+            orbit_core::app::run::show_job_run(&self.runtime, &self.active_run).unwrap();
         assert_eq!(active_run.state, JobRunState::Running);
         assert_eq!(
             fs::read_to_string(self.retained_source.join(".orbit/tmp/evidence.json")).unwrap(),
@@ -274,7 +274,7 @@ impl Drop for HostOutput {
     fn drop(&mut self) {
         // Settle the passive active control before the routine-worker guard
         // inventories all fixture runs. ChildGuard also reaps on an unwind.
-        let _ = orbit_core::test_support::EngineHost::new(self.runtime.run()).finalize_job_run(
+        let _ = orbit_core::test_support::EngineHost::new(&self.runtime).finalize_job_run(
             &self.active_run,
             JobRunState::Success,
             Utc::now(),
@@ -285,8 +285,8 @@ impl Drop for HostOutput {
     }
 }
 
-fn attach_run(runtime: &OrbitRuntime, workspace: &Workspace, run_id: &str) -> PathBuf {
-    let run = orbit_core::app::run::show_job_run(runtime.run(), run_id).unwrap();
+fn attach_run(runtime: &Run, workspace: &Workspace, run_id: &str) -> PathBuf {
+    let run = orbit_core::app::run::show_job_run(runtime, run_id).unwrap();
     let source =
         fixture_engine::run_worktree_paths(&orbit_common::Env::capture(), &workspace.repo, &run)
             .unwrap()
@@ -304,8 +304,8 @@ fn attach_run(runtime: &OrbitRuntime, workspace: &Workspace, run_id: &str) -> Pa
     source
 }
 
-fn start_run(runtime: &OrbitRuntime) -> (String, crate::child_guard::ChildGuard) {
-    let run = orbit_core::test_support::EngineHost::new(runtime.run())
+fn start_run(runtime: &Run) -> (String, crate::child_guard::ChildGuard) {
+    let run = orbit_core::test_support::EngineHost::new(runtime)
         .insert_job_run("gc_fixture_pipeline", 1, Utc::now(), None, None)
         .unwrap();
     let mut child = std::process::Command::new("/bin/sh");
@@ -322,7 +322,7 @@ fn start_run(runtime: &OrbitRuntime) -> (String, crate::child_guard::ChildGuard)
             .unwrap(),
     );
     assert!(
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(runtime)
             .mark_job_run_running(&run.run_id, Utc::now(), owner.id())
             .unwrap()
             .owns_execution()
@@ -330,9 +330,9 @@ fn start_run(runtime: &OrbitRuntime) -> (String, crate::child_guard::ChildGuard)
     (run.run_id, owner)
 }
 
-fn finish_run(runtime: &OrbitRuntime, run_id: &str, mut owner: crate::child_guard::ChildGuard) {
+fn finish_run(runtime: &Run, run_id: &str, mut owner: crate::child_guard::ChildGuard) {
     assert!(
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(runtime)
             .finalize_job_run(run_id, JobRunState::Success, Utc::now(), Some(0))
             .unwrap()
     );

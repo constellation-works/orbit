@@ -7,7 +7,7 @@ use orbit_types::task::TaskHistoryEntry;
 use super::*;
 
 fn put_in_review(f: &Fixture) {
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -40,7 +40,7 @@ fn review_return_refuses_an_unauthenticated_inline_publication() {
         // than stopping at the incorrectly admitted task update.
         let (run, setup) = published_owner::next(&f);
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
             "candidate_resume",
             &json!({}),
             &json!({"job_run_id":run.run_id,"task_ids":[f.task],
@@ -103,7 +103,7 @@ fn review_update_refused(f: &Fixture, edits: Value, case: &str) -> String {
         .unwrap()
         .extend(edits.as_object().unwrap().clone());
     let error =
-        orbit_core::adapter::tool_execution::run_tool(f.runtime.run(), "orbit.task.update", input)
+        orbit_core::adapter::tool_execution::run_tool(&f.runtime, "orbit.task.update", input)
             .err()
             .unwrap_or_else(|| panic!("{case}: unexpectedly admitted review return"))
             .to_string();
@@ -152,7 +152,7 @@ fn authenticated_review_returns_keep_one_binding_and_the_same_pull_request() {
 fn review_returns_without_a_publication_remain_supported() {
     let f = Fixture::new();
     let task = task::add_task(
-        f.runtime.run(),
+        &f.runtime,
         orbit_core::app::task::TaskAddParams {
             title: "An unpublished review".into(),
             status: Some(TaskStatus::Review),
@@ -161,7 +161,7 @@ fn review_returns_without_a_publication_remain_supported() {
     )
     .unwrap();
     let result = orbit_core::adapter::tool_execution::run_tool(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.task.update",
         json!({
             "id":task.id,"workspace":f.repo,"status":"backlog","model":"codex"
@@ -231,6 +231,7 @@ fn review_returns_keep_publication_identity_scope_and_check_refusals() {
     let local = stopped.executed_on.unwrap();
     for origin in ["hm_foreign", local.machine_id.as_str()] {
         f.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -269,7 +270,7 @@ fn review_returns_refuse_ambiguous_or_unreadable_preservations() {
             "untrusted" => entry.by = "human".into(),
             _ => (),
         }
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -287,7 +288,7 @@ fn review_returns_refuse_discarded_candidates_and_newer_executions() {
         let (f, _) = failed_publication::escalated_handoff_fixture(None, None);
         put_in_review(&f);
         if case == "discarded" {
-            orbit_core::test_support::EngineHost::new(f.runtime.run())
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .apply_task_automation_update(
                     &f.task,
                     TaskAutomationUpdate {
@@ -309,7 +310,7 @@ fn review_returns_refuse_discarded_candidates_and_newer_executions() {
                 )
                 .unwrap();
         } else {
-            orbit_core::test_support::EngineHost::new(f.runtime.run())
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .insert_job_run(
                     "task_pr_pipeline",
                     1,
@@ -335,7 +336,7 @@ fn review_recovery_refuses_wrong_workspace_and_foreign_bindings() {
         altered[field] = json!(value);
         let before = review_publication_snapshot(&f);
         let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-            f.runtime.run(),
+            &f.runtime,
             "orbit.workflow.run.resume",
             f.submit(altered),
         )

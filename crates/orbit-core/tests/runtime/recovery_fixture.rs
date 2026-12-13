@@ -5,7 +5,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     CheckRerunOutcome, ForgePullRequest, PullRequestBlockers, TaskPrForge,
@@ -23,13 +23,13 @@ pub(super) struct Fixture {
     _git_ceiling: orbit_common::test_env::ScopedEnv,
     pub(super) global: PathBuf,
     pub(super) repo: PathBuf,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     runs: std::cell::Cell<u32>,
 }
 
 impl Fixture {
     /// A runtime acting for a named human, over the same roots.
-    pub(super) fn human(&self) -> OrbitRuntime {
+    pub(super) fn human(&self) -> Run {
         orbit_core::runtime::with_actor(
             orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
             ActorIdentity::human("human:operator"),
@@ -38,7 +38,7 @@ impl Fixture {
 
     pub(super) fn task(&self, tags: &[&str]) -> String {
         let task = orbit_core::adapter::tool_execution::run_tool(
-            self.runtime.run(),
+            &self.runtime,
             "orbit.task.add",
             json!({
                 "title": "Recover an escalated block",
@@ -60,12 +60,8 @@ impl Fixture {
 
     pub(super) fn update(&self, mut input: Value) {
         input["model"] = json!("codex");
-        orbit_core::adapter::tool_execution::run_tool(
-            self.runtime.run(),
-            "orbit.task.update",
-            input,
-        )
-        .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
+            .unwrap();
     }
 
     pub(super) fn next_run(&self) -> String {
@@ -86,7 +82,7 @@ impl Fixture {
         )
         .unwrap();
         task::apply_final_recovery(
-            self.runtime.run(),
+            &self.runtime,
             &FinalRecoveryRequest {
                 task_id: task.to_string(),
                 run_id: run_id.to_string(),
@@ -122,7 +118,7 @@ impl Fixture {
 
     pub(super) fn show(&self, task: &str) -> Value {
         orbit_core::adapter::tool_execution::run_tool(
-            self.runtime.run(),
+            &self.runtime,
             "orbit.task.show",
             json!({ "id": task }),
         )
@@ -134,7 +130,7 @@ impl Fixture {
     /// Record pull request `number` on `task`, as delivery records it.
     pub(super) fn record_pull_request(&self, task: &str, number: u64) {
         RunLifecycle::apply_task_automation_update(
-            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             task,
             TaskAutomationUpdate {
                 external_refs: vec![ExternalRef::github_pr(number.to_string()).unwrap()],

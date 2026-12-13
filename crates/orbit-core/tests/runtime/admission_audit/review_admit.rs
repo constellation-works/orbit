@@ -24,12 +24,13 @@ fn each_candidate_gets_one_review_while_a_fresh_delivery_run_starts_over() {
     gated.reviewer_ran(&gated.run_id, &first, 30);
     let runtime = &gated.fixture.runtime;
     runtime
+        .stored()
         .sqlite_store()
         .expect("store")
         .write(|tx| {
             orbit_core::test_support::review_ledger::settle(
                 tx,
-                &runtime.workspace_id().expect("workspace"),
+                &runtime.base().workspace_id().expect("workspace"),
                 &orbit_store::contract::ReviewSettlement {
                     lineage_key: first["lineage_key"].as_str().expect("lineage"),
                     attempt_id: first["attempt_id"].as_str().expect("attempt"),
@@ -79,7 +80,7 @@ fn a_run_that_dies_mid_review_releases_its_attempt_when_it_terminates() {
         task_meaning_digest(&task).expect("digest"),
     )])
     .expect("combined");
-    let workspace_id = runtime.workspace_id().expect("workspace");
+    let workspace_id = runtime.base().workspace_id().expect("workspace");
     let lineage = lineage_key(
         &workspace_id,
         std::slice::from_ref(&gated.task_id),
@@ -90,7 +91,7 @@ fn a_run_that_dies_mid_review_releases_its_attempt_when_it_terminates() {
         commit: gated.implementation_sha.clone(),
         tree: git(&gated.fixture.repo, &["rev-parse", "HEAD^{tree}"]),
     };
-    let store = runtime.sqlite_store().expect("store");
+    let store = runtime.stored().sqlite_store().expect("store");
     let ReviewReservation::Reserved { attempt } = store
         .write(|tx| {
             orbit_core::test_support::review_ledger::reserve(
@@ -130,7 +131,7 @@ fn a_run_that_dies_mid_review_releases_its_attempt_when_it_terminates() {
         })
         .expect("record the reviewer start");
     RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(runtime),
         &gated.run_id,
         JobRunState::Interrupted,
         started + Duration::hours(3),
@@ -215,8 +216,8 @@ fn reset_retires_an_exhausted_attempt_and_preserves_the_history_for_a_fresh_star
     let first = gated.admit().expect("admit the candidate's review");
     gated.reviewer_ran(&gated.run_id, &first, 8000);
     let runtime = &gated.fixture.runtime;
-    let workspace = runtime.workspace_id().unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let lineage = first["lineage_key"].as_str().unwrap();
     let attempt = first["attempt_id"].as_str().unwrap();
     let preflight_input = json!({

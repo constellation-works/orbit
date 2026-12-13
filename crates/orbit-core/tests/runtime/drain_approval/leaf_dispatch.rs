@@ -59,7 +59,7 @@ fn a_finished_leaf_is_recorded_terminal_on_the_drain() {
     let task = workspace.backlog_task("leaf-dispatch");
 
     let drain = orbit_core::app::run::submit_pipeline_run(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "workspace_auto_pipeline",
         json!({
             "for_seconds": 3600,
@@ -78,7 +78,7 @@ fn a_finished_leaf_is_recorded_terminal_on_the_drain() {
         let runtime = workspace.runtime.clone();
         let drain = drain.clone();
         std::thread::spawn(move || {
-            orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &drain)
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &drain)
         })
     };
 
@@ -98,7 +98,7 @@ fn a_finished_leaf_is_recorded_terminal_on_the_drain() {
     );
 
     let finished_at = Utc::now();
-    orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+    orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .apply_task_automation_update(
             &task.id,
             orbit_engine::TaskAutomationUpdate {
@@ -123,7 +123,7 @@ fn a_finished_leaf_is_recorded_terminal_on_the_drain() {
     );
 
     orbit_core::app::run::stop_workspace_auto_admissions(
-        workspace.runtime.run(),
+        &workspace.runtime,
         DrainAdmissionsStopRequest {
             actor: "operator",
             source: "fixture",
@@ -164,7 +164,7 @@ fn a_leaf_finished_after_the_drain_ended_is_recorded_terminal() {
     let task = workspace.backlog_task("late-leaf-dispatch");
 
     let drain = orbit_core::app::run::submit_pipeline_run(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "workspace_auto_pipeline",
         json!({
             "max_active_leaf_runs": 1,
@@ -176,7 +176,7 @@ fn a_leaf_finished_after_the_drain_ended_is_recorded_terminal() {
     )
     .unwrap()
     .run_id;
-    orbit_core::app::run::execute_pipeline_run_worker(workspace.runtime.run(), &drain).unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &drain).unwrap();
     let drain_run = workspace.jobs().get_job_run(&drain).unwrap().unwrap();
     assert_eq!(
         drain_run.state,
@@ -194,7 +194,7 @@ fn a_leaf_finished_after_the_drain_ended_is_recorded_terminal() {
     assert_eq!(open.phase, ChildDispatchPhase::Submitted, "{open:?}");
     assert_eq!(open.child_status, None, "{open:?}");
 
-    orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+    orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .apply_task_automation_update(
             &task.id,
             orbit_engine::TaskAutomationUpdate {

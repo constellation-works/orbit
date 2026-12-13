@@ -11,7 +11,7 @@
 //! SQLite's message text, so that case holds a real writer lock.
 
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -113,7 +113,7 @@ fn audit_insert_held_out_by_a_sqlite_writer_lock_is_retried() {
         });
         let added = tracing::subscriber::with_default(subscriber, || {
             orbit_core::adapter::command::execute_tool_command(
-                runtime.run(),
+                &runtime,
                 "orbit.task.add",
                 add_input(&repo_root, FAILED_AUDIT_TITLE),
                 None,
@@ -167,14 +167,10 @@ impl<S: tracing::Subscriber> Layer<S> for FirstInsertLostTheLock {
 
 /// The caller from the incident: a reported failure is retried once, and a
 /// success is not. Retrying the success path would hide the bug.
-fn add_unless_the_call_reports_failure(
-    runtime: &OrbitRuntime,
-    repo_root: &Path,
-    title: &str,
-) -> Value {
+fn add_unless_the_call_reports_failure(runtime: &Run, repo_root: &Path, title: &str) -> Value {
     let input = add_input(repo_root, title);
     match orbit_core::adapter::command::execute_tool_command(
-        runtime.run(),
+        runtime,
         "orbit.task.add",
         input.clone(),
         None,
@@ -183,7 +179,7 @@ fn add_unless_the_call_reports_failure(
         Ok(value) => value,
         Err(error) => {
             let retry = orbit_core::adapter::command::execute_tool_command(
-                runtime.run(),
+                runtime,
                 "orbit.task.add",
                 input,
                 None,
@@ -211,7 +207,7 @@ fn add_input(repo_root: &Path, title: &str) -> Value {
     })
 }
 
-fn tasks_titled(runtime: &OrbitRuntime, title: &str) -> Vec<String> {
+fn tasks_titled(runtime: &Run, title: &str) -> Vec<String> {
     task::list_tasks(runtime.stored())
         .expect("list tasks")
         .into_iter()
@@ -220,7 +216,7 @@ fn tasks_titled(runtime: &OrbitRuntime, title: &str) -> Vec<String> {
         .collect()
 }
 
-fn audit_rows(runtime: &OrbitRuntime) -> Vec<orbit_types::telemetry::AuditEvent> {
+fn audit_rows(runtime: &Run) -> Vec<orbit_types::telemetry::AuditEvent> {
     orbit_core::app::audit::list_audit_events(
         runtime.stored(),
         None,
@@ -232,7 +228,7 @@ fn audit_rows(runtime: &OrbitRuntime) -> Vec<orbit_types::telemetry::AuditEvent>
     .expect("list audit rows")
 }
 
-fn test_runtime() -> (TempDir, OrbitRuntime, PathBuf, PathBuf) {
+fn test_runtime() -> (TempDir, Run, PathBuf, PathBuf) {
     crate::scenarios::require_isolated_mutable_fixture("audit_commit_report::test_runtime");
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
     let global_root = root.path().join("global");

@@ -43,6 +43,7 @@ fn install_real_implement_activity(workspace: &Workspace) {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/activities/agent_implement.yaml");
     let dest = workspace
         .runtime
+        .base()
         .global_root()
         .join("resources/activities/agent_implement.yaml");
     std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
@@ -51,7 +52,7 @@ fn install_real_implement_activity(workspace: &Workspace) {
 
 fn ui_task(workspace: &Workspace, criteria: Vec<String>) -> Task {
     orbit_core::app::task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Show drain approval findings".into(),
             description: "The dashboard approval hold should name each pilot warning.".into(),

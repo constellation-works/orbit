@@ -193,7 +193,7 @@ pub fn set_key(
     scope: ConfigScope,
     init: ConfigWriteInit,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    let core = crate::composition::core_for_command(crate::runtime::from_run(runtime.clone()));
+    let core = crate::composition::core_for_command(runtime.clone());
     set_key_for_caller(
         &core,
         &ResidentGrantCaller::default(),
@@ -241,7 +241,7 @@ pub fn set_key_literal(
     scope: ConfigScope,
     init: ConfigWriteInit,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    let core = crate::composition::core_for_command(crate::runtime::from_run(runtime.clone()));
+    let core = crate::composition::core_for_command(runtime.clone());
     set_key_literal_for_caller(
         &core,
         &ResidentGrantCaller::default(),
@@ -297,7 +297,7 @@ fn set_key_literal_bound_for_caller(
                     })?
                     .unwrap_or_default(),
             };
-            ResidentSeats(core.runtime()).validate_owned_seats(&staged_seats)?;
+            ResidentSeats(core.run()?).validate_owned_seats(&staged_seats)?;
         }
         Ok(())
     })
@@ -310,7 +310,7 @@ pub fn unset_key(
     key: &str,
     scope: ConfigScope,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    let core = crate::composition::core_for_command(crate::runtime::from_run(runtime.clone()));
+    let core = crate::composition::core_for_command(runtime.clone());
     unset_key_for_caller(&core, &ResidentGrantCaller::default(), key, scope)
 }
 
@@ -350,7 +350,7 @@ fn write_scalar_key_for_caller(
     mutate: impl FnOnce(&mut ConfigStore, &ConfigRoots) -> Result<(), OrbitError>,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
     admit_config_key(key)?;
-    let runtime = core.runtime();
+    let runtime = core.host()?;
     let roots = config_roots(runtime.base());
     let result = write_store_conditional(
         runtime.base(),
@@ -393,7 +393,7 @@ fn write_scalar_key_for_caller(
                 sync_default_rights_holder_after_commit(core, commit);
             }
             write_outcome(
-                runtime.host(),
+                runtime,
                 scope,
                 store.path().to_path_buf(),
                 old_value,
@@ -405,7 +405,7 @@ fn write_scalar_key_for_caller(
         ConditionalWrite::Aborted((old_value, plan)) => {
             let (request, deduplicated) = raise_default_rights_grant_request(core, caller, plan)?;
             write_outcome(
-                runtime.host(),
+                runtime,
                 scope,
                 scope_config_path(&roots, scope),
                 old_value,
@@ -432,7 +432,7 @@ pub fn unset_key_preserving_effective(
     key: &str,
     scope: ConfigScope,
 ) -> Result<GuardedConfigUnset, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.host()?;
     admit_config_key(key)?;
     let expected_layer = match scope {
         ConfigScope::Workspace if runtime.base().shared_root() != runtime.base().global_root() => {
@@ -563,7 +563,7 @@ pub fn unset_key_preserving_effective(
                 sync_default_rights_holder_after_commit(core, commit);
             }
             Ok(GuardedConfigUnset::Unset(Box::new(write_outcome(
-                runtime.host(),
+                runtime,
                 scope,
                 store.path().to_path_buf(),
                 old_value,

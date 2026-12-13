@@ -36,7 +36,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
                 .to_string(),
         ));
     }
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let cpu_source = runtime
         .base()
         .resource_throttle_settings()
@@ -95,14 +95,14 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
 
 /// The owner's admission receipt storage, compacted first when asked.
 pub(super) fn admission_receipts(core: &Core, compact: bool) -> Result<Outcome, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.stored()?;
     let (compacted_receipts, storage) = if compact {
-        let report = crate::unit::distributed::compact_admission_receipts(runtime.stored())?;
+        let report = crate::unit::distributed::compact_admission_receipts(runtime)?;
         (report.compacted_receipts, report.storage)
     } else {
         (
             0,
-            crate::unit::distributed::inspect_admission_receipt_storage(runtime.stored())?,
+            crate::unit::distributed::inspect_admission_receipt_storage(runtime)?,
         )
     };
     Ok(Outcome::AdmissionReceipts {
@@ -114,7 +114,7 @@ pub(super) fn admission_receipts(core: &Core, compact: bool) -> Result<Outcome, 
 /// Each executor definition with the launcher dispatch would find, one
 /// fresh Bubblewrap probe when any uses it, and the provider-limit rows.
 pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.host()?;
     let defs = runtime.stored().list_executor_defs()?;
     // One fresh user-scoped probe for this diagnostic. The configured executor
     // mode alone does not establish that the host can create the namespace.
@@ -127,7 +127,7 @@ pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
         .then(orbit_exec::probe_bwrap_fresh);
     // [ORB-14698] The same provider-limit rows `orbit doctor` reports, under
     // the executor of the provider each concerns.
-    let limit_findings = provider_limit_findings(runtime.host());
+    let limit_findings = provider_limit_findings(runtime);
     let executors = defs
         .into_iter()
         .map(|def| {
@@ -149,8 +149,7 @@ pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
 /// The default policy's read and modify verdicts for `path` under `profile`.
 pub(super) fn fs_access(core: &Core, profile: &str, path: &str) -> Result<Outcome, OrbitError> {
     let def = core
-        .runtime()
-        .stored()
+        .stored()?
         .get_policy_def(DEFAULT_POLICY_NAME)?
         .ok_or_else(|| {
             OrbitError::InvalidInput(format!("policy not found: {DEFAULT_POLICY_NAME}"))

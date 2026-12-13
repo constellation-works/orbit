@@ -420,7 +420,7 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
             }
         });
         let run = orbit_core::app::run::submit_pipeline_run(
-            runtime.run(),
+            &runtime,
             "delayed_reap",
             serde_json::json!({}),
             None,
@@ -446,8 +446,8 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
         // The in-process executor has already settled this run, as in the
         // drain tests. Only substitute/observer teardown remains.
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         jobs.mark_job_run_running(&run, chrono::Utc::now(), std::process::id())
             .unwrap();
@@ -476,7 +476,7 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
         owned.release_and_wait(std::slice::from_ref(&run));
         assert!(orbit_core::test_support::pipeline_worker_observer_completed(&repo, &run, pid));
         assert_eq!(
-            orbit_core::app::run::show_job_run(runtime.run(), &run)
+            orbit_core::app::run::show_job_run(&runtime, &run)
                 .unwrap()
                 .state,
             JobRunState::Success
@@ -537,7 +537,7 @@ fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind()
         let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
         owned.retain_workspace(root.clone());
         let run = orbit_core::app::run::submit_pipeline_run(
-            runtime.run(),
+            &runtime,
             "held_identity",
             serde_json::json!({}),
             None,
@@ -640,7 +640,7 @@ fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
     let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
     owned.retain_workspace(root.clone());
     let run = orbit_core::app::run::submit_pipeline_run(
-        runtime.run(),
+        &runtime,
         "held_marker",
         serde_json::json!({}),
         None,
@@ -704,7 +704,7 @@ fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
 struct CallerWorkspace {
     root: std::sync::Arc<tempfile::TempDir>,
     repo: std::path::PathBuf,
-    runtime: orbit_core::runtime::OrbitRuntime,
+    runtime: orbit_core::runtime::Run,
 }
 
 #[cfg(unix)]
@@ -774,7 +774,7 @@ fn a_fixture_owned_root_survives_an_unwind_with_a_held_worker() {
             install_owned_workers_with_identity_gate(&marker, fixture.repo.clone(), &gate_addr);
         owned.retain_workspace(fixture.root.clone());
         let run = orbit_core::app::run::submit_pipeline_run(
-            fixture.runtime.run(),
+            &fixture.runtime,
             "held_fixture_root",
             serde_json::json!({}),
             None,
@@ -837,7 +837,7 @@ fn ordinary_teardown_releases_a_fixture_owned_root() {
     let mut owned = install_owned_workers(&marker, fixture.repo.clone());
     owned.retain_workspace(fixture.root.clone());
     let run = orbit_core::app::run::submit_pipeline_run(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "ordinary_fixture_root",
         serde_json::json!({}),
         None,
@@ -852,8 +852,8 @@ fn ordinary_teardown_releases_a_fixture_owned_root() {
     // The in-process executor would settle the run; only substitute and
     // observer teardown remain.
     let jobs = orbit_core::runtime::JobRuns::shared(
-        fixture.runtime.sqlite_store().unwrap(),
-        fixture.runtime.workspace_id().unwrap(),
+        fixture.runtime.stored().sqlite_store().unwrap(),
+        fixture.runtime.base().workspace_id().unwrap(),
     );
     jobs.mark_job_run_running(&run, chrono::Utc::now(), std::process::id())
         .unwrap();

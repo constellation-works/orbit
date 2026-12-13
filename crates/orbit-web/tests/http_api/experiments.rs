@@ -144,7 +144,7 @@ fn experiment_authoring_routes_are_operator_only_and_record_core_events() {
             // Seed the value a legacy writer could have persisted, without
             // bypassing any public boundary under test.
             let seed_horizon = |days: u32| {
-                fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+                fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                     tx.connection()
                         .execute(
                             "UPDATE experiments SET max_days = ?1 WHERE id = ?2 AND workspace_id = ?3",
@@ -276,19 +276,14 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                 actor.clone(),
             )
             .unwrap();
-            experiment::change_experiment(
-                runtime.run(),
-                &experiment.id,
-                ExperimentChange::Start,
-                actor,
-            )
-            .unwrap();
+            experiment::change_experiment(runtime, &experiment.id, ExperimentChange::Start, actor)
+                .unwrap();
 
             let mut seq = 0u64;
             let mut measured = |arm: &str, cost: f64, lines: u64| {
                 seq += 1;
                 let task = task::add_task(
-                    runtime.run(),
+                    runtime,
                     TaskAddParams {
                         title: format!("per-line cumulative {arm}"),
                         complexity: TaskComplexity::Low,
@@ -298,8 +293,9 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                     },
                 )
                 .unwrap();
-                let workspace_id = runtime.workspace_id().unwrap();
+                let workspace_id = runtime.base().workspace_id().unwrap();
                 runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {
@@ -330,6 +326,7 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                     })
                     .unwrap();
                 runtime
+                    .stored()
                     .stores()
                     .jobs()
                     .insert_job_run(
@@ -341,7 +338,7 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                     )
                     .unwrap();
                 runtime
-                    .insert_invocation_trace_record(
+                    .stored().insert_invocation_trace_record(
                         &orbit_core::test_support::fixture_store::contract::InvocationInsertParams {
                             agent_execution_id: None,
                             job_run_id: format!("fixture-{}", task.id),
@@ -360,6 +357,7 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                     )
                     .unwrap();
                 runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {

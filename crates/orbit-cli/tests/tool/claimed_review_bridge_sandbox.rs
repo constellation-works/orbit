@@ -26,7 +26,7 @@ mod cleanup;
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::plugin::sandbox_mask::prepare_plugin_mask;
 use orbit_core::test_support::fixture_engine::HostEnvironment;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -447,7 +447,7 @@ impl Node {
         self.orbit(&["tool", "run", name, "--input", &input.to_string()])
     }
 
-    fn runtime(&self) -> OrbitRuntime {
+    fn runtime(&self) -> Run {
         orbit_core::composition::from_roots(&self.global(), &self.work.join(".orbit"))
             .expect("runtime")
     }
@@ -611,7 +611,7 @@ struct Confined {
 
 impl Confined {
     fn spawn(
-        runner: &OrbitRuntime,
+        runner: &Run,
         follower: &Node,
         profile: &ResolvedFsProfile,
         provider: &Path,
@@ -624,8 +624,8 @@ impl Confined {
             env!("CARGO_BIN_EXE_orbit").to_string(),
         ];
         argv.extend(args.iter().map(ToString::to_string));
-        let mut env = orbit_core::test_support::EngineHost::new(runner.run())
-            .agent_subprocess_environment(&[]);
+        let mut env =
+            orbit_core::test_support::EngineHost::new(runner).agent_subprocess_environment(&[]);
         env.push((
             "ORBIT_PLUGIN_BROKER".to_string(),
             brokers[0].socket_path().display().to_string(),
@@ -648,12 +648,12 @@ impl Confined {
         // The provider waits on `start_signal` before it opens the follower
         // store, so these writes finish first.
         RunLifecycle::register_worker_process(
-            &orbit_core::test_support::EngineHost::new(runner.run()),
+            &orbit_core::test_support::EngineHost::new(runner),
             pid,
         )
         .expect("record the worker");
         RunLifecycle::register_worker_pid_namespace(
-            &orbit_core::test_support::EngineHost::new(runner.run()),
+            &orbit_core::test_support::EngineHost::new(runner),
             pid,
         )
         .expect("record the namespace");
@@ -954,7 +954,7 @@ fn session_kill_leaves_store_locked(release_on_parent_death: bool) -> bool {
         release_on_parent_death,
     );
     let db = PathBuf::from(
-        owner.runtime().persistence_config_json()["audit"]["path"]
+        owner.runtime().base().persistence_config_json()["audit"]["path"]
             .as_str()
             .expect("owner store path"),
     );
@@ -987,7 +987,7 @@ fn session_kill_leaves_store_locked(release_on_parent_death: bool) -> bool {
     let open_started = Instant::now();
     let next_open =
         orbit_core::composition::from_roots(&owner.global(), &owner.work.join(".orbit"))
-            .and_then(|runtime| runtime.sqlite_store()?.check_writable());
+            .and_then(|runtime| runtime.stored().sqlite_store()?.check_writable());
     let open_elapsed = open_started.elapsed();
     if release_on_parent_death {
         if let Err(error) = next_open {
@@ -1306,7 +1306,11 @@ fn sandbox_fixture() {
         json!({"id": task, "status": "backlog"}),
     );
     let owner_machine = owner.machine_id();
-    let owner_workspace = owner.runtime().workspace_id().expect("owner workspace");
+    let owner_workspace = owner
+        .runtime()
+        .base()
+        .workspace_id()
+        .expect("owner workspace");
     let selector = format!("{owner_machine}/{owner_workspace}");
     let follower_machine = follower.machine_id();
 
@@ -1375,10 +1379,10 @@ fn sandbox_fixture() {
         Arc::new(PerCallOwnerRoute(route.clone())),
     )
     .expect("bind the leaf");
-    let workspace = runner.workspace_id().expect("follower workspace");
+    let workspace = runner.base().workspace_id().expect("follower workspace");
 
     // The admitted attempt, its reviewer running in the leaf.
-    let store = runner.sqlite_store().expect("review store");
+    let store = runner.stored().sqlite_store().expect("review store");
     let candidate = SourceRevision {
         commit: "a".repeat(40),
         tree: "b".repeat(40),
@@ -1428,7 +1432,7 @@ fn sandbox_fixture() {
     fs::create_dir_all(&scratch).expect("scratch");
     let attach = |path: &str, bytes: &[u8]| {
         route_worker_host_tool(
-            runner.run(),
+            &runner,
             "orbit.task.artifact",
             json!({"action": "put", "id": task, "artifacts": [{
                 "path": path, "content": bytes, "media_type": "application/json",
@@ -1505,7 +1509,7 @@ fn sandbox_fixture() {
     fs::write(&provider, PROVIDER).expect("provider");
 
     // Phase 1: the running reviewer reads, writes, retries and is refused.
-    let broker = orbit_core::test_support::EngineHost::new(runner.run())
+    let broker = orbit_core::test_support::EngineHost::new(&runner)
         .start_plugin_broker(&broker_run(LEAF, REVIEWER, &task, &workspace, &caller))
         .expect("start broker")
         .expect("Unix broker");
@@ -1788,7 +1792,7 @@ fn sandbox_fixture() {
             )
         })
         .expect("reviewer finished");
-    let stopped = orbit_core::test_support::EngineHost::new(runner.run())
+    let stopped = orbit_core::test_support::EngineHost::new(&runner)
         .start_plugin_broker(&broker_run(
             "leaf-review-stopped",
             REVIEWER,
@@ -1800,7 +1804,7 @@ fn sandbox_fixture() {
         .expect("Unix broker");
     let dead_socket = stopped.socket_path().to_path_buf();
     drop(stopped);
-    let finished = orbit_core::test_support::EngineHost::new(runner.run())
+    let finished = orbit_core::test_support::EngineHost::new(&runner)
         .start_plugin_broker(&broker_run(
             "leaf-review-finished",
             REVIEWER,
@@ -1810,7 +1814,7 @@ fn sandbox_fixture() {
         ))
         .expect("start broker")
         .expect("Unix broker");
-    let implementer = orbit_core::test_support::EngineHost::new(runner.run())
+    let implementer = orbit_core::test_support::EngineHost::new(&runner)
         .start_plugin_broker(&broker_run(
             "leaf-implement",
             "agent_implement",
@@ -1902,7 +1906,7 @@ fn sandbox_fixture() {
         })
         .expect("reviewer restarted");
     let bridged = |run_id: &str| {
-        let broker = orbit_core::test_support::EngineHost::new(runner.run())
+        let broker = orbit_core::test_support::EngineHost::new(&runner)
             .start_plugin_broker(&broker_run(run_id, REVIEWER, &task, &workspace, &caller))
             .expect("start broker")
             .expect("Unix broker");
@@ -1939,7 +1943,7 @@ fn sandbox_fixture() {
     {
         let _gate = OwnerRuntimeLock::acquire(&base);
         orbit_core::app::review::recover_claim_as_operator(
-            owner_runtime.run(),
+            &owner_runtime,
             claim["claim_id"].as_str().expect("claim id"),
             "running",
             TaskStatus::Backlog,
@@ -1957,6 +1961,7 @@ fn sandbox_fixture() {
             .map(|artifact| (artifact.path, artifact.content))
             .collect::<Vec<_>>();
         let certificate = owner_runtime
+            .stored()
             .sqlite_store()
             .expect("owner review store")
             .read()
@@ -2001,13 +2006,12 @@ fn sandbox_fixture() {
 /// Let the owner's reservation for `claim_id` run out: its window is moved,
 /// in the owner's own store, to one that closed a minute ago. Returns the
 /// claim as the owner's console, read at the real clock, then reports it.
-fn elapse_reservation(owner: &OrbitRuntime, claim_id: &str, base: &Path) -> Value {
+fn elapse_reservation(owner: &Run, claim_id: &str, base: &Path) -> Value {
     // The raw connection below uses the store's ordinary busy budget. Wait
     // until the ssh stand-in's runtime has exited before spending it.
     let _gate = OwnerRuntimeLock::acquire(base);
     let console = || {
-        orbit_core::app::review::distributed_claim_console(owner.run())
-            .expect("owner console")["claims"]
+        orbit_core::app::review::distributed_claim_console(owner).expect("owner console")["claims"]
             .as_array()
             .expect("claims")
             .iter()
@@ -2025,9 +2029,9 @@ fn elapse_reservation(owner: &OrbitRuntime, claim_id: &str, base: &Path) -> Valu
         .expect("window time")
         .signed_duration_since(expires_at);
     let expired = expires_at.to_rfc3339();
-    let workspace_id = owner.workspace_id().expect("owner workspace");
-    let connection =
-        rusqlite::Connection::open(owner.global_root().join("orbit.db")).expect("owner store");
+    let workspace_id = owner.base().workspace_id().expect("owner workspace");
+    let connection = rusqlite::Connection::open(owner.base().global_root().join("orbit.db"))
+        .expect("owner store");
     let created: String = connection
         .query_row(
             "SELECT created_at FROM task_reservations WHERE reservation_id=?1",

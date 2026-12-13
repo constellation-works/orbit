@@ -66,7 +66,7 @@ fn state(fixture: &Fixture, kind: &str, name: &str) -> AutomationState {
 // that created its assessments. The HTTP reader must neither rewrite nor ship it.
 fn seed(fixture: &Fixture, state: &AutomationState) {
     let encoded = serde_json::to_string(state).unwrap();
-    fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+    fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
         tx.connection().execute(
             "INSERT INTO automation_consumers (consumer, generation, state_json) VALUES (?1, 1, ?2)",
             [state.consumer.as_str(), encoded.as_str()],
@@ -86,7 +86,7 @@ fn automation_lists_bound_inventories_and_full_state_is_explicit_and_scoped() {
             fs::create_dir_all(&routines).unwrap();
             fs::write(routines.join("pilot.yaml"), format!(
             "schemaVersion: 1\nname: pilot\nenabled: false\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: {}\n    branch: agent-main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\n",
-            fixture.runtime.automation_machine_identity().unwrap()
+            fixture.runtime.stored().automation_machine_identity().unwrap()
         )).unwrap();
             let mut routine = state(&fixture, "routine", "pilot");
             let now = Utc::now();
@@ -146,7 +146,7 @@ fn automation_lists_bound_inventories_and_full_state_is_explicit_and_scoped() {
             seed(&fixture, &routine);
 
             orbit_core::app::auto_task::auto_task_add(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 AutoTaskAddParams {
                     name: "review".into(),
                     description: "delivery diagnostic fixture".into(),
@@ -283,7 +283,7 @@ fn routine_last_fire_reports_the_newer_state_triggered_run() {
             fs::create_dir_all(&routines).unwrap();
             fs::write(routines.join("pilot.yaml"), format!(
                 "schemaVersion: 1\nname: pilot\nenabled: false\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: {}\n    branch: agent-main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\n",
-                fixture.runtime.automation_machine_identity().unwrap()
+                fixture.runtime.stored().automation_machine_identity().unwrap()
             )).unwrap();
             let store = orbit_core::test_support::fixture_store::Store::open(
                 &fixture.global.join("orbit.db"),
@@ -394,11 +394,12 @@ fn routine_last_fire_reports_the_newer_state_triggered_run() {
             pipeline.trigger = Some(JobRunTrigger::state_routine("pilot", "consumer-fixture"));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &run,
                         Some(&pipeline),
                     )
@@ -418,11 +419,12 @@ fn routine_last_fire_reports_the_newer_state_triggered_run() {
             ));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &other,
                         Some(&other_pipeline),
                     )
@@ -477,11 +479,12 @@ fn routine_last_fire_reports_condition_triggered_runs() {
             ));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &failed,
                         Some(&pipeline),
                     )
@@ -498,11 +501,12 @@ fn routine_last_fire_reports_condition_triggered_runs() {
             ));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &other,
                         Some(&other_pipeline),
                     )
@@ -558,11 +562,12 @@ fn routine_last_fire_reports_condition_triggered_runs() {
             ));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &succeeded,
                         Some(&ok_pipeline),
                     )
@@ -800,11 +805,12 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
                 pipeline.trigger = Some(JobRunTrigger::routine("review", start.to_rfc3339()));
                 fixture
                     .runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {
                         tx.job_run().put(
-                            &fixture.runtime.workspace_id().unwrap(),
+                            &fixture.runtime.base().workspace_id().unwrap(),
                             &run,
                             Some(&pipeline),
                         )
@@ -826,11 +832,12 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
                     Some(JobRunTrigger::state_routine("review", "delivery-consumer"));
                 fixture
                     .runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| {
                         tx.job_run().put(
-                            &fixture.runtime.workspace_id().unwrap(),
+                            &fixture.runtime.base().workspace_id().unwrap(),
                             &run,
                             Some(&pipeline),
                         )
@@ -848,11 +855,12 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
             pipeline.trigger = Some(JobRunTrigger::state_routine("other", "other-consumer"));
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
+                        &fixture.runtime.base().workspace_id().unwrap(),
                         &other,
                         Some(&pipeline),
                     )
@@ -1006,7 +1014,11 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
             ] {
                 fixture.job(job);
             }
-            let machine = fixture.runtime.automation_machine_identity().unwrap();
+            let machine = fixture
+                .runtime
+                .stored()
+                .automation_machine_identity()
+                .unwrap();
             let routines = fixture.work.join("routines");
             fs::create_dir_all(&routines).unwrap();
             fs::write(
@@ -1251,7 +1263,7 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
             // 5. Event-driven routines (state, delivery, condition): bypassed trials stay armed
             //    with null expected time (waiting for an event), then switch to in_flight once
             //    an automation-admitted run starts after trial_started_at.
-            let workspace_id = fixture.runtime.workspace_id().unwrap();
+            let workspace_id = fixture.runtime.base().workspace_id().unwrap();
             for (index, (name, job_id, trigger)) in [
                 (
                     "state_watch",
@@ -1339,6 +1351,7 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                 pipeline.trigger = Some(trigger);
                 fixture
                     .runtime
+                    .stored()
                     .sqlite_store()
                     .unwrap()
                     .write(|tx| tx.job_run().put(&workspace_id, &run, Some(&pipeline)))

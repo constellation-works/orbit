@@ -12,16 +12,16 @@ use orbit_types::workflow::{ChildDispatch, JobRunState, PipelineState};
 use serde_json::{Value, json};
 
 use super::persist::{Workspace, proof, workspace};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::pilot::drain_promotion::approval_hook::{self, Hook};
 use crate::app::task::pilot::drain_promotion::held_classification;
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
+use crate::runtime::Run;
 
 /// A running run of `job`, as the drain and its pilot child are.
-fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
-    let jobs = runtime.stores().jobs();
+fn running(runtime: &Run, job: &str, input: Value) -> String {
+    let jobs = runtime.stored().stores().jobs();
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("insert run");
@@ -37,7 +37,7 @@ fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
 }
 
 /// An `--approve-proposed` drain and the detached pilot child it dispatched.
-fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
+fn drain_with_pilot(runtime: &Run, task_id: &str) -> (String, String) {
     let drain = running(
         runtime,
         "workspace_auto_pipeline",
@@ -64,9 +64,9 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
     (drain, pilot)
 }
 
-fn qualifying_task(runtime: &OrbitRuntime) -> Task {
+fn qualifying_task(runtime: &Run) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: "scoped".to_string(),
             description: "Ship the README change.".to_string(),
@@ -81,9 +81,8 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
     .expect("add task")
 }
 
-fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
+fn action(runtime: &Run, action: &str, input: Value) -> Value {
     runtime
-        .run()
         .engine_host()
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
@@ -149,6 +148,7 @@ fn pilot_without_promotion(workspace: &Workspace, task: &Task, findings: Value) 
     );
     let applied = pilot_with_findings_authority(workspace, task, &pilot, None, None, findings);
     runtime
+        .stored()
         .stores()
         .jobs()
         .finalize_job_run(&pilot, JobRunState::Success, Utc::now(), None)
@@ -156,7 +156,7 @@ fn pilot_without_promotion(workspace: &Workspace, task: &Task, findings: Value) 
     applied
 }
 
-fn task_with_unliftable_tool_requirement(runtime: &OrbitRuntime) -> Task {
+fn task_with_unliftable_tool_requirement(runtime: &Run) -> Task {
     let params: orbit_store::contract::TaskCreateParams = serde_json::from_value(json!({
         "actor": "test",
         "title": "Stored disallowed requirement",
@@ -179,6 +179,7 @@ fn task_with_unliftable_tool_requirement(runtime: &OrbitRuntime) -> Task {
     .expect("task create fixture");
     use crate::app::task::TaskRecords;
     runtime
+        .stored()
         .stores()
         .task_records()
         .create(params)
@@ -186,7 +187,11 @@ fn task_with_unliftable_tool_requirement(runtime: &OrbitRuntime) -> Task {
 }
 
 fn seed_implementation_activity(workspace: &Workspace) {
-    let activities = workspace.runtime.global_root().join("resources/activities");
+    let activities = workspace
+        .runtime
+        .base()
+        .global_root()
+        .join("resources/activities");
     std::fs::create_dir_all(&activities).expect("activity dir");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -204,7 +209,7 @@ fn resident_promotion_tool_host(
 
     let runtime = &workspace.runtime;
     let mandate = task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: "resident promotion test mandate".into(),
             tags: vec!["resident".into()],
@@ -214,7 +219,7 @@ fn resident_promotion_tool_host(
     .expect("assignment")
     .id
     .to_string();
-    let workspace_id = runtime.workspace_id().expect("workspace id");
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
     let mandate_body = json!({
         "schema": "resident.mandate/v1",
         "goal": "Promote held proposals after a current pilot.",
@@ -225,7 +230,7 @@ fn resident_promotion_tool_host(
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
     task::update_task_as_human(
-        runtime.run(),
+        runtime,
         &mandate,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -238,7 +243,7 @@ fn resident_promotion_tool_host(
     )
     .expect("mandate");
     crate::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        runtime,
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": ["promote_held"], "workspaces": [workspace_id]}),
         None,
@@ -252,7 +257,7 @@ fn resident_promotion_tool_host(
     .expect("grant");
 
     let jobs = orbit_runtime::JobRuns::shared(
-        runtime.sqlite_store().expect("store"),
+        runtime.stored().sqlite_store().expect("store"),
         workspace_id.clone(),
     );
     let orbit_store::contract::KeyedJobRunAdmission::Admitted(job_run) = jobs
@@ -265,7 +270,7 @@ fn resident_promotion_tool_host(
     else {
         panic!("a fresh run key admits its run");
     };
-    crate::app::resident::begin_resident_cycle(runtime.run(), &job_run.run_id, chrono::Utc::now())
+    crate::app::resident::begin_resident_cycle(runtime, &job_run.run_id, chrono::Utc::now())
         .expect("begin cycle");
 
     let activity = orbit_tools::ActivityBinding {
@@ -273,7 +278,7 @@ fn resident_promotion_tool_host(
         task_id: Some(mandate.clone()),
     };
     crate::adapter::tool_host::build_orbit_tool_host(
-        crate::Core::within_tool_entry(runtime.run().clone()),
+        crate::Core::within_tool_entry(runtime.clone()),
         Some(mandate),
         crate::adapter::tool_host::ToolHostRun::InProcess(Some(activity)),
         ToolSessionContext {
@@ -344,7 +349,7 @@ fn pilot_with_findings_authority(
         input["drain_promotion"] = json!({"run_id": drain});
     }
     approval_hook::set_before_lock(race);
-    let applied = runtime.run().engine_host().run_deterministic(
+    let applied = runtime.engine_host().run_deterministic(
         "apply_task_pilot_results",
         &json!({}),
         &input,
@@ -356,7 +361,7 @@ fn pilot_with_findings_authority(
     applied
 }
 
-fn approvals(runtime: &OrbitRuntime, task: &Task) -> usize {
+fn approvals(runtime: &Run, task: &Task) -> usize {
     task::get_task_history(runtime.stored(), &task.id)
         .expect("history")
         .iter()
@@ -411,7 +416,7 @@ fn opt_out_landing_before_the_approval_lock_keeps_the_task_proposed() {
     assert_eq!(approvals(runtime, &task), 0);
 
     // The hold binds only automation: the operator can still approve.
-    task::approve_task(runtime.run(), &task.id, None, None).expect("manual approval");
+    task::approve_task(runtime, &task.id, None, None).expect("manual approval");
     assert_eq!(
         task::get_task(runtime.stored(), &task.id)
             .expect("task")
@@ -561,7 +566,7 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
         // The finding cites a native Linux launch. A portable criterion would
         // be rejected before this race reaches approval.
         task::update_task(
-            runtime.run(),
+            runtime,
             &task.id,
             TaskUpdateParams {
                 acceptance_criteria: Some(vec![
@@ -573,7 +578,7 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
         .expect("criterion names Linux");
         if reason == "relations_changed" {
             let related = task::add_task(
-                runtime.run(),
+                runtime,
                 TaskAddParams {
                     title: "Related work".into(),
                     status: Some(TaskStatus::Backlog),
@@ -614,6 +619,7 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
         );
         assert_eq!(approvals(runtime, &task), 0);
         runtime
+            .stored()
             .stores()
             .jobs()
             .finalize_job_run(&pilot, JobRunState::Success, Utc::now(), None)
@@ -632,7 +638,7 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
 }
 
 /// The `task_pilot_applied` entry the pilot wrote for `task_id`.
-fn pilot_entry(runtime: &OrbitRuntime, task_id: &str) -> TaskHistoryEntry {
+fn pilot_entry(runtime: &Run, task_id: &str) -> TaskHistoryEntry {
     task::get_task_history(runtime.stored(), task_id)
         .expect("history")
         .into_iter()
@@ -649,7 +655,7 @@ fn a_drain_hold_is_the_typed_decision_and_rationale_text_cannot_forge_one() {
     // A held task records its own classification, whatever the rationale says.
     let held = qualifying_task(runtime);
     task::update_task(
-        runtime.run(),
+        runtime,
         &held.id,
         TaskUpdateParams {
             tags: Some(vec![NO_AUTO_APPROVE_TAG.to_string()]),
@@ -758,7 +764,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
     let upstream = qualifying_task(runtime);
     let intermediate = qualifying_task(runtime);
     task::update_task(
-        runtime.run(),
+        runtime,
         &intermediate.id,
         TaskUpdateParams {
             dependencies: Some(vec![upstream.id.clone()]),
@@ -768,7 +774,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
     .expect("link intermediate");
     let task = qualifying_task(runtime);
     task::update_task(
-        runtime.run(),
+        runtime,
         &task.id,
         TaskUpdateParams {
             dependencies: Some(vec![intermediate.id.clone()]),
@@ -801,7 +807,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
     let workspace2 = super::persist::workspace(None);
     let runtime = &workspace2.runtime;
     let done = task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: "finished prerequisite".to_string(),
             description: "Already landed.".to_string(),
@@ -880,7 +886,7 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
             let mut task = qualifying_task(runtime);
             if ci_sweep {
                 task = task::update_task(
-                    runtime.run(),
+                    runtime,
                     &task.id,
                     TaskUpdateParams {
                         tags: Some(vec![
@@ -930,7 +936,7 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
                 input["run_id"] = json!(pilot);
                 "drain_approval"
             };
-            let paths = runtime.paths().clone();
+            let paths = runtime.base().paths().clone();
             let blocker_id = blocker.id.clone();
             let mut changed = false;
             lock_hook::set(Some(Box::new(move |point| {
@@ -941,13 +947,14 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
                             .expect("writer");
                     if deleted {
                         writer
+                            .stored()
                             .stores()
                             .tasks()
                             .delete_task(&blocker_id)
                             .expect("remove prerequisite before locks");
                     } else {
                         task::update_task(
-                            writer.run(),
+                            &writer,
                             &blocker_id,
                             TaskUpdateParams {
                                 status: Some(TaskStatus::Someday),
@@ -967,7 +974,7 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
                     // the edge the first atomic write omitted.
                     if !deleted {
                         task::update_task(
-                            runtime.run(),
+                            runtime,
                             &blocker.id,
                             TaskUpdateParams {
                                 status: Some(TaskStatus::Proposed),
@@ -1089,7 +1096,7 @@ fn resident_promote_held_uses_current_holding_findings_at_task_update_boundary()
 
     let advisory = qualifying_task(runtime);
     task::update_task(
-        runtime.run(),
+        runtime,
         &advisory.id,
         TaskUpdateParams {
             tags: Some(vec![NO_AUTO_APPROVE_TAG.to_string()]),
@@ -1157,7 +1164,7 @@ fn resident_promote_held_uses_current_holding_findings_at_task_update_boundary()
     for (case, findings) in cases {
         let held = qualifying_task(runtime);
         task::update_task(
-            runtime.run(),
+            runtime,
             &held.id,
             TaskUpdateParams {
                 tags: Some(vec![NO_AUTO_APPROVE_TAG.to_string()]),
@@ -1190,7 +1197,7 @@ fn resident_promote_held_uses_current_holding_findings_at_task_update_boundary()
     seed_implementation_activity(&workspace);
     let validation_held = task_with_unliftable_tool_requirement(runtime);
     task::update_task(
-        runtime.run(),
+        runtime,
         &validation_held.id,
         TaskUpdateParams {
             tags: Some(vec![NO_AUTO_APPROVE_TAG.to_string()]),
@@ -1235,7 +1242,7 @@ fn completed_prerequisite_lost_before_approval_still_holds() {
     let workspace = workspace(None);
     let runtime = &workspace.runtime;
     let blocker = task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: "completed prerequisite".into(),
             status: Some(TaskStatus::Done),

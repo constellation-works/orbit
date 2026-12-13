@@ -10,7 +10,6 @@ use serde_json::Value;
 
 use super::body::{RunTrailBody, RunTrailRow, RunTrailScriptExecution};
 use super::trail::RunAuditEvent;
-use crate::RuntimeKernel;
 use crate::stored::Stored;
 
 const SCRIPT_HISTORY_PAGE_SIZE: usize = 500;
@@ -96,16 +95,6 @@ impl RunScriptExecution {
             line.push_str(&format!("; log {log}"));
         }
         line
-    }
-}
-
-impl RuntimeKernel {
-    pub fn script_execution_history(
-        &self,
-        name: &str,
-        limit: usize,
-    ) -> Result<Vec<RunScriptExecution>, OrbitError> {
-        self.stored().script_execution_history(name, limit)
     }
 }
 

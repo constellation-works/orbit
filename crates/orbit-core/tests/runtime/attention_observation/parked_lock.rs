@@ -6,10 +6,10 @@ use orbit_types::task::{NO_DRAIN_TAG, TaskComplexity, TaskHistoryEntry};
 
 use super::*;
 
-fn add(runtime: &OrbitRuntime, title: &str, file: &str, status: TaskStatus) -> String {
-    std::fs::write(runtime.paths().repo_root.join(file), "fixture\n").unwrap();
+fn add(runtime: &Run, title: &str, file: &str, status: TaskStatus) -> String {
+    std::fs::write(runtime.base().paths().repo_root.join(file), "fixture\n").unwrap();
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             description: format!("Fixture task: {title}"),
@@ -26,9 +26,9 @@ fn add(runtime: &OrbitRuntime, title: &str, file: &str, status: TaskStatus) -> S
 }
 
 /// Record that the task entered `status` `hours` ago, the way a transition does.
-fn entered(runtime: &OrbitRuntime, id: &str, status: TaskStatus, hours: i64) {
+fn entered(runtime: &Run, id: &str, status: TaskStatus, hours: i64) {
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(runtime),
         id,
         TaskAutomationUpdate {
             append_history: vec![
@@ -41,7 +41,7 @@ fn entered(runtime: &OrbitRuntime, id: &str, status: TaskStatus, hours: i64) {
     .unwrap();
 }
 
-fn items(runtime: &OrbitRuntime) -> Vec<Value> {
+fn items(runtime: &Run) -> Vec<Value> {
     let response = call(
         runtime,
         json!({"kind": "parked_lock"}),
@@ -88,9 +88,13 @@ fn review_parked_holder_is_reported_with_the_task_it_blocks_and_clears_on_releas
 fn in_progress_no_drain_holder_guidance_never_offers_tag_removal_as_release() {
     crate::scenarios::require_isolated_mutable_fixture("parked lock fixture");
     let (_root, runtime) = attention_runtime();
-    std::fs::write(runtime.paths().repo_root.join("shared.txt"), "fixture\n").unwrap();
+    std::fs::write(
+        runtime.base().paths().repo_root.join("shared.txt"),
+        "fixture\n",
+    )
+    .unwrap();
     let holder = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "In-progress no-drain holder".into(),
             description: "Fixture task: in-progress no-drain holder.".into(),
@@ -128,7 +132,7 @@ fn in_progress_no_drain_holder_guidance_never_offers_tag_removal_as_release() {
     // Removing the tag un-parks the holder so the item clears, but the
     // in-progress lock still overlaps the blocked task at admission.
     task::update_task_as_human(
-        runtime.run(),
+        &runtime,
         &holder,
         TaskUpdateParams {
             tags: Some(Vec::new()),
@@ -148,9 +152,9 @@ fn in_progress_no_drain_holder_guidance_never_offers_tag_removal_as_release() {
         .find(|task| task.id == blocked)
         .expect("blocked task still exists");
     assert_eq!(holder_task.status, TaskStatus::InProgress);
-    let workspace_root = runtime.paths().repo_root.as_path();
-    let unlocked = runtime.unlocked_context_paths();
-    let lock_modes = runtime.footprint_lock_modes();
+    let workspace_root = runtime.base().paths().repo_root.as_path();
+    let unlocked = runtime.base().unlocked_context_paths();
+    let lock_modes = runtime.base().footprint_lock_modes();
     let holders = active_task_lock_holders(tasks.iter(), workspace_root, unlocked);
     assert!(
         holders.values().any(|ids| ids.contains(&holder)),

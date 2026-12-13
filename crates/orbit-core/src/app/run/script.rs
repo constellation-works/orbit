@@ -19,7 +19,7 @@ impl<'a> Command<'a, Vec<ScriptStatus>> {
     pub fn scripts() -> Self {
         Self::new(
             Operation::command("script", "list").target(Some("script"), None),
-            move |core| core.runtime().stored().script_statuses(),
+            move |core| core.stored()?.script_statuses(),
         )
     }
 }
@@ -30,7 +30,7 @@ impl<'a> Command<'a, ScriptStatus> {
         Self::new(
             Operation::command("script", "show").target(Some("script"), Some(name.into())),
             move |core| {
-                core.runtime().stored().script_status(name)?.ok_or_else(|| {
+                core.stored()?.script_status(name)?.ok_or_else(|| {
                     OrbitError::InvalidInput(format!(
                         "no script named '{name}' and no grant under that name \
                          (see `orbit script list`)"
@@ -47,15 +47,14 @@ impl<'a> Command<'a, GrantedScript> {
         Self::new(
             Operation::command("script", "grant").target(Some("script"), Some(name.into())),
             move |core| {
-                let rt = core.runtime();
+                let rt = core.stored()?;
                 let previous_digest = rt
-                    .stored()
                     .script_status(name)
                     .ok()
                     .flatten()
                     .and_then(|status| status.grant.map(|grant| grant.digest));
-                let grant = rt.stored().grant_script(name, &options)?;
-                let status = rt.stored().script_status(name)?;
+                let grant = rt.grant_script(name, &options)?;
+                let status = rt.script_status(name)?;
                 Ok(GrantedScript {
                     previous_digest,
                     grant,
@@ -72,7 +71,7 @@ impl<'a> Command<'a, ()> {
         Self::new(
             Operation::command("script", "revoke").target(Some("script"), Some(name.into())),
             move |core| {
-                if core.runtime().stored().revoke_script(name)? {
+                if core.stored()?.revoke_script(name)? {
                     Ok(())
                 } else {
                     Err(OrbitError::InvalidInput(format!(
@@ -89,11 +88,7 @@ impl<'a> Command<'a, Vec<RunScriptExecution>> {
     pub fn script_history(name: &'a str, limit: usize) -> Self {
         Self::new(
             Operation::command("script", "history").target(Some("script"), Some(name.into())),
-            move |core| {
-                core.runtime()
-                    .stored()
-                    .script_execution_history(name, limit)
-            },
+            move |core| core.stored()?.script_execution_history(name, limit),
         )
     }
 }
@@ -134,7 +129,7 @@ impl<'a> Command<'a, DashboardScriptGrant> {
                     None => (DashboardScriptGrant::DigestMissing, RowDue::Nothing),
                     Some(reviewed) => {
                         match super::grant_script_from_dashboard(
-                            core.runtime(),
+                            core.run()?,
                             name,
                             &reviewed,
                             grantor,

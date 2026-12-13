@@ -54,7 +54,7 @@ pub(super) fn cards(runtime: &Run, include_ended: bool) -> Result<Cards, OrbitEr
 pub(super) fn card(core: &Core, task_id: String, operator: bool) -> Result<Value, OrbitError> {
     let mut fields = Map::new();
     fields.insert("task_id".into(), json!(task_id));
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let mut shown = tool_call::through_tool_entry(
         runtime,
         ResidentVerb::Show,
@@ -123,7 +123,7 @@ pub(super) fn operation(origin: &DashboardOrigin, write: &DashboardWrite) -> Ope
 
 /// Run one admitted write.
 pub(super) fn write(core: &Core, write: DashboardWrite) -> Result<DashboardWritten, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     match write {
         DashboardWrite::Create {
             title,
@@ -191,7 +191,7 @@ fn channel(
     verb: ResidentVerb,
     fields: Map<String, Value>,
 ) -> Result<Value, OrbitError> {
-    tool_call::through_tool_entry(core.runtime(), verb, Input::from_dashboard(fields, true))
+    tool_call::through_tool_entry(core.run()?, verb, Input::from_dashboard(fields, true))
 }
 
 fn target_task(fields: &Map<String, Value>) -> String {

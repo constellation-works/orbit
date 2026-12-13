@@ -11,7 +11,6 @@ use orbit_types::workflow::ProviderCrewOutage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::RuntimeKernel;
 use crate::run::cost::{
     IMPLEMENT_INVOCATION_IDS, InvocationSpend, NormalizedTokenSummary, OrchestrationModelSummary,
     TaskTokenSpend, TaskTokenTotals,
@@ -259,110 +258,6 @@ impl ActivityMetricBucket {
         self.total_tool_calls += sample.tool_call_count;
         self.totals
             .push(sample.input_tokens.saturating_add(sample.output_tokens));
-    }
-}
-
-impl RuntimeKernel {
-    pub fn activity_invocation_metrics(
-        &self,
-    ) -> Result<Vec<ActivityInvocationMetrics>, OrbitError> {
-        self.stored().activity_invocation_metrics()
-    }
-
-    pub fn task_invocation_metrics(
-        &self,
-        task_id: &str,
-    ) -> Result<TaskInvocationMetrics, OrbitError> {
-        self.stored().task_invocation_metrics(task_id)
-    }
-
-    pub fn tool_invocation_metrics(&self) -> Result<Vec<ToolInvocationMetrics>, OrbitError> {
-        self.stored().tool_invocation_metrics()
-    }
-
-    pub fn invocation_records(
-        &self,
-        filter: InvocationQuery,
-    ) -> Result<Vec<InvocationRecord>, OrbitError> {
-        self.stored().invocation_records(filter)
-    }
-
-    pub fn workspace_invocation_records(
-        &self,
-        filter: InvocationQuery,
-    ) -> Result<Vec<InvocationRecord>, OrbitError> {
-        self.stored().workspace_invocation_records(filter)
-    }
-
-    pub fn insert_invocation_trace_record(
-        &self,
-        params: &InvocationInsertParams,
-    ) -> Result<(), OrbitError> {
-        self.stored().insert_invocation_trace_record(params)
-    }
-
-    pub fn record_provider_limit(
-        &self,
-        observation: &ProviderLimitObservation,
-    ) -> Result<bool, OrbitError> {
-        self.stored().record_provider_limit(observation)
-    }
-
-    pub fn record_provider_usage_reading(
-        &self,
-        observations: &[ProviderLimitObservation],
-    ) -> Result<(), OrbitError> {
-        self.stored().record_provider_usage_reading(observations)
-    }
-
-    pub fn provider_limits(&self) -> Result<Vec<ProviderLimitObservation>, OrbitError> {
-        self.stored().provider_limits()
-    }
-
-    pub fn record_provider_crew_outage(
-        &self,
-        outage: &ProviderCrewOutage,
-    ) -> Result<bool, OrbitError> {
-        self.stored().record_provider_crew_outage(outage)
-    }
-
-    pub fn provider_crew_outages(
-        &self,
-        now: DateTime<Utc>,
-    ) -> Result<Vec<ProviderCrewOutage>, OrbitError> {
-        self.stored().provider_crew_outages(now)
-    }
-
-    pub fn provider_ledger_entries(
-        &self,
-        provider_names: &[String],
-        account: Option<&str>,
-        since: DateTime<Utc>,
-    ) -> Result<Vec<ProviderLedgerEntry>, OrbitError> {
-        self.stored()
-            .provider_ledger_entries(provider_names, account, since)
-    }
-
-    pub fn task_token_totals(
-        &self,
-        since: Option<DateTime<Utc>>,
-    ) -> Result<BTreeMap<String, TaskTokenTotals>, OrbitError> {
-        self.stored().task_token_totals(since)
-    }
-
-    pub fn invocation_spend(
-        &self,
-        since: Option<DateTime<Utc>>,
-    ) -> Result<Vec<InvocationSpend>, OrbitError> {
-        self.stored().invocation_spend(since)
-    }
-
-    pub fn orchestrator_invocation_metrics(
-        &self,
-        since: Option<DateTime<Utc>>,
-        until: Option<DateTime<Utc>>,
-    ) -> Result<OrchestratorInvocationMetrics, OrbitError> {
-        self.stored().orchestrator_invocation_metrics(since, until)
     }
 }
 

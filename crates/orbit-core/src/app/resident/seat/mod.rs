@@ -305,7 +305,7 @@ impl ResidentSeats<'_> {
             && targets.len() == 1
             && let Ok(opened) = catalog.open_observational(&targets[0])
         {
-            return Ok(!opened.role().is_replica());
+            return Ok(!opened.base().role().is_replica());
         }
         Ok(false)
     }
@@ -361,7 +361,7 @@ impl ResidentSeats<'_> {
         let Some(resolved) = targets.into_iter().next() else {
             return Ok(None);
         };
-        let opened = catalog.open(&resolved)?.into_run();
+        let opened = Run::open(catalog.open(&resolved)?)?;
         if opened.base().role().is_replica() {
             return Err(OrbitError::PolicyDenied(format!(
                 "seat `{target}` is a replica checkout; run seat commands on its owner host"
@@ -1339,7 +1339,7 @@ pub fn run_resident_shift_keeper_tick_in_tz_for_test<Tz: TimeZone>(
     now: DateTime<Utc>,
     tz: &Tz,
 ) -> Result<Option<ResidentKeeperDecision>, OrbitError> {
-    ResidentSeats(core.runtime()).run_keeper_tick_in_tz(now, tz)
+    ResidentSeats(core.run()?).run_keeper_tick_in_tz(now, tz)
 }
 
 /// This workspace's seat status as the `list` and `show` readers project it
@@ -1351,8 +1351,8 @@ pub fn resident_seat_status_in_tz_for_test<Tz: TimeZone>(
     now: DateTime<Utc>,
     tz: &Tz,
 ) -> Result<Option<Value>, OrbitError> {
-    let seats = ResidentSeats(core.runtime());
-    let settings = core.runtime().host().current_resident_seats();
+    let seats = ResidentSeats(core.run()?);
+    let settings = core.host()?.current_resident_seats();
     let Some(seat) = seats.seat_for_workspace(&settings)? else {
         return Ok(None);
     };
@@ -1368,7 +1368,7 @@ pub fn validate_resident_seats_owned_for_test(
     core: &crate::Core,
     seats: &BTreeMap<String, String>,
 ) -> Result<(), OrbitError> {
-    ResidentSeats(core.runtime()).validate_owned_seats(seats)
+    ResidentSeats(core.run()?).validate_owned_seats(seats)
 }
 
 /// Run `op` under the seat admission boundary, as a keeper tick mid-opening
@@ -1379,7 +1379,7 @@ pub fn with_seat_admission_for_test<T>(
     core: &crate::Core,
     op: impl FnOnce() -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
-    ResidentSeats(core.runtime()).hold_seat_admission(op)
+    ResidentSeats(core.run()?).hold_seat_admission(op)
 }
 
 #[cfg(feature = "test-support")]
@@ -1422,7 +1422,13 @@ pub fn with_seat_admission_arrival_signal_for_test<T>(
             set(None);
         }
     }
-    set(Some((ResidentSeats(core.runtime()).state_path(), signal)));
+    set(Some((
+        core.base()
+            .shared_root()
+            .join("state")
+            .join(SEAT_STATE_FILE),
+        signal,
+    )));
     let _clear = Clear;
     operation()
 }
@@ -1445,7 +1451,10 @@ pub fn with_seat_admission_arrival_hook_for_test<T>(
     }
     if let Ok(mut slot) = ADMISSION_ARRIVAL_HOOK.lock() {
         *slot = Some((
-            ResidentSeats(core.runtime()).state_path(),
+            core.base()
+                .shared_root()
+                .join("state")
+                .join(SEAT_STATE_FILE),
             std::sync::Arc::new(hook),
         ));
     }
@@ -1472,7 +1481,10 @@ pub fn with_seat_admission_probe_for_test<T>(
     }
     if let Ok(mut slot) = ADMISSION_PROBE.lock() {
         *slot = Some((
-            ResidentSeats(core.runtime()).state_path(),
+            core.base()
+                .shared_root()
+                .join("state")
+                .join(SEAT_STATE_FILE),
             std::sync::Arc::new(probe),
         ));
     }
@@ -1504,7 +1516,10 @@ pub fn with_seat_control_gap_hook_for_test<T>(
         }
     }
     set(Some((
-        ResidentSeats(core.runtime()).state_path(),
+        core.base()
+            .shared_root()
+            .join("state")
+            .join(SEAT_STATE_FILE),
         std::sync::Arc::new(hook),
     )));
     let _clear = Clear;

@@ -161,7 +161,7 @@ fn drain_redraws_a_disabled_pool_crew_and_skips_an_outside_pin() {
         );
     }
 
-    let jobs = runtime.paths().global_dir.join("resources/jobs");
+    let jobs = runtime.base().paths().global_dir.join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     std::fs::write(
         jobs.join("task_auto_pipeline.yaml"),
@@ -241,7 +241,7 @@ fn drain_redraws_a_disabled_pool_crew_and_skips_an_outside_pin() {
 
     for retired in ["argon", "gemini-flash"] {
         let error = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: format!("Bare {retired}"),
                 description: "Verify bare retired built-in crew refusal.".to_string(),
@@ -267,7 +267,7 @@ fn drain_redraws_a_disabled_pool_crew_and_skips_an_outside_pin() {
 }
 
 fn filed(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     title: &str,
     file: &str,
     crew: &str,
@@ -275,7 +275,7 @@ fn filed(
     tags: &[&str],
 ) -> String {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -299,7 +299,7 @@ fn filed(
 
 /// A live limit on a provider none of the remaining crews use, so the
 /// provider-limit gate is non-empty while `sol` can still run.
-fn record_unrelated_limit(runtime: &OrbitRuntime) {
+fn record_unrelated_limit(runtime: &Run) {
     orbit_core::runtime::record_provider_limit(
         runtime.stored(),
         &ProviderLimitObservation {
@@ -323,13 +323,13 @@ fn record_unrelated_limit(runtime: &OrbitRuntime) {
     .unwrap();
 }
 
-fn attention(runtime: &OrbitRuntime) -> Value {
+fn attention(runtime: &Run) -> Value {
     let operator = ToolSessionContext {
         effective_capabilities: BTreeSet::from([McpCapability::Operator]),
         ..ToolSessionContext::default()
     };
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        runtime,
         "orbit.attention",
         json!({"kind": ["provider_limit_wait"]}),
         None,
@@ -341,7 +341,7 @@ fn attention(runtime: &OrbitRuntime) -> Value {
     .value
 }
 
-fn invoke(runtime: &OrbitRuntime, drain: &str, task_id: &str) -> Value {
+fn invoke(runtime: &Run, drain: &str, task_id: &str) -> Value {
     let context = ToolContext {
         reservation_owner: Some(ReservationOwnerContext {
             owner_run_id: drain.to_string(),
@@ -349,7 +349,7 @@ fn invoke(runtime: &OrbitRuntime, drain: &str, task_id: &str) -> Value {
         }),
         ..ToolContext::default()
     };
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "invoke_detached",
             &json!({}),
@@ -364,7 +364,7 @@ fn invoke(runtime: &OrbitRuntime, drain: &str, task_id: &str) -> Value {
 }
 
 /// The crew and selection source a successful leaf admission recorded.
-fn admitted(runtime: &OrbitRuntime, drain: &str, task_id: &str) -> (String, String) {
+fn admitted(runtime: &Run, drain: &str, task_id: &str) -> (String, String) {
     let output = invoke(runtime, drain, task_id);
     assert_ne!(output["skipped"], true, "{output}");
     let run_id = output["run_id"].as_str().expect("child run");

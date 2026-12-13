@@ -29,7 +29,7 @@ macro_rules! dashboard_reads {
         $(#[$doc])*
         pub fn $name<'a>($($arg: $ty),*) -> Command<'a, $out> {
             Command::new(Operation::dashboard_read("run", $subcommand), move |core| {
-                let $rt = core.runtime();
+                let $rt = core.run()?;
                 $body
             })
         }
@@ -93,7 +93,7 @@ pub fn dashboard_readiness<'a>(
         Operation::command("run", "readiness")
             .target(Some("workspace"), Some("auto_readiness".into())),
         move |core| {
-            let runtime = core.runtime();
+            let runtime = core.run()?;
             let mut payload = crate::unit::workspace_auto::workspace_auto_readiness_with_detail(
                 runtime,
                 ids,

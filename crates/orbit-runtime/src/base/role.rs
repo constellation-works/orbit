@@ -6,7 +6,6 @@ use orbit_types::workspace::WorkspaceCheckoutRole;
 use std::sync::Arc;
 
 use super::binding::WorkspaceRuntimeBinding;
-use crate::RuntimeKernel;
 use crate::base::Base;
 
 /// What kind of process this runtime serves, resolved once when [`Base`]
@@ -182,16 +181,5 @@ impl Base {
     /// surface can tell that owner-only drain controls are not offered here.
     pub fn replica_owner_machine(&self) -> Option<&str> {
         self.role().replica_owner()
-    }
-}
-
-impl RuntimeKernel {
-    /// The process's resolved role.
-    pub fn role(&self) -> &Role {
-        self.base().role()
-    }
-
-    pub fn replica_owner_machine(&self) -> Option<&str> {
-        self.base().replica_owner_machine()
     }
 }

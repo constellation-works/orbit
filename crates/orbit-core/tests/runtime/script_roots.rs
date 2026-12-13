@@ -4,7 +4,7 @@
 //! created or spawned with `script_root_unavailable`, naming the path. On
 //! macOS, `strict` worker containment refuses every script step.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::scripts::{ScriptGrantOptions, ScriptGrantState};
 use orbit_engine::Dispatch;
 use orbit_engine::{ScriptStepRequest, ScriptStepRun};
@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 struct Fixture {
     _root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     outbox: PathBuf,
     /// A granted root separate from the outbox, so it survives the outbox's
     /// removal and a spawned entry can still create the marker in it.
@@ -73,6 +73,7 @@ fn fixture(global_config: &str) -> Fixture {
 fn grant_outbox(fixture: &Fixture, outbox: PathBuf) -> Result<(), orbit_common::OrbitError> {
     fixture
         .runtime
+        .stored()
         .grant_script(
             "export",
             &ScriptGrantOptions {
@@ -114,6 +115,7 @@ fn a_grant_refuses_a_root_that_fails_its_probe() {
     );
     let status = fixture
         .runtime
+        .stored()
         .script_status("export")
         .unwrap()
         .expect("the script is listed");
@@ -144,7 +146,7 @@ fn a_granted_root_missing_at_run_time_refuses_before_spawn() {
         message,
         record,
     } = Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(),
     )
     else {
@@ -199,6 +201,7 @@ fn a_grant_refuses_a_fifo_read_root_and_grants_nothing() {
 
     let error = fixture
         .runtime
+        .stored()
         .grant_script(
             "export",
             &ScriptGrantOptions {
@@ -216,6 +219,7 @@ fn a_grant_refuses_a_fifo_read_root_and_grants_nothing() {
     );
     let status = fixture
         .runtime
+        .stored()
         .script_status("export")
         .unwrap()
         .expect("the script is listed");
@@ -239,6 +243,7 @@ fn a_granted_read_root_replaced_with_a_fifo_refuses_before_spawn() {
     std::fs::write(&data, "data").unwrap();
     fixture
         .runtime
+        .stored()
         .grant_script(
             "export",
             &ScriptGrantOptions {
@@ -256,7 +261,7 @@ fn a_granted_read_root_replaced_with_a_fifo_refuses_before_spawn() {
         message,
         record,
     } = Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(),
     )
     else {
@@ -301,7 +306,7 @@ fn strict_containment_refuses_every_script_step_on_macos() {
         message,
         record,
     } = Dispatch::run_script_step(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &request(),
     )
     else {

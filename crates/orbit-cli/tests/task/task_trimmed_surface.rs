@@ -1244,7 +1244,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
             shared_root: workspace.work.join(".orbit"),
             local_root: workspace.work.join(".orbit"),
         })
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .expect("open CLI fixture runtime");
 
     let add_with_status = |title: &str, status: TaskStatus| -> String {
@@ -1254,7 +1254,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
             status
         };
         let id = core_task::add_task(
-            runtime.run(),
+            &runtime,
             core_task::TaskAddParams {
                 title: title.into(),
                 description: "CLI requeue parity fixture".into(),
@@ -1265,12 +1265,13 @@ fn requeue_discard_candidate_shares_operator_admission() {
         .expect("seed task")
         .id;
         if status == TaskStatus::Archived {
-            core_task::archive_task_as_operator(runtime.run(), &id, false).expect("archive task");
+            core_task::archive_task_as_operator(&runtime, &id, false).expect("archive task");
         }
         id
     };
     let seed_published_candidate = |id: &str, state: JobRunState, pr_number: Option<&str>| {
         let run = runtime
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(
@@ -1283,6 +1284,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
             .expect("insert run");
         if state == JobRunState::Running {
             runtime
+                .stored()
                 .stores()
                 .jobs()
                 .mark_job_run_running(
@@ -1293,6 +1295,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
                 .expect("mark running run");
         } else {
             runtime
+                .stored()
                 .stores()
                 .jobs()
                 .finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
@@ -1310,7 +1313,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
         core_run::write_run_state(runtime.stored(), &run.run_id, &pipeline)
             .expect("write pipeline state");
         if let Some(pr) = pr_number {
-            orbit_core::test_support::EngineHost::new(runtime.run())
+            orbit_core::test_support::EngineHost::new(&runtime)
                 .apply_task_automation_update(
                     id,
                     TaskAutomationUpdate {
@@ -1332,6 +1335,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
     let live_parent_id = add_with_status("Live parent review candidate", TaskStatus::Review);
     seed_published_candidate(&live_parent_id, JobRunState::Interrupted, None);
     let parent = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(
@@ -1343,6 +1347,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
         )
         .expect("insert parent");
     runtime
+        .stored()
         .stores()
         .jobs()
         .mark_job_run_running(
@@ -1501,7 +1506,7 @@ esac
     assert_eq!(fs::read_to_string(&closed_pr).unwrap().trim(), "17");
     let task_after = core_task::get_task(runtime.stored(), &review_id).unwrap();
     assert_eq!(task_after.status, TaskStatus::Backlog);
-    assert!(!core_task::task_has_discardable_candidate(runtime.run(), &task_after).unwrap());
+    assert!(!core_task::task_has_discardable_candidate(&runtime, &task_after).unwrap());
     let history_after = core_task::get_task_history(runtime.stored(), &review_id).unwrap();
     assert!(
         history_after

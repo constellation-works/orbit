@@ -181,7 +181,7 @@ fn an_antigravity_quota_holds_every_antigravity_crew_until_the_reported_reset() 
     assert_eq!(hold.not_before, resets_at, "held until the reported reset");
     assert_eq!(hold.run_id, run);
 
-    let limits = fx.runtime.provider_limits().unwrap();
+    let limits = fx.runtime.stored().provider_limits().unwrap();
     let [observation] = limits.as_slice() else {
         panic!("one observation for the provider: {limits:?}");
     };
@@ -449,12 +449,17 @@ model = "opus-model"
         partial: false,
     };
     let has_error = |model: Option<&str>| {
-        fx.runtime.provider_limits().unwrap().iter().any(|obs| {
-            obs.provider == "antigravity"
-                && obs.account.is_none()
-                && obs.source == ProviderLimitSource::Error
-                && obs.model.as_deref() == model
-        })
+        fx.runtime
+            .stored()
+            .provider_limits()
+            .unwrap()
+            .iter()
+            .any(|obs| {
+                obs.provider == "antigravity"
+                    && obs.account.is_none()
+                    && obs.source == ProviderLimitSource::Error
+                    && obs.model.as_deref() == model
+            })
     };
     let crew_gated = |crew: &str, now: DateTime<Utc>| {
         task::provider_limits_view(fx.runtime.host(), now)

@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, NoticeSelector};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::record::NoticeKind;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workspace::{WorkspaceCheckout, WorkspaceStatus};
@@ -28,9 +28,9 @@ fn operator_caller() -> NoticeCaller {
     }
 }
 
-fn post(runtime: &OrbitRuntime, kind: NoticeKind, title: &str, dedupe_key: &str) -> String {
+fn post(runtime: &Run, kind: NoticeKind, title: &str, dedupe_key: &str) -> String {
     orbit_core::app::notice::post_notice(
-        runtime.run(),
+        runtime,
         &operator_caller(),
         NoticePostRequest {
             kind,
@@ -61,7 +61,7 @@ fn seed_saturated_history(fixture: &Fixture) -> String {
             &format!("saturated-incident-{index}"),
         );
         orbit_core::app::notice::close_notice(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &operator_caller(),
             NoticeSelector::Id(id),
             "resolved",
@@ -123,7 +123,7 @@ fn open_maintenance_survives_closed_incidents_older_than_24_hours() {
             let ended_stamp = ended.to_rfc3339();
             fixture
                 .runtime
-                .sqlite_store()
+                .stored().sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
                     let conn = tx.connection();
@@ -190,7 +190,7 @@ fn seed_second_workspace(fixture: &Fixture) -> (PathBuf, String) {
     let checkout = WorkspaceCheckout::owner(workspace.id.clone(), repo, work.clone());
     let runtime =
         orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .unwrap();
     let notice_id = post(&runtime, NoticeKind::Incident, "second incident", "second");
     registry.workspaces.push(workspace);
@@ -343,7 +343,7 @@ fn aggregate_notices_resolve_cold_registered_workspaces() {
                 "closed",
             );
             orbit_core::app::notice::close_notice(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 &operator_caller(),
                 NoticeSelector::Id(closed.clone()),
                 "resolved",

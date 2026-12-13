@@ -29,7 +29,7 @@ pub(crate) fn tool<'a>(
     input: Value,
 ) -> Command<'a, Value> {
     Command::new(Operation::of(verb, &input), move |core| {
-        dispatch(core.runtime(), session, verb, input)
+        dispatch(core.run()?, session, verb, input)
     })
 }
 

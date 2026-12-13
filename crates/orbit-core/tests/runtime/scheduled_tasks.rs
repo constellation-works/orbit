@@ -12,7 +12,7 @@ use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 use orbit_tools::ToolContext;
@@ -34,14 +34,14 @@ fn at(time: &str) -> chrono::DateTime<chrono::Utc> {
         .with_timezone(&chrono::Utc)
 }
 
-fn task(runtime: &OrbitRuntime, title: &str, not_before: Option<&str>) -> Task {
+fn task(runtime: &Run, title: &str, not_before: Option<&str>) -> Task {
     let file = format!(
         "fixture-{}.txt",
         task::list_task_metadata(runtime.stored()).unwrap().len()
     );
-    std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
+    std::fs::write(runtime.base().paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -57,8 +57,8 @@ fn task(runtime: &OrbitRuntime, title: &str, not_before: Option<&str>) -> Task {
     .expect("seed task")
 }
 
-fn backlog(runtime: &OrbitRuntime) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn backlog(runtime: &Run) -> Value {
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -85,15 +85,10 @@ fn excluded<'a>(output: &'a Value, task: &str) -> Option<&'a Value> {
         .find(|entry| entry["id"] == task)
 }
 
-fn readiness_entry(runtime: &OrbitRuntime, task: &str) -> Value {
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        runtime.run(),
-        &[],
-        None,
-        50,
-        &[],
-    )
-    .unwrap();
+fn readiness_entry(runtime: &Run, task: &str) -> Value {
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
+            .unwrap();
     readiness["tasks"]
         .as_array()
         .unwrap()
@@ -104,12 +99,12 @@ fn readiness_entry(runtime: &OrbitRuntime, task: &str) -> Value {
 }
 
 fn ship(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &str,
     operator_override: bool,
 ) -> Result<orbit_core::app::run::PipelineInvokeResult, OrbitError> {
     orbit_core::app::run::submit_ship_run(
-        runtime.run(),
+        runtime,
         orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
@@ -128,8 +123,8 @@ fn ship(
 }
 
 /// `orbit.workflow.ship` as an operator session calls it.
-fn ship_tool(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
-    orbit_core::test_support::EngineHost::new(runtime.run()).run_tool_with_context(
+fn ship_tool(runtime: &Run, input: Value) -> Result<Value, OrbitError> {
+    orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
         "orbit.workflow.ship",
         input,
         ToolContext {
@@ -142,13 +137,13 @@ fn ship_tool(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> 
     )
 }
 
-fn runs(runtime: &OrbitRuntime) -> usize {
-    orbit_core::app::run::list_job_runs(runtime.run(), JobRunListParams::default())
+fn runs(runtime: &Run) -> usize {
+    orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default())
         .unwrap()
         .len()
 }
 
-fn overrides(runtime: &OrbitRuntime, task: &str) -> Vec<String> {
+fn overrides(runtime: &Run, task: &str) -> Vec<String> {
     task::get_task_history(runtime.stored(), task)
         .unwrap()
         .into_iter()
@@ -239,13 +234,18 @@ fn a_fractional_schedule_retains_its_instant_through_show_and_override() {
 
     let (_root, runtime) = super::review_run_option::open(ShipMode::Local, CONFIG, true);
     std::fs::write(
-        runtime.paths().repo_root.join("fractional-tool.txt"),
+        runtime.base().paths().repo_root.join("fractional-tool.txt"),
         "fixture\n",
     )
     .unwrap();
-    let workspace = runtime.paths().repo_root.to_string_lossy().into_owned();
+    let workspace = runtime
+        .base()
+        .paths()
+        .repo_root
+        .to_string_lossy()
+        .into_owned();
     let added = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.add",
         json!({
             "title": "Fractionally scheduled by tool", "description": "Fixture.",
@@ -258,7 +258,7 @@ fn a_fractional_schedule_retains_its_instant_through_show_and_override() {
     .expect("add a fractionally scheduled task");
     let id = added["id"].as_str().expect("added id").to_string();
     orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({"id": id, "status": "backlog", "model": "codex", "workspace": workspace}),
     )
@@ -279,7 +279,7 @@ fn a_fractional_schedule_retains_its_instant_through_show_and_override() {
     );
 
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": id}),
     )
@@ -310,10 +310,19 @@ fn a_fractional_schedule_retains_its_instant_through_show_and_override() {
 /// moving it into the past releases it on the next listing.
 fn add_and_update_set_clear_and_refuse_the_schedule() {
     let (_root, runtime) = super::review_run_option::open(ShipMode::Local, CONFIG, true);
-    std::fs::write(runtime.paths().repo_root.join("tool.txt"), "fixture\n").unwrap();
-    let workspace = runtime.paths().repo_root.to_string_lossy().into_owned();
+    std::fs::write(
+        runtime.base().paths().repo_root.join("tool.txt"),
+        "fixture\n",
+    )
+    .unwrap();
+    let workspace = runtime
+        .base()
+        .paths()
+        .repo_root
+        .to_string_lossy()
+        .into_owned();
     let added = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.add",
         json!({
             "title": "Scheduled by tool", "description": "Fixture.",
@@ -325,13 +334,13 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
     .expect("add a scheduled task");
     let id = added["id"].as_str().expect("added id").to_string();
     orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({"id": id, "status": "backlog", "model": "codex", "workspace": workspace}),
     )
     .expect("promote the task");
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": id}),
     )
@@ -344,7 +353,7 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
     assert!(excluded(&backlog(&runtime), &id).is_some());
 
     let malformed = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({"id": id, "not_before": "next tuesday", "model": "codex", "workspace": workspace}),
     )
@@ -359,7 +368,7 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
     );
 
     orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({"id": id, "not_before": PAST, "model": "codex", "workspace": workspace}),
     )
@@ -368,7 +377,7 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
 
     // MCP clients send null for fields they leave unset, so null keeps it.
     orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({"id": id, "title": "Renamed", "not_before": null, "model": "codex",
                 "workspace": workspace}),
@@ -379,7 +388,7 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
         Some(at(PAST))
     );
     orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({"id": id, "not_before": "", "model": "codex", "workspace": workspace}),
     )
@@ -389,7 +398,7 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
         None
     );
     let cleared = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": id}),
     )
@@ -397,7 +406,7 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
     assert!(cleared.get("not_before").is_none(), "{cleared}");
 
     let refused = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.add",
         json!({
             "title": "Badly scheduled", "description": "Fixture.",

@@ -16,7 +16,7 @@ const WS: &str = "?workspace=ws_http_fixture";
 /// A task a failed run left blocked, with no resumable run behind it.
 fn run_blocked(fixture: &Fixture, title: &str) -> String {
     let id = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: title.into(),
             description: "next-step fixture".into(),
@@ -31,7 +31,7 @@ fn run_blocked(fixture: &Fixture, title: &str) -> String {
         Some("STEP_FAILED"),
         Some("step `implement` completed with success=false"),
     );
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .apply_task_automation_update(&id, update)
         .unwrap();
     id

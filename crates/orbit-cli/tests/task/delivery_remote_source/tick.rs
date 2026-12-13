@@ -9,7 +9,7 @@ use super::*;
 
 const SECOND: &str = "tick-other-consumer";
 
-fn consumers(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
+fn consumers(fixture: &Fixture) -> orbit_core::runtime::Run {
     let runtime = baselined_remote_consumer(fixture);
     fixture.json(&[
         "auto-task",
@@ -24,7 +24,7 @@ fn consumers(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
     ]);
     fixture.json(&["auto-task", "toggle", SECOND, "on", "--json"]);
     evaluate_auto_task(
-        runtime.run(),
+        &runtime,
         &orbit_core::app::auto_task::auto_task_show(runtime.base(), SECOND)
             .unwrap()
             .unwrap(),
@@ -124,7 +124,7 @@ fn clock_tick_expired_source_preserves_debt_without_running_commands() {
     let runtime = consumers(&fixture);
     land(&fixture, 1);
     let path = recording_runner(&fixture);
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let before = [CONSUMER, SECOND].map(|name| {
         let key =
             orbit_core::app::automation::consumer_key(runtime.stored(), "auto-task", name).unwrap();
@@ -210,7 +210,7 @@ fn clock_tick_shares_fetch_and_each_lookup_across_consumers() {
         commands.len() - 1,
         "each commit is queried once across both consumers"
     );
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     for name in [CONSUMER, SECOND] {
         let key =
             orbit_core::app::automation::consumer_key(runtime.stored(), "auto-task", name).unwrap();
@@ -256,7 +256,7 @@ fn clock_tick_leaves_two_parked_consumers_with_24_obligations_untouched() {
         commit: commits.last().unwrap().clone(),
         tree: git_at(&publisher, &fixture.home, &["rev-parse", "HEAD^{tree}"]),
     };
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let mut originals = vec![];
     for (name, parked) in [
         (CONSUMER, BatchState::Exhausted),
@@ -315,6 +315,7 @@ fn clock_tick_leaves_two_parked_consumers_with_24_obligations_untouched() {
         });
         let raw = serde_json::to_string(&state).unwrap();
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {

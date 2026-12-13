@@ -7,7 +7,7 @@ use orbit_core::app::experiment::{
 };
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_store::contract::{
     DiffClassCounts, ExperimentAssignment, LandedDiffSource, LandedDiffStats, ReviewableLines,
 };
@@ -17,7 +17,7 @@ use orbit_types::telemetry::{InvocationTrace, TokenUsage};
 use serde_json::json;
 use std::path::Path;
 
-fn open_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn open_runtime() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
@@ -46,9 +46,9 @@ fn arms() -> serde_json::Value {
     ])
 }
 
-fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: bool) -> String {
+fn enroll(runtime: &Run, experiment_id: &str, arm_name: &str, done: bool) -> String {
     let task = task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: format!("per-line {arm_name}"),
             complexity: TaskComplexity::Low,
@@ -62,8 +62,8 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
         },
     )
     .unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     store
         .write(|tx| {
             orbit_core::app::experiment::assign_experiments(
@@ -95,6 +95,7 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
     // every readout. A pipeline run that names the task keeps it managed.
     if done {
         runtime
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(
@@ -109,7 +110,7 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
     task.id.to_string()
 }
 
-fn done_at(runtime: &OrbitRuntime, task_id: &str) -> DateTime<Utc> {
+fn done_at(runtime: &Run, task_id: &str) -> DateTime<Utc> {
     task::get_task_history(runtime.stored(), task_id)
         .unwrap()
         .iter()
@@ -163,8 +164,9 @@ fn backdate_created_at(global: &Path, task_id: &str, done_at: DateTime<Utc>, hou
     std::fs::write(yaml, next).unwrap();
 }
 
-fn cost(runtime: &OrbitRuntime, task_id: &str, usd: f64) {
+fn cost(runtime: &Run, task_id: &str, usd: f64) {
     runtime
+        .stored()
         .insert_invocation_trace_record(&orbit_store::contract::InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: format!("fixture-{task_id}"),
@@ -184,18 +186,19 @@ fn cost(runtime: &OrbitRuntime, task_id: &str, usd: f64) {
 }
 
 fn lines(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     seq: u64,
     class_added: u64,
     reviewable: Option<ReviewableLines>,
 ) {
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.landed_diff().put(&LandedDiffStats {
-                workspace_id: runtime.workspace_id().unwrap(),
+                workspace_id: runtime.base().workspace_id().unwrap(),
                 task_id: task_id.to_string(),
                 base_commit: format!("{:040x}", seq * 2),
                 landed_commit: format!("{:040x}", seq * 2 + 1),
@@ -227,7 +230,7 @@ struct Measured {
 }
 
 fn measured(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     global: &Path,
     experiment: &str,
     arm: &str,
@@ -279,13 +282,8 @@ fn ratio_of_sums_excludes_zero_and_unavailable_lines() {
         actor(),
     )
     .unwrap();
-    experiment::change_experiment(
-        runtime.run(),
-        &experiment.id,
-        ExperimentChange::Start,
-        actor(),
-    )
-    .unwrap();
+    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
+        .unwrap();
 
     // Control: 10/100 and 30/50. Ratio of sums is 40/150, mean of ratios is 0.35.
     measured(
@@ -464,13 +462,8 @@ fn lead_time_per_line_primary_observations_carry_the_pair() {
         actor(),
     )
     .unwrap();
-    experiment::change_experiment(
-        runtime.run(),
-        &experiment.id,
-        ExperimentChange::Start,
-        actor(),
-    )
-    .unwrap();
+    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
+        .unwrap();
     // Control leads 10h/100 and 20h/50 (ratio of sums 0.2); treatment
     // 4h/10 and 6h/30 (ratio of sums 0.25, mean of ratios 0.3).
     measured(
@@ -593,13 +586,8 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
         actor(),
     )
     .unwrap();
-    experiment::change_experiment(
-        runtime.run(),
-        &experiment.id,
-        ExperimentChange::Start,
-        actor(),
-    )
-    .unwrap();
+    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
+        .unwrap();
     // Identical pairs so the ratio interval is the point estimate and excludes zero.
     // Control cost ratio 1, mean lines 10. Treatment cost ratio 0.2, mean lines 100.
     for seq in [1_u64, 2] {
@@ -663,14 +651,14 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
 }
 
 fn enroll_with_complexity(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     experiment_id: &str,
     arm_name: &str,
     complexity: TaskComplexity,
     done: bool,
 ) -> String {
     let task = task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: format!("per-line {arm_name} {complexity:?}"),
             complexity,
@@ -684,8 +672,8 @@ fn enroll_with_complexity(
         },
     )
     .unwrap();
-    let workspace_id = runtime.workspace_id().unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     store
         .write(|tx| {
             orbit_core::app::experiment::assign_experiments(
@@ -715,6 +703,7 @@ fn enroll_with_complexity(
         .unwrap();
     if done {
         runtime
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(
@@ -730,7 +719,7 @@ fn enroll_with_complexity(
 }
 
 fn measured_with_complexity(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     global: &Path,
     experiment: &str,
     arm: &str,
@@ -779,13 +768,8 @@ fn ratio_overall_interval_does_not_need_a_shared_complexity_cell() {
         actor(),
     )
     .unwrap();
-    experiment::change_experiment(
-        runtime.run(),
-        &experiment.id,
-        ExperimentChange::Start,
-        actor(),
-    )
-    .unwrap();
+    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
+        .unwrap();
 
     for seq in [1_u64, 2] {
         measured_with_complexity(

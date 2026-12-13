@@ -7,7 +7,7 @@ use orbit_core::app::auto_task::{
     AutoTaskScheduleError, AutoTaskScheduleOutcome, AutoTaskScheduleProfile, AutoTaskTemplatePatch,
     AutoTaskUpdateParams, cursor_state_path,
 };
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
 use std::sync::Arc;
@@ -23,7 +23,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
     }
     let runtime = Arc::new(orbit_core::composition::in_memory().unwrap());
     let original = orbit_core::app::auto_task::auto_task_add(
-        runtime.run(),
+        &runtime,
         AutoTaskAddParams {
             name: "concurrent-template".into(),
             description: "Concurrent template edits".into(),
@@ -56,7 +56,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
     let (started_tx, started_rx) = sync_channel(1);
     let (done_tx, done_rx) = sync_channel(1);
     let worker = with_exclusive_file_lock(
-        &cursor_state_path(&runtime.paths().state_dir),
+        &cursor_state_path(&runtime.base().paths().state_dir),
         "auto-task cursor",
         || {
             let editor = Arc::clone(&runtime);
@@ -64,7 +64,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
                 started_tx.send(()).unwrap();
                 done_tx
                     .send(orbit_core::app::auto_task::auto_task_update(
-                        editor.run(),
+                        &editor,
                         "concurrent-template",
                         title_edit,
                     ))
@@ -80,7 +80,7 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
             );
             // Re-enter the held lock to commit while the title editor waits.
             let priority_edit = orbit_core::app::auto_task::auto_task_update(
-                runtime.run(),
+                &runtime,
                 "concurrent-template",
                 AutoTaskUpdateParams {
                     template: Some(AutoTaskTemplatePatch {
@@ -116,10 +116,10 @@ fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() 
     );
 }
 
-fn schedule_fixture(name: &str) -> OrbitRuntime {
+fn schedule_fixture(name: &str) -> Run {
     let runtime = orbit_core::composition::in_memory().unwrap();
     orbit_core::app::auto_task::auto_task_add(
-        runtime.run(),
+        &runtime,
         AutoTaskAddParams {
             name: name.into(),
             description: "Schedule edits".into(),
@@ -157,7 +157,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
     let observed = |expected_schedule: &AutoTaskSchedule| AutoTaskScheduleProfile::Observed {
         expected_schedule: Box::new(expected_schedule.clone()),
     };
-    let stamp = |runtime: &OrbitRuntime| {
+    let stamp = |runtime: &Run| {
         orbit_core::app::auto_task::auto_task_show(runtime.base(), "scheduled")
             .unwrap()
             .unwrap()
@@ -167,7 +167,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
 
     assert!(matches!(
         orbit_core::app::auto_task::auto_task_schedule_command(
-            runtime.run(),
+            &runtime,
             "missing",
             next.clone(),
             observed(&current)
@@ -176,7 +176,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
         AutoTaskScheduleOutcome::NotFound
     ));
     match orbit_core::app::auto_task::auto_task_schedule_command(
-        runtime.run(),
+        &runtime,
         "scheduled",
         next.clone(),
         observed(&next),
@@ -190,7 +190,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
     }
     assert!(matches!(
         orbit_core::app::auto_task::auto_task_schedule_command(
-            runtime.run(),
+            &runtime,
             "scheduled",
             current.clone(),
             observed(&current)
@@ -213,7 +213,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
     }))
     .unwrap();
     let refused = orbit_core::app::auto_task::auto_task_schedule_command(
-        runtime.run(),
+        &runtime,
         "scheduled",
         retired,
         observed(&current),
@@ -226,7 +226,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
 
     assert!(matches!(
         orbit_core::app::auto_task::auto_task_schedule_command(
-            runtime.run(),
+            &runtime,
             "scheduled",
             next.clone(),
             observed(&current),
@@ -240,7 +240,7 @@ fn schedule_command_profiles_compare_no_op_and_stamp_as_specified() {
     // The ordinary profile writes and stamps even when nothing changes.
     assert!(matches!(
         orbit_core::app::auto_task::auto_task_schedule_command(
-            runtime.run(),
+            &runtime,
             "scheduled",
             next.clone(),
             AutoTaskScheduleProfile::Unconditional,
@@ -260,7 +260,7 @@ fn compound_update_writes_schedule_and_other_fields_in_one_edit() {
     }
     let runtime = schedule_fixture("compound");
     let edited = orbit_core::app::auto_task::auto_task_update(
-        runtime.run(),
+        &runtime,
         "compound",
         AutoTaskUpdateParams {
             description: Some("Edited together".into()),

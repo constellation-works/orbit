@@ -25,8 +25,8 @@ const AUTH_PASS: &str = concat!(
 /// A `no_approval` settlement disputed onto the leader list at a controlled
 /// time, after its original 72-hour expiry had already passed.
 struct Disputed {
-    peers: Vec<OrbitRuntime>,
-    home_rt: OrbitRuntime,
+    peers: Vec<Run>,
+    home_rt: Run,
     home: String,
     watched: String,
     requester: String,
@@ -75,6 +75,7 @@ impl Disputed {
             raised_at,
         );
         self.peers[0]
+            .stored()
             .stores()
             .task_history()
             .update_task_history(
@@ -103,7 +104,7 @@ impl Disputed {
 }
 
 fn dispute_after_expiry(fx: &mut Fixture, dispute_age: Duration) -> Disputed {
-    let home_seat = fx.runtime.workspace_label();
+    let home_seat = fx.runtime.base().workspace_label();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
@@ -238,27 +239,25 @@ fn a_disputed_request_keeps_its_channel_token_after_it_is_answered() {
         vec![SENDER.to_string()],
     )
     .unwrap();
-    let reply_token = task::mint_decision_token(rt.run(), CHANNEL, &replied.id).unwrap();
-    let other_token = task::mint_decision_token(rt.run(), CHANNEL, &answered_elsewhere.id).unwrap();
+    let reply_token = task::mint_decision_token(rt, CHANNEL, &replied.id).unwrap();
+    let other_token = task::mint_decision_token(rt, CHANNEL, &answered_elsewhere.id).unwrap();
 
     // The channel answers the request, then sees its token replayed.
     let answer = disputed.answer_id.as_str();
     let done =
-        task::submit_decision_via_channel(rt.run(), submission(&replied, answer, &reply_token))
-            .unwrap();
+        task::submit_decision_via_channel(rt, submission(&replied, answer, &reply_token)).unwrap();
     assert_eq!(done.state, DecisionRequestState::Answered);
     assert_eq!(done.expires_at, disputed.extended_expiry());
-    let replay =
-        task::submit_decision_via_channel(rt.run(), submission(&replied, answer, &reply_token))
-            .unwrap_err()
-            .to_string();
+    let replay = task::submit_decision_via_channel(rt, submission(&replied, answer, &reply_token))
+        .unwrap_err()
+        .to_string();
     assert!(replay.contains("token_consumed"), "{replay}");
 
     // Another surface answers the second request first; the late channel
     // reply is superseded and its token is spent.
     select_workspace(&mut fx, rt.clone());
     task::answer_decision_request_as_human(
-        rt.run(),
+        rt,
         &answered_elsewhere.id,
         answer,
         None,
@@ -267,14 +266,14 @@ fn a_disputed_request_keeps_its_channel_token_after_it_is_answered() {
     )
     .unwrap();
     let late = task::submit_decision_via_channel(
-        rt.run(),
+        rt,
         submission(&answered_elsewhere, answer, &other_token),
     )
     .unwrap_err()
     .to_string();
     assert!(late.contains("request_superseded"), "{late}");
     let again = task::submit_decision_via_channel(
-        rt.run(),
+        rt,
         submission(&answered_elsewhere, answer, &other_token),
     )
     .unwrap_err()
@@ -308,6 +307,7 @@ fn reversing_a_leader_settlement_after_the_original_expiry_stays_open() {
     fx.begin_cycle(&home_run, disputed.leader_started + Duration::minutes(11));
     let term = disputed
         .home_rt
+        .stored()
         .sqlite_store()
         .unwrap()
         .consensus_lease()
@@ -330,7 +330,7 @@ fn reversing_a_leader_settlement_after_the_original_expiry_stays_open() {
 
     select_workspace(&mut fx, disputed.peers[0].clone());
     let reversed =
-        task::reverse_decision_answer((fixture_operator(&fx)).run(), id, "human:fixture").unwrap();
+        task::reverse_decision_answer(&fixture_operator(&fx), id, "human:fixture").unwrap();
     assert_eq!(reversed.state, DecisionRequestState::Open, "{reversed:?}");
     assert!(reversed.resolution.is_none());
     assert!(reversed.awaits_operator());
@@ -403,6 +403,7 @@ fn later_disputes_extend_each_escalation_across_original_expiry() {
         );
         let append_dispute = |dispute: &Value, at| {
             fixture.peers[0]
+                .stored()
                 .stores()
                 .task_history()
                 .update_task_history(

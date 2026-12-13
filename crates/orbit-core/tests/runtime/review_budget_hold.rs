@@ -29,7 +29,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
         let admission = &fixture.input["admission"];
         assert_eq!(admission["decision"], "admitted");
         assert_eq!(admission["attempt_index"], 1);
-        let workspace = runtime.workspace_id().unwrap();
+        let workspace = runtime.base().workspace_id().unwrap();
         let lineage = admission["lineage_key"].as_str().unwrap();
         let attempt = admission["attempt_id"].as_str().unwrap();
         let run_id = fixture.input["job_run_id"].as_str().unwrap();
@@ -40,7 +40,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             },
         ] {
             ReviewGate::record_reviewer_invocation(
-                &orbit_core::test_support::EngineHost::new(runtime.run()),
+                &orbit_core::test_support::EngineHost::new(runtime),
                 &ReviewerInvocationRequest {
                     run_id: run_id.into(),
                     lineage_key: lineage.into(),
@@ -50,7 +50,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             )
             .unwrap();
         }
-        let store = runtime.sqlite_store().unwrap();
+        let store = runtime.stored().sqlite_store().unwrap();
         if reviewed {
             store
                 .write(|tx| {
@@ -68,7 +68,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
                 .unwrap();
         } else {
             ReviewGate::release_review_attempt(
-                &orbit_core::test_support::EngineHost::new(runtime.run()),
+                &orbit_core::test_support::EngineHost::new(runtime),
                 &ReviewReleaseRequest {
                     run_id: run_id.into(),
                     lineage_key: lineage.into(),
@@ -94,7 +94,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             .status;
         let mut input = fixture.input.clone();
         input["preflight"] = json!(preflight);
-        let refusal = orbit_core::test_support::EngineHost::new(runtime.run())
+        let refusal = orbit_core::test_support::EngineHost::new(runtime)
             .run_deterministic("review_gate_admit", &json!({}), &input, Default::default())
             .expect_err("exhaustion stops admission");
         let reason = if reviewed {
@@ -116,7 +116,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
 
         // Run the very same admission through the persisted worker, so this
         // checks terminal run accounting rather than only the error variant.
-        let jobs = runtime.paths().global_dir.join("resources/jobs");
+        let jobs = runtime.base().paths().global_dir.join("resources/jobs");
         std::fs::create_dir_all(&jobs).unwrap();
         std::fs::write(
             jobs.join("task_pr_pipeline.yaml"),
@@ -130,8 +130,8 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             .to_string(),
         )
         .unwrap();
-        let executed = orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), run_id);
-        let run = orbit_core::app::run::show_job_run(runtime.run(), run_id).unwrap();
+        let executed = orbit_core::app::run::execute_pipeline_run_worker(runtime, run_id);
+        let run = orbit_core::app::run::show_job_run(runtime, run_id).unwrap();
         assert_eq!(
             run.state,
             JobRunState::Held,
@@ -202,16 +202,11 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
                 &fixture.repo.join("resume-worker-release"),
                 fixture.repo.clone(),
             );
-            let resumed = orbit_core::app::run::submit_resume_run(
-                runtime.run(),
-                run_id,
-                Some("operator"),
-                None,
-            )
-            .expect("review-reset then resume remains usable for a held local run");
-            orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &resumed.run_id)
-                .unwrap();
-            let next = orbit_core::app::run::show_job_run(runtime.run(), &resumed.run_id).unwrap();
+            let resumed =
+                orbit_core::app::run::submit_resume_run(runtime, run_id, Some("operator"), None)
+                    .expect("review-reset then resume remains usable for a held local run");
+            orbit_core::app::run::execute_pipeline_run_worker(runtime, &resumed.run_id).unwrap();
+            let next = orbit_core::app::run::show_job_run(runtime, &resumed.run_id).unwrap();
             assert_eq!(next.state, JobRunState::Success, "{:?}", next.steps);
             if !preflight {
                 assert_eq!(ledger().attempts.len(), 2);

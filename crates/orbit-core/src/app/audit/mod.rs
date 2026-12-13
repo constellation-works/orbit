@@ -213,23 +213,22 @@ impl App for AuditApp {
     }
 
     fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::List { columns, profile } => Outcome::Listed(event::audit_listing_page(
-                runtime.stored(),
+                core.stored()?,
                 *columns,
                 profile,
             )?),
             Command::Show { id } => {
-                Outcome::Shown(Box::new(event::show_audit_event(runtime.stored(), id)?))
+                Outcome::Shown(Box::new(event::show_audit_event(core.stored()?, id)?))
             }
             Command::Export { since, tool } => {
-                Outcome::Exported(event::export_audit_events(runtime.stored(), since, tool)?)
+                Outcome::Exported(event::export_audit_events(core.stored()?, since, tool)?)
             }
             Command::Stats { since, tool } => {
-                let stats = event::audit_event_stats(runtime.stored(), since, tool)?;
+                let stats = event::audit_event_stats(core.stored()?, since, tool)?;
                 let policy_denials =
-                    event::audit_policy_denial_stats(runtime.stored(), since.as_ref())?;
+                    event::audit_policy_denial_stats(core.stored()?, since.as_ref())?;
                 Outcome::Stats {
                     stats,
                     policy_denials,
@@ -249,7 +248,7 @@ impl App for AuditApp {
                         "audit pruning is irreversible; pass --confirm to proceed".to_string(),
                     ));
                 }
-                Outcome::Pruned(event::prune_audit_events(runtime.stored(), &cutoff)?)
+                Outcome::Pruned(event::prune_audit_events(core.stored()?, &cutoff)?)
             }
             Command::Summary {
                 since,
@@ -270,11 +269,11 @@ impl App for AuditApp {
                 scan_limit,
             )?)),
             Command::FailureIncidents(query) => Outcome::FailureIncidents {
-                report: event::audit_failure_incidents(runtime.stored(), &query)?,
-                total_events: event::audit_event_count(runtime.stored(), query.since)?,
+                report: event::audit_failure_incidents(core.stored()?, &query)?,
+                total_events: event::audit_event_count(core.stored()?, query.since)?,
             },
             Command::EventById(id) => Outcome::Events(event::list_audit_events_by_ids(
-                runtime.stored(),
+                core.stored()?,
                 &[id],
                 None,
             )?),
@@ -303,7 +302,7 @@ fn resolve_log_path(core: &Core, override_path: Option<&Path>) -> Result<PathBuf
     if let Some(path) = override_path {
         return Ok(path.to_path_buf());
     }
-    let env = core.runtime().base().env();
+    let env = core.base().env();
     if let Some(path) = env.orbit_log_path().and_then(OsStr::to_str)
         && !path.is_empty()
     {

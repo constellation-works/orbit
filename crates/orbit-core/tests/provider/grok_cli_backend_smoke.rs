@@ -3,12 +3,12 @@
 // expect/assert for fixture setup and end-to-end validation.
 #![allow(clippy::expect_used)]
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::{V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
 
-fn seed_grok_executor(runtime: &OrbitRuntime) {
+fn seed_grok_executor(runtime: &Run) {
     let resource: ExecutorResource =
         serde_yaml::from_str(include_str!("../../assets/executors/grok.yaml"))
             .expect("parse embedded grok executor");
@@ -24,6 +24,7 @@ fn seed_grok_executor(runtime: &OrbitRuntime) {
         def.sandbox = None;
     }
     runtime
+        .stored()
         .upsert_executor_def(&def)
         .expect("seed grok executor");
 }
@@ -73,7 +74,7 @@ fn installed_grok_cli_backend_smoke_captures_stdout_artifact() {
         }),
         audit: audit.clone(),
         run_id: "grok-installed-smoke",
-        host: Some(&orbit_core::test_support::EngineHost::new(runtime.run())),
+        host: Some(&orbit_core::test_support::EngineHost::new(&runtime)),
     })
     .expect("dispatch grok cli backend");
 

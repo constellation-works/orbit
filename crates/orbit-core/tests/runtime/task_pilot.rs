@@ -53,7 +53,7 @@ use orbit_core::app::automation::{
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_store::contract::KeyedJobRunAdmission;
 use orbit_tools::ToolContext;
@@ -68,7 +68,7 @@ use tempfile::TempDir;
 
 /// Read either generation of a pilot receipt through the public artifact API.
 pub(super) fn pilot_audit(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     comment: &orbit_types::task::TaskComment,
 ) -> Value {
@@ -91,7 +91,7 @@ pub(super) fn pilot_audit(
 
 struct Workspace {
     root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     jobs: Arc<JobRuns>,
 }
@@ -142,8 +142,8 @@ impl Workspace {
         }
         let runtime = runtime_at(&global, &repo.join(".orbit"));
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             root,
@@ -155,7 +155,7 @@ impl Workspace {
 
     /// Another Orbit root over this checkout with the same machine identity,
     /// as a copied or moved root would have.
-    fn other_root(&self, name: &str) -> OrbitRuntime {
+    fn other_root(&self, name: &str) -> Run {
         let global = self.root.path().join(name).join(".orbit");
         std::fs::create_dir_all(&global).unwrap();
         runtime_at(&global, &self.repo.join(".orbit"))
@@ -163,7 +163,7 @@ impl Workspace {
 
     /// A second workspace of this Orbit root in a linked worktree, sharing
     /// this repository's Git common directory.
-    fn linked_workspace(&self) -> OrbitRuntime {
+    fn linked_workspace(&self) -> Run {
         let checkout = self.root.path().join("linked");
         self.git(&[
             "worktree",
@@ -178,12 +178,12 @@ impl Workspace {
             checkout.join(".orbit/config.toml"),
         )
         .unwrap();
-        runtime_at(&self.runtime.global_root(), &checkout.join(".orbit"))
+        runtime_at(&self.runtime.base().global_root(), &checkout.join(".orbit"))
     }
 
     /// Runs an attempt carries resolve their catalog definition when read.
     fn install_pilot_job(&self) {
-        let jobs = self.runtime.global_root().join("resources/jobs");
+        let jobs = self.runtime.base().global_root().join("resources/jobs");
         std::fs::create_dir_all(&jobs).unwrap();
         std::fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml"),
@@ -230,6 +230,7 @@ impl Workspace {
     fn routine_state(&self) -> AutomationState {
         let consumer = consumer_key(self.runtime.stored(), "routine", "fixture-pilot").unwrap();
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -247,7 +248,7 @@ impl Workspace {
 
     /// [`Self::admitted`] for one attempt over several pending members.
     fn admitted_batch(&self, tasks: &[&Task], max_attempts: u32) -> MemberAttempt {
-        let store = self.runtime.sqlite_store().unwrap();
+        let store = self.runtime.stored().sqlite_store().unwrap();
         let state = self.routine_state();
         let members = tasks
             .iter()
@@ -314,7 +315,7 @@ impl Workspace {
     /// Settle `attempt` with every member applied, as a later pass does.
     fn settle(&self, attempt: &MemberAttempt, at: chrono::DateTime<Utc>) {
         self.applied(attempt);
-        evaluate_routine(self.runtime.run(), &pilot_routine(), false, at).unwrap();
+        evaluate_routine(&self.runtime, &pilot_routine(), false, at).unwrap();
         let run_id = attempt.action_id.as_deref().unwrap();
         self.jobs
             .mark_job_run_running(run_id, Utc::now(), std::process::id())
@@ -355,6 +356,7 @@ impl Workspace {
     fn pilot_step_index(&self, id: &str) -> u32 {
         let path = self
             .runtime
+            .base()
             .global_root()
             .join("resources/jobs/task_pilot_pipeline.yaml");
         let job: serde_yaml::Value =
@@ -386,7 +388,7 @@ impl Workspace {
 
     fn task(&self, title: &str) -> Task {
         task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
@@ -405,7 +407,7 @@ impl Workspace {
         } else {
             input
         };
-        orbit_core::test_support::EngineHost::new(self.runtime.run())
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .run_deterministic(action, &json!({}), &input, ToolContext::default())
             .unwrap_or_else(|error| panic!("{action}: {error}"))
     }
@@ -496,14 +498,14 @@ fn all_held_pilot_run_succeeds_and_retains_every_holder_skip() {
     let holder = workspace.hold(&ids);
     let job = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml");
     let run = orbit_core::app::run::run_job_v2_from_yaml(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &job,
         json!({"task_ids": ids, "workspace_path": workspace.repo, "base_branch": "main"}),
     )
     .unwrap();
     assert!(run.success, "all-held selections are skips: {run:?}");
     assert_eq!(
-        orbit_core::app::run::show_job_run(workspace.runtime.run(), &run.run_id)
+        orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id)
             .unwrap()
             .state,
         JobRunState::Success
@@ -587,7 +589,7 @@ fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_recor
     let workspace = Workspace::new();
     let in_progress = workspace.task("already in progress");
     let in_progress = task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &in_progress.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -665,7 +667,7 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
     let workspace = Workspace::new();
     let active = workspace.task("active task");
     let active = task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &active.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -678,7 +680,7 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
 
     let job = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml");
     let run = orbit_core::app::run::run_job_v2_from_yaml(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &job,
         json!({
             "task_ids": [active.id],
@@ -689,7 +691,7 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
     .expect("all-in-progress selection should not fail prepare_task_pilot");
     assert!(run.success, "all-in-progress selections skip: {run:?}");
     assert_eq!(
-        orbit_core::app::run::show_job_run(workspace.runtime.run(), &run.run_id)
+        orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id)
             .unwrap()
             .state,
         JobRunState::Success
@@ -721,7 +723,7 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
     );
 }
 
-fn runtime_at(global: &Path, orbit_dir: &Path) -> OrbitRuntime {
+fn runtime_at(global: &Path, orbit_dir: &Path) -> Run {
     orbit_core::runtime::with_automation_machine_identity(
         orbit_core::runtime::with_host_resource_probe(
             orbit_core::composition::from_roots(global, orbit_dir).unwrap(),
@@ -803,7 +805,7 @@ fn pending_fingerprint(
 ) -> String {
     // Dry-run still observes the current fingerprint. A due member must not
     // have to admit `task_pilot_pipeline` for this check.
-    let evaluated = evaluate_routine(workspace.runtime.run(), routine, true, at).unwrap();
+    let evaluated = evaluate_routine(&workspace.runtime, routine, true, at).unwrap();
     evaluated
         .state
         .expect("evaluation records member state")
@@ -821,7 +823,7 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
     let task = workspace.task("routine candidate");
     let routine = pilot_routine();
     let now = Utc::now();
-    let pending = evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
+    let pending = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     assert_eq!(pending.reason, "debouncing");
     assert!(
         pending
@@ -834,7 +836,7 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
     );
     let holder = workspace.hold(&[&task.id]);
     orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.update",
         json!({
             "id": task.id, "model": "codex", "plan": "Inspect the changed README.md material.",
@@ -843,7 +845,7 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
     )
     .unwrap();
     let suppressed = evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         false,
         now + Duration::minutes(3),
@@ -863,7 +865,7 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
         .finalize_job_run(&holder, JobRunState::Success, Utc::now(), None)
         .unwrap();
     let released = evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         false,
         now + Duration::minutes(4),
@@ -874,7 +876,7 @@ fn preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends() {
     assert!(members.withheld.is_empty());
     assert!(members.pending.contains_key(&task.id));
     let due = evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         true,
         now + Duration::minutes(7),
@@ -900,7 +902,7 @@ fn no_pilot_excludes_automatic_preparation_and_explains_the_tag() {
     let routines = [pilot_routine(), shipped];
     for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
         let task = task::add_task(
-            workspace.runtime.run(),
+            &workspace.runtime,
             TaskAddParams {
                 title: format!("no pilot {status:?}"),
                 status: Some(status),
@@ -910,8 +912,7 @@ fn no_pilot_excludes_automatic_preparation_and_explains_the_tag() {
         )
         .unwrap();
         for routine in &routines {
-            let observed =
-                evaluate_routine(workspace.runtime.run(), routine, true, Utc::now()).unwrap();
+            let observed = evaluate_routine(&workspace.runtime, routine, true, Utc::now()).unwrap();
             let members = observed.state.unwrap().members.unwrap();
             assert!(!members.pending.contains_key(&task.id));
             assert_eq!(members.withheld[&task.id], "excluded_tag: no-pilot");
@@ -925,7 +926,7 @@ fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
     let workspace = Workspace::new();
     for index in 0..50 {
         task::add_task(
-            workspace.runtime.run(),
+            &workspace.runtime,
             TaskAddParams {
                 title: format!("opted out {index}"),
                 tags: vec!["no-diff-expected".into()],
@@ -938,7 +939,7 @@ fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
     let task = workspace.task("newest pending member");
     let routine = pilot_routine();
     let now = Utc::now();
-    let observed = evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
+    let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let members = observed.state.unwrap().members.unwrap();
     assert!(members.pending.contains_key(&task.id));
     assert!(
@@ -947,7 +948,7 @@ fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
     );
     let holder = workspace.hold(&[&task.id]);
     let suppressed = evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         false,
         now + Duration::minutes(3),
@@ -975,14 +976,14 @@ fn routine_attempt_pins_are_released_once_the_attempt_settles_or_fails() {
     let settles = workspace.task("settles");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
+    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
 
     let attempt = workspace.admitted(&settles, 2);
     // Pinning again is idempotent and names the same owned ref.
     let pin = pin_attempt_source(workspace.runtime.stored(), &attempt).unwrap();
     assert!(pin.starts_with("refs/orbit/pins/v1/"), "{pin}");
     let pending = evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         false,
         now + Duration::minutes(3),
@@ -997,7 +998,7 @@ fn routine_attempt_pins_are_released_once_the_attempt_settles_or_fails() {
 
     workspace.applied(&attempt);
     evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         false,
         now + Duration::minutes(4),
@@ -1011,7 +1012,7 @@ fn routine_attempt_pins_are_released_once_the_attempt_settles_or_fails() {
     // Observed only now, so no pass admits it before the fixture does.
     let fails = workspace.task("fails");
     evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         false,
         now + Duration::minutes(5),
@@ -1028,7 +1029,7 @@ fn routine_attempt_pins_are_released_once_the_attempt_settles_or_fails() {
         )
         .unwrap();
     let failed = evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         false,
         now + Duration::minutes(6),
@@ -1211,7 +1212,7 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     let assessed = workspace.task("assessed");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
+    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
 
     // A pin left behind after settlement. Only the accepted assessment names
     // it, so the repair reclaims it.
@@ -1222,7 +1223,7 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
 
     let active = workspace.task("active");
     evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         false,
         now + Duration::minutes(4),
@@ -1279,6 +1280,7 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     let lock = orbit_common::fs::io::try_acquire_exclusive_file_lock(
         &workspace
             .runtime
+            .base()
             .global_root()
             .join("state/routine-sweep.lock"),
         "routine sweep",
@@ -1334,7 +1336,7 @@ fn owned_pins_are_disjoint_across_roots_and_workspaces_sharing_git() {
     let task = workspace.task("shared");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
+    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let attempt = workspace.admitted(&task, 1);
     let pin = pin_attempt_source(workspace.runtime.stored(), &attempt).unwrap();
 
@@ -1349,8 +1351,8 @@ fn owned_pins_are_disjoint_across_roots_and_workspaces_sharing_git() {
     let other_root = workspace.other_root("other-home");
     let linked = workspace.linked_workspace();
     assert_ne!(
-        linked.workspace_id().unwrap(),
-        workspace.runtime.workspace_id().unwrap()
+        linked.base().workspace_id().unwrap(),
+        workspace.runtime.base().workspace_id().unwrap()
     );
     let other_pin = pin_attempt_source(other_root.stored(), &attempt).unwrap();
     let linked_pin = pin_attempt_source(linked.stored(), &attempt).unwrap();
@@ -1396,7 +1398,7 @@ fn unproven_ownership_and_moved_pins_retain_every_pin() {
     let task = workspace.task("conflicting owner");
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
+    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let attempt = workspace.admitted(&task, 1);
     let pin = pin_attempt_source(workspace.runtime.stored(), &attempt).unwrap();
     let record = owner_record(&pin);
@@ -1449,7 +1451,7 @@ fn unproven_ownership_and_moved_pins_retain_every_pin() {
     // A pin repointed after admission is neither rebound nor released.
     let moved_task = workspace.task("moved pin");
     evaluate_routine(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &routine,
         false,
         now + Duration::minutes(4),
@@ -1485,6 +1487,7 @@ fn a_retrying_pilot_run_refuses_a_duplicate_explicit_pilot() {
         .unwrap();
     let changed = workspace
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -1498,7 +1501,7 @@ fn a_retrying_pilot_run_refuses_a_duplicate_explicit_pilot() {
     assert_eq!(changed, 1);
 
     let error = orbit_core::app::run::submit_explicit_task_pilot(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         Some("operator"),
         JobRunTrigger::cli(),

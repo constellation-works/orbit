@@ -37,7 +37,7 @@ unit coverage, path existence, first-line `//!` doc comments, and, for each orbi
    processes, runs tools via `orbit-tools` (`ToolRegistry` in
    `crates/orbit-tools/src/registry.rs`), and processes via `orbit-exec`
    (`run_process`) under `orbit-policy` (`PolicyEngine` in
-   `crates/orbit-policy/src/engine.rs`). `orbit-runtime` (`RuntimeKernel`)
+   `crates/orbit-policy/src/engine.rs`). `orbit-runtime` (`Base`, `Stored`, `Host`, `Run`)
    supplies stores, event bus, audit, claims and reservations.
 5. **PR, review and landing.** The engine owns candidate identity and
    `pr_open`/`pr_complete` rechecks; `crates/orbit-core/src/app/review/` runs the before-PR

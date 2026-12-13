@@ -1,4 +1,4 @@
-//! `OrbitRuntime` tool entry methods: the CLI and in-process entry points and
+//! `Run` tool entry methods: the CLI and in-process entry points and
 //! the runtime-backed dispatch that resolves identity, policy and capability.
 
 use orbit_common::observability::audit_id::audit_execution_id;

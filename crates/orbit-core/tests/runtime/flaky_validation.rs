@@ -42,11 +42,11 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
     assert_eq!(roots.shared_root, workspace);
     assert_eq!(roots.local_root, workspace);
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    assert_eq!(runtime.paths().repo_root, repo);
-    assert_eq!(runtime.paths().orbit_dir, workspace);
-    assert_eq!(runtime.global_root(), global);
+    assert_eq!(runtime.base().paths().repo_root, repo);
+    assert_eq!(runtime.base().paths().orbit_dir, workspace);
+    assert_eq!(runtime.base().global_root(), global);
     assert_eq!(orbit_core::runtime::data_root(runtime.base()), workspace);
-    assert_eq!(runtime.local_root(), workspace);
+    assert_eq!(runtime.base().local_root(), workspace);
     let mut record = FlakyValidation {
         command: "make ci-test-affected".into(),
         base_sha: "a".repeat(40),
@@ -63,7 +63,7 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
     };
     for index in 0..2 {
         let task = orbit_core::adapter::tool_execution::run_tool(
-            runtime.run(), "orbit.task.add", json!({
+            &runtime, "orbit.task.add", json!({
             "title": format!("Flaky replay task {index}"), "description": "Fixture for validation history.",
             "acceptance_criteria": ["Captured replay is durable."], "type": "feature", "model": "codex",
             "workspace": repo, "complexity": "low",
@@ -72,7 +72,7 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
         record.run_id = format!("jrun-{index}");
         for _ in 0..2 {
             ReviewGate::record_flaky_validation(
-                &orbit_core::test_support::EngineHost::new(runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&runtime),
                 id,
                 &record,
             )
@@ -94,8 +94,8 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
         assert!(observed.iter().all(|entry| entry == &record));
     }
     let store = FrictionStore::open(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
         orbit_core::runtime::data_root(runtime.base()).join("frictions"),
     )
     .unwrap();

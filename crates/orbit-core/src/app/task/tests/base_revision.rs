@@ -36,11 +36,12 @@ fn unreadable_run_state_does_not_pin_the_base_to_head() {
     git(&repo, &["add", "README"]);
     git(&repo, &["commit", "-m", "base"]);
 
-    let head = task::run_base_revision(runtime.run(), "run-with-no-state")
+    let head = task::run_base_revision(&runtime, "run-with-no-state")
         .expect("a run with no recorded state still resolves checkout HEAD");
     assert_eq!(head.len(), 40, "{head}");
 
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
@@ -51,11 +52,12 @@ fn unreadable_run_state_does_not_pin_the_base_to_head() {
         serde_json::json!({}),
     );
     runtime
+        .stored()
         .stores()
         .jobs()
         .write_run_state(&run.run_id, &state)
         .expect("write state");
-    let database = runtime.global_root().join("orbit.db");
+    let database = runtime.base().global_root().join("orbit.db");
     let connection = rusqlite::Connection::open(&database).expect("open store");
     connection
         .busy_timeout(std::time::Duration::from_secs(5))
@@ -68,7 +70,7 @@ fn unreadable_run_state_does_not_pin_the_base_to_head() {
         .expect("corrupt state");
     assert_eq!(updated, 1, "the run's state row is the one made unreadable");
 
-    let error = task::run_base_revision(runtime.run(), &run.run_id)
+    let error = task::run_base_revision(&runtime, &run.run_id)
         .expect_err("an unreadable run state is not this checkout");
     assert!(
         error.contains("unreadable"),

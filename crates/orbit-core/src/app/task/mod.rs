@@ -1504,37 +1504,38 @@ impl<'a> App for TaskApp<'a> {
     }
 
     fn run(core: &Core, command: Command<'a>) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         match command {
             Command::Operation(verb, input) => match input.request {
-                Request::Tool(fields, call) => operation::dispatch(runtime, *call, verb, fields)
-                    .map(|(value, persisted)| Outcome::ToolAnswer(value, persisted)),
+                Request::Tool(fields, call) => {
+                    operation::dispatch(core.run()?, *call, verb, fields)
+                        .map(|(value, persisted)| Outcome::ToolAnswer(value, persisted))
+                }
                 Request::Fields(fields) => surface::operation_fields(core, verb, fields),
                 Request::Dashboard(write) => {
-                    web::write(runtime, *write, core.caller().is_dashboard_operator())
+                    web::write(core.run()?, *write, core.caller().is_dashboard_operator())
                 }
             },
             Command::Decision(verb, input) => match input.request {
                 Request::Tool(fields, call) => {
-                    decision_dispatch::dispatch(runtime, *call, verb, fields)
+                    decision_dispatch::dispatch(core.run()?, *call, verb, fields)
                         .map(|value| Outcome::ToolAnswer(value, None))
                 }
                 Request::Fields(fields) => surface::decision_fields(core, verb, fields),
                 Request::Dashboard(write) => {
-                    web::write(runtime, *write, core.caller().is_dashboard_operator())
+                    web::write(core.run()?, *write, core.caller().is_dashboard_operator())
                 }
             },
-            Command::Archive(archive) => surface::archive(runtime, archive),
-            Command::Contention => task_lock_contention(runtime.stored(), &[TaskStatus::Backlog])
+            Command::Archive(archive) => surface::archive(core.run()?, archive),
+            Command::Contention => task_lock_contention(core.stored()?, &[TaskStatus::Backlog])
                 .map(Outcome::Contention),
-            Command::RecheckBlocked { confirm } => surface::recheck_blocked(runtime, confirm),
-            Command::SettleMerged(settle) => surface::settle_merged(runtime, settle),
+            Command::RecheckBlocked { confirm } => surface::recheck_blocked(core.run()?, confirm),
+            Command::SettleMerged(settle) => surface::settle_merged(core.run()?, settle),
             Command::Export {
                 task_workspace,
                 selection,
                 output,
             } => crate::migrate::task_bundle::export_tasks(
-                runtime.base(),
+                core.base(),
                 task_workspace.as_deref(),
                 selection,
                 &output,
@@ -1545,24 +1546,23 @@ impl<'a> App for TaskApp<'a> {
                 task_workspace,
                 on_conflict,
             } => crate::migrate::task_bundle::import_tasks(
-                runtime.base(),
+                core.base(),
                 &archive,
                 task_workspace.as_deref(),
                 on_conflict,
             )
             .map(Outcome::Imported),
-            Command::Reindex { task_workspace } => crate::migrate::task_bundle::reindex_tasks(
-                runtime.base(),
-                task_workspace.as_deref(),
-            )
-            .map(Outcome::Reindexed),
-            Command::Publication(command) => publication::run(runtime.base(), command),
-            Command::Record(write) => {
-                web::write(runtime, *write, core.caller().is_dashboard_operator())
+            Command::Reindex { task_workspace } => {
+                crate::migrate::task_bundle::reindex_tasks(core.base(), task_workspace.as_deref())
+                    .map(Outcome::Reindexed)
             }
-            Command::Read(read) => web::read(runtime, read),
+            Command::Publication(command) => publication::run(core.base(), command),
+            Command::Record(write) => {
+                web::write(core.run()?, *write, core.caller().is_dashboard_operator())
+            }
+            Command::Read(read) => web::read(core.run()?, read),
             Command::ActCheck { line, cwd } => {
-                decision::check_allowed_line(runtime.base(), &line, &cwd)
+                decision::check_allowed_line(core.base(), &line, &cwd)
                     .map(|check| Outcome::ActCheck(Box::new(check)))
             }
         }

@@ -803,5 +803,50 @@
     "identifier": "transport",
     "doc": "plugin/skills/orbit/references/task-fields-validation.md",
     "reason": "Names the unrelated runtime/MCP `transport` concept, not the removed pilot validation test helper."
+  },
+  {
+    "identifier": "OrbitRuntime",
+    "doc": "docs/design/_archived/decision-assistance/specs/service.md",
+    "reason": "Archived design records the original method on the former runtime wrapper."
+  },
+  {
+    "identifier": "OrbitRuntime",
+    "doc": "docs/design/_archived/finding-verification/2_design.md",
+    "reason": "Archived design records the original method on the former runtime wrapper."
+  },
+  {
+    "identifier": "OrbitRuntime",
+    "doc": "docs/design/architecture-restructure/1_overview.md",
+    "reason": "The before-state table records the measured count of wrapper and kernel uses."
+  },
+  {
+    "identifier": "OrbitRuntime",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "The migration plan compares the original kernel and wrapper to the four layers and records their removal."
+  },
+  {
+    "identifier": "OrbitRuntime",
+    "doc": "docs/design/architecture-restructure/3_vision.md",
+    "reason": "The rejected alternative keeps the old runtime wrapper."
+  },
+  {
+    "identifier": "OrbitRuntime",
+    "doc": "docs/design/orbit-core/1_overview.md",
+    "reason": "The earlier dependency guards derived method names from the wrapper. The migration history records those checks."
+  },
+  {
+    "identifier": "RuntimeKernel",
+    "doc": "docs/design/architecture-restructure/1_overview.md",
+    "reason": "The before-state table records the measured count of wrapper and kernel uses."
+  },
+  {
+    "identifier": "RuntimeKernel",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "The migration plan compares the original kernel and wrapper to the four layers and records their removal."
+  },
+  {
+    "identifier": "orbit_core::OrbitRuntime",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "The migration plan compares the original kernel and wrapper to the four layers and records their removal."
   }
 ]

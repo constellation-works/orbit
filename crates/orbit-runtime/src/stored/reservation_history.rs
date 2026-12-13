@@ -4,14 +4,7 @@ use orbit_common::OrbitError;
 use orbit_store::contract::TaskReservationRecord;
 
 use super::locks::{workspace_orbit_dir, workspace_task_reservation_id};
-use crate::RuntimeKernel;
 use crate::stored::Stored;
-
-impl RuntimeKernel {
-    pub fn list_task_reservation_history(&self) -> Result<Vec<TaskReservationRecord>, OrbitError> {
-        self.stored().list_task_reservation_history()
-    }
-}
 
 impl Stored {
     /// Every file reservation this workspace recorded, active or released,

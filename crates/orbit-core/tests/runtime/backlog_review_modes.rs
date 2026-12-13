@@ -4,7 +4,7 @@ use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_core::unit::backlog_forecast::{
     backlog_forecast, backlog_forecasts, record_backlog_forecast, serve_backlog_forecast,
@@ -30,7 +30,7 @@ impl Fixture {
         }
     }
 
-    fn runtime(&self, timing: &str) -> OrbitRuntime {
+    fn runtime(&self, timing: &str) -> Run {
         let global = self.root.path().join("global");
         let workspace = self.root.path().join("repo/.orbit");
         std::fs::create_dir_all(&workspace).unwrap();
@@ -80,9 +80,9 @@ fn admission(timing: ReviewTiming) -> ReviewAdmission {
     }
 }
 
-fn delivery(runtime: &OrbitRuntime, timing: ReviewTiming, hours: u64) -> String {
+fn delivery(runtime: &Run, timing: ReviewTiming, hours: u64) -> String {
     let task = task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: "Observed delivery".into(),
             status: Some(TaskStatus::Done),
@@ -96,7 +96,7 @@ fn delivery(runtime: &OrbitRuntime, timing: ReviewTiming, hours: u64) -> String 
     task.id
 }
 
-fn record_attempt(runtime: &OrbitRuntime, task: &str, timing: ReviewTiming, hours: u64) -> String {
+fn record_attempt(runtime: &Run, task: &str, timing: ReviewTiming, hours: u64) -> String {
     let activity = if timing == ReviewTiming::None {
         "agent_implement"
     } else {
@@ -106,7 +106,7 @@ fn record_attempt(runtime: &OrbitRuntime, task: &str, timing: ReviewTiming, hour
 }
 
 fn record_activity(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &str,
     timing: ReviewTiming,
     hours: u64,
@@ -116,7 +116,7 @@ fn record_activity(
 }
 
 fn record_admitted(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &str,
     admitted: &ReviewAdmission,
     hours: u64,
@@ -125,6 +125,7 @@ fn record_admitted(
     let now = Utc::now();
     // These synthetic rows model historical runs without submission checkpoints.
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(
@@ -135,7 +136,7 @@ fn record_admitted(
             None,
         )
         .unwrap();
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .complete_job_run_step(
             &run.run_id,
             &JobRunStepParams {
@@ -155,6 +156,7 @@ fn record_admitted(
         )
         .unwrap();
     runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.run_id.clone(),
@@ -178,9 +180,9 @@ fn record_admitted(
     run.run_id
 }
 
-fn pending(runtime: &OrbitRuntime, complexity: TaskComplexity, crew: &str) -> String {
+fn pending(runtime: &Run, complexity: TaskComplexity, crew: &str) -> String {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: "Pending delivery".into(),
             status: Some(TaskStatus::Backlog),
@@ -194,7 +196,7 @@ fn pending(runtime: &OrbitRuntime, complexity: TaskComplexity, crew: &str) -> St
     .id
 }
 
-fn write_gate_not_applicable(runtime: &OrbitRuntime, run_id: &str, admitted: &ReviewAdmission) {
+fn write_gate_not_applicable(runtime: &Run, run_id: &str, admitted: &ReviewAdmission) {
     let output = ReviewGateAdmissionOutput::NotApplicable(ReviewGateNotApplicable::new(
         "review_before_landing_off",
         Some(admitted),
@@ -209,9 +211,9 @@ fn write_gate_not_applicable(runtime: &OrbitRuntime, run_id: &str, admitted: &Re
 
 /// Plant checkpoint bytes in this fixture's own store. The preserved
 /// historical checkpoint is not this database and is not modified.
-fn plant_checkpoint(runtime: &OrbitRuntime, run_id: &str, bytes: &str) {
+fn plant_checkpoint(runtime: &Run, run_id: &str, bytes: &str) {
     let changed = runtime
-        .sqlite_store()
+        .stored().sqlite_store()
         .unwrap()
         .connection()
         .lock()
@@ -226,8 +228,9 @@ fn plant_checkpoint(runtime: &OrbitRuntime, run_id: &str, bytes: &str) {
     assert_eq!(changed, 1, "fixture checkpoint for {run_id}");
 }
 
-fn checkpoint_bytes(runtime: &OrbitRuntime, run_id: &str) -> String {
+fn checkpoint_bytes(runtime: &Run, run_id: &str) -> String {
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -241,9 +244,9 @@ fn checkpoint_bytes(runtime: &OrbitRuntime, run_id: &str) -> String {
         .unwrap()
 }
 
-fn done_task(runtime: &OrbitRuntime, title: &str) -> String {
+fn done_task(runtime: &Run, title: &str) -> String {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             status: Some(TaskStatus::Done),
@@ -256,9 +259,9 @@ fn done_task(runtime: &OrbitRuntime, title: &str) -> String {
     .id
 }
 
-fn exempt_step(runtime: &OrbitRuntime, run_id: &str) {
+fn exempt_step(runtime: &Run, run_id: &str) {
     let now = Utc::now();
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .complete_job_run_step(
             run_id,
             &JobRunStepParams {
@@ -291,7 +294,7 @@ fn forecast_riskiness_preserves_observation_timestamps() {
         delivery(&runtime, ReviewTiming::None, 1);
     }
     let pending_id = pending(&runtime, TaskComplexity::Medium, "sample");
-    let result = backlog_forecast(runtime.run(), Default::default(), None, None).unwrap();
+    let result = backlog_forecast(&runtime, Default::default(), None, None).unwrap();
     let predictions = result["forecast"]["task_predictions"]
         .as_array()
         .unwrap()
@@ -360,7 +363,7 @@ fn forecast_riskiness_preserves_observation_timestamps() {
     // The task API reads the same estimator shape: identical fields and a
     // window from the same scan, within clock skew between the two scans.
     let task = task::get_task(runtime.stored(), &pending_id).unwrap();
-    let estimated = orbit_core::app::codebase::task_riskiness_model(runtime.run())
+    let estimated = orbit_core::app::codebase::task_riskiness_model(&runtime)
         .unwrap()
         .estimate(&task);
     assert_eq!(
@@ -386,8 +389,8 @@ fn forecast_riskiness_preserves_observation_timestamps() {
     }
 }
 
-fn forecast(runtime: &OrbitRuntime) -> Value {
-    let mut forecast = backlog_forecast(runtime.run(), Default::default(), Some(1), None).unwrap();
+fn forecast(runtime: &Run) -> Value {
+    let mut forecast = backlog_forecast(runtime, Default::default(), Some(1), None).unwrap();
     // This fixture isolates review sampling, without regression-fix history.
     let predictions = forecast["forecast"]["task_predictions"].take();
     forecast["forecast"] = forecast["forecast"]["pre_regression_baseline"].take();
@@ -500,7 +503,7 @@ fn historical_uncertainty_and_running_admission_remain_explicit() {
         "agent_review_repair",
     );
     let missing = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Missing reviewer evidence".into(),
             status: Some(TaskStatus::Done),
@@ -519,7 +522,7 @@ fn historical_uncertainty_and_running_admission_remain_explicit() {
     );
     for reason in ["no_diff_exemption", "skip_review_light_delivery"] {
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Verified exempt delivery".into(),
                 status: Some(TaskStatus::Done),
@@ -537,7 +540,7 @@ fn historical_uncertainty_and_running_admission_remain_explicit() {
             "agent_implement",
         );
         let now = Utc::now();
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .complete_job_run_step(&run, &JobRunStepParams {
             step_index: 1,
             target_type: JobTargetType::Activity,
@@ -554,7 +557,7 @@ fn historical_uncertainty_and_running_admission_remain_explicit() {
         }).unwrap();
     }
     let running = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Already running without review".into(),
             status: Some(TaskStatus::InProgress),
@@ -568,7 +571,7 @@ fn historical_uncertainty_and_running_admission_remain_explicit() {
     .id;
     let run_id = record_attempt(&runtime, &running, ReviewTiming::None, 0);
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &running,
         TaskUpdateParams {
             job_run_id: Some(Some(run_id)),
@@ -591,7 +594,7 @@ fn historical_uncertainty_and_running_admission_remain_explicit() {
         "captured:workspace"
     );
     assert_eq!(current["forecast"]["time_to_drain_hours"]["p90"], 1.0);
-    let canonical = backlog_forecast(runtime.run(), Default::default(), None, None).unwrap();
+    let canonical = backlog_forecast(&runtime, Default::default(), None, None).unwrap();
     assert_eq!(canonical["stored"]["recorded"], true);
     let stored: Value =
         serde_json::from_str(&backlog_forecasts(runtime.stored(), 1).unwrap()[0].tasks_json)
@@ -626,8 +629,7 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
             },
         ),
     ] {
-        task::update_task_with_identity(runtime.run(), id, params, Some("codex".into()), None)
-            .unwrap();
+        task::update_task_with_identity(&runtime, id, params, Some("codex".into()), None).unwrap();
     }
     let result = forecast(&runtime);
     let source = &result["forecast"];
@@ -690,7 +692,7 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
             {"id": excluded, "complexity": "medium", "drain_hold": prediction(&excluded)["drain_hold"]}
         ]).to_string(),
     }, Duration::zero()).unwrap();
-    let scored = backlog_forecast(runtime.run(), Default::default(), Some(1), None).unwrap();
+    let scored = backlog_forecast(&runtime, Default::default(), Some(1), None).unwrap();
     let mature = scored["calibration"]["forecasts"]
         .as_array()
         .unwrap()
@@ -703,7 +705,7 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
     assert!(mature["actual"]["time_to_drain_hours"].as_f64().unwrap() <= 2160.0);
 
     // Canonical persistence must retain the drain population for later scoring.
-    backlog_forecast(runtime.run(), Default::default(), None, None).unwrap();
+    backlog_forecast(&runtime, Default::default(), None, None).unwrap();
     let stored: Value =
         serde_json::from_str(&backlog_forecasts(runtime.stored(), 1).unwrap()[0].tasks_json)
             .unwrap();
@@ -715,7 +717,7 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
 
     // With no startable work left, held tasks still have spending estimates.
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &ready,
         TaskUpdateParams {
             tags: Some(vec!["no-drain".into()]),
@@ -725,7 +727,7 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
         None,
     )
     .unwrap();
-    let held = backlog_forecast(runtime.run(), Default::default(), Some(1), None).unwrap();
+    let held = backlog_forecast(&runtime, Default::default(), Some(1), None).unwrap();
     assert_eq!(held["forecast"]["drain_tasks"], 0);
     for percentile in ["p50", "p90"] {
         assert_eq!(held["forecast"]["time_to_drain_hours"][percentile], 0.0);
@@ -736,7 +738,7 @@ fn drain_scope_separates_scheduled_and_no_drain_work_from_completion() {
 
     // A schedule in the past returns the task to the drain population.
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &scheduled,
         TaskUpdateParams {
             not_before: Some(Some(Utc::now() - Duration::days(1))),
@@ -796,7 +798,7 @@ fn unreadable_historical_checkpoint_keeps_forecast_and_marks_review_unknown() {
     plant_checkpoint(&runtime, &malformed_run, "{not json");
     let pending_id = pending(&runtime, TaskComplexity::Medium, "sample");
     let running = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Running with an unreadable checkpoint".into(),
             status: Some(TaskStatus::InProgress),
@@ -811,7 +813,7 @@ fn unreadable_historical_checkpoint_keeps_forecast_and_marks_review_unknown() {
     let running_run = record_attempt(&runtime, &running, ReviewTiming::BeforeLanding, 0);
     plant_checkpoint(&runtime, &running_run, "");
     task::update_task_with_identity(
-        runtime.run(),
+        &runtime,
         &running,
         TaskUpdateParams {
             job_run_id: Some(Some(running_run.clone())),
@@ -822,7 +824,7 @@ fn unreadable_historical_checkpoint_keeps_forecast_and_marks_review_unknown() {
     )
     .unwrap();
 
-    let result = serve_backlog_forecast(runtime.run(), Default::default(), Some(1), None, false)
+    let result = serve_backlog_forecast(&runtime, Default::default(), Some(1), None, false)
         .expect("an unreadable historical checkpoint must not abort the forecast");
     assert!(
         backlog_forecasts(runtime.stored(), 1).unwrap().is_empty(),

@@ -8,7 +8,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Recovery;
 use orbit_types::task::TaskComplexity;
 use orbit_types::task::TaskPriority;
@@ -80,7 +80,7 @@ model = "fixture-recover-codex"
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
 }
 
@@ -101,7 +101,7 @@ impl Fixture {
 
     /// The crew an activity input resolves to, by model.
     fn model_for(&self, input: Value) -> String {
-        orbit_core::test_support::EngineHost::new(self.runtime.run())
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .agent_crew_config_for_input(&input)
             .unwrap()
             .expect("a crew config")
@@ -124,7 +124,7 @@ impl Fixture {
         crew: Option<&str>,
     ) -> orbit_types::task::Task {
         orbit_core::app::auto_task::auto_task_add(
-            self.runtime.run(),
+            &self.runtime,
             AutoTaskAddParams {
                 name: name.into(),
                 description: "System work fixture".into(),
@@ -146,7 +146,7 @@ impl Fixture {
             },
         )
         .unwrap();
-        orbit_core::app::auto_task::auto_task_mint(self.runtime.run(), name).unwrap()
+        orbit_core::app::auto_task::auto_task_mint(&self.runtime, name).unwrap()
     }
 }
 
@@ -163,8 +163,8 @@ fn fixture_with(config: &str) -> Fixture {
     std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     Fixture {
         _root: root,
@@ -444,7 +444,7 @@ fn an_inspecting_draw_falls_through_to_the_next_tier_then_the_default_then_fails
         r#"default_crew = "medium_grok""#,
     ));
     let run = fx.run("task_pilot_pipeline");
-    let error = orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .agent_crew_config_for_input(&pilot_input(&run, MEDIUM))
         .expect_err("no crew can inspect");
     assert!(

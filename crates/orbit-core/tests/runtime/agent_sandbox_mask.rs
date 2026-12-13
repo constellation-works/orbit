@@ -14,7 +14,7 @@
 use orbit_core::adapter::engine_host::EngineHost;
 #[cfg(target_os = "linux")]
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 
@@ -121,7 +121,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
     for provider in ["claude", "codex"] {
         seed_executor(&runtime, provider, sandbox);
         for fs_profile in [None, Some("reviewer")] {
-            let resolved = EngineHost::new(runtime.run())
+            let resolved = EngineHost::new(&runtime)
                 .resolve_executor_sandbox(provider, fs_profile, Some(&worktree))
                 .unwrap_or_else(|error| panic!("{provider} sandbox must resolve: {error}"))
                 .unwrap_or_else(|| panic!("{provider} must resolve a sandbox"));
@@ -327,8 +327,9 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
     }
 }
 
-fn seed_executor(runtime: &OrbitRuntime, provider: &str, sandbox: ExecutorSandboxKind) {
+fn seed_executor(runtime: &Run, provider: &str, sandbox: ExecutorSandboxKind) {
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: provider.to_string(),
             executor_type: ExecutorType::DirectAgent,

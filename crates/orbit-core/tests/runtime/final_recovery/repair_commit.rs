@@ -60,7 +60,7 @@ fn fixture_with_command(command: &str) -> Fixture {
     );
     std::fs::write(path, config).unwrap();
     fixture.runtime = orbit_core::composition::from_roots(
-        &fixture.runtime.paths().global_dir,
+        &fixture.runtime.base().paths().global_dir,
         &fixture.repo.join(".orbit"),
     )
     .unwrap();
@@ -68,7 +68,7 @@ fn fixture_with_command(command: &str) -> Fixture {
     // pipeline commit. Recovery will append a repair to that candidate.
     git(&fixture, &["reset", "main"]);
     orbit_core::adapter::tool_execution::run_tool(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "orbit.task.update",
         json!({
             "id": fixture.task_id, "model": "codex",
@@ -77,11 +77,11 @@ fn fixture_with_command(command: &str) -> Fixture {
     )
     .unwrap();
     let run = fixture.input["job_run_id"].as_str().unwrap();
-    let record = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let record = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .get_job_run(run)
         .unwrap()
         .unwrap();
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .mark_job_run_running(run, Utc::now(), std::process::id())
         .unwrap();
     orbit_core::app::run::write_run_state(
@@ -156,7 +156,7 @@ impl_test_host! {
                             "id": "V1",
                             "command":
                                 orbit_core::test_support::EngineHost::new(
-                                    self.fixture.runtime.run(),
+                                    &self.fixture.runtime,
                                 )
                                     .required_validation_commands()[0],
                             "outcome": "passed",
@@ -441,7 +441,7 @@ impl_test_host! {
             }
             _ => {
                 let mut result =
-                    orbit_core::test_support::EngineHost::new(self.fixture.runtime.run())
+                    orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
                         .run_deterministic(action, config, input, context)?;
                 if action == "review_gate_admit" {
                     if self.repair == "landing-review" {
@@ -459,7 +459,7 @@ impl_test_host! {
 impl_test_host! {
     impl HostEnvironment for RepairPipeline<'_> {
         fn required_validation_commands(&self) -> Vec<String> {
-            orbit_core::test_support::EngineHost::new(self.fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
                 .required_validation_commands()
         }
     }
@@ -469,7 +469,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for RepairPipeline<'_> {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             RuntimeHostRunSettings::run_settings(&orbit_core::test_support::EngineHost::new(
-                self.fixture.runtime.run(),
+                &self.fixture.runtime,
             ))
         }
     }
@@ -493,7 +493,7 @@ impl_test_host! {
             if self.repair.starts_with("scratch-") && !update.upsert_artifacts.is_empty() {
                 return Err(OrbitError::Execution("synthetic artifact refusal".into()));
             }
-            orbit_core::test_support::EngineHost::new(self.fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
                 .apply_task_automation_update(task_id, update)
         }
 
@@ -505,7 +505,7 @@ impl_test_host! {
             &self,
             run: &str,
         ) -> Result<Option<orbit_types::workflow::JobRun>, OrbitError> {
-            orbit_core::test_support::EngineHost::new(self.fixture.runtime.run()).get_job_run(run)
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime).get_job_run(run)
         }
     }
 }
@@ -530,7 +530,7 @@ impl_test_host! {
                     git(self.fixture, &["status", "--porcelain"]),
                 ));
             }
-            orbit_core::test_support::EngineHost::new(self.fixture.runtime.run()).checkpoint_step(
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime).checkpoint_step(
                 run_id,
                 index,
                 step_id,
@@ -548,7 +548,7 @@ impl_test_host! {
             evidence: &Value,
         ) -> Result<(), OrbitError> {
             Recovery::persist_final_recovery_evidence(
-                &orbit_core::test_support::EngineHost::new(self.fixture.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&self.fixture.runtime),
                 run_id,
                 task_id,
                 workspace,
@@ -557,7 +557,7 @@ impl_test_host! {
         }
 
         fn final_recovery_log_tail(&self, run: &str) -> Result<Option<String>, OrbitError> {
-            orbit_core::test_support::EngineHost::new(self.fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
                 .final_recovery_log_tail(run)
         }
 
@@ -566,7 +566,7 @@ impl_test_host! {
             run: &str,
             request: &FinalRecoveryAdmissionRequest,
         ) -> Result<FinalRecoveryAdmission, OrbitError> {
-            orbit_core::test_support::EngineHost::new(self.fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
                 .admit_final_recovery(run, request)
         }
 
@@ -576,7 +576,7 @@ impl_test_host! {
             application: &FinalRecoveryApplication,
         ) -> Result<FinalRecoveryApplied, OrbitError> {
             Recovery::apply_final_recovery(
-                &orbit_core::test_support::EngineHost::new(self.fixture.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&self.fixture.runtime),
                 run,
                 application,
             )
@@ -593,7 +593,7 @@ impl_test_host! {
             path: &str,
             content: Vec<u8>,
         ) -> Result<(), OrbitError> {
-            orbit_core::test_support::EngineHost::new(self.fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
                 .attach_task_validation_log(task, run, path, content)
         }
     }
@@ -704,7 +704,7 @@ fn run_pipeline<'a>(
     let run = fixture.input["job_run_id"].as_str().unwrap();
     let host = repair_host(fixture, repair);
     let audit = audit(fixture, run);
-    let input = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let input = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .get_job_run(run)
         .unwrap()
         .unwrap()
@@ -715,7 +715,7 @@ fn run_pipeline<'a>(
         // Exercise authoritative checkpoint refusals without changing task
         // policy or teaching the deterministic commit action a fixture hook.
         let mut committed = orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
             "git_commit",
             &json!({}),
             &fixture.input,
@@ -997,7 +997,7 @@ fn final_recovery_refuses_unattributed_repair_evidence_before_persisting() {
 /// and returns the prior summary.
 fn attach_prior_evidence(fixture: &Fixture) -> String {
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task_id,
         orbit_core::app::task::TaskUpdateParams {
             upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
@@ -1108,7 +1108,7 @@ fn final_recovery_does_not_authorize_an_unrecorded_head_change() {
         git(&fixture, &["add", "candidate.txt"]);
         git(&fixture, &["commit", "-m", "unrecorded HEAD change"]);
         let error = orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
             "git_commit",
             &json!({}),
             &fixture.input,
@@ -1420,7 +1420,7 @@ fn final_recovery_evidence_refuses_unisolatable_object_store() {
 fn interrupted_and_resumed(fixture: &Fixture) -> (PipelineState, String, PipelineState) {
     let owner = fixture.input["job_run_id"].as_str().unwrap();
     let committed = orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "git_commit",
         &json!({}),
         &fixture.input,
@@ -1442,18 +1442,18 @@ fn interrupted_and_resumed(fixture: &Fixture) -> (PipelineState, String, Pipelin
     }
     orbit_core::app::run::write_run_state(fixture.runtime.stored(), owner, &state).unwrap();
     RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         owner,
         JobRunState::Interrupted,
         Utc::now(),
         None,
     )
     .unwrap();
-    let record = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let record = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .get_job_run(owner)
         .unwrap()
         .unwrap();
-    let resumed = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let resumed = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run(
             &record.job_id,
             2,
@@ -1464,7 +1464,7 @@ fn interrupted_and_resumed(fixture: &Fixture) -> (PipelineState, String, Pipelin
         .unwrap()
         .run_id
         .to_string();
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .mark_job_run_running(&resumed, Utc::now(), std::process::id())
         .unwrap();
     let mut seeded = state.clone();
@@ -1479,7 +1479,7 @@ fn commit_as(fixture: &Fixture, run: Option<&str>) -> Result<Value, OrbitError> 
         input["run_id"] = json!(run);
     }
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "git_commit",
         &json!({}),
         &input,
@@ -1503,7 +1503,7 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
     let owner = fixture.input["job_run_id"].as_str().unwrap().to_string();
     let (owner_state, resumed, seeded) = interrupted_and_resumed(&fixture);
     let host = repair_host(&fixture, "committed");
-    let input = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let input = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .get_job_run(&resumed)
         .unwrap()
         .unwrap()
@@ -1571,7 +1571,7 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
     let receipt = orbit_core::app::run::read_run_state(fixture.runtime.stored(), &resumed)
         .unwrap()
         .unwrap();
-    let record = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let record = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .get_job_run(&owner)
         .unwrap()
         .unwrap();
@@ -1579,7 +1579,7 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
         ("unrelated run", record.job_id.as_str(), None),
         ("other job lineage", "other_job", Some(owner.clone())),
     ] {
-        let copy = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+        let copy = orbit_core::test_support::EngineHost::new(&fixture.runtime)
             .insert_job_run(job_id, 2, Utc::now(), record.input.clone(), source)
             .unwrap()
             .run_id
@@ -1611,7 +1611,7 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
     orbit_core::app::run::write_run_state(fixture.runtime.stored(), &resumed, &receipt).unwrap();
     for rebound in [resumed.as_str(), "jrun-foreign"] {
         task::update_task_with_identity(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &fixture.task_id,
             orbit_core::app::task::TaskUpdateParams {
                 job_run_id: Some(Some(rebound.into())),
@@ -1630,7 +1630,7 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
         );
     }
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task_id,
         orbit_core::app::task::TaskUpdateParams {
             job_run_id: Some(Some(owner.clone())),

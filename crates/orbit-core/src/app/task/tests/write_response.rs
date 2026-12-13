@@ -21,7 +21,7 @@ fn unreadable_job_runs_leave_dashboard_task_detail_without_triage() {
     }
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Dashboard task".into(),
             description: "Shown without triage badges.".into(),
@@ -31,7 +31,7 @@ fn unreadable_job_runs_leave_dashboard_task_detail_without_triage() {
         },
     )
     .expect("add task");
-    let database = runtime.global_root().join("orbit.db");
+    let database = runtime.base().global_root().join("orbit.db");
     let connection = rusqlite::Connection::open(&database).expect("open store");
     connection
         .busy_timeout(std::time::Duration::from_secs(5))
@@ -42,7 +42,7 @@ fn unreadable_job_runs_leave_dashboard_task_detail_without_triage() {
 
     let row = task::task_row_with_sidecars(runtime.stored(), task.clone()).expect("task row");
     let detail = task_detail_with_dashboard_extras(
-        runtime.run(),
+        &runtime,
         &row,
         &Default::default(),
         &DashboardPageReads::default(),
@@ -55,7 +55,7 @@ fn unreadable_job_runs_leave_dashboard_task_detail_without_triage() {
     assert_eq!(detail["id"].as_str(), Some(task.id.as_str()));
 
     let response = task_write_response_json(
-        runtime.run(),
+        &runtime,
         &task,
         &TaskWriteResponsePolicy::DashboardFullRecord,
         &TaskWriteMetadata::default(),

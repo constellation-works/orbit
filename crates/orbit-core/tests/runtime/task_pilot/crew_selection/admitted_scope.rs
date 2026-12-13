@@ -17,7 +17,7 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
     install_delivery_job(&workspace);
     let held_worker = hold_delivery_worker();
     let admitted = orbit_core::app::run::submit_pipeline_run(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "task_local_pipeline",
         json!({"task_id": task.id}),
         None,
@@ -27,6 +27,7 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
     held_worker.wait_for_reap();
     let crew = workspace
         .runtime
+        .host()
         .resolve_crew_for_task(None, task.crew.as_deref())
         .unwrap();
     workspace
@@ -44,7 +45,7 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
     );
     // The run reserves the backlog task even before worktree_setup binds it.
     let updated = task::update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             complexity: Some(TaskComplexity::Hard),
@@ -89,7 +90,11 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
 }
 
 fn install_delivery_job(workspace: &Workspace) {
-    let jobs = workspace.runtime.global_root().join("resources/jobs");
+    let jobs = workspace
+        .runtime
+        .base()
+        .global_root()
+        .join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     std::fs::write(jobs.join("task_local_pipeline.yaml"),
         "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_local_pipeline\nspec:\n  state: enabled\n  steps: []\n").unwrap();
@@ -122,14 +127,14 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         let text = std::fs::read_to_string(&config).unwrap();
         std::fs::write(config, format!("{text}\n[[workflow.task_types]]\nname = \"ui\"\ntags = [\"ui\"]\npaths = [\"ui/**\"]\n[workflow.type_complexity_crews.ui]\nhard = [\"low_lane\"]\n")).unwrap();
         workspace.runtime = runtime_at(
-            &workspace.runtime.global_root(),
+            &workspace.runtime.base().global_root(),
             &workspace.repo.join(".orbit"),
         );
         std::fs::create_dir_all(workspace.repo.join("ui")).unwrap();
         std::fs::write(workspace.repo.join("ui/view.mjs"), "export {};\n").unwrap();
         let task = task(&workspace, false);
         let task = task::update_task_with_identity(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 complexity: Some(TaskComplexity::Hard),
@@ -142,7 +147,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         assert_eq!(task.crew.as_deref(), Some("hard_lane"));
         // The identical scope change must still route an unadmitted task.
         let routed = task::update_task_with_identity(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 context_files: Some(vec!["file:ui/view.mjs".into()]),
@@ -162,7 +167,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             Some("type:ui/hard")
         );
         let task = task::update_task_with_identity(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 context_files: Some(task.context_files),
@@ -176,7 +181,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         install_delivery_job(&workspace);
         let held_worker = hold_delivery_worker();
         let run = orbit_core::app::run::submit_pipeline_run(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "task_local_pipeline",
             json!({"task_id": task.id}),
             None,
@@ -184,7 +189,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         )
         .unwrap();
         held_worker.wait_for_reap();
-        orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -215,7 +220,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             },
         ] {
             let updated = task::update_task_with_identity(
-                workspace.runtime.run(),
+                &workspace.runtime,
                 &task.id,
                 edit,
                 None,
@@ -256,7 +261,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             )
             .unwrap();
         // Internal recovery returns this isolated task for a genuinely fresh run.
-        orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -266,7 +271,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             )
             .unwrap();
         let fresh = orbit_core::app::run::submit_pipeline_run(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "task_local_pipeline",
             json!({"task_id": task.id}),
             None,
@@ -287,7 +292,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             Some("low_lane")
         );
         let corrected = task::update_task_as_human(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 crew: Some(Some("hard_lane".into())),
@@ -331,12 +336,12 @@ fn admission_serializes_scope_edits_between_selection_and_insertion() {
     install_delivery_job(&workspace);
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(
-            &workspace.runtime.global_root(),
+            &workspace.runtime.base().global_root(),
         ),
     )
     .unwrap();
     let lock_target = registry
-        .canonical_task_bundle_path(&workspace.runtime.workspace_id().unwrap(), &task.id)
+        .canonical_task_bundle_path(&workspace.runtime.base().workspace_id().unwrap(), &task.id)
         .unwrap()
         .with_extension("bundle");
     let held_worker = hold_delivery_worker();
@@ -367,7 +372,7 @@ fn admission_serializes_scope_edits_between_selection_and_insertion() {
         },
         || {
             orbit_core::app::run::submit_pipeline_run(
-                workspace.runtime.run(),
+                &workspace.runtime,
                 "task_local_pipeline",
                 json!({"task_id": task.id}),
                 None,
@@ -382,7 +387,7 @@ fn admission_serializes_scope_edits_between_selection_and_insertion() {
     );
     held_worker.wait_for_reap();
     let updated = task::update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             complexity: Some(TaskComplexity::Hard),

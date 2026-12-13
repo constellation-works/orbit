@@ -371,7 +371,7 @@
     "reason": "Second isolated re-exec after the namespace binding, waited with .output() and assert_child_test_passed."
   },
   {
-    "path": "crates/orbit-runtime/src/tests/lib.rs",
+    "path": "crates/orbit-runtime/src/run/tests/lib.rs",
     "function": "run_isolated_test",
     "call": ".output()",
     "ordinal": 0,

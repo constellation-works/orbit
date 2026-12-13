@@ -37,7 +37,7 @@ thread_local! {
     static PLUGIN_CALL_BINDING: RefCell<Option<PluginCallBinding>> = const { RefCell::new(None) };
 }
 
-/// Outcome of [`crate::OrbitRuntime::execute_tool_command_dispatch`]: the tool's JSON
+/// Outcome of `execute_tool_command_dispatch`: the tool's JSON
 /// return value plus a flag indicating whether the runtime persisted an audit
 /// row for this invocation.
 #[derive(Debug)]

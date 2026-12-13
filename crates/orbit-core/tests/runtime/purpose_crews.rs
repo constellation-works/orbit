@@ -9,7 +9,7 @@ use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Recovery;
 use orbit_types::task::TaskComplexity;
 use orbit_types::task::TaskPriority;
@@ -82,7 +82,7 @@ baseline_red_repair = ["purpose_claude"]
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
 }
 
@@ -102,7 +102,7 @@ impl Fixture {
     }
 
     fn model_for(&self, input: Value) -> String {
-        orbit_core::test_support::EngineHost::new(self.runtime.run())
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .agent_crew_config_for_input(&input)
             .unwrap()
             .expect("a crew config")
@@ -120,7 +120,7 @@ impl Fixture {
 
     fn task(&self, tags: &[&str], crew: Option<&str>) -> orbit_types::task::Task {
         task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: "Purpose-filed task".into(),
                 description: "A task the system files for one purpose.".into(),
@@ -138,7 +138,7 @@ impl Fixture {
 
     fn mint(&self, name: &str, tags: &[&str], crew: Option<&str>) -> orbit_types::task::Task {
         orbit_core::app::auto_task::auto_task_add(
-            self.runtime.run(),
+            &self.runtime,
             AutoTaskAddParams {
                 name: name.into(),
                 description: "Purpose fixture".into(),
@@ -160,7 +160,7 @@ impl Fixture {
             },
         )
         .unwrap();
-        orbit_core::app::auto_task::auto_task_mint(self.runtime.run(), name).unwrap()
+        orbit_core::app::auto_task::auto_task_mint(&self.runtime, name).unwrap()
     }
 }
 
@@ -177,8 +177,8 @@ fn fixture(workflow: &str) -> Fixture {
     .unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     Fixture {
         _root: root,
@@ -337,7 +337,7 @@ fn an_unset_purpose_resolves_as_it_did_before_purposes() {
     );
 
     // The existing per-purpose keys are the final-recovery and review pools.
-    let view = orbit_core::app::config::effective_view(fx.runtime.run()).unwrap();
+    let view = orbit_core::app::config::effective_view(&fx.runtime).unwrap();
     let rows = view["crew_purposes"].as_array().unwrap();
     let row = |purpose: &str| {
         rows.iter()
@@ -357,7 +357,7 @@ fn an_unset_purpose_resolves_as_it_did_before_purposes() {
 
 fn the_config_view_names_each_configured_purpose_pool_and_its_source() {
     let fx = fixture(PURPOSES);
-    let view = orbit_core::app::config::effective_view(fx.runtime.run()).unwrap();
+    let view = orbit_core::app::config::effective_view(&fx.runtime).unwrap();
     let rows = view["crew_purposes"].as_array().unwrap();
     let recovery = rows
         .iter()
@@ -398,7 +398,7 @@ fn allowed_crews_restricts_a_purpose_draw() {
     // An allowlist that excludes every member refuses the draw rather than
     // falling back to another pool, and freezes nothing.
     let run = fx.run("task_pr_pipeline");
-    let error = orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .agent_crew_config_for_input(&json!({
             "run_id": run, "crew_config_key": RECOVERY,
             "allowed_crews": ["medium_lane"],
@@ -408,7 +408,7 @@ fn allowed_crews_restricts_a_purpose_draw() {
     assert!(fx.draws(&run).is_empty());
 
     // An explicit activity crew is still held to the allowlist.
-    let error = orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .agent_crew_config_for_input(&json!({
             "run_id": run, "crew": "pinned", "crew_config_key": RECOVERY,
             "allowed_crews": ["purpose_codex"],

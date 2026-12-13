@@ -11,13 +11,13 @@ use std::sync::Arc;
 use super::claimed_review::ToOwner;
 use super::*;
 
-fn execute_empty_claim_worker(pair: &Pair, bound: &OrbitRuntime, run_id: &str) {
+fn execute_empty_claim_worker(pair: &Pair, bound: &Run, run_id: &str) {
     // The real worker performs admission and persists the selection. An empty
     // job snapshot isolates that boundary from providers and delivery actions.
     let mut run =
         orbit_core::app::run::show_job_run_observed(pair.follower.stored(), run_id).unwrap();
-    std::fs::create_dir_all(&pair.follower.paths().job_runs_dir).unwrap();
-    std::fs::write(pair.follower.paths().job_runs_dir.join(format!("{run_id}.job.yaml")),
+    std::fs::create_dir_all(&pair.follower.base().paths().job_runs_dir).unwrap();
+    std::fs::write(pair.follower.base().paths().job_runs_dir.join(format!("{run_id}.job.yaml")),
         format!("schemaVersion: 2\nkind: Job\nmetadata:\n  name: {}\nspec:\n  state: enabled\n  steps: []\n", run.job_id)).unwrap();
     run.state = JobRunState::Pending;
     run.started_at = None;
@@ -25,14 +25,15 @@ fn execute_empty_claim_worker(pair: &Pair, bound: &OrbitRuntime, run_id: &str) {
     run.pid = None;
     run.pid_start_time = None;
     pair.follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&pair.follower.workspace_id().unwrap(), &run, None)
+                .put(&pair.follower.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
-    orbit_core::app::run::execute_pipeline_run_worker(bound.run(), run_id).unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(bound, run_id).unwrap();
 }
 
 fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
@@ -70,7 +71,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         )
         .unwrap();
         experiment::change_experiment(
-            owner.run(),
+            owner,
             &experiment.id,
             ExperimentChange::Start,
             actor.clone(),
@@ -80,12 +81,13 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         // exercising the public admission and readout boundaries below.
         for task in &pair.tasks {
             owner
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     orbit_core::app::experiment::assign_experiments(
                         tx,
-                        &owner.workspace_id().unwrap(),
+                        &owner.base().workspace_id().unwrap(),
                         task,
                         orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                         &|records, _, _| {
@@ -124,14 +126,14 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         ]);
         for task in &pair.tasks {
             let run = orbit_core::app::run::submit_job_run(
-                owner.run(),
+                owner,
                 job.to_str().unwrap(),
                 json!({"task_id":task}),
                 Some("fixture"),
             )
             .unwrap();
             orbit_core::app::run::wait_pipeline_runs(
-                owner.run(),
+                owner,
                 std::slice::from_ref(&run.run_id),
                 10,
                 1,
@@ -167,7 +169,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             Arc::new(ToOwner(owner.clone())),
         )
         .unwrap();
-        experiment::change_experiment(owner.run(), &experiment.id, end, actor).unwrap();
+        experiment::change_experiment(owner, &experiment.id, end, actor).unwrap();
         let second = pair.running_leaf(&drain, 2);
         let second_admission = pair.admission(&second);
         let receipt = second_admission.receipt.as_ref().unwrap();
@@ -219,7 +221,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         execute_empty_claim_worker(&pair, &second_bound, &second);
         assert_eq!(
             Recovery::agent_crew_config_for_input(
-                &orbit_core::test_support::EngineHost::new(second_bound.run()),
+                &orbit_core::test_support::EngineHost::new(&second_bound),
                 &json!({"run_id":second,"task_id":second_claim.task_id})
             )
             .unwrap()
@@ -231,7 +233,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         // Running claims fence ordinary task edits; an operator pin belongs
         // to a later fresh admission, rather than mutating this contract.
         let pin = task::update_task_as_human(
-            owner.run(),
+            owner,
             &claim.task_id,
             orbit_core::app::task::TaskUpdateParams {
                 crew: Some(Some("sol".into())),
@@ -241,7 +243,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         );
         assert!(matches!(pin, Err(OrbitError::InvalidInput(_))));
         orbit_core::unit::distributed::serve_claim_settle(
-            owner.run(),
+            owner,
             &ToolSessionContext {
                 caller_machine_id: Some(FOLLOWER.into()),
                 process_machine_id: Some(OWNER.into()),
@@ -260,7 +262,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         )
         .unwrap();
         task::update_task_as_human(
-            owner.run(),
+            owner,
             &claim.task_id,
             orbit_core::app::task::TaskUpdateParams {
                 crew: Some(Some("sol".into())),

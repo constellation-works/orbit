@@ -31,7 +31,7 @@
 
 orbit_common::isolate_test_process!();
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::ResolvedSandbox;
 use orbit_exec::{
@@ -69,7 +69,7 @@ impl Drop for ChildGuard {
 
 struct Fixture {
     root: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     worktree: PathBuf,
     inspection: PathBuf,
 }
@@ -111,14 +111,14 @@ impl Fixture {
             "redirected_global_runtime_store" => {
                 let outside = self.root.join("outside");
                 std::fs::create_dir_all(&outside).expect("redirect target");
-                let cache = self.runtime.paths().global_dir.join("cache");
+                let cache = self.runtime.base().paths().global_dir.join("cache");
                 let _ = std::fs::remove_dir(&cache);
                 std::os::unix::fs::symlink(&outside, &cache).expect("redirect the host cache");
                 ("codex", Some("implementer"), &self.worktree)
             }
             other => panic!("unknown case {other}"),
         };
-        let sandbox = orbit_core::test_support::EngineHost::new(self.runtime.run())
+        let sandbox = orbit_core::test_support::EngineHost::new(&self.runtime)
             .resolve_executor_sandbox(provider, fs_profile, Some(cwd))
             .expect("resolve sandbox")
             .expect("a Linux executor resolves a sandbox");
@@ -293,8 +293,9 @@ fn golden_matches(name: &str, actual: &str) -> bool {
     false
 }
 
-fn seed_linux_executor(runtime: &OrbitRuntime, provider: &str) {
+fn seed_linux_executor(runtime: &Run, provider: &str) {
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: provider.to_string(),
             executor_type: ExecutorType::DirectAgent,

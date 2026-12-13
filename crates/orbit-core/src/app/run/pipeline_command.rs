@@ -28,14 +28,7 @@ impl<'a> Command<'a, Value> {
         trigger: JobRunTrigger,
     ) -> Self {
         Self::new(Operation::command("pipeline", "invoke"), move |core| {
-            invoke(
-                core.runtime(),
-                input,
-                agent,
-                model,
-                reservation_owner,
-                trigger,
-            )
+            invoke(core.run()?, input, agent, model, reservation_owner, trigger)
         })
     }
 }
@@ -47,7 +40,7 @@ impl<'a> Command<'a, Value> {
         model: Option<String>,
     ) -> Self {
         Self::new(Operation::command("pipeline", "wait"), move |core| {
-            let runtime = core.runtime();
+            let runtime = core.run()?;
             reject_unknown_tool_fields(
                 &input,
                 &[
@@ -91,7 +84,7 @@ impl<'a> Command<'a, Value> {
         Self::new(Operation::command("pipeline", "invoke"), move |core| {
             let job_name = required_string(&input, &["job_name"], "job_name")?;
             let result = super::submit_pipeline_run_with_trigger(
-                core.runtime(),
+                core.run()?,
                 &job_name,
                 json!({}),
                 None,
@@ -105,7 +98,7 @@ impl<'a> Command<'a, Value> {
     pub(crate) fn pipeline_cancel(input: Value, actor: Option<String>) -> Self {
         Self::new(Operation::command("pipeline", "cancel"), move |core| {
             let run_id = confirmed_cancel_run_id(&input)?;
-            let runtime = core.runtime();
+            let runtime = core.run()?;
             runtime
                 .stored()
                 .ensure_coordination_task_write_permitted()?;

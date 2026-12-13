@@ -8,7 +8,7 @@
 //! `ORBIT_FAKE_GH_STATE` pointing there for its own use.
 
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_tools::ToolContext;
@@ -72,7 +72,7 @@ pub(crate) struct Workspace {
     _root: TempDir,
     pub(crate) repo: PathBuf,
     pub(crate) head: String,
-    pub(crate) runtime: OrbitRuntime,
+    pub(crate) runtime: Run,
     pub(crate) state: PathBuf,
     runs: Vec<Value>,
 }
@@ -224,7 +224,7 @@ impl Workspace {
 
     /// One scheduled sweep: a fresh job run identity, collection, then filing.
     pub(crate) fn sweep(&self) -> (Value, Result<Value, String>) {
-        let job_run = orbit_core::test_support::EngineHost::new(self.runtime.run())
+        let job_run = orbit_core::test_support::EngineHost::new(&self.runtime)
             .insert_job_run(
                 "ci_failure_sweep_pipeline",
                 1,
@@ -234,7 +234,7 @@ impl Workspace {
             )
             .unwrap();
         let collected = orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             "collect_ci_evidence",
             &json!({}),
             &json!({
@@ -250,7 +250,7 @@ impl Workspace {
         )
         .expect("collect CI evidence");
         let evidence = collected["ci_evidence"].clone();
-        let filed = orbit_core::test_support::EngineHost::new(self.runtime.run())
+        let filed = orbit_core::test_support::EngineHost::new(&self.runtime)
             .run_deterministic(
                 "file_ci_failure_tasks",
                 &json!({}),
@@ -317,8 +317,8 @@ fn admission_archives_repair_only_after_consecutive_passing_base_jobs() {
     workspace.push_job_result(8103, "success");
     workspace.push_job_result(8104, "success");
     workspace.sweep().1.unwrap();
-    let admission = |rt: &OrbitRuntime| {
-        orbit_core::test_support::EngineHost::new(rt.run())
+    let admission = |rt: &Run| {
+        orbit_core::test_support::EngineHost::new(rt)
             .run_deterministic(
                 "list_backlog_tasks",
                 &json!({}),
@@ -421,7 +421,7 @@ fn newer_ci_evidence_cannot_resolve_backlog_repairs() {
     );
 
     let persist = |evidence: &Value| {
-        let job = orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+        let job = orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .insert_job_run(
                 "ci_failure_sweep_pipeline",
                 1,
@@ -652,7 +652,7 @@ fn unbindable_log() -> String {
     log
 }
 
-pub(crate) fn open_sweep_tasks(runtime: &OrbitRuntime) -> Vec<orbit_types::task::Task> {
+pub(crate) fn open_sweep_tasks(runtime: &Run) -> Vec<orbit_types::task::Task> {
     task::list_tasks(runtime.stored())
         .unwrap()
         .into_iter()
@@ -1184,7 +1184,7 @@ fn shard_dependency_record() -> String {
 }
 
 /// The shard folds into infrastructure; the waiter keeps its own filed task.
-fn assert_waiter_filed_beside_infrastructure_shard(runtime: &OrbitRuntime, filed: &Value) {
+fn assert_waiter_filed_beside_infrastructure_shard(runtime: &Run, filed: &Value) {
     assert_eq!(filed["filed_count"], json!(1), "{filed:#}");
     assert_eq!(filed["folded_count"], json!(0), "{filed:#}");
     assert_eq!(filed["audit"]["infrastructure"], json!(1), "{filed:#}");
@@ -1294,7 +1294,7 @@ fn waiter_beside_uncollected_shard(checkout: &str, shard_collected: bool) -> Val
     json!({"runs": [shard, waiter], "retryable_errors": errors})
 }
 
-fn file_waiter_beside_shard(runtime: &OrbitRuntime, fixture: &Value) -> Value {
+fn file_waiter_beside_shard(runtime: &Run, fixture: &Value) -> Value {
     let runs = fixture["runs"].as_array().unwrap().clone();
     let input = super::evidence_input(
         runs,
@@ -2524,7 +2524,7 @@ fn landing_evidence_incomplete_uses_done_completion_time_across_comments() {
             .unwrap()
             .to_string();
         super::set_status(&runtime, &escalation_id, TaskStatus::Done);
-        set_done_completion_time(&runtime.global_root(), &escalation_id, t0);
+        set_done_completion_time(&runtime.base().global_root(), &escalation_id, t0);
         super::patch_task(&runtime, &escalation_id, |p| {
             p.comment = Some("operator note after completion".into());
         });
@@ -2545,7 +2545,7 @@ fn landing_evidence_incomplete_uses_done_completion_time_across_comments() {
         (root, runtime, done_task)
     };
 
-    let run_sweep = |runtime: &OrbitRuntime,
+    let run_sweep = |runtime: &Run,
                      now: chrono::DateTime<chrono::Utc>,
                      run_id: u64,
                      run_created_at: chrono::DateTime<chrono::Utc>| {
@@ -2735,8 +2735,8 @@ fn landing_evidence_incomplete_ignores_expired_done_task_with_unreadable_history
     );
 }
 
-fn corrupt_task_events_log(runtime: &OrbitRuntime, task_id: &str) {
-    let events_path = find_task_events_log(&runtime.global_root(), task_id);
+fn corrupt_task_events_log(runtime: &Run, task_id: &str) {
+    let events_path = find_task_events_log(&runtime.base().global_root(), task_id);
     let mut damaged = b"{not valid jsonl\n".to_vec();
     damaged.extend_from_slice(&std::fs::read(&events_path).unwrap());
     std::fs::write(&events_path, damaged).unwrap();

@@ -2,7 +2,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
@@ -16,13 +16,13 @@ const MATERIAL_DETAIL: &str = "task meaning or dependency evidence changed after
 
 pub(super) struct Workspace {
     _root: TempDir,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) repo: PathBuf,
 }
 
 pub(super) fn workspace(config_toml: Option<&str>) -> Workspace {
     let (root, runtime, _) = runtime_with_workspace_config(config_toml);
-    let repo = runtime.paths().repo_root.clone();
+    let repo = runtime.base().paths().repo_root.clone();
     git(&repo, &["init"]);
     git(&repo, &["checkout", "-b", "main"]);
     git(&repo, &["config", "user.name", "Orbit Test"]);
@@ -57,9 +57,9 @@ fn git(repo: &Path, args: &[&str]) {
     );
 }
 
-fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
+fn add_task(runtime: &Run, title: &str, status: TaskStatus) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.to_string(),
             description: format!("{title} description"),
@@ -74,7 +74,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
 
 fn prepare(workspace: &Workspace, task_id: &str) -> Value {
     let path = workspace.repo.canonicalize().expect("canonicalize repo");
-    orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+    orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .run_deterministic(
             "prepare_task_pilot",
             &json!({}),
@@ -93,7 +93,7 @@ fn apply(workspace: &Workspace, prepared: &Value) -> Result<Value, String> {
 }
 
 fn apply_naming_blockers(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     prepared: &Value,
     blocked_by: &[String],
 ) -> Result<Value, String> {
@@ -134,7 +134,7 @@ fn apply_naming_blockers(
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     };
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "apply_task_pilot_results",
             &json!({}),
@@ -231,7 +231,7 @@ fn assert_applied(workspace: &Workspace, task_id: &str, output: &Value) {
     // Reproduced through the public update API during artifact QA: replacing
     // the bytes previously succeeded, then even a repair update was refused.
     let replacement = task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![orbit_types::task::TaskArtifact {
@@ -281,7 +281,7 @@ fn meaning_edits_name_the_drifted_component_and_write_nothing() {
         let task = add_task(&workspace.runtime, label, TaskStatus::Backlog);
         let prepared = prepare(&workspace, &task.id);
         let edited = task::force_update_task_with_identity(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             edit_params(label),
             None,
@@ -302,7 +302,7 @@ fn meaning_edits_name_the_drifted_component_and_write_nothing() {
     let task = add_task(&workspace.runtime, "both", TaskStatus::Backlog);
     let prepared = prepare(&workspace, &task.id);
     let edited = task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             title: Some("both retitled".to_string()),
@@ -357,7 +357,7 @@ fn context_files_outside_freshness_stay_context_files_changed() {
     let task = add_task(&workspace.runtime, "selectors", TaskStatus::Backlog);
     let prepared = prepare(&workspace, &task.id);
     let edited = task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             context_files: Some(vec!["file:README.md".to_string()]),
@@ -386,7 +386,7 @@ fn task_prepared_in_progress_is_not_rewritten() {
     // persisted-input fence even though prepare now refuses that selection.
     prepared["tasks"][0]["status"] = json!(TaskStatus::InProgress);
     task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -413,7 +413,7 @@ fn proposed_to_backlog_still_applies() {
     let task = add_task(&workspace.runtime, "promote", TaskStatus::Proposed);
     let prepared = prepare(&workspace, &task.id);
     task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -463,7 +463,7 @@ material_fields = [\"title\", \"description\", \"criteria\", \"plan\", \"selecto
 fn configured_crew_and_dependency_meaning_drift_are_named() {
     let workspace = workspace(Some(CREW_AND_DEPENDENCIES));
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "crew".to_string(),
             description: "crew description".to_string(),
@@ -477,7 +477,7 @@ fn configured_crew_and_dependency_meaning_drift_are_named() {
     .expect("add crewed task");
     let prepared = prepare(&workspace, &task.id);
     let edited = task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             crew: Some(Some("luna".to_string())),
@@ -499,7 +499,7 @@ fn configured_crew_and_dependency_meaning_drift_are_named() {
 
     let dependency = add_task(&workspace.runtime, "dependency", TaskStatus::Backlog);
     let main = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "dependent".to_string(),
             description: "dependent description".to_string(),
@@ -513,7 +513,7 @@ fn configured_crew_and_dependency_meaning_drift_are_named() {
     .expect("add dependent task");
     let prepared = prepare(&workspace, &main.id);
     task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &dependency.id,
         TaskUpdateParams {
             description: Some("dependency meaning changed".to_string()),
@@ -539,7 +539,7 @@ fn dependency_status_alone_still_applies_and_is_not_named_with_a_title_edit() {
     let workspace = workspace(Some(CREW_AND_DEPENDENCIES));
     let dependency = add_task(&workspace.runtime, "status dependency", TaskStatus::Backlog);
     let main = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "status main".to_string(),
             description: "status main description".to_string(),
@@ -553,7 +553,7 @@ fn dependency_status_alone_still_applies_and_is_not_named_with_a_title_edit() {
     .expect("add dependent task");
     let prepared = prepare(&workspace, &main.id);
     task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &dependency.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -568,7 +568,7 @@ fn dependency_status_alone_still_applies_and_is_not_named_with_a_title_edit() {
 
     let dependency = add_task(&workspace.runtime, "mixed dependency", TaskStatus::Backlog);
     let main = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "mixed main".to_string(),
             description: "mixed main description".to_string(),
@@ -582,7 +582,7 @@ fn dependency_status_alone_still_applies_and_is_not_named_with_a_title_edit() {
     .expect("add mixed task");
     let prepared = prepare(&workspace, &main.id);
     task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &dependency.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -593,7 +593,7 @@ fn dependency_status_alone_still_applies_and_is_not_named_with_a_title_edit() {
     )
     .expect("finish dependency");
     let edited = task::force_update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &main.id,
         TaskUpdateParams {
             title: Some("mixed main retitled".to_string()),
@@ -636,7 +636,7 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
         .expect("assessment artifact path")
         .to_string();
     crate::artifact_tools::drop_artifact_manifest_entry(
-        &workspace.runtime.global_root(),
+        &workspace.runtime.base().global_root(),
         &broken.id,
         &path,
     );
@@ -648,7 +648,7 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
     );
 
     let listed = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.list",
         json!({"status": "proposed"}),
     )
@@ -667,7 +667,7 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
     );
 
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.show",
         json!({"id": broken.id}),
     )
@@ -683,7 +683,7 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
     );
 
     // [ORB-25722] Automatic discovery excludes only the broken task.
-    let discovered = orbit_core::test_support::EngineHost::new(workspace.runtime.run())
+    let discovered = orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .run_deterministic(
             "prepare_task_pilot",
             &json!({}),
@@ -723,7 +723,7 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
             .as_str()
             .expect("artifact path");
         let blob = crate::artifact_tools::find_artifact_blob(
-            &workspace.runtime.global_root(),
+            &workspace.runtime.base().global_root(),
             &task.id,
             path,
         );
@@ -770,7 +770,7 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
             );
         }
         let shown = orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.show",
             json!({"id": task.id}),
         )
@@ -805,7 +805,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
             .as_str()
             .expect("artifact path");
         let blob = crate::artifact_tools::find_artifact_blob(
-            &workspace.runtime.global_root(),
+            &workspace.runtime.base().global_root(),
             &task.id,
             path,
         );
@@ -836,7 +836,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
         )
         .expect_err("variant: admission must refuse damaged evidence");
         let shown = orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.show",
             json!({"id": task.id}),
         )
@@ -874,8 +874,11 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
     let path = reference["assessment_artifact"]
         .as_str()
         .expect("artifact path");
-    let blob =
-        crate::artifact_tools::find_artifact_blob(&workspace.runtime.global_root(), &task.id, path);
+    let blob = crate::artifact_tools::find_artifact_blob(
+        &workspace.runtime.base().global_root(),
+        &task.id,
+        path,
+    );
     let bundle_dir = blob
         .parent()
         .and_then(Path::parent)
@@ -884,7 +887,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
     std::fs::write(bundle_dir.join("task.yaml"), ": [invalid envelope\n")
         .expect("corrupt envelope");
     orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.show",
         json!({"id": task.id}),
     )

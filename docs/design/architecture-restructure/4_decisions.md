@@ -84,7 +84,8 @@ The runtime is `Base`, `Stored`, `Host` and `Run`, each a concrete struct that h
 
 ### Consequences
 
-- A flow's first parameter says what it can reach, and a command that needs only `Base` opens no store.
+- A flow's first parameter says what it can reach. A flow that needs only `Base` opens no store.
+- **Clarified 2026-12-13 by the chief under Daniel's delegation [ORB-28455].** The file read for a scoped configuration view is the database-free example. Effective `orbit config show` must retain the persisted automation state, task records and review health shown by `review_switches_view`. It may request those capabilities on demand. Invocation auditing is a separate operation and retains its store access for both views.
 - A group can later become a parameter for one case without changing the others.
 - Cost: nothing stops a flow from taking a higher layer than it needs, and folding the role checks changes code paths that drains depend on, so that step is not a pure move.
 

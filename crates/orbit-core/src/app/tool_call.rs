@@ -157,10 +157,10 @@ pub(crate) fn run<V: OperationVerb>(
         exec::Caller::Tool => {
             let Input { fields, caller } = input;
             // Re-wraps the input the tool entry already parsed.
-            flow(core.runtime(), &verb.spec().parse_input(fields)?, &caller)
+            flow(core.run()?, &verb.spec().parse_input(fields)?, &caller)
         }
         exec::Caller::CommandLine | exec::Caller::Session(_) => {
-            through_tool_entry(core.runtime(), verb, input)
+            through_tool_entry(core.run()?, verb, input)
         }
     }
 }
@@ -195,10 +195,10 @@ pub(crate) fn run_unparsed<V: OperationVerb>(
     match core.caller() {
         exec::Caller::Tool => {
             let Input { fields, caller } = input;
-            flow(core.runtime(), fields, &caller)
+            flow(core.run()?, fields, &caller)
         }
         exec::Caller::CommandLine | exec::Caller::Session(_) => {
-            through_tool_entry(core.runtime(), verb, input)
+            through_tool_entry(core.run()?, verb, input)
         }
     }
 }

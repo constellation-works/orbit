@@ -28,7 +28,7 @@ fn mandate(fx: &Fixture) -> String {
                     "schema": "resident.mandate/v1",
                     "goal": "Keep the workspace's delivery moving",
                     "exit_criteria": ["The operator ends the mandate"],
-                    "workspaces": [fx.runtime.workspace_id().unwrap()],
+                    "workspaces": [fx.runtime.base().workspace_id().unwrap()],
                     "crew": "sol",
                     "cadence": {"floor_minutes": 5, "heartbeat_minutes": 20}
                 })
@@ -82,7 +82,7 @@ fn cycle_brief(
 /// instead of Codex attribution.
 fn cycle_brief_by(
     fx: &Fixture,
-    operator: Option<&OrbitRuntime>,
+    operator: Option<&Run>,
     mandate: &str,
     index: i64,
     entries: &[(&str, &str, &str)],
@@ -545,7 +545,7 @@ fn landing_stop_for_pull(fx: &Fixture, number: u64) -> (String, String) {
         ..Default::default()
     });
     let request = task::raise_agent_decision_request(
-        fx.runtime.run(),
+        &fx.runtime,
         AgentDecisionRaise {
             task_id: holder.clone(),
             question: format!("Pull request #{number} failed its checks. What now?"),
@@ -845,8 +845,8 @@ fn unrelated_warns(fx: &Fixture, count: usize) {
     std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
     let other = orbit_core::composition::from_roots(&fx.global, &repo.join(".orbit")).unwrap();
     assert_ne!(
-        other.workspace_id().unwrap(),
-        fx.runtime.workspace_id().unwrap()
+        other.base().workspace_id().unwrap(),
+        fx.runtime.base().workspace_id().unwrap()
     );
     for index in 0..count {
         let key = format!("unrelated:warn-{index}");

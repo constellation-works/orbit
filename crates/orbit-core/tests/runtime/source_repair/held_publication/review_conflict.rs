@@ -171,7 +171,7 @@ fn resident_review_delivery_refusals_write_nothing() {
     {
         let (f, _forge) = conflicting_review_fixture();
         task::update_task_as_human(
-            f.runtime.run(),
+            &f.runtime,
             &f.task,
             TaskUpdateParams {
                 tags: Some(vec!["security".into()]),
@@ -188,7 +188,7 @@ fn resident_review_delivery_refusals_write_nothing() {
         let (f, _forge) = conflicting_review_fixture();
         let (_, broker) = resident_recovery_cycle(&f);
         resident_resume_delivery(&f, &broker).unwrap_or_else(|error| panic!("{error:?}"));
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -202,7 +202,7 @@ fn resident_review_delivery_refusals_write_nothing() {
     // Other statuses are still refused before any observation.
     {
         let (f, _forge) = conflicting_review_fixture();
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {

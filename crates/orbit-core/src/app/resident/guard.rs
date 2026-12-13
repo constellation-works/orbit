@@ -220,8 +220,8 @@ pub(crate) fn resident_write_workspace(
             format!("workspace `{selector}` is outside the resident mandate's authority"),
         ));
     }
-    let kernel = catalog.open(target)?;
-    Ok(kernel.with_workspace_catalog(catalog.clone()).into_run())
+    let stored = catalog.open(target)?;
+    Run::open(stored.with_workspace_catalog(catalog.clone()))
 }
 
 /// Locate the registered workspace holding `run_id` as a
@@ -332,8 +332,8 @@ pub(crate) fn live_cycle_home_grant(
         }) => {
             let catalog = rt.workspace_catalog()?;
             let target = resident_cycle_home_target(rt, run_id)?;
-            let foreign = catalog.open_observational(&target).ok()?.into_run();
-            let (mut home_ids, grant) = live_cycle_home_grant_local(foreign.stored(), run_id)?;
+            let foreign = catalog.open_observational(&target).ok()?;
+            let (mut home_ids, grant) = live_cycle_home_grant_local(&foreign, run_id)?;
             home_ids.insert(target.workspace_id);
             Some((home_ids, grant))
         }
@@ -511,12 +511,12 @@ fn check_resident_cycle_grant(
                             format!("could not verify the resident cycle run `{run_id}`: {error}"),
                         )
                     })?;
-                if home.stored().workspace_catalog().is_none()
+                if home.workspace_catalog().is_none()
                     && let Some(catalog) = rt.stored().workspace_catalog()
                 {
                     home = home.with_workspace_catalog(catalog.clone());
                 }
-                let home = home.into_run();
+                let home = Run::open(home)?;
                 return check_resident_cycle_grant_for(&home, rt, run_id, class, call, true);
             }
             if class == ResidentCallClass::Read {

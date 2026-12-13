@@ -6,7 +6,7 @@ use orbit_core::adapter::command::{ToolCommandCall, ToolEntryPoint};
 use orbit_core::app::resident;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::HostEnvironment as _;
 use orbit_engine::RunLifecycle as _;
 use orbit_tools::{ActivityBinding, ToolContext};
@@ -20,17 +20,24 @@ use std::path::Path;
 use super::FIXTURE_CLAUDE_WORKER_TOKEN;
 use super::{add_task, call, refused, runtime_at, runtime_at_roots, session};
 
-fn local_cli_session(runtime: &OrbitRuntime) -> ToolSessionContext {
+fn local_cli_session(runtime: &Run) -> ToolSessionContext {
     ToolSessionContext {
-        workspace: Some(runtime.paths().repo_root.to_string_lossy().into_owned()),
-        workspace_id: runtime.workspace_id().ok(),
+        workspace: Some(
+            runtime
+                .base()
+                .paths()
+                .repo_root
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        workspace_id: runtime.base().workspace_id().ok(),
         transport: Some(McpTransport::Local),
         ..ToolSessionContext::default()
     }
 }
 
 fn call_with_env(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     env: &Env,
     tool: &str,
     input: Value,
@@ -38,7 +45,7 @@ fn call_with_env(
     session_context: ToolSessionContext,
 ) -> Result<Value, String> {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-        (orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone())).run(),
+        &orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone()),
         env,
         ToolCommandCall {
             name: tool,
@@ -68,16 +75,16 @@ fn managed_pipeline_env(run_id: &str, task_id: Option<&str>) -> Env {
     Env::from_vars(vars)
 }
 
-fn insert_run(runtime: &OrbitRuntime, job_id: &str, input: Option<Value>) -> String {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn insert_run(runtime: &Run, job_id: &str, input: Option<Value>) -> String {
+    orbit_core::test_support::EngineHost::new(runtime)
         .insert_job_run(job_id, 1, Utc::now(), input, None)
         .unwrap()
         .run_id
 }
 
-fn add_resident_task(runtime: &OrbitRuntime, title: &str, watched: &str) -> String {
+fn add_resident_task(runtime: &Run, title: &str, watched: &str) -> String {
     let id = task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             tags: vec!["resident".into()],
@@ -91,13 +98,13 @@ fn add_resident_task(runtime: &OrbitRuntime, title: &str, watched: &str) -> Stri
         "schema": "resident.mandate/v1",
         "goal": format!("Deliver {title}"),
         "exit_criteria": ["Done"],
-        "workspaces": [runtime.workspace_id().unwrap()],
+        "workspaces": [runtime.base().workspace_id().unwrap()],
         "watch": {"tasks": [watched], "tags": []},
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
     task::update_task_as_human(
-        runtime.run(),
+        runtime,
         &id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -117,7 +124,7 @@ fn add_resident_task(runtime: &OrbitRuntime, title: &str, watched: &str) -> Stri
 /// managed `agent_implement` run of `task_id`. `inherited` is set in the
 /// launching process first, as an outer shell or worker would hold it.
 fn dispatched_agent_implement_env(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     root: &Path,
     run_id: &str,
     task_id: Option<&str>,
@@ -154,6 +161,7 @@ fn dispatched_agent_implement_env(
     executor.spec.command = Some(bin.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
@@ -166,15 +174,15 @@ fn dispatched_agent_implement_env(
 
     let audit = orbit_engine::V2AuditWriter::with_disk_sinks(
         &root.join("audit-managed-env"),
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
         run_id,
         "fixture",
         None,
     )
     .unwrap();
     orbit_engine::activity_job::cli_runner::run_cli_backend(
-        &orbit_core::test_support::EngineHost::new(launching.run()),
+        &orbit_core::test_support::EngineHost::new(&launching),
         &spec,
         "agent_implement",
         run_id,
@@ -213,8 +221,8 @@ pub(super) fn managed_run_notice_authority_preserves_fail_closed_rejections() {
     let global = root.path().join("home/.orbit");
     let home = runtime_at_roots(&global, &root.path().join("home-ws/.orbit"));
     let other_ws = runtime_at_roots(&global, &root.path().join("other-ws/.orbit"));
-    let home_ws_id = home.workspace_id().unwrap();
-    let other_ws_id = other_ws.workspace_id().unwrap();
+    let home_ws_id = home.base().workspace_id().unwrap();
+    let other_ws_id = other_ws.base().workspace_id().unwrap();
     assert_ne!(home_ws_id, other_ws_id);
 
     let task = add_task(&home, "Home bound task");
@@ -245,7 +253,7 @@ pub(super) fn managed_run_notice_authority_preserves_fail_closed_rejections() {
         "resident_cycle_pipeline",
         Some(json!({"task_ids": [mandate_a]})),
     );
-    let cycle = resident::begin_resident_cycle(home.run(), &resident_run, Utc::now()).unwrap();
+    let cycle = resident::begin_resident_cycle(&home, &resident_run, Utc::now()).unwrap();
     assert_eq!(cycle["cycle_count"], 1, "{cycle}");
 
     let post_for = |linked: &str| {
@@ -531,12 +539,12 @@ pub(super) fn ambiguous_bundle_dispatch_drops_inherited_task_identity() {
 /// Call `tool` in process under the activity binding a dispatching host
 /// attested, with no managed environment for the notice flow to re-read.
 fn call_with_activity(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     tool: &str,
     input: Value,
     activity: Option<ActivityBinding>,
 ) -> Result<Value, String> {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_tool_with_context(
             tool,
             input,
@@ -558,7 +566,7 @@ fn activity(run_id: &str, task_id: Option<&str>) -> Option<ActivityBinding> {
 
 /// A notice's record and history, and the open notice count, as the
 /// operator reads them.
-fn notice_state(runtime: &OrbitRuntime, id: &str) -> (Value, usize) {
+fn notice_state(runtime: &Run, id: &str) -> (Value, usize) {
     let operator = session(McpCapability::Operator);
     let shown = call(runtime, "orbit.notice.show", json!({"id": id}), &operator).unwrap();
     let open = call(runtime, "orbit.notice.list", json!({}), &operator).unwrap();
@@ -724,7 +732,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
         Some(json!({"task_ids": [sibling, selected]})),
     );
     let broker = start_test_run_broker(
-        runtime.run(),
+        &runtime,
         broker_run(
             &run,
             &selected,
@@ -787,7 +795,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
     drop(broker);
 
     let mandate = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "[orchestration]: broker - sol".into(),
             tags: vec!["resident".into()],
@@ -797,7 +805,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
     .unwrap()
     .id
     .to_string();
-    let workspace = runtime.workspace_id().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
     let mandate_body = json!({
         "schema": "resident.mandate/v1",
         "goal": "Ship the leaf",
@@ -808,7 +816,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
     task::update_task_as_human(
-        runtime.run(),
+        &runtime,
         &mandate,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -821,7 +829,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
     )
     .unwrap();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        &runtime,
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [workspace]}),
         None,
@@ -838,9 +846,9 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
         "resident_cycle_pipeline",
         Some(json!({"task_ids": [mandate]})),
     );
-    resident::begin_resident_cycle(runtime.run(), &cycle, Utc::now()).unwrap();
+    resident::begin_resident_cycle(&runtime, &cycle, Utc::now()).unwrap();
     let resident_broker = start_test_run_broker(
-        runtime.run(),
+        &runtime,
         broker_run(
             &cycle,
             &mandate,
@@ -883,9 +891,9 @@ pub(super) fn resident_cycle_closes_its_mandates_notices_only() {
     let cwd = std::env::current_dir().unwrap();
     let watched = add_task(&runtime, "Watched task");
     let mandate = add_resident_task(&runtime, "Resident mandate", &watched);
-    let workspace = runtime.workspace_id().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        &runtime,
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [workspace]}),
         None,
@@ -902,9 +910,9 @@ pub(super) fn resident_cycle_closes_its_mandates_notices_only() {
         "resident_cycle_pipeline",
         Some(json!({"task_ids": [mandate]})),
     );
-    resident::begin_resident_cycle(runtime.run(), &cycle, Utc::now()).unwrap();
+    resident::begin_resident_cycle(&runtime, &cycle, Utc::now()).unwrap();
     let broker = start_test_run_broker(
-        runtime.run(),
+        &runtime,
         broker_run(
             &cycle,
             &mandate,

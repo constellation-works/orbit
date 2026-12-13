@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::OrbitRuntime;
 use crate::app::automation::stall::{self, dedupe_miss_hook};
+use crate::runtime::Run;
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 
 struct ClearHook;
@@ -40,7 +40,7 @@ fn serialize_reports() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn runtime() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir().expect("tempdir");
     let global_root = root.path().join("global");
     let workspace_root = root.path().join("repo").join(".orbit");
@@ -50,12 +50,7 @@ fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
     (root, runtime)
 }
 
-fn report(
-    runtime: &OrbitRuntime,
-    consumer: &str,
-    commit: &str,
-    at: chrono::DateTime<Utc>,
-) -> String {
+fn report(runtime: &Run, consumer: &str, commit: &str, at: chrono::DateTime<Utc>) -> String {
     let divergence = HistoryDivergence {
         observed: SourceRevision {
             commit: commit.to_string(),
@@ -104,8 +99,8 @@ fn concurrent_reporters_for_one_divergence_persist_one_friction() {
     }
     let _serialize = serialize_reports();
     let (_root, runtime) = runtime();
-    let store = runtime.sqlite_store().expect("store");
-    let workspace_id = runtime.workspace_id().expect("workspace");
+    let store = runtime.stored().sqlite_store().expect("store");
+    let workspace_id = runtime.base().workspace_id().expect("workspace");
     let files_root = crate::runtime::data_root(runtime.base()).join("frictions");
     let saw_empty = Arc::new(AtomicBool::new(false));
     let gate = Arc::new((
@@ -218,8 +213,8 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
     }
     let _serialize = serialize_reports();
     let (root, runtime) = runtime();
-    let store = runtime.sqlite_store().expect("store");
-    let workspace_id = runtime.workspace_id().expect("workspace");
+    let store = runtime.stored().sqlite_store().expect("store");
+    let workspace_id = runtime.base().workspace_id().expect("workspace");
     let files_root = crate::runtime::data_root(runtime.base()).join("frictions");
     let frictions =
         FrictionStore::open(store.clone(), &workspace_id, &files_root).expect("open friction");

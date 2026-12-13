@@ -702,7 +702,7 @@ dispatchers = ["operator"]
                     proc_disallowed_programs: None,
                 },
             };
-            let broker = start_test_run_broker(runtime.run(), run).unwrap();
+            let broker = start_test_run_broker(&runtime, run).unwrap();
             let call = |tool: &str| {
                 let request = json!({
                     "schema_version": 1, "tool": tool, "input": {"binding":{"role":"forged"}},
@@ -744,7 +744,7 @@ dispatchers = ["operator"]
                         .effective_capabilities
                         .insert(orbit_types::tool::McpCapability::Agent);
                     orbit_core::test_support::fixture_engine::Dispatch::run_deterministic(
-                        &orbit_core::test_support::EngineHost::new(runtime.run()),
+                        &orbit_core::test_support::EngineHost::new(&runtime),
                         "plugin.tool_call",
                         &json!({"tool":name}),
                         &json!({"input":{"tools":["other.probe"]}}),
@@ -1233,7 +1233,7 @@ fn sandbox_fixture() {
         activity_name: "sandbox_probe".to_string(),
         agent_name: Some("codex".to_string()),
         model_name: None,
-        workspace: Some(runtime.workspace_id().expect("workspace identity")),
+        workspace: Some(runtime.base().workspace_id().expect("workspace identity")),
         allowed_tools: vec![
             "execfixture.echo".to_string(),
             "mcpfixture.echo".to_string(),
@@ -1250,7 +1250,7 @@ fn sandbox_fixture() {
             proc_disallowed_programs: None,
         },
     };
-    let broker = orbit_core::test_support::EngineHost::new(runtime.run())
+    let broker = orbit_core::test_support::EngineHost::new(&runtime)
         .start_plugin_broker(&run)
         .expect("start broker")
         .expect("Unix broker");

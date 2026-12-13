@@ -1459,7 +1459,7 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
         };
         for index in 0..NOTICE_LIST_MAX_LIMIT {
             let posted = post_notice(
-                runtime.run(),
+                &runtime,
                 &caller,
                 NoticePostRequest {
                     kind: NoticeKind::Info,
@@ -1477,7 +1477,7 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
             )
             .expect("seed closed notice");
             close_notice(
-                runtime.run(),
+                &runtime,
                 &caller,
                 NoticeSelector::Id(posted.notice.id),
                 "resolved in fixture",
@@ -1485,7 +1485,7 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
             .expect("close seeded notice");
         }
         post_notice(
-            runtime.run(),
+            &runtime,
             &caller,
             NoticePostRequest {
                 kind: NoticeKind::Warn,

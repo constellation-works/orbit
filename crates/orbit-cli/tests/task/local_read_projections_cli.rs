@@ -6,7 +6,7 @@ use isolated_cli_fixture::Fixture;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -122,12 +122,12 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
         at: "2020-03-04T05:06:07Z".parse::<DateTime<Utc>>().unwrap(),
         ..entry("fixture_dated_event", "dated note")
     };
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(&id, TaskAutomationUpdate {
         append_history: vec![entry("decision_requested", &note), entry("resident_action", r#"{"tool":"orbit.task.show","phase":"started","input_digest":"sha256:secret-digest","key":"secret-operation-id"}"#), entry("fixture_event", "ordinary note")],
         ..Default::default()
     }).unwrap();
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &id,
             TaskAutomationUpdate {
@@ -312,15 +312,16 @@ fn task_show_summarizes_active_run_and_limits_artifacts() {
             }),
         };
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&runtime.workspace_id().unwrap(), &run, None)
+                    .put(&runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Run summary fixture".into(),
                 acceptance_criteria: vec!["Show the active run".into()],
@@ -332,7 +333,7 @@ fn task_show_summarizes_active_run_and_limits_artifacts() {
         )
         .unwrap();
         task::update_task_as_human(
-            runtime.run(),
+            &runtime,
             &task.id.to_string(),
             TaskUpdateParams {
                 pr_status: Some(Some("approve".into())),
@@ -341,7 +342,7 @@ fn task_show_summarizes_active_run_and_limits_artifacts() {
             "task-show-fixture".into(),
         )
         .unwrap();
-        orbit_core::test_support::EngineHost::new(runtime.run())
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task.id.to_string(),
                 TaskAutomationUpdate {
@@ -539,8 +540,8 @@ fn task_show_and_list_json_match_the_tool_host_projection() {
 }
 
 /// A run-blocked task with an escalation recorded without another status change.
-fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_id: &str) {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn block_with_final_recovery(runtime: &Run, repo: &Path, id: &str, run_id: &str) {
+    orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             id,
             TaskAutomationUpdate {
@@ -557,7 +558,7 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
     let task = task::get_task(runtime.stored(), id).unwrap();
     let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let outcome = task::apply_final_recovery(
-        runtime.run(),
+        runtime,
         &FinalRecoveryRequest {
             task_id: id.to_string(),
             run_id: run_id.to_string(),
@@ -937,7 +938,7 @@ fn task_show_text_names_retry_exhaustion_classification_and_attempts() {
         "reason": "fixture budget spent",
     })
     .to_string();
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &id,
             TaskAutomationUpdate {
@@ -1002,7 +1003,7 @@ fn task_show_explains_latest_block() {
         orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
         ActorIdentity::human("block-readout-fixture"),
     );
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &id,
             blocked_workflow_failure_update(
@@ -1056,7 +1057,7 @@ fn task_show_explains_latest_block() {
         ])["block"]
     );
 
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &id,
             TaskAutomationUpdate {
@@ -1068,7 +1069,7 @@ fn task_show_explains_latest_block() {
     let queued = fixture.json(&["task", "show", &id, "--json"]);
     assert!(queued.get("block").is_none());
     assert!(queued.get("next_step").is_none());
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &id,
             TaskAutomationUpdate {
@@ -1136,11 +1137,12 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
         executed_on: None,
     };
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &run, None)
+                .put(&runtime.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
     block_with_final_recovery(&runtime, &fixture.repo, &id, run_id);
@@ -1212,11 +1214,12 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
         }),
     };
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &nonlocal_run, None)
+                .put(&runtime.base().workspace_id().unwrap(), &nonlocal_run, None)
         })
         .unwrap();
     block_with_final_recovery(&runtime, &fixture.repo, &nonlocal_id, nonlocal_run_id);
@@ -1284,11 +1287,15 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
         executed_on: None,
     };
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &nonresumable_run, None)
+            tx.job_run().put(
+                &runtime.base().workspace_id().unwrap(),
+                &nonresumable_run,
+                None,
+            )
         })
         .unwrap();
     block_with_final_recovery(
@@ -1343,7 +1350,7 @@ fn requeued_task_with_fresh_pr(fixture: &Fixture) -> String {
     );
     // The earlier run's pull request, still recorded after the requeue.
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Requeue PR fixture".into(),
             acceptance_criteria: vec!["Show the fresh pull request".into()],
@@ -1356,7 +1363,7 @@ fn requeued_task_with_fresh_pr(fixture: &Fixture) -> String {
     .unwrap();
     // The requeue back to backlog with a discarded candidate keeps the
     // old ref; it does not clear `external_refs`.
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &task.id.to_string(),
             TaskAutomationUpdate {
@@ -1367,7 +1374,7 @@ fn requeued_task_with_fresh_pr(fixture: &Fixture) -> String {
         )
         .unwrap();
     // The fresh run opens its own pull request, appended after the old one.
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &task.id.to_string(),
             TaskAutomationUpdate {

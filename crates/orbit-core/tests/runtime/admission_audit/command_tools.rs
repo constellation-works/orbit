@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -15,7 +15,7 @@ use super::tool_support::{
 };
 
 /// Acquire the workspace claim as `actor` and return its token.
-fn acquire_claim(runtime: &OrbitRuntime, actor: &str) -> String {
+fn acquire_claim(runtime: &Run, actor: &str) -> String {
     let result = run_tool_as_operator(
         runtime,
         "orbit.workspace.claim.acquire",
@@ -212,7 +212,7 @@ fn secret_argv_reaches_child_but_is_redacted_in_the_audit_record() {
     );
 }
 
-fn exec_touch(runtime: &OrbitRuntime, cwd: &Path, marker: &Path) -> Result<Value, OrbitError> {
+fn exec_touch(runtime: &Run, cwd: &Path, marker: &Path) -> Result<Value, OrbitError> {
     run_tool_as_operator(
         runtime,
         "orbit.command.exec",
@@ -224,13 +224,14 @@ fn exec_touch(runtime: &OrbitRuntime, cwd: &Path, marker: &Path) -> Result<Value
     )
 }
 
-fn assert_outside_workspace(error: OrbitError, runtime: &OrbitRuntime) -> String {
+fn assert_outside_workspace(error: OrbitError, runtime: &Run) -> String {
     let message = invalid_input_message::<Value>(Err(error));
     let checkout = runtime
+        .base()
         .paths()
         .repo_root
         .canonicalize()
-        .unwrap_or_else(|_| runtime.paths().repo_root.clone());
+        .unwrap_or_else(|_| runtime.base().paths().repo_root.clone());
     assert!(
         message.contains("outside workspace"),
         "refusal must name the confinement: {message}"
@@ -368,7 +369,7 @@ fn command_past_its_timeout_is_killed_with_its_process_group() {
 }
 
 /// The newest `command.exec` audit row.
-fn command_exec_audit_event(runtime: &OrbitRuntime) -> orbit_types::telemetry::AuditEvent {
+fn command_exec_audit_event(runtime: &Run) -> orbit_types::telemetry::AuditEvent {
     orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
         .expect("read audit events")
         .into_iter()
@@ -455,9 +456,9 @@ fn zero_timeout_is_refused_before_the_command_runs() {
 }
 
 /// Call a tool through the audited MCP dispatch, as an operator session.
-fn audited_exec_refusal(runtime: &OrbitRuntime, input: Value) -> String {
+fn audited_exec_refusal(runtime: &Run, input: Value) -> String {
     let error = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        runtime,
         "orbit.command.exec",
         input,
         None,
@@ -473,7 +474,7 @@ fn audited_exec_refusal(runtime: &OrbitRuntime, input: Value) -> String {
 }
 
 /// The audit row a refused `orbit.command.exec` call left behind.
-fn refused_exec_audit_arguments(runtime: &OrbitRuntime) -> String {
+fn refused_exec_audit_arguments(runtime: &Run) -> String {
     let events =
         orbit_core::app::audit::list_audit_events(runtime.stored(), None, None, None, None, 200)
             .expect("read audit events");
@@ -765,9 +766,9 @@ fn tool_run_refuses_a_family_action_name_with_the_family_call() {
         effective_capabilities: BTreeSet::from([McpCapability::Agent]),
         ..ToolSessionContext::default()
     };
-    let dispatch = |runtime: &OrbitRuntime, name: &str| {
+    let dispatch = |runtime: &Run, name: &str| {
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime.run(),
+            runtime,
             name,
             json!({}),
             None,
@@ -813,7 +814,7 @@ fn tool_run_refuses_a_family_action_name_with_the_family_call() {
         .expect("an operator observes the stored run through the family call");
     assert_eq!(observed["run_id"], json!(run.run_id), "{observed}");
     let error = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        &runtime,
         "orbit.run",
         observe_input(),
         None,
@@ -862,7 +863,7 @@ fn tool_run_keeps_the_generic_refusal_for_unknown_names() {
     for name in ["orbit.run:bogus", "orbit.nonexistent:list"] {
         let error =
             orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-                runtime.run(),
+                &runtime,
                 name,
                 json!({}),
                 None,

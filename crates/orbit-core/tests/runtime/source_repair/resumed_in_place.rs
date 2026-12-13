@@ -38,7 +38,7 @@ fn resume_receipt(f: &Fixture) -> FinalRecoveryCheckpoint {
 }
 
 fn record_admitted_attempt(f: &Fixture, attempt: u32, head: &str) {
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -121,7 +121,7 @@ fn incident() -> (Fixture, PathBuf, String, String) {
     f.source.finished_at = Some(Utc::now());
     save_run(&f, &f.source);
     f.state = state;
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -149,7 +149,7 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
         .unwrap();
     let ledger = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -174,7 +174,7 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
 
     let input = rework(&f);
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -233,7 +233,7 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
     // Idempotent: replaying the same submission returns the same run and
     // starts no second worker.
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         input,
     )
@@ -325,6 +325,7 @@ fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
     }
     let set_origin = |machine: &str| {
         f.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .with_transaction(|tx| {
@@ -383,7 +384,7 @@ fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
     // Changed task specification refuses, and a clean worktree is required.
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("A different scope".into()),
@@ -394,7 +395,7 @@ fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
     .unwrap();
     refused_without_effects(&f, f.request("inspect"), "changed specification");
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some(task.description),

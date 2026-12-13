@@ -12,7 +12,7 @@ use super::*;
 /// An owner task outside the backlog, so the drain never claims it.
 fn culprit(pair: &Pair) -> String {
     let task = orbit_core::adapter::tool_execution::run_tool(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         "orbit.task.add",
         json!({
             "title": "Land the change that broke CI",
@@ -50,7 +50,7 @@ fn a_claimed_handoff_records_its_regression_culprit() {
     let pair = Pair::new(1);
     let culprit = culprit(&pair);
     orbit_core::adapter::tool_execution::run_tool(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         "orbit.task.update",
         json!({
             "id": pair.tasks[0],
@@ -98,7 +98,7 @@ fn claimed_qa_and_area_reviews_file_only_workspace_regressions() {
     ] {
         let leaf = super::claimed_review::ReviewedLeaf::admit_launched("", "", |pair, drain| {
             task::update_task_as_human(
-                pair.wire.owner.run(),
+                &pair.wire.owner,
                 &pair.tasks[0],
                 orbit_core::app::task::TaskUpdateParams {
                     tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
@@ -119,7 +119,7 @@ fn claimed_qa_and_area_reviews_file_only_workspace_regressions() {
         )
         .unwrap();
         let foreign = orbit_core::adapter::tool_execution::run_tool(
-            foreign_runtime.run(),
+            &foreign_runtime,
             "orbit.task.add",
             json!({
                 "title": "A task in another owner workspace",
@@ -141,7 +141,7 @@ fn claimed_qa_and_area_reviews_file_only_workspace_regressions() {
         };
         let file = |target: &str| {
             orbit_core::adapter::tool_execution::run_tool(
-                leaf.bound.run(),
+                &leaf.bound,
                 "orbit.task.add",
                 json!({
                     "title": "A confirmed QA regression",

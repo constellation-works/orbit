@@ -9,7 +9,7 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_store::contract::InvocationInsertParams;
 use orbit_types::task::{TaskComplexity, TaskStatus};
@@ -34,7 +34,7 @@ fn config(workflow_extra: &str) -> String {
 
 struct Fixture {
     _root: TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl Fixture {
@@ -77,6 +77,7 @@ impl Fixture {
         age: Duration,
     ) -> DateTime<Utc> {
         self.runtime
+            .stored()
             .insert_invocation_trace_record(&InvocationInsertParams {
                 agent_execution_id: None,
                 job_run_id: "fixture-run".into(),
@@ -98,7 +99,7 @@ impl Fixture {
             })
             .unwrap();
         let at = Utc::now() - age;
-        rusqlite::Connection::open(self.runtime.global_root().join("orbit.db"))
+        rusqlite::Connection::open(self.runtime.base().global_root().join("orbit.db"))
             .unwrap()
             .execute(
                 "UPDATE invocations SET ts = ?1 WHERE id = (SELECT MAX(id) FROM invocations)",
@@ -122,7 +123,7 @@ impl Fixture {
 
     fn task(&self) -> String {
         task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: "Provider budget fixture".into(),
                 description: "A task whose crew's provider is near its budget.".into(),
@@ -142,7 +143,7 @@ impl Fixture {
     /// `task`'s entry in `orbit run readiness --json`.
     fn readiness(&self, task: &str) -> Value {
         let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            self.runtime.run(),
+            &self.runtime,
             &[],
             None,
             50,
@@ -376,14 +377,9 @@ fn an_empty_budget_window_reports_positive_zero() {
     assert!(description.contains("0%"), "{description}");
     assert!(!description.contains("-0%"), "{description}");
 
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        fx.runtime.run(),
-        &[],
-        None,
-        50,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&fx.runtime, &[], None, 50, &[])
+            .unwrap();
     let json_reading = readiness["provider_limits"]
         .as_array()
         .unwrap()

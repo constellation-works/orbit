@@ -36,11 +36,12 @@ fn mark_old(pair: &Pair, leaf: &str, pid: u32, long_identity: bool) {
         run.pid_start_time = Some("é".repeat(1024));
     }
     pair.follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&pair.follower.workspace_id().unwrap(), &run, None)
+                .put(&pair.follower.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
 }
@@ -103,7 +104,7 @@ fn reconciliation_carries_observed_exit_and_freezes_unavailable_late_exit() {
             .unwrap();
         mark_old(&pair, &leaf, pid, long_identity);
 
-        let run = orbit_core::app::run::show_job_run(pair.follower.run(), &leaf).unwrap();
+        let run = orbit_core::app::run::show_job_run(&pair.follower, &leaf).unwrap();
         assert_eq!(run.state, JobRunState::Interrupted);
         assert!(
             run.steps.iter().any(|step| step
@@ -136,7 +137,7 @@ fn reconciliation_carries_observed_exit_and_freezes_unavailable_late_exit() {
                     && !reason.contains("exited with code 23"),
                 "owner must distinguish unavailable settlement-time evidence: {reason}"
             );
-            let amended = orbit_core::app::run::show_job_run(pair.follower.run(), &leaf).unwrap();
+            let amended = orbit_core::app::run::show_job_run(&pair.follower, &leaf).unwrap();
             assert_eq!(amended.state, JobRunState::Interrupted);
             assert!(
                 amended
@@ -153,7 +154,7 @@ fn reconciliation_carries_observed_exit_and_freezes_unavailable_late_exit() {
         let owner_before = pair.owner_task(&pair.claimed_task(&leaf));
         for _ in 0..2 {
             pair.pass_over(&drain, json!({"window_expired": true}));
-            deliver_recorded_pull_settlements(pair.follower.run());
+            deliver_recorded_pull_settlements(&pair.follower);
         }
         assert_eq!(pair.admission(&leaf).settlement, Some(recorded));
         assert_eq!(owner_reason(&pair, &leaf), reason);
@@ -185,7 +186,7 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
         // Even a dead worker keeps its startup grace. Reading a fresh leaf
         // must neither interrupt it nor freeze a release prematurely.
         assert_eq!(
-            orbit_core::app::run::show_job_run(pair.follower.run(), &leaf)
+            orbit_core::app::run::show_job_run(&pair.follower, &leaf)
                 .unwrap()
                 .state,
             JobRunState::Running
@@ -221,7 +222,7 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
                     host: None,
                     pid: std::process::id(),
                     session_id: None,
-                    workspace_id: Some(pair.follower.workspace_id().unwrap()),
+                    workspace_id: Some(pair.follower.base().workspace_id().unwrap()),
                     caller_machine_id: None,
                     caller_machine_name: None,
                     process_machine_id: None,
@@ -239,7 +240,7 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
             )
             .unwrap();
         }
-        let run = orbit_core::app::run::show_job_run(pair.follower.run(), &leaf).unwrap();
+        let run = orbit_core::app::run::show_job_run(&pair.follower, &leaf).unwrap();
         assert_eq!(run.state, JobRunState::Interrupted);
         pair.pass_over(&drain, json!({"window_expired": true}));
         let reason = owner_reason(&pair, &leaf);

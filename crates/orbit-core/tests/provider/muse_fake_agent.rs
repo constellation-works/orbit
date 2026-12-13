@@ -14,7 +14,7 @@
 // `TurnTerminal` (`completed` | `failed` | `cancelled`) and whose
 // `payload.text` is the final answer.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchOutcome;
 use orbit_engine::V2AuditWriter;
@@ -52,7 +52,7 @@ const STATIC_ARGS: &[&str] = &[
 struct Harness {
     dir: tempfile::TempDir,
     edit_path: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl Harness {
@@ -68,7 +68,7 @@ impl Harness {
     fn with_runtime(
         body: &str,
         sandbox: Option<ExecutorSandboxKind>,
-        runtime: OrbitRuntime,
+        runtime: Run,
         dir: Option<tempfile::TempDir>,
     ) -> Self {
         let dir = dir.unwrap_or_else(|| tempfile::tempdir().expect("harness tempdir"));
@@ -151,11 +151,7 @@ fn muse_resource() -> ExecutorResource {
         .expect("parse embedded Muse executor")
 }
 
-fn seed_muse_executor(
-    runtime: &OrbitRuntime,
-    program: &Path,
-    sandbox: Option<ExecutorSandboxKind>,
-) {
+fn seed_muse_executor(runtime: &Run, program: &Path, sandbox: Option<ExecutorSandboxKind>) {
     let resource = muse_resource();
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);
     assert_eq!(resource.metadata.name, "muse");
@@ -168,6 +164,7 @@ fn seed_muse_executor(
     // wrapper here would make transport cases depend on host bwrap/SBPL.
     def.sandbox = sandbox;
     runtime
+        .stored()
         .upsert_executor_def(&def)
         .expect("seed Muse executor");
 }
@@ -214,9 +211,7 @@ fn try_dispatch_activity(
         }),
         audit,
         run_id: "muse-fake",
-        host: Some(&orbit_core::test_support::EngineHost::new(
-            harness.runtime.run(),
-        )),
+        host: Some(&orbit_core::test_support::EngineHost::new(&harness.runtime)),
     })
     .map_err(|error| error.to_string())
 }
@@ -417,7 +412,7 @@ fn assert_muse_state_roots_are_granted(harness: &Harness, roots: [&Path; 2]) {
         &harness.dir.path().join("muse"),
         Some(sandbox_kind),
     );
-    let sandbox = orbit_core::test_support::EngineHost::new(harness.runtime.run())
+    let sandbox = orbit_core::test_support::EngineHost::new(&harness.runtime)
         .resolve_executor_sandbox("muse", None, Some(harness.dir.path()))
         .expect("resolve Muse sandbox")
         .expect("Muse sandbox is configured");
@@ -535,7 +530,7 @@ fn xdg_state_locations_reach_the_child_and_match_sandbox_grants() {
 }
 
 /// A runtime whose `[execution.env].pass` is `pass`, rooted under `dir`.
-fn runtime_with_pass(dir: &Path, pass: &str) -> OrbitRuntime {
+fn runtime_with_pass(dir: &Path, pass: &str) -> Run {
     let global = dir.join("global");
     let workspace = dir.join("repo").join(".orbit");
     std::fs::create_dir_all(&global).expect("global root");

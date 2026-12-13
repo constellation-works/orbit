@@ -1,7 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_types::identity::{AgentModelPair, normalize_agent_family_for_model};
 
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::stored::Stored;
 
@@ -17,38 +16,6 @@ impl Base {
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned);
         Ok((agent, model))
-    }
-}
-
-impl RuntimeKernel {
-    pub fn configured_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {
-        self.stored().configured_agent_model_pair(agent_cli)
-    }
-
-    pub fn invocation_agent_model_identity(
-        &self,
-        agent_cli: &str,
-        requested_model: Option<&str>,
-        provider_model: Option<&str>,
-        job_run_id: &str,
-        activity_id: &str,
-    ) -> (Option<String>, Option<String>) {
-        self.base().invocation_agent_model_identity(
-            agent_cli,
-            requested_model,
-            provider_model,
-            job_run_id,
-            activity_id,
-        )
-    }
-
-    pub fn try_canonical_agent_model_identity(
-        &self,
-        agent_cli: Option<&str>,
-        model: Option<&str>,
-    ) -> Result<(Option<String>, Option<String>), OrbitError> {
-        self.base()
-            .try_canonical_agent_model_identity(agent_cli, model)
     }
 }
 

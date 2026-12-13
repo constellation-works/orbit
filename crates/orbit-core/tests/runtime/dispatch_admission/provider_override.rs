@@ -22,7 +22,7 @@ fn composed_provider_override_reaches_executor_resolution() {
     let _ambient = orbit_common::test_env::scoped([("ORBIT_V2_CLI_CODEX", Some(AMBIENT))]);
 
     let executor = Dispatch::resolve_cli_executor(
-        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&runtime),
         "codex",
     )
     .expect("the composed override resolves the codex executor");

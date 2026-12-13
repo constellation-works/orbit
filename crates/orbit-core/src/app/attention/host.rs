@@ -37,9 +37,7 @@ pub(super) fn read_doctor_host_item(
     let Some(catalog) = catalog_runtime.stored().workspace_catalog() else {
         return Ok(None);
     };
-    // The catalog is declared below `Run`, so its doctor hook takes the kernel shell.
-    let kernel = crate::runtime::RuntimeKernel::from(selected.clone());
-    let Some(checks) = catalog.attention_doctor_checks(&kernel)? else {
+    let Some(checks) = catalog.attention_doctor_checks(selected.stored())? else {
         return Ok(None);
     };
     let mut failing = checks

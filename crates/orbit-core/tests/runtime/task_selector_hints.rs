@@ -1,12 +1,12 @@
 //! Unknown task selectors point callers to the supported source or fields.
 
 use orbit_common::OrbitError;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::task::TASK_SHOW_PROJECTION_FIELDS_CSV;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-fn test_runtime() -> (TempDir, OrbitRuntime, String) {
+fn test_runtime() -> (TempDir, Run, String) {
     let root =
         TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).expect("create tempdir");
     let global = root.path().join("global");
@@ -35,7 +35,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     }
     let (_root, runtime, workspace) = test_runtime();
     let added = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.add",
         json!({
             "title": "Selector hint fixture",
@@ -50,7 +50,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
 
     let blocked_note = "Waiting for the owner decision.";
     orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.update",
         json!({
             "id": id,
@@ -61,7 +61,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     )
     .expect("block the fixture task with an explanatory status note");
     let blocked_history = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["history"], "model": "codex"}),
     )
@@ -79,14 +79,14 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         "unknown field selector `final_validation_commands`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. Read `final_validation_commands` only from the injected execution envelope as `task.final_validation_commands`; it is absent when empty and is not an `orbit.task.show` field."
     );
     let shown = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["final_validation_commands"], "model": "codex"}),
     ));
     assert_eq!(shown, final_validation_error);
 
     let listed = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.list",
         json!({"fields": ["final_validation_commands"], "model": "codex"}),
     ));
@@ -94,7 +94,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
 
     let added_with_invalid_projection =
         invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
-            runtime.run(),
+            &runtime,
             "orbit.task.add",
             json!({
                 "title": "Invalid projection",
@@ -111,7 +111,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     );
 
     let blocked_by = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["blocked_by"], "model": "codex"}),
     ));
@@ -190,7 +190,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     ];
     for (selector, recovery) in selector_hints {
         let shown = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
-            runtime.run(),
+            &runtime,
             "orbit.task.show",
             json!({"id": id, "fields": [selector], "model": "codex"}),
         ));
@@ -237,7 +237,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     ];
     for (selector, recovery) in list_selector_hints {
         let listed = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
-            runtime.run(),
+            &runtime,
             "orbit.task.list",
             json!({"fields": [selector], "model": "codex"}),
         ));
@@ -257,7 +257,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     }
 
     let external_refs = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["external_refs"], "model": "codex"}),
     )
@@ -267,7 +267,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     // A numeric `github-pr` ref without a recorded URL still reports its
     // number; a mixed record keeps the latest PR first and keeps any URL.
     let mixed_id = orbit_core::app::task::add_task(
-        runtime.run(),
+        &runtime,
         orbit_core::app::task::TaskAddParams {
             title: "Mixed PR refs fixture".to_string(),
             description: "Exercise number-only and with-URL github-pr projection.".to_string(),
@@ -288,7 +288,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     .id
     .to_string();
     let mixed = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": mixed_id, "fields": ["external_refs"], "model": "codex"}),
     )
@@ -311,13 +311,13 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     );
 
     let tasks_before = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.list",
         json!({"fields": ["id"], "model": "codex"}),
     )
     .expect("list tasks before the refused add");
     let added_with_warnings = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.add",
         json!({
             "title": "Warnings projection",
@@ -341,7 +341,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
         "warnings stays out of the projection vocabulary"
     );
     let tasks_after = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.list",
         json!({"fields": ["id"], "model": "codex"}),
     )
@@ -349,7 +349,7 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
     assert_eq!(tasks_before, tasks_after, "the refused add creates no task");
 
     let unknown = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "fields": ["not_a_task_field"], "model": "codex"}),
     ));
@@ -370,7 +370,7 @@ fn task_write_and_show_refusals_name_valid_values() {
     }
     let (_root, runtime, workspace) = test_runtime();
     let added = orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.add",
         json!({
             "title": "Value refusal fixture",
@@ -420,9 +420,7 @@ fn task_write_and_show_refusals_name_valid_values() {
         ),
     ] {
         let message = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
-            runtime.run(),
-            tool,
-            input,
+            &runtime, tool, input,
         ));
         assert!(
             message.contains(valid_values),
@@ -431,7 +429,7 @@ fn task_write_and_show_refusals_name_valid_values() {
     }
 
     let unsupported_view = invalid_input_message(orbit_core::adapter::tool_execution::run_tool(
-        runtime.run(),
+        &runtime,
         "orbit.task.show",
         json!({"id": id, "view": "summary", "model": "codex"}),
     ));

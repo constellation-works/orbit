@@ -303,7 +303,7 @@ impl App for ResidentApp {
                 |runtime, input, caller| operation::dispatch(runtime, verb, input, caller),
             )?),
             Command::Cards { include_ended } => {
-                Outcome::Cards(Box::new(dashboard::cards(core.runtime(), include_ended)?))
+                Outcome::Cards(Box::new(dashboard::cards(core.run()?, include_ended)?))
             }
             Command::Card { task_id, operator } => {
                 Outcome::Value(dashboard::card(core, task_id, operator)?)

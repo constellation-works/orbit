@@ -19,7 +19,7 @@ fn mandate_with_deadline(fx: &Fixture, watched: &str, deadline: Option<DateTime<
         "schema": "resident.mandate/v1",
         "goal": "Deliver the remaining scribe v2 slices",
         "exit_criteria": ["Every scribe-v2 task is done or rejected"],
-        "workspaces": [fx.runtime.workspace_id().unwrap()],
+        "workspaces": [fx.runtime.base().workspace_id().unwrap()],
         "watch": {"tasks": [watched], "tags": ["scribe-v2"]},
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
@@ -115,7 +115,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
 
     // The sweep clock's tick on the owner: no resident cycle runs.
     let expired =
-        resident::expire_resident_mandates_past_deadline(fx.runtime.run(), now + Duration::days(2))
+        resident::expire_resident_mandates_past_deadline(&fx.runtime, now + Duration::days(2))
             .unwrap();
     assert_eq!(expired, vec![mandate.clone()]);
 
@@ -183,7 +183,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
     );
     assert_eq!(shown(&fx, &ahead)["state"], "active");
     assert!(
-        resident::expire_resident_mandates_past_deadline(fx.runtime.run(), Utc::now())
+        resident::expire_resident_mandates_past_deadline(&fx.runtime, Utc::now())
             .unwrap()
             .is_empty()
     );

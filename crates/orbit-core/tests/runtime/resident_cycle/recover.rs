@@ -53,7 +53,7 @@ fn operator_only_calls(task: &str, run: &str, workspace: &str) -> Vec<(&'static 
 
 fn blocked_task(fx: &Fixture, title: &str) -> String {
     let id = fx.task(title);
-    orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &id,
             TaskAutomationUpdate {
@@ -95,7 +95,7 @@ fn requeue_discarding_candidate(
 
 fn pilot_runs(fx: &Fixture) -> usize {
     orbit_core::app::run::list_job_runs(
-        fx.runtime.run(),
+        &fx.runtime,
         orbit_core::app::run::JobRunListParams::default(),
     )
     .unwrap()
@@ -138,7 +138,7 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
     )
     .unwrap();
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let proposed = fx.task("Re-pilot me");
     let held = blocked_task(&fx, "Requeue me");
     let mandate = fx.mandate(&proposed);
@@ -180,7 +180,7 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
         // Even on a non-blocked review task with a stopped published candidate,
         // resident discard stays refused and non-discard stays blocked-only.
         let review_id = fx.task("Review candidate stays protected from resident");
-        orbit_core::test_support::EngineHost::new(fx.runtime.run())
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .apply_task_automation_update(
                 &review_id,
                 TaskAutomationUpdate {
@@ -200,7 +200,7 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
             )
             .unwrap();
         orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
-            fx.runtime.run(),
+            &fx.runtime,
             &stopped_run.run_id,
             JobRunState::Interrupted,
             Utc::now(),
@@ -254,7 +254,12 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
 
         // The target task credits the run's agent identity, not the host's
         // process actor, and reads as a resident requeue, not a person's.
-        let process_actor = fx.runtime.actor().resolve_write_label(None, None).unwrap();
+        let process_actor = fx
+            .runtime
+            .base()
+            .actor()
+            .resolve_write_label(None, None)
+            .unwrap();
         assert_ne!(
             process_actor, "codex",
             "the host's actor is a separate identity"
@@ -307,7 +312,7 @@ fn repilot_and_requeue_need_a_live_cycle_holding_dispatch() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let proposed = fx.task("Re-pilot me");
     let held = blocked_task(&fx, "Requeue me");
     let both = |expected: &str| {
@@ -329,7 +334,7 @@ fn repilot_and_requeue_need_a_live_cycle_holding_dispatch() {
     fx.grant(&dispatcher, &["dispatch"]);
     let run = fx.cycle_run(&dispatcher, "resident-cycle-stale");
     fx.begin_cycle(&run, Utc::now());
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     fx.as_brokered_cycle(&dispatcher, &run, || both("resident_cycle_stale"));
 
     // A managed run that is no cycle, and a session with no run binding, stay
@@ -409,7 +414,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
     let (other_workspace, other_runtime, _keep_other) =
         super::friction_update::add_host_workspace(&mut fx);
     let task = blocked_task(&fx, "Delivery requires a human decision");
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let request_call =
         |workspace: &str| {
             fx.agent_call("orbit.task.resume_delivery", json!({
@@ -455,6 +460,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
     );
     assert_eq!(request.answers[0].risk_tier, DecisionRiskTier::Irreversible);
     fx.runtime
+        .stored()
         .stores()
         .task_history()
         .update_task_history(
@@ -488,7 +494,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
         let error = request_call(&workspace).unwrap_err();
         assert!(error.contains("resident_recovery_limit"), "{error}");
     });
-    let requests = task::get_task_decision_requests(fx.runtime.run(), &task).unwrap();
+    let requests = task::get_task_decision_requests(&fx.runtime, &task).unwrap();
     let still_open = requests.iter().find(|item| item.id == request.id).unwrap();
     assert_eq!(still_open.state, DecisionRequestState::Open);
     assert!(still_open.resolution.is_none());
@@ -500,7 +506,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
     // A second mandate covers the other workspace. Its recovery reaches the
     // exact target there and accounts for the attempt on the home mandate.
     let foreign_task = task::add_task(
-        other_runtime.run(),
+        &other_runtime,
         TaskAddParams {
             title: "Foreign workspace's held task".into(),
             ..Default::default()
@@ -508,7 +514,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
     )
     .unwrap()
     .id;
-    orbit_core::test_support::EngineHost::new(other_runtime.run())
+    orbit_core::test_support::EngineHost::new(&other_runtime)
         .apply_task_automation_update(
             &foreign_task,
             TaskAutomationUpdate {
@@ -557,7 +563,7 @@ fn delivery_recovery_refuses_a_recommended_archive_but_allows_an_alternative_one
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     for archive in [true, false] {
         let task = blocked_task(&fx, "Recovery decision options");
         let mandate = fx.mandate(&task);
@@ -614,6 +620,7 @@ fn delivery_recovery_refuses_a_recommended_archive_but_allows_an_alternative_one
         );
         assert!(request.human_action.is_none());
         fx.runtime
+            .stored()
             .stores()
             .task_history()
             .update_task_history(

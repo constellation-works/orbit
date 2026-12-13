@@ -21,7 +21,7 @@ impl<'a> Command<'a, Option<RunFailureCause>> {
     /// Read the deepest recorded cause, falling back to the run's own evidence.
     pub fn failure_cause(run: &'a JobRun) -> Self {
         Self::new(Operation::command("run", "failure-root"), move |core| {
-            Ok(failure_cause(core.runtime(), run))
+            Ok(failure_cause(core.run()?, run))
         })
     }
 }

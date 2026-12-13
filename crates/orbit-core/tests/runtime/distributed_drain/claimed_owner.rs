@@ -19,6 +19,7 @@ pub(crate) fn terminal_claimed_mutations_are_fenced() {
     let leaf = ReviewedLeaf::admit();
     let env = orbit_common::Env::from_vars(
         leaf.bound
+            .base()
             .env()
             .utf8_vars()
             .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -34,7 +35,7 @@ pub(crate) fn terminal_claimed_mutations_are_fenced() {
     std::fs::write(&source, "evidence").unwrap();
     let add = || {
         orbit_core::adapter::tool_execution::run_tool(
-            bound.run(),
+            &bound,
             "orbit.task.add",
             json!({
                 "title": "Claimed follow-up", "description": "Worker finding",
@@ -45,7 +46,7 @@ pub(crate) fn terminal_claimed_mutations_are_fenced() {
     };
     let put = |path: &str| {
         orbit_core::adapter::tool_execution::run_tool(
-            bound.run(),
+            &bound,
             "orbit.task.artifact.put",
             json!({
                 "id": leaf.task, "path": path, "source_path": source, "model": "codex"
@@ -88,7 +89,7 @@ fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {
     let leaf = ReviewedLeaf::admit();
     let owner = &leaf.pair.wire.owner;
     let found = orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.add",
         json!({
             "title": "Distinctive audit duplicate", "description": "Owner-only dedupe record.",
@@ -98,7 +99,7 @@ fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {
     .unwrap();
     let duplicate = found["id"].as_str().unwrap();
     let listed = orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
+        &leaf.bound,
         "orbit.task.list",
         json!({"fields": ["id", "title"]}),
     )
@@ -112,12 +113,9 @@ fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {
         "{listed}"
     );
     let query = json!({"query": "Distinctive audit duplicate", "kind": "task"});
-    let searched = orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
-        "orbit.search",
-        query.clone(),
-    )
-    .unwrap();
+    let searched =
+        orbit_core::adapter::tool_execution::run_tool(&leaf.bound, "orbit.search", query.clone())
+            .unwrap();
     assert_eq!(searched["results"][0]["id"], duplicate, "{searched}");
     for scope in [
         json!({"workspaces": ["ws_other"]}),
@@ -132,20 +130,20 @@ fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {
             .extend(scope.as_object().unwrap().clone());
         assert!(
             orbit_core::adapter::tool_execution::run_tool(
-                leaf.bound.run(),
+                &leaf.bound,
                 "orbit.search",
                 input.clone()
             )
             .is_err()
         );
         // The owner also refuses scope widening if a worker bypasses the broker.
-        let binding = orbit_core::runtime::worker_invocation(leaf.bound.run())
+        let binding = orbit_core::runtime::worker_invocation(&leaf.bound)
             .unwrap()
             .clone();
         input["workspace"] = json!(binding.owner_workspace_id);
         assert!(
             orbit_core::adapter::tool_execution::execute_owner_coordination(
-                owner.run(),
+                owner,
                 "orbit.search",
                 input,
                 ToolSessionContext {
@@ -163,12 +161,12 @@ fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {
         ("orbit.search", json!({"query": "duplicate"})),
         ("orbit.task.list", json!({"search": "duplicate"})),
     ] {
-        orbit_core::adapter::tool_execution::run_tool(leaf.bound.run(), tool, input.clone())
+        orbit_core::adapter::tool_execution::run_tool(&leaf.bound, tool, input.clone())
             .unwrap_or_else(|error| panic!("{tool} accepts {input}: {error}"));
         let mut widened = input;
         widened["workspace"] = json!("ws_other");
         let error =
-            orbit_core::adapter::tool_execution::run_tool(leaf.bound.run(), tool, widened.clone())
+            orbit_core::adapter::tool_execution::run_tool(&leaf.bound, tool, widened.clone())
                 .expect_err("a claimed worker cannot name another workspace");
         let message = error.to_string();
         assert!(
@@ -182,7 +180,7 @@ fn a_claimed_worker_files_follow_up_work_only_from_its_active_claim() {
     let leaf = ReviewedLeaf::admit();
     let add = |relations: Value| {
         orbit_core::adapter::tool_execution::run_tool(
-            leaf.bound.run(),
+            &leaf.bound,
             "orbit.task.add",
             json!({
                 "title": "Follow up on the claimed work",
@@ -197,7 +195,7 @@ fn a_claimed_worker_files_follow_up_work_only_from_its_active_claim() {
     let created = add(spawned.clone()).expect("a follow-up spawned from the claim");
     let id = created["id"].as_str().expect("the new task's id");
     let stored = orbit_core::adapter::tool_execution::run_tool(
-        leaf.pair.wire.owner.run(),
+        &leaf.pair.wire.owner,
         "orbit.task.show",
         json!({"id": id}),
     )
@@ -226,7 +224,7 @@ fn a_claimed_worker_files_follow_up_work_only_from_its_active_claim() {
     }
 
     let friction = orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
+        &leaf.bound,
         "orbit.friction.add",
         json!({"body": "The owner route was slow.", "model": "codex"}),
     )
@@ -255,7 +253,7 @@ fn a_claimed_workers_model_free_friction_uses_claim_attribution() {
     let leaf = ReviewedLeaf::admit();
     let owner = &leaf.pair.wire.owner;
     let friction_count = || {
-        orbit_core::adapter::tool_execution::run_tool(owner.run(), "orbit.friction.list", json!({}))
+        orbit_core::adapter::tool_execution::run_tool(owner, "orbit.friction.list", json!({}))
             .unwrap()
             .as_array()
             .unwrap()
@@ -264,7 +262,7 @@ fn a_claimed_workers_model_free_friction_uses_claim_attribution() {
     let before = friction_count();
 
     let friction = orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
+        &leaf.bound,
         "orbit.friction.add",
         json!({"body": "Model-free friction from the claimed worker."}),
     )
@@ -273,7 +271,7 @@ fn a_claimed_workers_model_free_friction_uses_claim_attribution() {
     let model = friction["model"].as_str().expect("attribution");
     assert!(!model.trim().is_empty(), "{friction}");
     let stored = orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.friction.show",
         json!({"id": friction["id"]}),
     )
@@ -285,7 +283,7 @@ fn a_claimed_workers_model_free_friction_uses_claim_attribution() {
     // A caller-supplied `model` is not attribution: the record carries the
     // claim's attribution, exactly as the model-free call does.
     let spoofed = orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
+        &leaf.bound,
         "orbit.friction.add",
         json!({
             "body": "Friction naming a model the caller chose.",
@@ -297,7 +295,7 @@ fn a_claimed_workers_model_free_friction_uses_claim_attribution() {
     assert_eq!(friction_count(), before + 2);
 
     let repeated = orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
+        &leaf.bound,
         "orbit.friction.add",
         json!({
             "body": "Friction naming a model the caller chose.",
@@ -320,7 +318,7 @@ fn a_claimed_workers_model_free_friction_uses_claim_attribution() {
     )
     .expect("the executor releases its claim");
     let stale = orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
+        &leaf.bound,
         "orbit.friction.add",
         json!({"body": "Friction after the claim ended."}),
     )
@@ -341,7 +339,7 @@ fn a_colliding_owner_run_does_not_supply_a_followers_friction_model() {
     let leaf = ReviewedLeaf::admit();
     let owner = &leaf.pair.wire.owner;
     let baseline = orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
+        &leaf.bound,
         "orbit.friction.add",
         json!({"body": "Baseline friction before the collision."}),
     )
@@ -354,7 +352,7 @@ fn a_colliding_owner_run_does_not_supply_a_followers_friction_model() {
 
     // An unrelated owner-local run that happens to share the follower's
     // bound run ID, with a distinguishable model.
-    let workspace = owner.workspace_id().unwrap();
+    let workspace = owner.base().workspace_id().unwrap();
     let colliding = orbit_types::workflow::JobRun {
         build: None,
         executed_on: Some(orbit_types::task::ExecutionLocation {
@@ -380,6 +378,7 @@ fn a_colliding_owner_run_does_not_supply_a_followers_friction_model() {
         steps: Vec::new(),
     };
     owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.job_run().put(&workspace, &colliding, None))
@@ -394,7 +393,7 @@ fn a_colliding_owner_run_does_not_supply_a_followers_friction_model() {
     );
 
     let fenced = orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
+        &leaf.bound,
         "orbit.friction.add",
         json!({"body": "Friction while the IDs collide.", "model": "gpt-5-caller-spoof"}),
     )
@@ -405,7 +404,7 @@ fn a_colliding_owner_run_does_not_supply_a_followers_friction_model() {
         "a follower claim must not use an unrelated owner-local run's model: {fenced}"
     );
     let stored = orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.friction.show",
         json!({"id": fenced["id"]}),
     )
@@ -436,9 +435,10 @@ fn an_owner_local_claim_still_uses_its_bound_runs_model() {
         .unwrap()
         .expect("the owner-local leaf run");
     run.crew_model = Some("owner-local-model".into());
-    let workspace = local.follower.workspace_id().unwrap();
+    let workspace = local.follower.base().workspace_id().unwrap();
     local
         .follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| tx.job_run().put(&workspace, &run, None))
@@ -459,7 +459,7 @@ fn an_owner_local_claim_still_uses_its_bound_runs_model() {
     )
     .unwrap();
     let friction = orbit_core::adapter::tool_execution::run_tool(
-        bound.run(),
+        &bound,
         "orbit.friction.add",
         json!({"body": "Friction from the owner-local worker.", "model": "gpt-5-caller-spoof"}),
     )
@@ -474,7 +474,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
     assert!(std::env::var_os("ORBIT_MANAGED_RUN_CONTEXT").is_none());
     let leaf = ReviewedLeaf::admit();
     let owner = &leaf.pair.wire.owner;
-    let binding = orbit_core::runtime::worker_invocation(leaf.bound.run())
+    let binding = orbit_core::runtime::worker_invocation(&leaf.bound)
         .unwrap()
         .clone();
     let local = orbit_core::runtime::with_worker_invocation(
@@ -490,7 +490,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
     )
     .unwrap();
     let snapshot = orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.show",
         json!({"id": leaf.task}),
     )
@@ -540,7 +540,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
         // Unsandboxed leaf, with no activity environment to refuse the tool.
         assert!(
             orbit_core::adapter::tool_execution::run_tool(
-                leaf.bound.run(),
+                &leaf.bound,
                 "orbit.task.update",
                 input.clone()
             )
@@ -548,7 +548,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
             "{input}"
         );
         let local_error = orbit_core::adapter::command::execute_tool_command(
-            local.run(),
+            &local,
             "orbit.task.update",
             input.clone(),
             None,
@@ -572,7 +572,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
         // An owner accepting a bound session must also enforce the boundary.
         assert!(
             orbit_core::adapter::tool_execution::execute_owner_coordination(
-                owner.run(),
+                owner,
                 "orbit.task.update",
                 input.clone(),
                 ToolSessionContext {
@@ -586,7 +586,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
         );
         assert_eq!(
             orbit_core::adapter::tool_execution::run_tool(
-                owner.run(),
+                owner,
                 "orbit.task.show",
                 json!({"id": leaf.task})
             )
@@ -597,7 +597,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
     }
     assert!(
         orbit_core::adapter::tool_execution::run_tool(
-            leaf.bound.run(),
+            &leaf.bound,
             "orbit.task.show",
             json!({"id": leaf.task, "_worker_read": "tasks"})
         )
@@ -605,7 +605,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
     );
 
     // The engine's typed call uses host provenance and can supply these fields.
-    orbit_core::test_support::EngineHost::new(leaf.bound.run())
+    orbit_core::test_support::EngineHost::new(&leaf.bound)
         .apply_task_automation_update(
             &leaf.task,
             orbit_engine::TaskAutomationUpdate {
@@ -617,7 +617,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
         )
         .unwrap();
     let updated = orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.show",
         json!({"id": leaf.task}),
     )
@@ -630,7 +630,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
             .any(|entry| entry.note.as_deref() == Some("host-owned note"))
     );
     let task = RunLifecycle::update_task_from_activity(
-        &orbit_core::test_support::EngineHost::new(leaf.bound.run()),
+        &orbit_core::test_support::EngineHost::new(&leaf.bound),
         &leaf.task,
         orbit_engine::TaskActivityUpdate {
             status: orbit_types::task::TaskStatus::InProgress,
@@ -651,7 +651,7 @@ fn a_worker_update_persists_redacted_text_and_a_task_scoped_audit() {
     let leaf = ReviewedLeaf::admit();
     let secret = "ghp_123456789012345678901234567890123456";
     let result = orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
+        &leaf.bound,
         "orbit.task.update",
         json!({
             "id": leaf.task, "execution_summary": format!("Credential {secret}"), "model": "codex",
@@ -660,7 +660,7 @@ fn a_worker_update_persists_redacted_text_and_a_task_scoped_audit() {
     .expect("a redacted worker update succeeds after committing");
     assert_eq!(result["redactions_applied"], true);
     let stored = orbit_core::adapter::tool_execution::run_tool(
-        leaf.pair.wire.owner.run(),
+        &leaf.pair.wire.owner,
         "orbit.task.show",
         json!({"id": leaf.task}),
     )
@@ -704,7 +704,7 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
     let owner = leaf.pair.wire.owner.clone();
     let bound = leaf.bound.clone();
     let task = leaf.task.clone();
-    let binding = orbit_core::runtime::worker_invocation(bound.run())
+    let binding = orbit_core::runtime::worker_invocation(&bound)
         .unwrap()
         .clone();
     let source = leaf.pair.follower_repo.join(".orbit/tmp/forged.json");
@@ -715,7 +715,7 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
     // owner receives it from a worker on its own machine.
     let agent_put = |path: &str| {
         orbit_core::adapter::tool_execution::run_tool(
-            bound.run(),
+            &bound,
             "orbit.task.artifact.put",
             json!({"id": task, "model": "codex", "path": path, "source_path": source}),
         )
@@ -723,7 +723,7 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
     };
     let owner_put = |path: &str, content: &[u8]| {
         orbit_core::adapter::tool_execution::execute_owner_coordination(
-            owner.run(),
+            &owner,
             "orbit.task.artifact.put",
             json!({
                 "id": task,
@@ -743,7 +743,7 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
     let task_view = || {
         (
             orbit_core::adapter::tool_execution::run_tool(
-                owner.run(),
+                &owner,
                 "orbit.task.show",
                 json!({"id": task}),
             )
@@ -757,11 +757,10 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
     // Native operator propagation must not promote a claimed worker, even
     // with an omitted model and a human-looking runtime actor (ORB-16220).
     orbit_core::adapter::tool_execution::run_tool(
-        (orbit_core::runtime::with_actor(
+        &orbit_core::runtime::with_actor(
             bound.clone(),
             orbit_core::runtime::context::ActorIdentity::human("human:operator"),
-        ))
-        .run(),
+        ),
         "orbit.task.artifact.put",
         json!({
             "id": task, "path": "evidence/worker.json", "source_path": source,
@@ -829,12 +828,13 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
         .expect("the owner accepts the reviewed handoff");
     assert!(
         owner
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
             .and_then(|snapshot| snapshot
                 .review()
-                .certificate(&owner.workspace_id().unwrap(), &attempt_id))
+                .certificate(&owner.base().workspace_id().unwrap(), &attempt_id))
             .unwrap()
             .is_some(),
         "the owner pins the gate's certificate"
@@ -880,7 +880,7 @@ fn claim_evidence_is_searchable_without_reindex() {
     );
     let search = |query: &str| {
         orbit_core::app::search::global_search(
-            owner.run(),
+            &owner,
             GlobalSearchParams {
                 query: Some(query.into()),
                 kind: GlobalSearchKind::Task,

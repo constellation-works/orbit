@@ -84,8 +84,8 @@ impl ReadOptions {
                     continue;
                 }
                 let owner = catalog.open_observational(&target)?;
-                if !owner.role().is_replica() && !owner.role().is_worker() {
-                    let id = owner.workspace_id()?;
+                if !owner.base().role().is_replica() && !owner.base().role().is_worker() {
+                    let id = owner.base().workspace_id()?;
                     roots.entry(id.clone()).or_insert_with(|| {
                         crate::runtime::stored::friction::files_root(owner.base())
                     });
@@ -217,13 +217,13 @@ pub(crate) fn tool_hub_granted(runtime: &Run, session: &ToolSessionContext) -> b
             .effective_capabilities
             .contains(&McpCapability::Operator),
     };
-    operator && session.worker_invocation.is_none() && can_widen(runtime)
+    operator && session.worker_invocation.is_none() && can_widen(runtime.stored())
 }
 
-pub(crate) fn can_widen(runtime: &Run) -> bool {
+pub(crate) fn can_widen(runtime: &crate::runtime::Stored) -> bool {
     !runtime.base().role().is_replica()
         && !runtime.base().role().is_worker()
-        && runtime.claim_owner().is_none()
+        && !runtime.task().held_by_owner()
         && !crate::runtime::run_input::managed_run_context_from_env(runtime.base().env())
 }
 

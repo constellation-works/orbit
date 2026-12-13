@@ -540,7 +540,7 @@ the minute at which `alive` falls below 0.1, the 90th-percentile duration,
 capped at 120 minutes.
 
 Implemented in `runtime/host/resource/profile/` (`build.rs`, `lookup.rs`,
-`cache.rs`) and read through `OrbitRuntime::resource_profiles` and
+`cache.rs`) and read through `Host::resource_profiles` and
 `resource_profile_for`:
 
 - **Delivery.** The runs of one task sharing one `delivery_admitted_at`. Its
@@ -1086,7 +1086,7 @@ task, when a later decision reserves the same task, or after five minutes if
 dispatch failed. The lock covers only computation over local
 tables, so it is held for milliseconds.
 
-Implemented as `OrbitRuntime::admit_against_forecast`, inside `Store::write`
+Implemented as `Host::admit_against_forecast`, inside `Store::write`
 over `Tx::admission_load()`:
 
 - **One entry point.** The caller passes its decision. It gets the forecast
@@ -1347,7 +1347,7 @@ Linux eligibility and raw history retention remain unchanged.
 Implemented for local and pull drains, with local passes in `workspace_auto/classify/` (recording),
 `runtime/host/resource/forecast/record.rs` (the recorded points) and
 `runtime/host/resource/accuracy/report.rs` (the report), read through
-`OrbitRuntime::forecast_accuracy` and shown by
+`Host::forecast_accuracy` and shown by
 `orbit run profiles --accuracy`:
 
 - **Record.** Every pass under `shadow` or `enforce` that built a forecast

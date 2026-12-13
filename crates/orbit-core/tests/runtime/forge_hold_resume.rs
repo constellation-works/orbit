@@ -14,7 +14,7 @@ use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::JobRunStepParams;
@@ -66,12 +66,12 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RunEvents {
     }
 }
 
-struct SingleWorkspace(OrbitRuntime);
+struct SingleWorkspace(Run);
 
 impl RoutineWorkspaceProvider for SingleWorkspace {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         let workspace = Workspace {
-            id: self.0.workspace_id()?,
+            id: self.0.base().workspace_id()?,
             name: "test-workspace".into(),
             retired_names: Vec::new(),
             owner_machine_id: None,
@@ -83,7 +83,7 @@ impl RoutineWorkspaceProvider for SingleWorkspace {
             updated_at: Utc::now(),
         };
         Ok(DiscoveredWorkspaces {
-            entries: vec![(workspace, self.0.run().clone())],
+            entries: vec![(workspace, self.0.clone())],
             ..DiscoveredWorkspaces::default()
         })
     }
@@ -119,7 +119,7 @@ fn run_isolated_test(test_name: &str) -> bool {
 struct Fixture {
     _root: TempDir,
     global: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
 }
 
@@ -151,8 +151,8 @@ impl Fixture {
         .unwrap();
         let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             _root: root,
@@ -174,7 +174,7 @@ impl Fixture {
         held_since: Option<DateTime<Utc>>,
     ) -> (String, String) {
         let task = task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: "Forge hold fixture".to_string(),
                 description: "A task whose delivery push the forge refused.".to_string(),
@@ -195,7 +195,7 @@ impl Fixture {
             .jobs
             .insert_job_run(job_id, 1, Utc::now(), Some(input.clone()), None)
             .unwrap();
-        orbit_core::test_support::EngineHost::new(self.runtime.run())
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -282,7 +282,7 @@ impl Fixture {
         self.jobs
             .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
             .unwrap();
-        orbit_core::test_support::EngineHost::new(self.runtime.run())
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 task,
                 TaskAutomationUpdate {
@@ -396,9 +396,8 @@ fn past_the_window_the_clock_blocks_the_task_and_a_manual_resume_readmits_it() {
         history.len()
     );
 
-    let invoke =
-        orbit_core::app::run::submit_resume_run(fx.runtime.run(), &run, Some("operator"), None)
-            .expect("a forge-held run is resumable");
+    let invoke = orbit_core::app::run::submit_resume_run(&fx.runtime, &run, Some("operator"), None)
+        .expect("a forge-held run is resumable");
     assert_eq!(fx.retries(&run), 1);
     assert_eq!(fx.status(&task), TaskStatus::InProgress);
     let readmitted = task::get_task_history(fx.runtime.stored(), &task).unwrap();
@@ -468,7 +467,7 @@ fn expired_hold_does_not_block_or_log_again_after_readmission() {
             serde_json::to_value(fx.jobs.read_run_state(&run).unwrap().unwrap()).unwrap();
         assert!(!expired_state["forge_hold_expired_at"].is_null());
 
-        orbit_core::test_support::EngineHost::new(fx.runtime.run())
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -480,7 +479,7 @@ fn expired_hold_does_not_block_or_log_again_after_readmission() {
         let current_run = if unrelated_run {
             fx.admit_unrelated_run(&task)
         } else {
-            orbit_core::test_support::EngineHost::new(fx.runtime.run())
+            orbit_core::test_support::EngineHost::new(&fx.runtime)
                 .apply_task_automation_update(
                     &task,
                     TaskAutomationUpdate {
@@ -668,7 +667,7 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
         .collect::<Vec<_>>();
     let fx = Fixture::with_job("task_pr_pipeline", json!(steps));
     let (task, run) = fx.held_delivery_for_job("task_pr_pipeline", None);
-    orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -775,14 +774,13 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
         std::fs::write(&status, observation.to_string()).unwrap();
         std::fs::write(&calls, "").unwrap();
         let resumed =
-            orbit_core::app::run::submit_resume_run(fx.runtime.run(), &run, Some("operator"), None)
+            orbit_core::app::run::submit_resume_run(&fx.runtime, &run, Some("operator"), None)
                 .expect("completion can re-observe the existing pull request");
         let outcome = orbit_core::app::run::execute_pipeline_run_worker(
-            (orbit_core::test_support::with_runtime_env(
+            &orbit_core::test_support::with_runtime_env(
                 fx.runtime.clone(),
                 orbit_common::Env::capture(),
-            ))
-            .run(),
+            ),
             &resumed.run_id,
         );
         let finished = fx.jobs.get_job_run(&resumed.run_id).unwrap().unwrap();
@@ -796,7 +794,7 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
         let started = orbit_core::runtime::list_v2_audit_events(
             fx.runtime.stored(),
             orbit_store::V2AuditEventFilter {
-                workspace_id: fx.runtime.workspace_id().unwrap(),
+                workspace_id: fx.runtime.base().workspace_id().unwrap(),
                 run_id: Some(resumed.run_id.clone()),
                 event_type: Some("step.started".into()),
                 ..Default::default()

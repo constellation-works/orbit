@@ -180,14 +180,14 @@ pub(super) fn live_cycle(
         fx.grant(&mandate, rights);
     }
     let run = fx.cycle_run(&mandate, "resident-cycle-landing");
-    resident::begin_resident_cycle(fx.runtime.run(), &run, Utc::now()).unwrap();
+    resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
     (mandate, run)
 }
 
 /// A delivered task in review, with `prs` recorded the way delivery records them.
 pub(super) fn review_task(fx: &Fixture, prs: &[u64]) -> String {
     task::add_task(
-        fx.runtime.run(),
+        &fx.runtime,
         TaskAddParams {
             title: "Delivered leaf".into(),
             description: "A delivered leaf.".into(),
@@ -215,14 +215,14 @@ fn land(fx: &Fixture, task: &str) -> Result<Value, String> {
 fn landing_reply(fx: &Fixture, task: &str) -> Result<Value, OrbitError> {
     let env = orbit_common::Env::capture();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-        fx.runtime.run(),
+        &fx.runtime,
         &env,
         orbit_core::adapter::command::ToolCommandCall {
             name: "orbit.workflow",
             input: json!({
                 "action": "land",
                 "task_id": task,
-                "workspace": fx.runtime.workspace_id().unwrap(),
+                "workspace": fx.runtime.base().workspace_id().unwrap(),
                 "model": "codex",
             }),
             agent_override: None,
@@ -514,7 +514,7 @@ fn a_cycle_cannot_call_a_task_done_while_its_pull_request_is_open() {
 
     // An operator is not held to it.
     task::update_task_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &task,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),

@@ -12,7 +12,7 @@ use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcom
 use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::{self, ExternalMergeSettlement};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
     PullRequestMergeOutcome, TaskPrForge,
@@ -459,7 +459,7 @@ impl TaskPrForge for FakeForge {
 
 pub(crate) struct Fixture {
     pub(crate) _root: TempDir,
-    pub(crate) runtime: OrbitRuntime,
+    pub(crate) runtime: Run,
     pub(crate) forge: FakeForge,
     pub(crate) base: String,
     /// An `unmet_criteria_reported` note recorded on the next claimed task
@@ -474,6 +474,31 @@ pub(crate) struct Fixture {
 impl Fixture {
     pub(crate) fn new() -> Self {
         Self::with_config("")
+    }
+
+    pub(crate) fn insert_claim(runtime: &Run, task_id: &str, run_id: &str, phase: &str) {
+        let claim_id = format!("claim-{run_id}");
+        let claim = json!({
+            "claim_id": claim_id,
+            "task_id": task_id,
+            "request_id": format!("req-{run_id}"),
+            "executed_on": {"machine_id": "machine-1", "machine_name": null},
+            "run_context": {"run_id": run_id, "job_name": "test-job", "machine_name": null},
+            "footprint": ["file:shared.txt"],
+            "reservation_id": format!("res-{run_id}"),
+            "reservation_expires_at": (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+            "phase": phase,
+        });
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db"))
+            .unwrap()
+            .execute(
+                "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
+                 VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
+                rusqlite::params![
+                    runtime.base().workspace_id().unwrap(),
+                    claim_id,
+                    claim.to_string(),
+                    Utc::now().to_rfc3339() ], ) .unwrap();
     }
 
     pub(crate) fn with_config(config: &str) -> Self {
@@ -493,7 +518,7 @@ impl Fixture {
                 .expect("build test runtime"),
             Arc::new(forge.clone()),
         );
-        let base = runtime.workspace_base_branch().to_string();
+        let base = runtime.base().workspace_base_branch().to_string();
         Self {
             _root: root,
             runtime,
@@ -508,7 +533,7 @@ impl Fixture {
     /// delivery records them.
     pub(crate) fn add_task(&self, title: &str, status: TaskStatus, prs: &[u64]) -> String {
         task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: title.to_string(),
                 description: format!("Fixture task: {title}"),
@@ -538,36 +563,11 @@ impl Fixture {
         Self::insert_claim(&self.runtime, task_id, run_id, phase);
     }
 
-    pub(crate) fn insert_claim(runtime: &OrbitRuntime, task_id: &str, run_id: &str, phase: &str) {
-        let claim_id = format!("claim-{run_id}");
-        let claim = json!({
-            "claim_id": claim_id,
-            "task_id": task_id,
-            "request_id": format!("req-{run_id}"),
-            "executed_on": {"machine_id": "machine-1", "machine_name": null},
-            "run_context": {"run_id": run_id, "job_name": "test-job", "machine_name": null},
-            "footprint": ["file:shared.txt"],
-            "reservation_id": format!("res-{run_id}"),
-            "reservation_expires_at": (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
-            "phase": phase,
-        });
-        rusqlite::Connection::open(runtime.global_root().join("orbit.db"))
-            .unwrap()
-            .execute(
-                "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
-                 VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
-                rusqlite::params![
-                    runtime.workspace_id().unwrap(),
-                    claim_id,
-                    claim.to_string(),
-                    Utc::now().to_rfc3339() ], ) .unwrap();
-    }
-
     /// Bind `task_id` to a running run of this process.
     pub(crate) fn bind_live_run(&self, task_id: &str) {
         let jobs = orbit_core::runtime::JobRuns::shared(
-            self.runtime.sqlite_store().unwrap(),
-            self.runtime.workspace_id().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap(),
+            self.runtime.base().workspace_id().unwrap(),
         );
         let run = jobs
             .insert_job_run(
@@ -580,7 +580,7 @@ impl Fixture {
             .unwrap();
         jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
             .unwrap();
-        orbit_core::test_support::EngineHost::new(self.runtime.run())
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 task_id,
                 TaskAutomationUpdate {
@@ -599,9 +599,10 @@ impl Fixture {
 
     pub(crate) fn boundary(&self) -> TaskCoordination {
         TaskCoordination::open(
-            self.runtime.sqlite_store().unwrap(),
-            TaskRegistryStore::open(&task_registry_path(&self.runtime.global_root())).unwrap(),
-            self.runtime.workspace_id().unwrap(),
+            self.runtime.stored().sqlite_store().unwrap(),
+            TaskRegistryStore::open(&task_registry_path(&self.runtime.base().global_root()))
+                .unwrap(),
+            self.runtime.base().workspace_id().unwrap(),
         )
         .unwrap()
     }
@@ -786,7 +787,7 @@ impl Fixture {
     ) -> TaskHandoff {
         TaskHandoff {
             schema_version: 1,
-            workspace_id: self.runtime.workspace_id().unwrap(),
+            workspace_id: self.runtime.base().workspace_id().unwrap(),
             task_id: task.into(),
             claim_id: claim_id.into(),
             machine_id: "follower".into(),
@@ -835,7 +836,7 @@ impl Fixture {
         let (task, claim_id, worker) =
             self.bound_claim_with_mode(number, LANDING, authorized, mode);
         let (candidate_revision, base_revision) = if authority == Authority::Stopped {
-            let repo = self.runtime.paths().repo_root.clone();
+            let repo = self.runtime.base().paths().repo_root.clone();
             settlement_git(&repo, &["init", "-q", "-b", &self.base]);
             settlement_git(&repo, &["add", "shared.txt"]);
             settlement_git(&repo, &["commit", "-qm", "base"]);
@@ -986,7 +987,7 @@ impl Fixture {
     /// The implement step's `unmet_criteria_reported` entry on `task`, written
     /// by automation with `note` as its body.
     pub(crate) fn report_unmet_criteria(&self, task: &str, note: &str) {
-        orbit_core::test_support::EngineHost::new(self.runtime.run())
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 task,
                 TaskAutomationUpdate {
@@ -1018,17 +1019,17 @@ impl Fixture {
     }
 
     pub(crate) fn settle_one(&self, task: &str) -> ExternalMergeSettlement {
-        task::settle_externally_merged_task(self.runtime.run(), task).expect("task settles")
+        task::settle_externally_merged_task(&self.runtime, task).expect("task settles")
     }
 
     pub(crate) fn settle_err(&self, task: &str, case: &str) -> String {
-        task::settle_externally_merged_task(self.runtime.run(), task)
+        task::settle_externally_merged_task(&self.runtime, task)
             .expect_err(case)
             .to_string()
     }
 
     pub(crate) fn settle_all(&self) -> Vec<ExternalMergeSettlement> {
-        task::settle_externally_merged_tasks(self.runtime.run()).expect("owner pass")
+        task::settle_externally_merged_tasks(&self.runtime).expect("owner pass")
     }
 
     pub(crate) fn assert_status(&self, task: &str, want: TaskStatus, case: &str) {
@@ -1102,7 +1103,7 @@ impl Fixture {
     /// The owner console's completion authority for `task`'s handoff.
     pub(crate) fn console_authority(&self, task: &str) -> serde_json::Value {
         let console = orbit_core::app::review::distributed_claim_console_filtered(
-            self.runtime.run(),
+            &self.runtime,
             Some(task),
             DistributedClaimState::All,
             true,
@@ -1113,14 +1114,14 @@ impl Fixture {
 }
 
 pub(crate) struct TickProvider {
-    pub(crate) runtime: OrbitRuntime,
+    pub(crate) runtime: Run,
     pub(crate) replica: bool,
 }
 
 impl RoutineWorkspaceProvider for TickProvider {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         let workspace = Workspace {
-            id: self.runtime.workspace_id()?,
+            id: self.runtime.base().workspace_id()?,
             name: "tick-workspace".into(),
             retired_names: Vec::new(),
             owner_machine_id: None,
@@ -1131,7 +1132,7 @@ impl RoutineWorkspaceProvider for TickProvider {
             created_at: Utc::now(),
             updated_at: Utc::now(),
         };
-        let pair = (workspace, self.runtime.run().clone());
+        let pair = (workspace, self.runtime.clone());
         if self.replica {
             Ok(DiscoveredWorkspaces {
                 replicas: vec![pair],
@@ -1148,7 +1149,7 @@ impl RoutineWorkspaceProvider for TickProvider {
 
 pub(crate) fn tick(fx: &Fixture, dry_run: bool, replica: bool) -> SweepOutcome {
     orbit_core::test_support::run_sweep_at(
-        &fx.runtime.global_root(),
+        &fx.runtime.base().global_root(),
         SweepOptions {
             dry_run,
             ..SweepOptions::default()

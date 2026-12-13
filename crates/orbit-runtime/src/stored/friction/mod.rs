@@ -17,7 +17,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::stored::Stored;
 use crate::workspace::catalog::WorkspaceScope;
@@ -46,35 +45,19 @@ pub struct TaskSnapshot {
 /// of one runtime share it.
 pub type TaskSnapshotCache = Arc<Mutex<Option<TaskSnapshot>>>;
 
-impl RuntimeKernel {
+/// One-shot reads fetch metadata directly. Repeated reads check change stamps.
+#[derive(Clone)]
+pub(super) enum TaskReads {
+    Fresh,
+    Cached(TaskSnapshotCache),
+}
+
+impl Stored {
     /// Keep the friction rates' completed-task snapshot between reads, as a
     /// long-lived server does.
     pub fn with_friction_task_cache(mut self) -> Self {
-        self.stored_mut().keep_friction_task_cache();
+        self.keep_friction_task_cache();
         self
-    }
-
-    pub fn ensure_local_friction_resolution_permitted(&self, id: &str) -> Result<(), OrbitError> {
-        self.stored().ensure_local_friction_resolution_permitted(id)
-    }
-
-    pub fn friction_tag_taxonomy(&self) -> Result<Vec<(String, String)>, OrbitError> {
-        self.stored().friction_tag_taxonomy()
-    }
-
-    pub fn ensure_friction_task_exists(&self, task_id: &str) -> Result<(), OrbitError> {
-        self.stored().ensure_friction_task_exists(task_id)
-    }
-
-    pub fn rehome_friction(
-        &self,
-        id: &str,
-        to_workspace: &str,
-        edits: Option<FrictionUpdateParams>,
-        applicability: Option<Vec<String>>,
-    ) -> Result<FrictionRehomeOutcome, OrbitError> {
-        self.stored()
-            .rehome_friction(id, to_workspace, edits, applicability)
     }
 }
 
@@ -192,7 +175,7 @@ impl Stored {
             None => self.base().workspace_id()?,
         };
         Ok(FrictionRehomeParams {
-            target_workspace_id: owner.workspace_id()?,
+            target_workspace_id: owner.base().workspace_id()?,
             target_files_root: files_root(owner.base()),
             target_label: target.workspace_id,
             source_label,

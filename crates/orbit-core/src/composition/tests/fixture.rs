@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use tempfile::tempdir;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 pub(crate) use crate::admission_test_support::admission_request;
 
@@ -34,13 +34,10 @@ pub(crate) fn admission_receipt(
     .expect("admission receipt fixture matches the wire contract")
 }
 
-pub(crate) fn seed_executor(
-    runtime: &OrbitRuntime,
-    name: &str,
-    sandbox: Option<ExecutorSandboxKind>,
-) {
+pub(crate) fn seed_executor(runtime: &Run, name: &str, sandbox: Option<ExecutorSandboxKind>) {
     let now = UtcTimestamp::try_from(std::time::SystemTime::now()).expect("executor timestamp");
     runtime
+        .stored()
         .upsert_executor_def(&ExecutorDef {
             name: name.to_string(),
             executor_type: ExecutorType::DirectAgent,
@@ -63,7 +60,7 @@ pub(crate) fn seed_executor(
         .expect("seed executor");
 }
 
-pub(crate) fn runtime_with_workspace_layout() -> (tempfile::TempDir, OrbitRuntime, PathBuf) {
+pub(crate) fn runtime_with_workspace_layout() -> (tempfile::TempDir, Run, PathBuf) {
     runtime_with_workspace_config(None)
 }
 
@@ -72,7 +69,7 @@ pub(crate) fn runtime_with_workspace_layout() -> (tempfile::TempDir, OrbitRuntim
 /// resolved configuration reads once at open.
 pub(crate) fn runtime_with_workspace_config(
     config_toml: Option<&str>,
-) -> (tempfile::TempDir, OrbitRuntime, PathBuf) {
+) -> (tempfile::TempDir, Run, PathBuf) {
     let root = tempdir().expect("create tempdir");
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");

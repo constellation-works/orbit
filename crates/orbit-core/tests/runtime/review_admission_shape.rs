@@ -73,7 +73,7 @@ fn bytes(value: &Value) -> String {
 fn settle_with(fixture: &Fixture, admission: Value) -> Result<Value, DispatchError> {
     let mut input = fixture.input.clone();
     input["admission"] = admission;
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run()).run_deterministic(
+    orbit_core::test_support::EngineHost::new(&fixture.runtime).run_deterministic(
         "review_gate_settle",
         &json!({}),
         &input,
@@ -190,6 +190,7 @@ fn not_applicable_and_preflight_outputs_keep_their_recorded_shape_scenario() {
     fixture.admit();
     let timing_source = fixture
         .runtime
+        .base()
         .operation_policy()
         .review_before_landing
         .source
@@ -220,7 +221,7 @@ fn not_applicable_and_preflight_outputs_keep_their_recorded_shape_scenario() {
 
     let mut input = fixture.input.clone();
     input["preflight"] = json!(true);
-    let preflight = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let preflight = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic("review_gate_admit", &json!({}), &input, Default::default())
         .unwrap();
     let lineage_key = preflight["lineage_key"].as_str().unwrap();
@@ -258,10 +259,18 @@ fn a_run_captured_under_the_deprecated_switches_gates_as_it_captured_scenario() 
         fixture.runtime =
             orbit_core::composition::from_roots(&fixture._root.path().join("global"), &workspace)
                 .unwrap();
-        assert!(!fixture.runtime.operation_policy().review_before_pr.value);
         assert!(
             !fixture
                 .runtime
+                .base()
+                .operation_policy()
+                .review_before_pr
+                .value
+        );
+        assert!(
+            !fixture
+                .runtime
+                .base()
                 .operation_policy()
                 .review_before_landing
                 .value
@@ -278,7 +287,7 @@ fn a_run_captured_under_the_deprecated_switches_gates_as_it_captured_scenario() 
             "required_validation_commands": [],
             "captured_at": "2026-10-01T00:00:00Z",
         });
-        let run = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+        let run = orbit_core::test_support::EngineHost::new(&fixture.runtime)
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
@@ -292,7 +301,7 @@ fn a_run_captured_under_the_deprecated_switches_gates_as_it_captured_scenario() 
             )
             .unwrap();
         task::update_task_with_identity(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &fixture.task_id,
             TaskUpdateParams {
                 job_run_id: Some(Some(run.run_id.clone())),

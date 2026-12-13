@@ -32,7 +32,7 @@ fn dated_task_with(
     steps: &[(DateTime<Utc>, TaskStatus)],
 ) -> String {
     let id = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: "Observed attempts".into(),
             complexity,
@@ -46,7 +46,7 @@ fn dated_task_with(
     .to_string();
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -322,7 +322,7 @@ fn abandoned_and_blocked_tasks_do_not_corrupt_settled_actuals() {
             let done_at = now - Duration::days(2);
             let delivered = completed(&fixture, done_at);
             let rejected = task::add_task(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 TaskAddParams {
                     title: "Abandoned".into(),
                     complexity: TaskComplexity::Medium,
@@ -334,7 +334,7 @@ fn abandoned_and_blocked_tasks_do_not_corrupt_settled_actuals() {
             .id
             .to_string();
             let blocked = task::add_task(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 TaskAddParams {
                     title: "Still blocked".into(),
                     complexity: TaskComplexity::Medium,
@@ -959,6 +959,7 @@ fn invocation_model(
     let run = format!("run-{id}-{}", end.timestamp());
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.clone(),
@@ -981,6 +982,7 @@ fn invocation_model(
         .unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -1154,7 +1156,7 @@ fn age_task_metadata(
 ) {
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -1189,14 +1191,14 @@ fn age_task_metadata(
 fn append_terminal_comment(fixture: &Fixture, id: &str) {
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
     fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        fixture.runtime.workspace_id().unwrap(),
-        fixture.runtime.sqlite_store().unwrap(),
+        fixture.runtime.base().workspace_id().unwrap(),
+        fixture.runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap()
     .task

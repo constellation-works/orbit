@@ -42,8 +42,9 @@ fn no_diff_grants_check_frozen_claims_after_reservation_expiry() {
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection.execute(
         "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
          VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
@@ -172,7 +173,7 @@ fn no_diff_grants_wait_for_persistent_holders_then_hold_no_files() {
             // Move the fixture lease into the past without releasing it.
             // The grant must expire the row in its own transaction.
             let connection =
-                rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+                rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
             let expires_at = Utc::now() - chrono::Duration::minutes(1);
             assert_eq!(connection.execute(
                 "UPDATE task_reservations SET created_at=?1, expires_at=?2 WHERE reservation_id=?3",
@@ -275,8 +276,9 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection
         .execute(
             "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
@@ -310,7 +312,7 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
     );
     let summary = "rescued work already landed by hand";
     let task_update = |capability, input: Value| {
-        orbit_core::test_support::EngineHost::new(runtime.run()).run_tool_with_context(
+        orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
             "orbit.task.update",
             input,
             ToolContext {
@@ -395,7 +397,7 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
             ..Seed::default()
         },
     );
-    let start_refusal = task::start_task(runtime.run(), &candidate.id, None, None)
+    let start_refusal = task::start_task(&runtime, &candidate.id, None, None)
         .expect_err("start_task must be refused when footprint overlaps an active claim");
     assert_names_claim(&start_refusal, "a drain-side start");
 
@@ -461,8 +463,9 @@ fn proposed_pickup_preserves_typed_store_error_when_start_write_fails_after_appr
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    let workspace_id = runtime.workspace_id().unwrap();
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection
         .execute(
             "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
@@ -489,7 +492,11 @@ fn proposed_pickup_preserves_typed_store_error_when_start_write_fails_after_appr
     // Unbind the checkout so the start write's footprint guard fails with a
     // typed store error after the approval write has committed. The approval
     // targets `backlog`, which needs no checkout, so it still lands.
-    let registry_path = runtime.global_root().join("tasks").join("index.sqlite");
+    let registry_path = runtime
+        .base()
+        .global_root()
+        .join("tasks")
+        .join("index.sqlite");
     let registry = rusqlite::Connection::open(&registry_path).unwrap();
     assert_eq!(
         registry
@@ -502,7 +509,7 @@ fn proposed_pickup_preserves_typed_store_error_when_start_write_fails_after_appr
         "the fixture checkout binding must exist to unbind it"
     );
 
-    let refusal = task::start_task(runtime.run(), &proposed.id, None, None)
+    let refusal = task::start_task(&runtime, &proposed.id, None, None)
         .expect_err("a start write without a checkout binding is a typed store error");
     assert!(
         matches!(refusal, OrbitError::Store(_)),
@@ -564,7 +571,7 @@ fn deferred_footprint_reservation_outlives_the_resolved_edit_budget() {
         "task_pr_pipeline",
         json!({"task_ids": [task.id], "footprint_deferred": true, "footprint_wait_seconds": 0}),
     );
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(&runtime)
         .acquire_deferred_footprint(&run, "agent_implement")
         .expect("the leaf takes its deferred footprint through the dispatch boundary");
     let locks = as_operator(&runtime, "orbit.task.locks", json!({}));

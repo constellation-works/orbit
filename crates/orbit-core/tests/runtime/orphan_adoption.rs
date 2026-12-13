@@ -27,7 +27,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, GhTaskPrForge, PullRequestBlockers, TaskPrForge,
 };
@@ -136,7 +136,7 @@ const LEAF_YAML: &str = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_pr
 struct Fixture {
     _root: TempDir,
     activities: std::path::PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     forge: FakeForge,
     probe: Arc<super::dispatch_admission::PressureProbe>,
@@ -172,8 +172,8 @@ impl Fixture {
             probe.clone(),
         );
         let jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             _root: root,
@@ -199,7 +199,7 @@ impl Fixture {
         code: Option<&str>,
     ) -> (String, String, String) {
         let task = task::add_task(
-            self.runtime.run(),
+            &self.runtime,
             TaskAddParams {
                 title: "Orphaned delivery".into(),
                 description: "A delivery whose leaf died after opening its PR.".into(),
@@ -218,7 +218,7 @@ impl Fixture {
             .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input), None)
             .unwrap();
         self.stop_delivery(&run.run_id, &head, number, stop, code);
-        orbit_core::test_support::EngineHost::new(self.runtime.run())
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -365,7 +365,7 @@ impl Fixture {
 
     /// The drain's adoption step, as `workspace_auto_pipeline` runs it.
     fn pass(&self, drain: &str, completion: &str, auto_fix: bool) -> Value {
-        orbit_core::test_support::EngineHost::new(self.runtime.run())
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .run_deterministic(
                 "adopt_orphaned_deliveries",
                 &json!({}),
@@ -512,7 +512,7 @@ fn runs_that_no_longer_own_an_open_pull_request_are_left_alone() {
     // Its task moved on: an operator sent it back to the backlog.
     let (moved_task, moved, moved_head) = fx.dead_leaf(Some(22));
     fx.forge.open(22, &moved_head);
-    orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &moved_task,
             TaskAutomationUpdate {
@@ -582,6 +582,7 @@ fn store_and_task_errors_skip_one_run_and_never_fail_the_pass() {
     let (_, unreadable, unreadable_head) = fx.dead_leaf(Some(42));
     fx.forge.open(42, &unreadable_head);
     fx.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .connection()
@@ -764,7 +765,7 @@ fn an_unreadable_claim_defers_the_run_instead_of_reading_it_as_unclaimed() {
         ExecutionClaimPhase::Running,
         "exec-m",
     );
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     let claim_payload: String = store
         .connection()
         .lock()

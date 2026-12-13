@@ -567,11 +567,11 @@ fn budgeted_library_v9_v12_pair_holds_and_settles_with_authenticated_linux_evide
     // Fresh review on the same pinned candidate tree settles V9 and V12 to accept.
     let head = git_output(&fixture.repo, &["rev-parse", "HEAD"]);
     assert_eq!(head, hold.candidate.commit);
-    let previous = orbit_core::app::run::show_job_run(fixture.runtime.run(), &hold.run_id).unwrap();
-    let next = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let previous = orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id).unwrap();
+    let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .apply_task_automation_update(
             &fixture.task_id,
             orbit_engine::TaskAutomationUpdate {

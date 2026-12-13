@@ -29,7 +29,7 @@ fn held_observation_fixture() -> Fixture {
     let mut f = Fixture::new();
     f.enable_final_recovery();
     let checkout = super::published_owner::publication(&mut f);
-    let host = orbit_core::test_support::EngineHost::new(f.runtime.run());
+    let host = orbit_core::test_support::EngineHost::new(&f.runtime);
     let admission = Recovery::admit_final_recovery(
         &host,
         &f.source.run_id,
@@ -84,7 +84,7 @@ fn hold_on_forge_observation(f: &mut Fixture) {
     park_source(f, JobRunState::Held, false);
     let code = orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable.error_code();
     assert!(
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .complete_job_run_step(
                 &f.source.run_id,
                 &orbit_store::contract::JobRunStepParams {
@@ -109,7 +109,7 @@ fn hold_on_forge_observation(f: &mut Fixture) {
 }
 
 pub(super) fn open_request(f: &Fixture) -> DecisionRequest {
-    let open: Vec<_> = task::get_task_decision_requests(f.runtime.run(), &f.task)
+    let open: Vec<_> = task::get_task_decision_requests(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
         .filter(|request| request.state == DecisionRequestState::Open)
@@ -127,7 +127,7 @@ fn held_snapshot(f: &Fixture) -> (Value, Value, JobRunState, usize) {
         orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &f.source.run_id)
             .unwrap()
             .state,
-        orbit_core::app::run::list_job_runs(f.runtime.run(), JobRunListParams::default())
+        orbit_core::app::run::list_job_runs(&f.runtime, JobRunListParams::default())
             .unwrap()
             .len(),
     )
@@ -167,7 +167,7 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
     );
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-    let next = task::blocked_next_step(f.runtime.run(), &task, &history).unwrap();
+    let next = task::blocked_next_step(&f.runtime, &task, &history).unwrap();
     assert_eq!(
         next.resume_command.as_deref(),
         Some(format!("orbit job resume {run}").as_str())
@@ -179,7 +179,7 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
         serde_json::json!({"action": "resume", "id": run})
     );
     assert!(resume.needs.is_empty());
-    let registry = f.runtime.tool_registry();
+    let registry = f.runtime.host().tool_registry();
     let (op, call) = registry
         .resolve_tool_call(&resume.tool, resume.input.clone())
         .unwrap();
@@ -192,7 +192,7 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
     // human's answer keeps the task blocked with its candidate and hold.
     let before = held_snapshot(&f);
     let refused = task::answer_decision_request_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &request.id,
         "dismiss",
         None,
@@ -225,8 +225,7 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
     // The named route applies: the resume continues the held run on its
     // published candidate and readmits the task to its delivery.
     let resumed =
-        orbit_core::app::run::submit_resume_run(f.runtime.run(), run, Some("operator"), None)
-            .unwrap();
+        orbit_core::app::run::submit_resume_run(&f.runtime, run, Some("operator"), None).unwrap();
     let resumed =
         orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &resumed.run_id).unwrap();
     assert_eq!(resumed.retry_source_run_id.as_deref(), Some(run.as_str()));
@@ -257,7 +256,7 @@ fn a_requeue_of_a_held_forge_observation_names_the_resume() {
     super::requeue_command::assert_displayed_requeue_commands(&error, &f.task);
     assert_eq!(held_snapshot(&f), before);
     assert_eq!(
-        task::get_decision_request(f.runtime.run(), &request.id)
+        task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -285,7 +284,7 @@ fn a_requeue_of_a_held_forge_observation_names_the_resume() {
     assert_eq!(held_snapshot(&f), before);
     // Discarding stays the operator's explicit selection.
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -306,8 +305,7 @@ fn the_held_resume_is_not_offered_without_its_prerequisites() {
     let next_resume = |f: &Fixture| {
         let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
         let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-        task::blocked_next_step(f.runtime.run(), &task, &history)
-            .and_then(|next| next.resume_command)
+        task::blocked_next_step(&f.runtime, &task, &history).and_then(|next| next.resume_command)
     };
     let request = raise_block_triage(&f);
 
@@ -318,7 +316,7 @@ fn the_held_resume_is_not_offered_without_its_prerequisites() {
     assert_eq!(status(&f), TaskStatus::Blocked);
 
     hold_on_forge_observation(&mut f);
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             orbit_engine::TaskAutomationUpdate {
@@ -415,7 +413,7 @@ pub(super) fn apply_interrupted(f: &Fixture, output: Value) {
         completion: task::FinalRecoveryCompletion::Review,
         requeue_bound: Default::default(),
     };
-    task::apply_final_recovery(f.runtime.run(), &request, Some(&output)).unwrap();
+    task::apply_final_recovery(&f.runtime, &request, Some(&output)).unwrap();
 }
 
 fn interrupted_decisions_keep_other_options() {
@@ -676,7 +674,7 @@ fn interrupted_pipeline_publication_rewrite_discloses_and_discards_on_answer() {
         [17]
     );
     assert_eq!(
-        task::get_decision_request(f.runtime.run(), &request.id)
+        task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -751,7 +749,7 @@ fn interrupted_unbound_publication_rewrite_discloses_and_discards_on_answer() {
         [17]
     );
     assert_eq!(
-        task::get_decision_request(f.runtime.run(), &request.id)
+        task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -765,7 +763,7 @@ fn retired_publication_rewrite_does_not_discard_again() {
     let forge = delivery_forge(&f);
     f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     park_source(&mut f, JobRunState::Interrupted, false);
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -775,7 +773,7 @@ fn retired_publication_rewrite_does_not_discard_again() {
         )
         .unwrap();
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -785,7 +783,7 @@ fn retired_publication_rewrite_does_not_discard_again() {
         "human".into(),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -881,7 +879,7 @@ fn live_interrupted_pipeline_publication_refuses_rewrite_without_discarding() {
     assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 0);
     assert!(forge.closed.lock().unwrap().is_empty());
     assert_eq!(
-        task::get_decision_request(f.runtime.run(), &request.id)
+        task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,

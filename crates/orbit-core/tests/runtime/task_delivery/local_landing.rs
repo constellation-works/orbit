@@ -117,7 +117,7 @@ pub(super) fn completion_held_local_merge_is_observed_as_no_landing() {
         };
         let run_id = local_run(&fixture, merge);
         let observed = orbit_core::app::run::observe_task_delivery(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &fixture.task,
             Some(&run_id),
         )

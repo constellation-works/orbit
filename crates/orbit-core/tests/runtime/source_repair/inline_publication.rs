@@ -18,7 +18,7 @@ fn incident() -> (Fixture, JobRun) {
     assert!(red.to_string().contains("required checks failed"), "{red}");
     f.state.completion_deadlines.insert("17".into(), 1);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state).unwrap();
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -28,7 +28,7 @@ fn incident() -> (Fixture, JobRun) {
         )
         .unwrap();
     let retry = orbit_core::app::run::submit_resume_run(
-        f.runtime.run(),
+        &f.runtime,
         &f.source.run_id,
         Some("operator"),
         None,
@@ -37,7 +37,7 @@ fn incident() -> (Fixture, JobRun) {
     f.wait(&retry.run_id);
     f.start_actions(&retry.run_id);
     let expired = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "pr_complete",
         &json!({}),
         &json!({"job_run_id":f.source.run_id,"run_id":retry.run_id,
@@ -60,7 +60,7 @@ fn incident() -> (Fixture, JobRun) {
     stopped.finished_at = Some(Utc::now());
     save_run(&f, &stopped);
 
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -71,7 +71,7 @@ fn incident() -> (Fixture, JobRun) {
         .unwrap();
     let (mut empty, setup) = next(&f);
     let refused = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
         &json!({}),
         &json!({"job_run_id":empty.run_id,"task_ids":[f.task],"workspace_path":setup["workspace_path"],
@@ -116,7 +116,7 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
     f.state
         .record_pipeline_output("resume_candidate", Value::Null);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state).unwrap();
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -125,7 +125,7 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
             },
         )
         .unwrap();
-    let drain = orbit_core::test_support::EngineHost::new(f.runtime.run())
+    let drain = orbit_core::test_support::EngineHost::new(&f.runtime)
         .insert_job_run(
             "workspace_auto_pipeline",
             1,
@@ -134,7 +134,7 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
             None,
         )
         .unwrap();
-    let pass = orbit_core::test_support::EngineHost::new(f.runtime.run())
+    let pass = orbit_core::test_support::EngineHost::new(&f.runtime)
         .run_deterministic(
             "adopt_orphaned_deliveries",
             &json!({}),
@@ -182,8 +182,7 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
     orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
     super::inline_completion_retry::audit_started(&f, &retry, "complete_pr");
     let inherited =
-        orbit_core::app::run::submit_resume_run(f.runtime.run(), id, Some("operator"), None)
-            .unwrap();
+        orbit_core::app::run::submit_resume_run(&f.runtime, id, Some("operator"), None).unwrap();
     f.wait(&inherited.run_id);
     let mut held =
         orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &inherited.run_id).unwrap();
@@ -223,7 +222,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
             .unwrap()
             .unwrap();
     let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -237,7 +236,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
         "Hosted help-entrypoint check failed on this published head; completion budget expired before repair."
     );
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -266,7 +265,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
             orbit_core::runtime::list_v2_audit_events(
                 f.runtime.stored(),
                 orbit_store::contract::V2AuditEventFilter {
-                    workspace_id: f.runtime.workspace_id().unwrap(),
+                    workspace_id: f.runtime.base().workspace_id().unwrap(),
                     run_id: Some(member.run_id.clone()),
                     ..Default::default()
                 },
@@ -300,7 +299,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
         conflict["source_repair"][field] = json!("conflicting-request");
         assert!(
             orbit_core::adapter::tool_execution::run_tool_as_human(
-                f.runtime.run(),
+                &f.runtime,
                 "orbit.workflow.run.resume",
                 conflict
             )
@@ -341,7 +340,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
     assert!(!calls.lines().any(|line| line.starts_with("pr merge ")));
     assert_eq!(
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            f.runtime.run(),
+            &f.runtime,
             "orbit.workflow.run.resume",
             input
         )
@@ -381,7 +380,7 @@ pub(super) fn reload(f: &mut Fixture) {
 
 pub(super) fn rework(f: &Fixture) -> Value {
     let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -404,7 +403,7 @@ pub(super) fn refused_without_effects(f: &Fixture, input: Value, case: &str) -> 
     };
     let before = snapshot();
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         input,
     )
@@ -499,7 +498,7 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
     }
     let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("A different scope".into()),
@@ -510,7 +509,7 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
     .unwrap();
     refused_without_effects(&f, f.request("inspect"), "changed specification");
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some(task.description),
@@ -542,6 +541,7 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
         let origin = member.executed_on.as_ref().unwrap();
         let set_origin = |machine: &str| {
             f.runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -639,7 +639,7 @@ fn inline_repair_rechecks_policy_and_stopped_lineage_before_source_effects() {
     reload(&mut f);
     let request = rework(&f);
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         request,
     )
@@ -654,7 +654,7 @@ fn inline_repair_rechecks_policy_and_stopped_lineage_before_source_effects() {
     let input = json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":setup["workspace_path"],"base_sha":setup["base_sha"]});
     let refuse_adoption = |f: &Fixture| {
         execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
             "candidate_resume",
             &json!({}),
             &input,

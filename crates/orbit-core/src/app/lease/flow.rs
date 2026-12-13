@@ -24,39 +24,39 @@ impl LeaseNoticeFeed {
 }
 
 pub(super) fn request(core: &Core, input: Value) -> Result<Value, OrbitError> {
-    crate::app::run::request_lease(core.runtime(), input, None, None)
+    crate::app::run::request_lease(core.run()?, input, None, None)
 }
 
 pub(super) fn renew(core: &Core, input: Value) -> Result<Value, OrbitError> {
-    lease::renew(core.runtime().stored(), input)
+    lease::renew(core.stored()?, input)
 }
 
 pub(super) fn expand(core: &Core, input: Value) -> Result<Value, OrbitError> {
-    crate::app::run::expand_lease(core.runtime(), input, None, None)
+    crate::app::run::expand_lease(core.run()?, input, None, None)
 }
 
 pub(super) fn release(core: &Core, input: Value) -> Result<Value, OrbitError> {
-    lease::release(core.runtime().stored(), input, None, None)
+    lease::release(core.stored()?, input, None, None)
 }
 
 pub(super) fn show(core: &Core, input: Value) -> Result<Value, OrbitError> {
-    lease::show(core.runtime().stored(), input)
+    lease::show(core.stored()?, input)
 }
 
 pub(super) fn list(core: &Core) -> Result<Value, OrbitError> {
-    lease::list(core.runtime().stored())
+    lease::list(core.stored()?)
 }
 
 pub(super) fn check(core: &Core, input: Value) -> Result<Value, OrbitError> {
-    lease::check(core.runtime().stored(), input)
+    lease::check(core.stored()?, input)
 }
 
 pub(super) fn notices(core: &Core, input: Value) -> Result<Value, OrbitError> {
-    lease::notices(core.runtime().stored(), input)
+    lease::notices(core.stored()?, input)
 }
 
 pub(super) fn intake(core: &Core, intake: Intake) -> Result<Value, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     match intake {
         Intake::Request(input, grant) => {
             crate::app::run::request_lease_with_token(runtime, input, &grant)
@@ -90,7 +90,7 @@ pub(super) fn notice_feed(
     core: &Core,
     input: Value,
 ) -> Result<(Value, LeaseNoticeFeed), OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let first = lease::notices(runtime.stored(), input.clone())?;
     Ok((
         first,

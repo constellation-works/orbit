@@ -7,7 +7,7 @@
 //! capability (enforced at the MCP policy layer and, uniformly across every
 //! entry point, at the governed-operation chokepoint in
 //! `orbit_common::governance::authorization`) and the workspace claim (enforced in
-//! `OrbitRuntime::execute_remote_command`, the same chokepoint `orbit.workflow.ship`
+//! `Stored::execute_remote_command`, the same chokepoint `orbit.workflow.ship`
 //! uses). `working_directory` is confined to the selected workspace for `cwd`: it must be absolute and inside the selected workspace's
 //! checkout or a linked worktree under `.orbit/state/worktrees/`.
 //!

@@ -13,9 +13,11 @@ pub mod event;
 mod identity;
 pub mod managed_env;
 mod mutation;
+mod open;
 pub mod path;
 pub mod policy;
 pub mod role;
+mod validation_warning;
 
 use orbit_config::{CodexExecutionPolicy, ExecutionEnvPolicy, PersistenceConfig};
 use orbit_policy::PolicyEngine;
@@ -29,6 +31,8 @@ use self::actor::ActorIdentity;
 use self::binding::WorkspaceRuntimeBinding;
 use self::config::OrbitRuntimeSettings;
 use self::policy::OrbitPolicyContext;
+
+pub use open::OrbitRuntimeRoots;
 
 #[cfg(test)]
 mod tests;
@@ -46,6 +50,8 @@ pub struct Base {
     pub(crate) policy: OrbitPolicyContext,
     /// The admitted settings, which carry the actor.
     pub(crate) settings: OrbitRuntimeSettings,
+    pub(crate) plugins: Arc<std::collections::BTreeMap<String, serde_json::Value>>,
+    pub(crate) plugin_enablement: Arc<std::collections::BTreeMap<String, bool>>,
     pub(crate) config_loader: RuntimeConfigLoader,
     pub(crate) event_log: event::EventLog,
     /// The operating system admission matches a task's `os:` tags against.
@@ -96,38 +102,17 @@ pub struct Base {
 }
 
 impl Base {
-    /// A base as a runtime opens it: this binary's host OS, an empty event
-    /// log and nothing yet supplied by composition.
-    pub(crate) fn new(
-        paths: WorkspacePaths,
-        policy: OrbitPolicyContext,
-        settings: OrbitRuntimeSettings,
-        config_loader: RuntimeConfigLoader,
-        workspace_binding: Option<Arc<WorkspaceRuntimeBinding>>,
-        worker_invocation: Option<Arc<orbit_types::tool::WorkerInvocation>>,
-        temp_dir: Option<Arc<tempfile::TempDir>>,
-    ) -> Self {
-        let role = role::Role::resolve(workspace_binding.as_deref(), worker_invocation);
-        Self {
-            paths,
-            policy,
-            settings,
-            config_loader,
-            event_log: event::EventLog::default(),
-            host_os: orbit_types::task::HostOs::current(),
-            registered_host_oses: Vec::new(),
-            workspace_binding,
-            role,
-            workspace_explicitly_selected: false,
-            opened_registered_workspace: None,
-            unregistered_write_owner: None,
-            native_record_session: None,
-            workspace_forward_warning: None,
-            composition_snapshot: None,
-            ci_failure_time: None,
-            delivery_repository: Arc::default(),
-            _temp_dir: temp_dir,
-        }
+    pub fn with_coordination_write_owner(mut self, owner: Option<String>) -> Self {
+        self.role = self
+            .role
+            .with_replica_owner_override(self.workspace_binding.as_deref(), owner);
+        self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_ci_failure_time(mut self, now: chrono::DateTime<chrono::Utc>) -> Self {
+        self.ci_failure_time = Some(now);
+        self
     }
 
     /// The repository this checkout delivers to, read with `read` the first
@@ -200,8 +185,6 @@ impl Base {
         &self.policy.policy
     }
 
-    /// Replace the role a kernel builder re-resolved. Reached only through
-    /// the stores layer, which chooses its task route again for the new role.
     pub(crate) fn set_role(&mut self, role: role::Role) {
         self.role = role;
     }
@@ -215,11 +198,17 @@ impl Base {
     }
 
     /// Replace the child-environment policy. The process environment is unchanged.
-    pub(crate) fn install_execution_env_policy(&mut self, policy: ExecutionEnvPolicy) {
+    pub fn install_execution_env_policy(&mut self, policy: ExecutionEnvPolicy) {
         self.policy.execution_env_policy = policy;
     }
 
     pub(crate) fn set_actor(&mut self, actor: ActorIdentity) {
         self.settings.actor = actor;
+    }
+
+    /// Resolve the owner role before opening the task route.
+    pub fn without_worker_routing(mut self) -> Self {
+        self.role = role::Role::resolve(self.workspace_binding.as_deref(), None);
+        self
     }
 }

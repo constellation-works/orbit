@@ -126,15 +126,13 @@ impl App for SearchApp {
                     )
                 },
             )?),
-            Command::Reindex(_) => {
-                Outcome::Reindexed(runtime::search_reindex(core.runtime().stored())?)
-            }
+            Command::Reindex(_) => Outcome::Reindexed(runtime::search_reindex(core.stored()?)?),
             Command::DashboardSearch(request) => Outcome::DashboardSearch(search_with_profile(
-                core.runtime(),
+                core.run()?,
                 SearchRequestProfile::Http,
                 request,
                 core.caller().is_dashboard_operator()
-                    && crate::unit::friction::can_widen(core.runtime()),
+                    && crate::unit::friction::can_widen(core.stored()?),
             )?),
         })
     }

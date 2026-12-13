@@ -143,7 +143,7 @@ fn a_foreign_os_blocker_requeues_the_task_limited_to_that_os() {
         "the tag change is recorded: {history:?}"
     );
 
-    let window = orbit_core::unit::distributed::pull_drain_crew_window(pair.follower.run(), &drain)
+    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
         .unwrap()
         .expect("a pull drain has a crew window");
     assert_eq!(window.host_suppressed, None, "the host is not at fault");
@@ -186,7 +186,11 @@ fn an_incompatible_assigned_crew_holds_the_candidate() {
         created_at: None,
         updated_at: None,
     };
-    pair.wire.owner.upsert_executor_def(&executor).unwrap();
+    pair.wire
+        .owner
+        .stored()
+        .upsert_executor_def(&executor)
+        .unwrap();
     pair.follower = orbit_core::runtime::with_host_os(pair.follower.clone(), Some(current));
     let os = foreign_os();
     let (pair, _, leaf, task) = stopped_on_pair(
@@ -225,7 +229,7 @@ fn conflicting_os_tags_hold_and_suppress_the_host() {
     let tag = current.tag();
     let task_id = pair.tasks[0].clone();
     task::update_task_as_human(
-        pair.wire.owner.run(),
+        &pair.wire.owner,
         &task_id,
         orbit_core::app::task::TaskUpdateParams {
             tags: Some(vec![tag.clone()]),
@@ -256,7 +260,7 @@ fn conflicting_os_tags_hold_and_suppress_the_host() {
         "{comments}"
     );
     assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
-    let window = orbit_core::unit::distributed::pull_drain_crew_window(pair.follower.run(), &drain)
+    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
         .unwrap()
         .unwrap();
     assert!(window.host_suppressed.is_some(), "{window:?}");

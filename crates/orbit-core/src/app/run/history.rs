@@ -210,7 +210,7 @@ impl Command<'static, RunHistory> {
         Self::new(
             Operation::command("run", "history").target(Some("job_run"), params.job_id.clone()),
             move |core| {
-                let rt = core.runtime();
+                let rt = core.run()?;
                 let runs = read.list(rt, params)?;
                 let states = crate::app::run::read_job_run_list_states(rt.stored(), &runs)?;
                 let failures =

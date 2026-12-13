@@ -1,7 +1,7 @@
 //! Real replica and owner attention candidates through the federated mux.
 
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
@@ -15,9 +15,9 @@ fn session(capability: McpCapability) -> ToolSessionContext {
     }
 }
 
-fn call(runtime: &OrbitRuntime, input: Value, session: &ToolSessionContext) -> Value {
+fn call(runtime: &Run, input: Value, session: &ToolSessionContext) -> Value {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        runtime,
         "orbit.attention",
         input,
         None,
@@ -134,7 +134,7 @@ fn replica_notice_candidates_merge_with_owner_as_all_clear() {
             owner: owner_body,
             replica: replica_body,
             workspace: orbit_types::workspace::Workspace {
-                id: owner.workspace_id().unwrap(),
+                id: owner.base().workspace_id().unwrap(),
                 name: "repo".into(),
                 retired_names: Vec::new(),
                 owner_machine_id: Some("hm_owner".into()),
@@ -169,7 +169,7 @@ fn replica_notice_candidates_merge_with_owner_as_all_clear() {
     // merge carries the owner's single item with no stale duplicate.
     let friction =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            owner.run(),
+            &owner,
             "orbit.friction",
             json!({"action": "add", "body": "Retained friction body", "model": "codex"}),
             None,
@@ -218,7 +218,7 @@ fn replica_notice_candidates_merge_with_owner_as_all_clear() {
             owner: owner_friction,
             replica: replica_friction,
             workspace: orbit_types::workspace::Workspace {
-                id: owner.workspace_id().unwrap(),
+                id: owner.base().workspace_id().unwrap(),
                 name: "repo".into(),
                 retired_names: Vec::new(),
                 owner_machine_id: Some("hm_owner".into()),
@@ -369,7 +369,7 @@ fn replica_delivery_stale_base_stays_silent_on_candidate_read() {
             owner: owner_body,
             replica: replica_body,
             workspace: orbit_types::workspace::Workspace {
-                id: owner.workspace_id().unwrap(),
+                id: owner.base().workspace_id().unwrap(),
                 name: "repo".into(),
                 retired_names: Vec::new(),
                 owner_machine_id: Some("hm_owner".into()),
@@ -494,7 +494,7 @@ fn federated_read_with_stale_selector_via_registry_preserves_available_workspace
         orbit_core::composition::from_roots(&global, &alpha_repo.join(".orbit")).unwrap();
     let beta_rt = orbit_core::composition::from_roots(&global, &beta_repo.join(".orbit")).unwrap();
     let proposal = task::add_task(
-        alpha_rt.run(),
+        &alpha_rt,
         TaskAddParams {
             title: "Alpha warning".into(),
             status: Some(TaskStatus::Proposed),
@@ -503,7 +503,7 @@ fn federated_read_with_stale_selector_via_registry_preserves_available_workspace
     )
     .unwrap();
     task::update_task_as_human(
-        alpha_rt.run(),
+        &alpha_rt,
         &proposal.id,
         TaskUpdateParams {
             comment: Some(format!(
@@ -521,7 +521,7 @@ fn federated_read_with_stale_selector_via_registry_preserves_available_workspace
 
     let now = Utc::now();
     let ws_alpha = Workspace {
-        id: alpha_rt.workspace_id().unwrap(),
+        id: alpha_rt.base().workspace_id().unwrap(),
         name: "alpha".into(),
         retired_names: Vec::new(),
         owner_machine_id: Some("hm_owner".into()),
@@ -533,7 +533,7 @@ fn federated_read_with_stale_selector_via_registry_preserves_available_workspace
         updated_at: now,
     };
     let ws_beta = Workspace {
-        id: beta_rt.workspace_id().unwrap(),
+        id: beta_rt.base().workspace_id().unwrap(),
         name: "beta".into(),
         retired_names: Vec::new(),
         owner_machine_id: Some("hm_owner".into()),

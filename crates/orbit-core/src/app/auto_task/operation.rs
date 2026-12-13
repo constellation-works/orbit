@@ -69,7 +69,7 @@ pub(super) fn dispatch(
     verb: AutoTaskVerb,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     match verb {
         AutoTaskVerb::Add => add(runtime, input, None),
         AutoTaskVerb::List => list(runtime, input),

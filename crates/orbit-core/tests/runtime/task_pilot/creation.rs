@@ -40,7 +40,7 @@ impl Workspace {
         // older release stored, which the permissive core add still accepts.
         if authorized {
             task::add_task_screened(
-                self.runtime.run(),
+                &self.runtime,
                 params,
                 &TaskWriteScreen::unbound(true),
                 None,
@@ -49,7 +49,7 @@ impl Workspace {
             .unwrap()
             .task
         } else {
-            task::add_task(self.runtime.run(), params).unwrap()
+            task::add_task(&self.runtime, params).unwrap()
         }
     }
 
@@ -58,7 +58,7 @@ impl Workspace {
     /// the strict check every surface runs.
     fn rescope(&self, task_id: &str, context_files: &[&str], allow_missing: bool) -> Task {
         task::update_task_screened(
-            self.runtime.run(),
+            &self.runtime,
             task_id,
             TaskUpdateParams {
                 context_files: Some(owned(context_files)),
@@ -375,7 +375,7 @@ fn creation_landed_requires_present_targets_and_complete_pinned_covering_proof()
     // A culprit citation is not a covering delivery, even if it changes the
     // target and every other path has proof.
     let task = task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             description: Some(format!("Repair the defect introduced by {module}.")),
@@ -448,7 +448,7 @@ fn declared_creation_targets_survive_prepare_apply_restart_and_replay() {
     // A reopened runtime still reads the grant the pilot's own write carried,
     // so a later pass over the rewritten scope prepares and applies cleanly.
     let restarted = runtime_at(
-        &workspace.runtime.global_root(),
+        &workspace.runtime.base().global_root(),
         &workspace.repo.join(".orbit"),
     );
     let reread = task::get_task(restarted.stored(), &task.id).unwrap();
@@ -595,7 +595,7 @@ fn legacy_missing_target_is_reported_and_reauthorized_through_task_update() {
     workspace.rescope(&legacy.id, &[EXISTING, NEW_MODULE], false);
     workspace.rescope(&legacy.id, &[EXISTING], false);
     let refused = task::update_task_screened(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &legacy.id,
         TaskUpdateParams {
             context_files: Some(owned(&[EXISTING, NEW_MODULE])),
@@ -664,7 +664,7 @@ fn benign_comment_and_artifact_writes_preserve_preparation() {
     assert!(identity.is_string());
 
     task::update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             comment: Some("A benign comment during assessment.".to_string()),
@@ -681,7 +681,7 @@ fn benign_comment_and_artifact_writes_preserve_preparation() {
     );
 
     task::update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -783,6 +783,7 @@ sys.stdout.write(json.dumps({{
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     workspace.install_pilot_job();
@@ -806,10 +807,9 @@ sys.stdout.write(json.dumps({{
         &PipelineState::new(run.run_id.clone(), "task_pilot_pipeline".into(), json!({})),
     )
     .unwrap();
-    orbit_core::app::run::execute_pipeline_run_worker(workspace.runtime.run(), &run.run_id)
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &run.run_id)
         .unwrap_or_else(|error| panic!("pilot pipeline must finish: {error}"));
-    let finished =
-        orbit_core::app::run::show_job_run(workspace.runtime.run(), &run.run_id).unwrap();
+    let finished = orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id).unwrap();
     assert_eq!(finished.state, JobRunState::Success, "{finished:?}");
     let observed: Value =
         serde_json::from_str(&std::fs::read_to_string(&seen).unwrap()).expect("seen json");
@@ -928,7 +928,7 @@ fn migration_footprint_keeps_existing_targets_beside_granted_creations() {
     workspace.commit("docs/old/2_design.md", "# design\n");
     workspace.commit("docs/reference.md", "# reference\n");
     let task = task::add_task_screened(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "migration".into(),
             description: format!(
@@ -1087,8 +1087,8 @@ fn migration_contract_preserves_narrowing_read_only_omissions_and_creation_only_
     // 1. ORB-29753 shape: listed feature scope deletion + explicitly named
     //    existing paths requiring deletion/updates/regeneration, beside a
     //    preserved/read-only path and an exact creation grant.
-    let migration = task::add_task_screened((workspace
-        .runtime).run(),
+    let migration = task::add_task_screened(&workspace
+        .runtime,
             TaskAddParams {
                 title: "Migrate alpha feature scope".into(),
                 description: "\
@@ -1183,7 +1183,7 @@ For each listed feature, migrate 1_scope.md into its overview and design. Delete
 /// creation grant. Preparation records it as a required existing target.
 fn required_existing_task(workspace: &Workspace, title: &str) -> (Task, Value) {
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: title.into(),
             description: format!("Update {EXISTING} to cover {title}."),
@@ -1253,7 +1253,7 @@ fn required_existing_target_allows_no_diff_and_host_operational_dispositions() {
     workspace.commit("docs/extra.md", "# extra\n");
     let extra = "file:docs/extra.md";
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "two targets".into(),
             description: format!("Update {EXISTING} and edit {extra}."),

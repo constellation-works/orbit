@@ -2,8 +2,8 @@ use chrono::Utc;
 use serde_json::json;
 use tempfile::tempdir;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::unit::crew_pool;
 
 /// [ORB-14697] A pool member whose provider reads at or above its usage
@@ -41,7 +41,7 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
     // admission draws it from the whole pool.
     write("");
     let task = task::add_task(
-        (crate::composition::from_roots(&global, &workspace).expect("build runtime")).run(),
+        &crate::composition::from_roots(&global, &workspace).expect("build runtime"),
         crate::app::task::TaskAddParams {
             title: "Provider limit draw fixture".into(),
             complexity: TaskComplexity::Medium,
@@ -77,14 +77,14 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
         crew: None,
         detail: String::new(),
     };
-    let draws = |runtime: &OrbitRuntime| {
+    let draws = |runtime: &Run| {
         let mut ticket = 16_u64;
         let mut drawn = BTreeMap::<String, usize>::new();
         let mut sources = Vec::new();
         for _ in 0..100 {
             let mut input = json!({ "task_ids": [task.id] });
             let writes = crew_pool::install_auto_crew_admission(
-                runtime.run(),
+                runtime,
                 "task_local_pipeline",
                 &mut input,
                 None,
@@ -97,7 +97,7 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
             .expect("admit");
             // Each admission applies its writes once its run is inserted.
             if let Some(writes) = writes {
-                crew_pool::apply_admission_task_writes(runtime.run(), writes);
+                crew_pool::apply_admission_task_writes(runtime, writes);
             }
             *drawn
                 .entry(input["crew"].as_str().unwrap_or_default().to_string())
@@ -206,8 +206,8 @@ fn a_claimed_leaf_redraws_an_automatic_crew_on_the_followers_own_pressure() {
         }
         json!({"task_ids": [TASK], "claimed_task": claimed})
     };
-    let resolved = |runtime: &OrbitRuntime, source: Option<&str>| {
-        crew_pool::resolve_crew_for_run_input(runtime.run(), &leaf(source), BundleCrews::Unanimous)
+    let resolved = |runtime: &Run, source: Option<&str>| {
+        crew_pool::resolve_crew_for_run_input(runtime, &leaf(source), BundleCrews::Unanimous)
             .expect("resolve the claimed leaf's crew")
             .name
     };
@@ -302,7 +302,7 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
     // Created before the pool exists, the task draws the whole pool.
     write("");
     let task = task::add_task(
-        (crate::composition::from_roots(&global, &workspace).expect("build runtime")).run(),
+        &crate::composition::from_roots(&global, &workspace).expect("build runtime"),
         crate::app::task::TaskAddParams {
             title: "Running drain pool fixture".into(),
             complexity: TaskComplexity::Medium,
@@ -317,6 +317,7 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
         .expect("capture the launch pools");
     let drain = |pools: serde_json::Value| {
         launch
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(
@@ -346,7 +347,7 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
         for _ in 0..100 {
             let mut input = json!({ "task_ids": [task.id] });
             crew_pool::install_auto_crew_admission(
-                runtime.run(),
+                &runtime,
                 "task_local_pipeline",
                 &mut input,
                 Some(parent),

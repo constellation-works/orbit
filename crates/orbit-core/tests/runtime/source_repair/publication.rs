@@ -22,7 +22,7 @@ fn same_pr_publication_retains_each_refused_observation() {
     let admitted: SourceRepairBinding = serde_json::from_value(binding.clone()).unwrap();
     let admission_hash = sha256_hex(serde_json::to_vec(&admitted).unwrap());
     let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         f.submit(binding.clone()),
     )
@@ -134,7 +134,7 @@ fn same_pr_publication_retains_each_refused_observation() {
         drop(stderr);
         std::fs::write(&f.answer, &response).unwrap();
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
             "pr_open",
             &json!({}),
             &input,
@@ -250,7 +250,7 @@ fn same_pr_publication_retains_each_refused_observation() {
         }
         orbit_core::app::run::write_run_state(f.runtime.stored(), id, &changed).unwrap();
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
             "pr_open",
             &json!({}),
             &input,
@@ -331,7 +331,7 @@ impl Publication {
         let f = Fixture::publication();
         let binding = f.inspect();
         let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-            f.runtime.run(),
+            &f.runtime,
             "orbit.workflow.run.resume",
             f.submit(binding),
         )
@@ -392,7 +392,7 @@ impl Publication {
 
     fn open(&self) -> Result<Value, orbit_common::OrbitError> {
         execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(self.f.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&self.f.runtime),
             "pr_open",
             &json!({}),
             &self.input,
@@ -671,7 +671,7 @@ fn publication_lag_refuses_changed_metadata_without_waiting() {
     let p = Publication::new();
     let secret = "private-password-marker";
     task::update_task_with_identity(
-        p.f.runtime.run(),
+        &p.f.runtime,
         &p.f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some(format!("{secret}{}", "x".repeat(20_000))),
@@ -763,7 +763,7 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                 match case {
                     "scope" => {
                         task::update_task_with_identity(
-                            runtime.run(),
+                            &runtime,
                             &task,
                             orbit_core::app::task::TaskUpdateParams {
                                 description: Some("unrelated work".into()),
@@ -776,7 +776,7 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                     }
                     "footprint" => {
                         task::update_task_with_identity(
-                            runtime.run(),
+                            &runtime,
                             &task,
                             orbit_core::app::task::TaskUpdateParams {
                                 context_files: Some(vec!["file:.gitignore".into()]),
@@ -789,7 +789,7 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                     }
                     "tags" => {
                         task::update_task_with_identity(
-                            runtime.run(),
+                            &runtime,
                             &task,
                             orbit_core::app::task::TaskUpdateParams {
                                 tags: Some(vec!["breaking-change".into()]),
@@ -801,21 +801,25 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                         .unwrap();
                     }
                     "hostile_authority" => {
-                        let mut run = orbit_core::test_support::EngineHost::new(runtime.run())
+                        let mut run = orbit_core::test_support::EngineHost::new(&runtime)
                             .get_job_run(&id)
                             .unwrap()
                             .unwrap();
                         run.input.as_mut().unwrap()["__source_repair"]["binding"]["schema_version"] =
                             json!(format!("private-password{}", "x".repeat(20_000)));
                         runtime
+                            .stored()
                             .sqlite_store()
                             .unwrap()
                             .write(|tx| {
-                                tx.job_run()
-                                    .put(&runtime.workspace_id().unwrap(), &run, None)
+                                tx.job_run().put(
+                                    &runtime.base().workspace_id().unwrap(),
+                                    &run,
+                                    None,
+                                )
                             })
                             .unwrap();
-                        let raw = orbit_core::test_support::EngineHost::new(runtime.run())
+                        let raw = orbit_core::test_support::EngineHost::new(&runtime)
                             .source_repair_admission(&id)
                             .unwrap_err()
                             .to_string();
@@ -823,7 +827,7 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                         assert!(raw.len() > 16_384);
                     }
                     "owner" => {
-                        orbit_core::test_support::EngineHost::new(runtime.run())
+                        orbit_core::test_support::EngineHost::new(&runtime)
                             .apply_task_automation_update(
                                 &task,
                                 orbit_engine::TaskAutomationUpdate {
@@ -987,7 +991,7 @@ fn publication_history_replays_legacy_notes_and_typed_decisions() {
         let note = json!({"schema_version":1,"run_id":p.id,"published_head":p.candidate,
             "successful_push":proof,"settling":{"reserved_delay_seconds":5,"decision":"waiting"}});
         let append = |entry| {
-            orbit_core::test_support::EngineHost::new(p.f.runtime.run())
+            orbit_core::test_support::EngineHost::new(&p.f.runtime)
                 .apply_task_automation_update(
                     &p.f.task,
                     orbit_engine::TaskAutomationUpdate {
@@ -1103,7 +1107,7 @@ fn publication_history_refuses_unreadable_reservations_without_note_fallback() {
             )),
             _ => unreachable!(),
         };
-        orbit_core::test_support::EngineHost::new(p.f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&p.f.runtime)
             .apply_task_automation_update(
                 &p.f.task,
                 orbit_engine::TaskAutomationUpdate {
@@ -1159,7 +1163,7 @@ fn repair_run_footprint_edits_refuse_and_host_widening_publishes() {
     let p = Publication::with_worker(|f, run, checkout| {
         let as_run = |input: Value| {
             HostEnvironment::run_tool_with_context(
-                &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&f.runtime),
                 "orbit.task.update",
                 input,
                 orbit_tools::ToolContext {

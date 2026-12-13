@@ -56,7 +56,7 @@ impl RunBindingView {
 /// are refused.
 pub(crate) fn require_operator_dispatch(core: &crate::Core) -> Result<(), OrbitError> {
     let process = CallerEnvelope::from_process_env(
-        core.runtime().base().env(),
+        core.base().env(),
         &orbit_types::tool::ToolSessionContext::default(),
     );
     let operator = core.caller() == crate::app::exec::Caller::CommandLine

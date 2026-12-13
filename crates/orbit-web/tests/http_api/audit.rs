@@ -629,6 +629,7 @@ fn callable_failures_reconcile_raw_classified_and_denied_rows_with_events() {
             }
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -777,6 +778,7 @@ fn record_modeled(
     event.role = role.into();
     fixture
         .runtime
+        .stored()
         .record_audit_event_with_invocation(
             &event,
             AuditInvocationFields {
@@ -869,7 +871,7 @@ fn inactive_tool_calls_are_denied_by_registry_and_audit_classifier() {
         || {
             let fixture = Fixture::new();
             let error = orbit_core::adapter::command::execute_tool_command(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.friction.list",
                 json!({"model":"codex"}),
                 None,

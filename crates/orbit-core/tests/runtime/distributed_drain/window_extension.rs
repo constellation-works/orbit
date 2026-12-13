@@ -31,7 +31,7 @@ fn timed_drain(pair: &Pair, deadline: DateTime<Utc>) -> String {
     drain
 }
 
-fn stamp_window(follower: &OrbitRuntime, drain: &str, deadline: DateTime<Utc>) {
+fn stamp_window(follower: &Run, drain: &str, deadline: DateTime<Utc>) {
     let mut state = orbit_core::app::run::read_run_state(follower.stored(), drain)
         .unwrap()
         .unwrap();
@@ -40,7 +40,7 @@ fn stamp_window(follower: &OrbitRuntime, drain: &str, deadline: DateTime<Utc>) {
 }
 
 fn extend(
-    follower: &OrbitRuntime,
+    follower: &Run,
     drain: &str,
     concurrency: Option<u32>,
 ) -> Result<DrainWindowExtensionChange, OrbitError> {
@@ -60,7 +60,7 @@ fn extend(
 
 /// The drain's own window answer for the stamp its loop echoes.
 fn window(pair: &Pair, drain: &str, echoed: DateTime<Utc>) -> Value {
-    orbit_core::test_support::EngineHost::new(pair.follower.run())
+    orbit_core::test_support::EngineHost::new(&pair.follower)
         .run_deterministic(
             "drain_window",
             &json!({}),
@@ -162,7 +162,7 @@ fn a_closed_pull_window_ends_the_drain_and_refuses_a_later_extension() {
     let open = Utc::now() + Duration::minutes(10);
     let stopped = timed_drain(&pair, open);
     orbit_core::app::run::stop_workspace_auto_admissions(
-        pair.follower.run(),
+        &pair.follower,
         orbit_core::app::run::DrainAdmissionsStopRequest {
             actor: "operator",
             source: "run_auto_stop",

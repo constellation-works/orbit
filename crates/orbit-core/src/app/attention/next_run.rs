@@ -86,7 +86,7 @@ pub(super) fn next_card(
     kind: &str,
     also: Option<usize>,
 ) -> Result<Value, OrbitError> {
-    let rt = core.runtime();
+    let rt = core.run()?;
     let (next, tool, input) = current_call(core, item_id, kind, also)?;
     let dry_run = rt
         .dry_run_tool(&tool, &input, operator_session(rt.base()))
@@ -112,7 +112,7 @@ pub(super) fn next_card(
 /// Run the pressed next-step call once as the operator, when the fresh read
 /// of `item_id` for `kind` still names the exact call the card showed.
 pub(super) fn run_next(core: &Core, press: AttentionNextPress<'_>) -> Result<Value, OrbitError> {
-    let rt = core.runtime();
+    let rt = core.run()?;
     let AttentionNextPress {
         item_id,
         kind,
@@ -178,7 +178,7 @@ fn current_call(
     kind: &str,
     also: Option<usize>,
 ) -> Result<(AttentionNext, String, Value), OrbitError> {
-    let rt = core.runtime();
+    let rt = core.run()?;
     let item_id = item_id.trim();
     if item_id.is_empty() {
         return Err(OrbitError::InvalidInput(

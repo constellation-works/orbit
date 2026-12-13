@@ -16,7 +16,7 @@ const EXEMPT_TAGS: [&str; 3] = ["no-diff-expected", "no-diff-needed", "no-pilot"
 
 fn tag(workspace: &Workspace, task: &Task, tag: &str) {
     task::update_task_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         TaskUpdateParams {
             tags: Some(vec![tag.into()]),
@@ -80,16 +80,16 @@ fn editing_an_exempt_task_starts_no_pilot() {
             tag(&workspace, &task, exempt);
         }
         let now = Utc::now();
-        evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
+        evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
         orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.update",
             json!({"id": task.id, "model": "codex", "description": "Changed requirements."}),
         )
         .unwrap();
-        evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
+        evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
         let due = evaluate_routine(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &routine,
             false,
             now + Duration::minutes(11),
@@ -99,7 +99,7 @@ fn editing_an_exempt_task_starts_no_pilot() {
         if let Some(attempt) = &members.active {
             // Cancel before asserting so a failure leaves nothing running.
             if let Some(run_id) = &attempt.action_id {
-                orbit_core::app::run::cancel_job_run(workspace.runtime.run(), run_id).unwrap();
+                orbit_core::app::run::cancel_job_run(&workspace.runtime, run_id).unwrap();
             }
         }
         if exempt == "none" {
@@ -122,7 +122,7 @@ fn explicit_submission_refuses_exempt_tasks() {
         tag(&workspace, &task, exempt);
 
         let refused = orbit_core::app::run::submit_explicit_task_pilot(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &task.id,
             Some("operator"),
             JobRunTrigger::cli(),

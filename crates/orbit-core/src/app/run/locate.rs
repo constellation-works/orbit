@@ -25,7 +25,7 @@ pub struct RunLookup<'a> {
 
 impl RunLookup<'_> {
     fn locate(&self, reader: &Core, settle: bool) -> Result<Located, LookupError> {
-        let reader = reader.runtime();
+        let reader = reader.run()?;
         let read = |rt: &Run| {
             if settle {
                 crate::app::run::show_job_run(rt, self.id)
@@ -60,7 +60,7 @@ impl RunLookup<'_> {
                 .ok_or_else(|| LookupError::Ambiguous(holders.clone()))?,
         };
         if let Some(core) = (self.open)(chosen) {
-            let rt = core.runtime();
+            let rt = core.run()?;
             return Ok(Located::Registered(rt.clone(), Box::new(read(rt)?)));
         }
         crate::app::run::recorded_job_run(reader.stored(), chosen, self.id)?

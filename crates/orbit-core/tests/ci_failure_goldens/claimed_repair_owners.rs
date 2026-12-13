@@ -14,7 +14,7 @@ const INDEPENDENT: &str = "error: independent landing regression";
 
 const REPAIRED_DETAIL: &str = "error: repair-covered regression at this checkout";
 
-fn receipts(runtime: &OrbitRuntime, owner: &str, prefix: &str) -> Vec<String> {
+fn receipts(runtime: &Run, owner: &str, prefix: &str) -> Vec<String> {
     task::get_task_artifacts(runtime.stored(), owner)
         .unwrap()
         .into_iter()
@@ -23,7 +23,7 @@ fn receipts(runtime: &OrbitRuntime, owner: &str, prefix: &str) -> Vec<String> {
         .collect()
 }
 
-fn observation_comments(runtime: &OrbitRuntime, owner: &str) -> Vec<String> {
+fn observation_comments(runtime: &Run, owner: &str) -> Vec<String> {
     task::get_task_comments(runtime.stored(), owner)
         .unwrap()
         .into_iter()
@@ -48,14 +48,14 @@ fn deferred_run_ids(output: &Value, owner: &str) -> Vec<Value> {
 
 /// A compiler owner claimed by a follower, as filed by an earlier sweep.
 fn claimed_compiler_owner(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     commit: &str,
 ) -> (String, orbit_store::contract::ExecutionClaim) {
     let log = compiler_log("E0433", LOG_MESSAGE, LOG_PATH, 277, 25);
     let first = file(runtime, vec![failure(&log, 0, commit)]);
     let owner = first["filed"][0]["task_id"].as_str().unwrap().to_string();
     task::update_task_as_human(
-        runtime.run(),
+        runtime,
         &owner,
         TaskUpdateParams {
             plan: Some("Reproduce the compiler error and repair its source.".into()),
@@ -171,7 +171,7 @@ fn partly_retained_compiler_observation_completes_on_settlement() {
         commits[1]
     );
     task::update_task_as_human(
-        runtime.run(),
+        &runtime,
         &owner,
         TaskUpdateParams {
             comment: Some(comment.clone()),
@@ -229,7 +229,7 @@ fn partly_retained_compiler_observation_completes_on_settlement() {
 
 /// Make `owner` a completed repair whose evidence covers `run` at `tested`.
 fn record_verified_repair(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     owner: &str,
     failure_key: &str,
     run: &Value,
@@ -239,7 +239,7 @@ fn record_verified_repair(
     use orbit_common::security::release::sha256_hex;
     use orbit_types::task::TaskArtifact;
     use orbit_types::workflow::{JobRunState, PipelineState};
-    let mut job = orbit_core::test_support::EngineHost::new(runtime.run())
+    let mut job = orbit_core::test_support::EngineHost::new(runtime)
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -250,11 +250,12 @@ fn record_verified_repair(
         .unwrap();
     job.state = JobRunState::Success;
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &job, None)
+                .put(&runtime.base().workspace_id().unwrap(), &job, None)
         })
         .unwrap();
     let mut state = PipelineState::new(
@@ -300,7 +301,7 @@ fn record_verified_repair(
     })
     .to_string();
     task::update_task_as_human(
-        runtime.run(),
+        runtime,
         owner,
         TaskUpdateParams {
             // Only the verified evidence may cover it, not the brief's text.
@@ -316,7 +317,7 @@ fn record_verified_repair(
         "human:fixture".into(),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             owner,
             TaskAutomationUpdate {
@@ -340,7 +341,7 @@ fn repair_receipt_on_a_claimed_owner_waits_for_settlement() {
     let mut branch = crate::git_test_support::command();
     let created = branch
         .args(["branch", "agent-main", landed])
-        .current_dir(&runtime.paths().repo_root)
+        .current_dir(&runtime.base().paths().repo_root)
         .output()
         .unwrap();
     assert!(created.status.success(), "{created:?}");
@@ -377,7 +378,8 @@ fn repair_receipt_on_a_claimed_owner_waits_for_settlement() {
 
     // A claim settles only on an in-progress task; a completed owner carries
     // one when a reopen races the sweep. Replay that reopen under the same claim.
-    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
     connection
         .execute(
             "DELETE FROM task_coordination_rows WHERE row_id = ?1",

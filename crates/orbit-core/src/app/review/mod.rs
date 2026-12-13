@@ -278,14 +278,13 @@ impl App for ReviewApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::ClaimConsole {
                 task_id,
                 state,
                 detail,
             } => Outcome::ClaimConsole(handoff::distributed_claim_console_filtered(
-                runtime,
+                core.run()?,
                 task_id.as_deref(),
                 state,
                 detail,

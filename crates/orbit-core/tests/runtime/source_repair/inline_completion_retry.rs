@@ -26,8 +26,9 @@ pub(super) fn audit_started(f: &Fixture, run: &JobRun, step: &str) {
         kind,
     };
     f.runtime
+        .stored()
         .insert_v2_audit_event(&orbit_core::test_support::V2AuditEventInsertParams {
-            workspace_id: f.runtime.workspace_id().unwrap(),
+            workspace_id: f.runtime.base().workspace_id().unwrap(),
             event_id: event.envelope.event_id.clone(),
             source: "v2_envelope".into(),
             schema_version: 1,
@@ -197,7 +198,7 @@ fn supported_retry_refuses_source_audits_and_mutation_history() {
         if case == "source audit" {
             audit_started(&f, &retry, "implement");
         } else {
-            orbit_core::test_support::EngineHost::new(f.runtime.run())
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .apply_task_automation_update(
                     &f.task,
                     TaskAutomationUpdate {
@@ -229,9 +230,10 @@ fn supported_retry_requires_unique_complete_host_grant_history() {
     let (f, _, held) = supported_incident();
     let events = f
         .runtime
+        .base()
         .global_root()
         .join("tasks/workspaces")
-        .join(f.runtime.workspace_id().unwrap())
+        .join(f.runtime.base().workspace_id().unwrap())
         .join(&f.task)
         .join(orbit_types::task::TASK_EVENTS_FILE_NAME);
     let original = std::fs::read_to_string(&events).unwrap();
@@ -286,6 +288,7 @@ fn supported_retry_requires_unique_complete_host_grant_history() {
     }
     f.inspect();
     f.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {

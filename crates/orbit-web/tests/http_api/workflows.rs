@@ -160,7 +160,7 @@ wf_test!(
         fixture.save_run(&resume);
         let server = fixture.server(false);
         let before =
-            orbit_core::app::run::list_job_runs(fixture.runtime.run(), JobRunListParams::default())
+            orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
                 .unwrap();
         // Repeated clicks must continue naming the incumbent, without another receipt.
         for _ in 0..2 {
@@ -170,7 +170,7 @@ wf_test!(
             check!(payload, "/run_id": resume.run_id, "/source_run_id": source.run_id);
         }
         let after =
-            orbit_core::app::run::list_job_runs(fixture.runtime.run(), JobRunListParams::default())
+            orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
                 .unwrap();
         eq!(after => before, "refused ship/resume clicks must not persist or change any run");
     }
@@ -448,7 +448,7 @@ fn saved_state(fixture: &Fixture, run_id: &str) -> Option<PipelineState> {
 }
 
 fn show_run(fixture: &Fixture, run_id: &str) -> JobRun {
-    orbit_core::app::run::show_job_run(fixture.runtime.run(), run_id).unwrap()
+    orbit_core::app::run::show_job_run(&fixture.runtime, run_id).unwrap()
 }
 
 fn fixture_task(
@@ -459,9 +459,13 @@ fn fixture_task(
     file: &str,
     crew: Option<&str>,
 ) -> Task {
-    std::fs::write(fixture.runtime.paths().repo_root.join(file), "fixture\n").unwrap();
+    std::fs::write(
+        fixture.runtime.base().paths().repo_root.join(file),
+        "fixture\n",
+    )
+    .unwrap();
     task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: title.into(),
             description: format!("Readiness fixture: {title}"),
@@ -490,7 +494,7 @@ fn run_ids(fixture: &Fixture) -> BTreeSet<String> {
 }
 
 fn listed_runs(fixture: &Fixture) -> Vec<JobRun> {
-    orbit_core::app::run::list_job_runs(fixture.runtime.run(), JobRunListParams::default()).unwrap()
+    orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default()).unwrap()
 }
 
 wf_test!(
@@ -693,8 +697,8 @@ wf_test!(
         let fixture = Fixture::new();
         let server = fixture.server(true);
         let jobs = JobRuns::shared(
-            fixture.runtime.sqlite_store().unwrap(),
-            fixture.runtime.workspace_id().unwrap(),
+            fixture.runtime.stored().sqlite_store().unwrap(),
+            fixture.runtime.base().workspace_id().unwrap(),
         );
         let cancel_path = |run_id: &str| format!("/api/runs/{run_id}/cancel?workspace={WS}");
         let cancel_audits = |run_id: &str| {
@@ -883,11 +887,13 @@ wf_test!(
         perr!(operator.send("POST", &path, json!({"claim_token": 1})) => "invalid type");
         let grant = fixture
             .runtime
+            .stored()
             .stores()
             .task_reservations()
             .acquire_workspace_claim(fixture_store::contract::WorkspaceClaimAcquireParams {
                 workspace_orbit_dir: fixture
                     .runtime
+                    .base()
                     .paths()
                     .orbit_dir
                     .to_string_lossy()
@@ -932,11 +938,12 @@ wf_test!(failed_pull_protocol_is_visible_after_terminalization, {
     fixture.save_run(&run);
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run().put_step(
-                &fixture.runtime.workspace_id().unwrap(),
+                &fixture.runtime.base().workspace_id().unwrap(),
                 &run.run_id,
                 &run.steps[0],
             )
@@ -1201,13 +1208,15 @@ fn readiness_task(
 fn hold_for_red_base(fixture: &Fixture, task: &str, hold: &BaselineRedHold) {
     let runtime = &fixture.runtime;
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
-        &fixture_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
+        &fixture_store::maintenance::task_registry::task_registry_path(
+            &runtime.base().global_root(),
+        ),
     )
     .unwrap();
     fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        runtime.workspace_id().unwrap(),
-        runtime.sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap()
     .task
@@ -1325,9 +1334,13 @@ wf_test!(
     {
         let fixture = Fixture::new();
         let file = "no-drain.rs";
-        std::fs::write(fixture.runtime.paths().repo_root.join(file), "fixture\n").unwrap();
+        std::fs::write(
+            fixture.runtime.base().paths().repo_root.join(file),
+            "fixture\n",
+        )
+        .unwrap();
         let task = task::add_task(
-            fixture.runtime.run(),
+            &fixture.runtime,
             TaskAddParams {
                 title: "no-drain wording fixture".into(),
                 description: "A no-drain task with a recorded hold.".into(),
@@ -1492,7 +1505,7 @@ fn held_worker_credential() -> orbit_common::test_env::ScopedEnv {
 
 fn backlog_task(fixture: &Fixture, title: &str, tags: &[&str]) -> Task {
     task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: title.into(),
             description: "submission notice fixture".into(),

@@ -194,7 +194,7 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
                 // but without this attempt's dispatch key. Worker/foreign labels
                 // and a terminal status cannot substitute for the exact binding.
                 ReviewGate::record_handoff_landing(
-                    &orbit_core::test_support::EngineHost::new(runtime.run()),
+                    &orbit_core::test_support::EngineHost::new(runtime),
                     &orbit_engine::HandoffLandingUpdate {
                         handoff_id: request.handoff_id.clone(),
                         step: orbit_engine::HandoffLandingStep::Stop { repairable: false },
@@ -258,7 +258,7 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
         );
         if matches!(case, "missing" | "foreign" | "missing_with_intent") {
             assert!(
-                landing::land_handoff(runtime.run(), &request.handoff_id).is_err(),
+                landing::land_handoff(runtime, &request.handoff_id).is_err(),
                 "the shared dispatch boundary also refuses {case} evidence"
             );
             assert_eq!(
@@ -283,7 +283,7 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
 fn publish_retry_intent(owner: &OwnerLocal, prior: &LandingAttempt) {
     let accepted = owner.accepted(&prior.claim_id);
     ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner.pair.wire.owner.run()),
+        &orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner),
         &orbit_engine::HandoffLandingUpdate {
             handoff_id: prior.handoff_id.clone(),
             step: orbit_engine::HandoffLandingStep::PublishIntent {
@@ -412,12 +412,14 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
 
     // Read the durable outcome even if the tool loses its successful reply.
     let boundary = orbit_store::TaskCoordination::open(
-        runtime.sqlite_store().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
         orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-            &orbit_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
+            &orbit_store::maintenance::task_registry::task_registry_path(
+                &runtime.base().global_root(),
+            ),
         )
         .unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     )
     .unwrap();
     let receipt = boundary
@@ -498,21 +500,21 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
 }
 
 fn retry_tool(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &orbit_types::workflow::handoff::LandingRetryRequest,
     capability: McpCapability,
 ) -> Result<Value, OrbitError> {
     let mut input = serde_json::to_value(request).unwrap();
-    input["workspace"] = json!(runtime.workspace_id().unwrap());
+    input["workspace"] = json!(runtime.base().workspace_id().unwrap());
     retry_tool_input(runtime, input, capability)
 }
 
 fn retry_tool_input(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     capability: McpCapability,
 ) -> Result<Value, OrbitError> {
-    orbit_core::test_support::EngineHost::new(runtime.run()).run_tool_with_context(
+    orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
         "orbit.task.retry_handoff",
         input,
         ToolContext {
@@ -570,7 +572,7 @@ fn retry_fixture_with_evidence(
     let accepted = owner.accepted(&owner.claim_of(&leaf));
     if stop {
         ReviewGate::record_handoff_landing(
-            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            &orbit_core::test_support::EngineHost::new(runtime),
             &orbit_engine::HandoffLandingUpdate {
                 handoff_id: accepted.handoff_id.clone(),
                 step: orbit_engine::HandoffLandingStep::Stop { repairable: false },
@@ -620,7 +622,7 @@ fn competing_operator_retries_reserve_one_attempt_and_refuse_stale_inputs() {
         ("head_override", json!("a".repeat(40))),
     ] {
         let mut input = serde_json::to_value(&request).unwrap();
-        input["workspace"] = json!(runtime.workspace_id().unwrap());
+        input["workspace"] = json!(runtime.base().workspace_id().unwrap());
         input[field] = value;
         assert!(
             retry_tool_input(runtime, input, McpCapability::Operator).is_err(),
@@ -752,7 +754,7 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
             owner.workers.persisted_only(&run.run_id);
             run.run_id
         } else {
-            let recovered = landing::dispatch_landing_requests(runtime.run())
+            let recovered = landing::dispatch_landing_requests(runtime)
                 .unwrap()
                 .remove(0);
             assert_eq!(recovered.attempt, stopped.attempt + 1);
@@ -778,7 +780,7 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
                 .mark_job_run_running(&run_id, Utc::now(), std::process::id())
                 .unwrap();
             ReviewGate::record_handoff_landing(
-                &orbit_core::test_support::EngineHost::new(runtime.run()),
+                &orbit_core::test_support::EngineHost::new(runtime),
                 &orbit_engine::HandoffLandingUpdate {
                     handoff_id: request.handoff_id.clone(),
                     step: orbit_engine::HandoffLandingStep::PublishIntent {
@@ -854,7 +856,7 @@ fn revoked_changed_and_repair_pending_handoffs_refuse_operator_retry() {
                 );
             }
             "repair_pending" => {
-                landing::land_handoff(runtime.run(), &request.handoff_id).unwrap();
+                landing::land_handoff(runtime, &request.handoff_id).unwrap();
                 owner.base_moves(MOVED);
                 owner.land(&task).unwrap_err();
                 assert_eq!(owner.claim_phase(&stopped.claim_id), "repair_pending");

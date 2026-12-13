@@ -31,7 +31,7 @@ fn repair_reviewed_publication(f: Fixture, landing: bool) {
     assert_eq!(binding["pull_request"], "17");
     assert!(
         orbit_core::app::run::submit_resume_run(
-            f.runtime.run(),
+            &f.runtime,
             &f.source.run_id,
             Some("operator"),
             None
@@ -39,7 +39,7 @@ fn repair_reviewed_publication(f: Fixture, landing: bool) {
         .is_err()
     );
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        f.runtime.run(),
+        &f.runtime,
         "orbit.workflow.run.resume",
         f.submit(binding),
     )
@@ -69,7 +69,7 @@ fn repair_reviewed_publication(f: Fixture, landing: bool) {
     changed.pipeline[settle]["reviewed_head_sha"] = json!(f.base);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &changed).unwrap();
     let error = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
         &json!({}),
         &json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"]}),
@@ -202,7 +202,7 @@ fn unvalidated_landing_correction_is_repaired_on_its_pr() {
         orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &f.state)
             .unwrap();
         let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-            f.runtime.run(),
+            &f.runtime,
             "orbit.workflow.run.resume",
             f.request("inspect"),
         )
@@ -354,7 +354,7 @@ fn tampered_reviewer_publications_refuse_before_reservation() {
                 ("submit", f.submit(binding.clone())),
             ] {
                 let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-                    f.runtime.run(),
+                    &f.runtime,
                     "orbit.workflow.run.resume",
                     input,
                 )
@@ -389,7 +389,7 @@ crate::scenario_table!(
 /// Admit the next owner attempt as the task's automation does, then run its
 /// worktree setup. Returns the attempt's run id and setup output.
 fn owner_attempt(f: &Fixture) -> (String, Value) {
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -410,7 +410,7 @@ fn owner_resume(
     setup: &Value,
 ) -> Result<Value, orbit_common::OrbitError> {
     execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
         &json!({}),
         &json!({

@@ -5,7 +5,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::{FileLockOptions, with_exclusive_file_lock_options};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::with_review_evidence_completion;
 use orbit_engine::Dispatch;
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
@@ -130,7 +130,7 @@ fn a_findings_transition_rechecks_the_hold_under_the_task_lock() {
 /// Uses the same mutation paths as the stale-before-check cases. Raw hold bytes
 /// model a system-owned replacement; operator APIs cannot replace that artifact.
 fn apply_findings_change(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     replacement: &ReviewEvidenceHold,
     change: &str,
@@ -138,7 +138,7 @@ fn apply_findings_change(
     match change {
         "meaning" => {
             task::update_task_as_human(
-                runtime.run(),
+                runtime,
                 task_id,
                 TaskUpdateParams {
                     description: Some("An operator changed the task meaning".into()),
@@ -148,6 +148,7 @@ fn apply_findings_change(
             )?;
         }
         "hold" => runtime
+            .stored()
             .stores()
             .tasks()
             .with_task_write_lock(task_id, &mut || {
@@ -156,26 +157,30 @@ fn apply_findings_change(
             })?,
         "decision" => {
             let status = task::get_task(runtime.stored(), task_id)?.status;
-            runtime.stores().task_history().update_task_history(
-                task_id,
-                orbit_store::contract::TaskHistoryUpdateParams {
-                    actor: "system".into(),
-                    append_history: vec![TaskHistoryEntry {
-                        actor: None,
-                        at: Utc::now(),
-                        by: "system".into(),
-                        event: "review_replaced".into(),
-                        note: None,
-                        from_status: Some(status),
-                        to_status: Some(status),
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    }],
-                    ..Default::default()
-                },
-            )?;
+            runtime
+                .stored()
+                .stores()
+                .task_history()
+                .update_task_history(
+                    task_id,
+                    orbit_store::contract::TaskHistoryUpdateParams {
+                        actor: "system".into(),
+                        append_history: vec![TaskHistoryEntry {
+                            actor: None,
+                            at: Utc::now(),
+                            by: "system".into(),
+                            event: "review_replaced".into(),
+                            note: None,
+                            from_status: Some(status),
+                            to_status: Some(status),
+                            operation_id: None,
+                            decision: None,
+                            surface: None,
+                            caller: None,
+                        }],
+                        ..Default::default()
+                    },
+                )?;
         }
         "none" => {}
         _ => unreachable!(),
@@ -226,13 +231,14 @@ fn assert_findings_writer_exclusion(change: &'static str, test: &str) {
         line: Some(42),
         code_flow: vec![],
     };
-    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
     // This is the stable target that the task bundle's writers share. Using
     // their re-entrant lock helper lets the worker attempt the real update with
     // a zero-wait acquisition policy, instead of inferring exclusion from how
     // long a scheduled thread has been silent. No extra lock protects the test.
     let lock_target = registry
-        .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), &task_id)
+        .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), &task_id)
         .unwrap()
         .with_extension("bundle");
     let deadline = orbit_common::test_env::FIXTURE_STEP_DEADLINE;
@@ -341,7 +347,7 @@ fn assert_findings_writer_exclusion(change: &'static str, test: &str) {
 }
 
 fn fulfil_findings(fixture: &Fixture, hold: &ReviewEvidenceHold) -> Value {
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "fulfil_review_evidence",
             &json!({}),

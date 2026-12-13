@@ -239,7 +239,7 @@ fn required_labels_host_wait(
 }
 
 /// The named wait for a task no live host can run for its labels, read
-/// against `hosts` (see [`OrbitRuntime::fleet_label_hosts`]), or `None` when
+/// against `hosts` (see [`fleet_label_hosts`]), or `None` when
 /// the task requires no label or a live eligible host carries them all.
 /// Grants restrict eligible hosts to the owner, even if followers carry the
 /// required labels. This also feeds the batched task show/list readout.

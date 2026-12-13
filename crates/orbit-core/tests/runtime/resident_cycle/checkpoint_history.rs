@@ -8,6 +8,7 @@ use super::*;
 /// earlier build or a damaged row wrote it.
 fn seed_cycle_change(fx: &Fixture, mandate: &str, at: DateTime<Utc>, note: &str) {
     fx.runtime
+        .stored()
         .stores()
         .task_history()
         .update_task_history(
@@ -119,24 +120,23 @@ fn live_cycle_history_keeps_its_encoding_and_reads_fail_closed_or_tolerant() {
 
     // The previous start is the live cycle: a stale expectation is refused and
     // the matching one clears it, leaving the clear as JSON `null`.
-    let stale = resident::set_resident_live_cycle(fx.runtime.run(), &mandate, None, None)
+    let stale = resident::set_resident_live_cycle(&fx.runtime, &mandate, None, None)
         .unwrap_err()
         .to_string();
     assert!(stale.contains("resident_cycle_stale"), "{stale}");
-    resident::set_resident_live_cycle(fx.runtime.run(), &mandate, Some("cycle-old"), None).unwrap();
+    resident::set_resident_live_cycle(&fx.runtime, &mandate, Some("cycle-old"), None).unwrap();
     assert_eq!(latest_cycle_note(&fx, &mandate), "null");
 
     // A publication stores the lease object as its note; a reused id is refused
     // across the clear.
     let fresh = lease("cycle-fresh");
-    resident::set_resident_live_cycle(fx.runtime.run(), &mandate, None, Some(&fresh)).unwrap();
+    resident::set_resident_live_cycle(&fx.runtime, &mandate, None, Some(&fresh)).unwrap();
     assert_eq!(
         latest_cycle_note(&fx, &mandate),
         serde_json::to_string(&fresh).unwrap()
     );
-    resident::set_resident_live_cycle(fx.runtime.run(), &mandate, Some("cycle-fresh"), None)
-        .unwrap();
-    let reused = resident::set_resident_live_cycle(fx.runtime.run(), &mandate, None, Some(&old))
+    resident::set_resident_live_cycle(&fx.runtime, &mandate, Some("cycle-fresh"), None).unwrap();
+    let reused = resident::set_resident_live_cycle(&fx.runtime, &mandate, None, Some(&old))
         .unwrap_err()
         .to_string();
     assert!(reused.contains("cannot be reused"), "{reused}");
@@ -145,7 +145,7 @@ fn live_cycle_history_keeps_its_encoding_and_reads_fail_closed_or_tolerant() {
     // nor a publication may proceed past it.
     seed_cycle_change(&fx, &mandate, now - Duration::hours(23), "{\"cycle\":");
     for next in [None, Some(&lease("cycle-blocked"))] {
-        let unreadable = resident::set_resident_live_cycle(fx.runtime.run(), &mandate, None, next)
+        let unreadable = resident::set_resident_live_cycle(&fx.runtime, &mandate, None, next)
             .unwrap_err()
             .to_string();
         assert!(
@@ -157,12 +157,12 @@ fn live_cycle_history_keeps_its_encoding_and_reads_fail_closed_or_tolerant() {
     // Behind a valid clear the malformed row is skipped: the reuse scan still
     // refuses the old id and admits a fresh one.
     seed_cycle_change(&fx, &mandate, now - Duration::hours(22), "null");
-    let reused = resident::set_resident_live_cycle(fx.runtime.run(), &mandate, None, Some(&old))
+    let reused = resident::set_resident_live_cycle(&fx.runtime, &mandate, None, Some(&old))
         .unwrap_err()
         .to_string();
     assert!(reused.contains("cannot be reused"), "{reused}");
     let next = lease("cycle-next");
-    resident::set_resident_live_cycle(fx.runtime.run(), &mandate, None, Some(&next)).unwrap();
+    resident::set_resident_live_cycle(&fx.runtime, &mandate, None, Some(&next)).unwrap();
     assert_eq!(
         latest_cycle_note(&fx, &mandate),
         serde_json::to_string(&next).unwrap()
@@ -170,9 +170,8 @@ fn live_cycle_history_keeps_its_encoding_and_reads_fail_closed_or_tolerant() {
 
     // Activation is the earliest readable start, so the mandate has been active
     // for 84 hours (4 whole days), not since the latest start.
-    resident::set_resident_live_cycle(fx.runtime.run(), &mandate, Some("cycle-next"), None)
-        .unwrap();
-    let report = resident::resident_metrics(fx.runtime.run(), Some(&mandate), None, None).unwrap();
+    resident::set_resident_live_cycle(&fx.runtime, &mandate, Some("cycle-next"), None).unwrap();
+    let report = resident::resident_metrics(&fx.runtime, Some(&mandate), None, None).unwrap();
     let entry = report["mandates"]
         .as_array()
         .unwrap()
@@ -246,6 +245,7 @@ fn checkpoint_notes_refuse_non_delta_length_without_losing_legacy_history() {
         legacy["cycle"] = json!(format!("legacy-cycle-{index}"));
         legacy["run_id"] = json!(format!("legacy-run-{index}"));
         fx.runtime
+            .stored()
             .stores()
             .task_history()
             .update_task_history(
@@ -637,7 +637,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             "outcome": "progress"
         }),
     );
-    let finished = resident::finish_resident_cycle(fx.runtime.run(), &recovery_run).unwrap();
+    let finished = resident::finish_resident_cycle(&fx.runtime, &recovery_run).unwrap();
     assert_eq!(finished["synthesized"], false, "{finished}");
     assert_eq!(
         checkpoints_for_cycle(recovery_brief["cycle"].as_str().unwrap()).len(),
@@ -691,7 +691,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     )
     .unwrap_err();
     assert!(notes_refusal.contains("`notes`"), "{notes_refusal}");
-    let finalize_result = resident::finish_resident_cycle(fx.runtime.run(), &finalize_run).unwrap();
+    let finalize_result = resident::finish_resident_cycle(&fx.runtime, &finalize_run).unwrap();
     assert_eq!(finalize_result["synthesized"], true, "{finalize_result}");
     let finalize_checkpoints = checkpoints_for_cycle(&finalize_cycle);
     assert_eq!(finalize_checkpoints.len(), 1);
@@ -762,7 +762,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             status: orbit_types::telemetry::AuditEventStatus::Failure,
             exit_code: 1,
             duration_ms: 12,
-            working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
+            working_directory: fx.runtime.base().paths().repo_root.to_string_lossy().into_owned(),
             arguments_json: None,
             stdout_truncated: None,
             stderr_truncated: None,
@@ -773,7 +773,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             host: None,
             pid: std::process::id(),
             session_id: None,
-            workspace_id: Some(fx.runtime.workspace_id().unwrap()),
+            workspace_id: Some(fx.runtime.base().workspace_id().unwrap()),
             caller_machine_id: None,
             caller_machine_name: None,
             process_machine_id: None,
@@ -790,8 +790,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
         },
     )
     .unwrap();
-    let audit_finalize =
-        resident::finish_resident_cycle(fx.runtime.run(), &audit_dead_run).unwrap();
+    let audit_finalize = resident::finish_resident_cycle(&fx.runtime, &audit_dead_run).unwrap();
     assert_eq!(audit_finalize["synthesized"], true, "{audit_finalize}");
     let audit_checkpoints = checkpoints_for_cycle(&audit_dead_cycle);
     assert_eq!(audit_checkpoints.len(), 1);
@@ -828,7 +827,13 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             status: orbit_types::telemetry::AuditEventStatus::Denied,
             exit_code: 1,
             duration_ms: 5,
-            working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
+            working_directory: fx
+                .runtime
+                .base()
+                .paths()
+                .repo_root
+                .to_string_lossy()
+                .into_owned(),
             arguments_json: None,
             stdout_truncated: None,
             stderr_truncated: None,
@@ -839,7 +844,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             host: None,
             pid: std::process::id(),
             session_id: None,
-            workspace_id: Some(fx.runtime.workspace_id().unwrap()),
+            workspace_id: Some(fx.runtime.base().workspace_id().unwrap()),
             caller_machine_id: None,
             caller_machine_name: None,
             process_machine_id: None,
@@ -856,8 +861,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
         },
     )
     .unwrap();
-    let stale_finalize =
-        resident::finish_resident_cycle(fx.runtime.run(), &stale_audit_run).unwrap();
+    let stale_finalize = resident::finish_resident_cycle(&fx.runtime, &stale_audit_run).unwrap();
     assert_eq!(stale_finalize["synthesized"], true, "{stale_finalize}");
     let stale_checkpoints = checkpoints_for_cycle(&stale_audit_cycle);
     assert_eq!(stale_checkpoints.len(), 1);
@@ -1073,7 +1077,7 @@ fn still_live_invalid_checkpoint_correction_preserves_prior_actions_once() {
         run_state.resident_checkpoint_refusal.is_none(),
         "accepted retry clears the pending refusal"
     );
-    let finished = resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     assert_eq!(finished["synthesized"], false, "{finished}");
 }
 

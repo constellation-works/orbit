@@ -8,7 +8,7 @@
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_core::test_support::fixture_engine::blocked_workflow_failure_update;
@@ -31,8 +31,8 @@ struct Routed {
     bravo: Install,
     remote_task: String,
     local_task: String,
-    local_runtime: OrbitRuntime,
-    remote_runtime: OrbitRuntime,
+    local_runtime: Run,
+    remote_runtime: Run,
 }
 
 impl Routed {
@@ -256,19 +256,19 @@ fn parse(stdout: &[u8], args: &[&str]) -> Value {
 
 // Setup and state probes use the owning public runtime; the routed CLI/MCP
 // calls below still exercise parsing, transport, output and refusals.
-fn owner_runtime(home: &Path, repo: &Path) -> OrbitRuntime {
+fn owner_runtime(home: &Path, repo: &Path) -> Run {
     orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
         global_root: home.join(".orbit"),
         shared_root: repo.join(".orbit"),
         local_root: repo.join(".orbit"),
     })
-    .map(orbit_core::composition::Opening::into_runtime)
+    .and_then(orbit_core::composition::Opening::into_run)
     .expect("registered fixture owner runtime")
 }
 
-fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
+fn add_task(runtime: &Run, title: &str) -> String {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             complexity: TaskComplexity::Low,
@@ -280,7 +280,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
     .to_string()
 }
 
-fn comments_in(runtime: &OrbitRuntime, id: &str) -> Vec<String> {
+fn comments_in(runtime: &Run, id: &str) -> Vec<String> {
     task::get_task_comments(runtime.stored(), id)
         .expect("owning task comments")
         .into_iter()
@@ -293,7 +293,7 @@ fn task_show_projections_match_the_owning_host() {
     let remote = routed.remote_task.as_str();
     let selector = routed.bravo_selector();
     task::update_task_with_identity(
-        routed.remote_runtime.run(),
+        &routed.remote_runtime,
         remote,
         TaskUpdateParams {
             comment: Some("a comment for the array projection".into()),
@@ -398,8 +398,8 @@ fn task_show_projections_match_the_owning_host() {
 
 /// A run-blocked task with a recorded final-recovery decision. The decision
 /// does not replace the workflow-failure block `next_step` reads.
-fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_id: &str) {
-    orbit_core::test_support::EngineHost::new(runtime.run())
+fn block_with_final_recovery(runtime: &Run, repo: &Path, id: &str, run_id: &str) {
+    orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             id,
             TaskAutomationUpdate {
@@ -416,7 +416,7 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
     let task = task::get_task(runtime.stored(), id).unwrap();
     let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let outcome = task::apply_final_recovery(
-        runtime.run(),
+        runtime,
         &FinalRecoveryRequest {
             task_id: id.to_string(),
             run_id: run_id.to_string(),
@@ -515,7 +515,7 @@ fn routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json()
     const CRITERION: &str = "The routed criterion is one long sentence naming several observable outcomes, so it must wrap onto continuation lines at every width the command supports.";
     let routed = Routed::new();
     let id = task::add_task(
-        routed.remote_runtime.run(),
+        &routed.remote_runtime,
         TaskAddParams {
             title: "Wrapped routed task show".into(),
             description: format!(
@@ -1404,7 +1404,7 @@ fn routed_artifact_export_writes_the_same_bytes_as_the_holders_export() {
         ),
     ];
     task::update_task_with_identity(
-        routed.remote_runtime.run(),
+        &routed.remote_runtime,
         remote,
         TaskUpdateParams {
             upsert_artifacts: cases
@@ -1898,7 +1898,7 @@ fn routed_artifact_put_preserves_disabled_cycle_write_sidecars() {
         "schemaVersion: 1\nname: artifact-cycle\nenabled: false\ntrigger:\n  cron: '0 * * * *'\ntarget: job:resident_cycle_pipeline\n",
     ).unwrap();
     task::update_task_as_human(
-        routed.remote_runtime.run(),
+        &routed.remote_runtime,
         &routed.remote_task,
         TaskUpdateParams {
             tags: Some(vec!["resident".into()]),
@@ -2029,7 +2029,7 @@ fn routed_operator_requeue_shares_discard_admission() {
             status
         };
         let id = task::add_task(
-            remote_rt.run(),
+            remote_rt,
             TaskAddParams {
                 title: title.into(),
                 description: "Routed requeue parity fixture".into(),
@@ -2041,13 +2041,13 @@ fn routed_operator_requeue_shares_discard_admission() {
         .expect("seed remote task")
         .id;
         if status == TaskStatus::Archived {
-            task::archive_task_as_operator(remote_rt.run(), &id, false)
-                .expect("archive remote task");
+            task::archive_task_as_operator(remote_rt, &id, false).expect("archive remote task");
         }
         id
     };
     let seed_remote_candidate = |id: &str, state: JobRunState, pr_number: Option<&str>| {
         let run = remote_rt
+            .stored()
             .stores()
             .jobs()
             .insert_job_run(
@@ -2060,6 +2060,7 @@ fn routed_operator_requeue_shares_discard_admission() {
             .expect("insert remote run");
         if state == JobRunState::Running {
             remote_rt
+                .stored()
                 .stores()
                 .jobs()
                 .mark_job_run_running(
@@ -2070,6 +2071,7 @@ fn routed_operator_requeue_shares_discard_admission() {
                 .expect("mark live remote run");
         } else {
             remote_rt
+                .stored()
                 .stores()
                 .jobs()
                 .finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
@@ -2085,7 +2087,7 @@ fn routed_operator_requeue_shares_discard_admission() {
         core_run::write_run_state(remote_rt.stored(), &run.run_id, &pipeline)
             .expect("write remote pipeline state");
         if let Some(pr) = pr_number {
-            orbit_core::test_support::EngineHost::new(remote_rt.run())
+            orbit_core::test_support::EngineHost::new(remote_rt)
                 .apply_task_automation_update(
                     id,
                     TaskAutomationUpdate {
@@ -2107,6 +2109,7 @@ fn routed_operator_requeue_shares_discard_admission() {
     let live_parent_id = add_remote_with_status("Routed live parent review", TaskStatus::Review);
     seed_remote_candidate(&live_parent_id, JobRunState::Interrupted, None);
     let parent = remote_rt
+        .stored()
         .stores()
         .jobs()
         .insert_job_run(
@@ -2118,6 +2121,7 @@ fn routed_operator_requeue_shares_discard_admission() {
         )
         .expect("insert remote parent");
     remote_rt
+        .stored()
         .stores()
         .jobs()
         .mark_job_run_running(
@@ -2277,7 +2281,7 @@ esac
     assert_eq!(fs::read_to_string(&closed_pr).unwrap().trim(), "17");
     let task_after = task::get_task(remote_rt.stored(), &review_id).unwrap();
     assert_eq!(task_after.status, TaskStatus::Backlog);
-    assert!(!task::task_has_discardable_candidate(remote_rt.run(), &task_after).unwrap());
+    assert!(!task::task_has_discardable_candidate(remote_rt, &task_after).unwrap());
     let history_after = task::get_task_history(remote_rt.stored(), &review_id).unwrap();
     assert!(
         history_after
@@ -2439,7 +2443,7 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
     let remote_runtime = owner_runtime(&bravo.home, &bravo.repo());
     let add_human_task = |title: &str| {
         task::add_task(
-            remote_runtime.run(),
+            &remote_runtime,
             TaskAddParams {
                 title: title.into(),
                 complexity: TaskComplexity::Low,

@@ -8,16 +8,19 @@ use orbit_types::workflow::{CONSENSUS_PEER_ACTOR, ConsensusCallState, RESIDENT_M
 
 use super::*;
 
-pub(super) fn select_workspace(fx: &mut Fixture, rt: OrbitRuntime) {
-    fx.repo = rt.shared_root().parent().unwrap().to_path_buf();
-    fx.jobs = JobRuns::shared(rt.sqlite_store().unwrap(), rt.workspace_id().unwrap());
+pub(super) fn select_workspace(fx: &mut Fixture, rt: Run) {
+    fx.repo = rt.base().shared_root().parent().unwrap().to_path_buf();
+    fx.jobs = JobRuns::shared(
+        rt.stored().sqlite_store().unwrap(),
+        rt.base().workspace_id().unwrap(),
+    );
     fx.runtime = rt;
 }
 
 pub(super) fn seated(fx: &Fixture, seat: &str, title: &str) -> (String, String) {
     let (watched, mandate) = fx.watched_mandate(title);
     let mut doc =
-        resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap()["mandate"].clone();
+        resident::show_resident_mandate(&fx.runtime, &mandate).unwrap()["mandate"].clone();
     doc["seat"] = json!(seat);
     doc["workspaces"] = json!([seat]);
     fx.update_task(
@@ -35,7 +38,7 @@ pub(super) fn seated(fx: &Fixture, seat: &str, title: &str) -> (String, String) 
 
 pub(super) fn close_cycle(fx: &Fixture, brief: &Value, run: &str) {
     fx.checkpoint(brief, run);
-    resident::finish_resident_cycle(fx.runtime.run(), run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, run).unwrap();
     fx.stop_run(run, JobRunState::Success);
 }
 
@@ -61,12 +64,16 @@ pub(super) fn held_call(task: &str, comment: &str) -> Value {
 }
 
 pub(super) fn record_model(fx: &Fixture, run: &str, model: &str) {
-    let mut crew = fx.runtime.resolve_crew_for_task(Some("sol"), None).unwrap();
+    let mut crew = fx
+        .runtime
+        .host()
+        .resolve_crew_for_task(Some("sol"), None)
+        .unwrap();
     crew.assignment.model = model.into();
     fx.jobs.record_job_run_crew(run, &crew).unwrap();
 }
 
-pub(super) fn fixture_operator(fx: &Fixture) -> OrbitRuntime {
+pub(super) fn fixture_operator(fx: &Fixture) -> Run {
     let seed = orbit_common::Env::capture();
     let env = orbit_common::Env::from_vars(seed.utf8_vars().chain([("ORBIT_OPERATOR", "1")]));
     orbit_core::runtime::with_actor(
@@ -110,8 +117,8 @@ fn operator_queue_contains(fx: &Fixture, id: &str) -> bool {
         .any(|request| request["id"] == id)
 }
 
-pub(super) fn request(rt: &OrbitRuntime, id: &str) -> DecisionRequest {
-    task::get_decision_request(rt.run(), id).unwrap().unwrap()
+pub(super) fn request(rt: &Run, id: &str) -> DecisionRequest {
+    task::get_decision_request(rt, id).unwrap().unwrap()
 }
 
 #[test]
@@ -133,7 +140,7 @@ fn quorum_counts_the_panel_and_seals_ballots() {
 
 fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
     let mut fx = fixture();
-    let first_seat = fx.runtime.workspace_label();
+    let first_seat = fx.runtime.base().workspace_label();
     let more_seats = if group_size == 4 {
         "swing = \"sol\"\nresting = \"sol\"\n"
     } else {
@@ -155,6 +162,7 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
     let initial_run = fx.cycle_run(&first, "quorum-baseline");
     let initial_brief = fx.begin_cycle(&initial_run, started);
     let term = first_rt
+        .stored()
         .sqlite_store()
         .unwrap()
         .consensus_lease()
@@ -666,7 +674,7 @@ fn reader_term_and_self_answer_checks_preserve_shadow_and_live_settlement() {
 
 fn exercise_reader(shadow: bool) {
     let mut fx = fixture();
-    let reader_seat = fx.runtime.workspace_label();
+    let reader_seat = fx.runtime.base().workspace_label();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
@@ -681,7 +689,7 @@ fn exercise_reader(shadow: bool) {
     let first = fx.cycle_run(&reader, "reader-first");
     let first_brief = fx.begin_cycle(&first, first_start);
     assert_eq!(first_brief["cycle_count"], 1, "{first_brief}");
-    let store = reader_rt.sqlite_store().unwrap();
+    let store = reader_rt.stored().sqlite_store().unwrap();
     let lease = store.consensus_lease().unwrap().unwrap();
     assert_eq!(lease.seat, reader_seat);
     assert_eq!(lease.term, 1);
@@ -742,7 +750,7 @@ fn exercise_reader(shadow: bool) {
         Some("fixture-machine".into()),
     );
     let due = |at| {
-        evaluate_routine(clock.run(), &routine(), true, at)
+        evaluate_routine(&clock, &routine(), true, at)
             .unwrap()
             .state
             .and_then(|state| state.members)
@@ -954,8 +962,7 @@ fn exercise_reader(shadow: bool) {
         assert!(request(&fx.runtime, &declined).awaits_operator());
 
         let reversed =
-            task::reverse_decision_answer((fixture_operator(&fx)).run(), &id, "human:fixture")
-                .unwrap();
+            task::reverse_decision_answer(&fixture_operator(&fx), &id, "human:fixture").unwrap();
         assert!(reversed.awaits_operator());
         assert!(reversed.resolution.is_none());
 
@@ -983,7 +990,7 @@ fn exercise_reader(shadow: bool) {
 
 fn exercise_lease_transitions() {
     let mut fx = fixture();
-    let home_seat = fx.runtime.workspace_label();
+    let home_seat = fx.runtime.base().workspace_label();
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
@@ -992,7 +999,7 @@ fn exercise_lease_transitions() {
     ).unwrap();
     fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     let (_, preferred_rt, _other) = super::drain_status_read::add_host_workspace(&mut fx);
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     let (_, home) = seated(&fx, &home_seat, "First leader");
     let run = fx.cycle_run(&home, "first-leader");
     let brief = fx.begin_cycle(&run, Utc::now());
@@ -1008,7 +1015,7 @@ fn exercise_lease_transitions() {
     assert_eq!(lease.mandate, preferred);
     assert_eq!(lease.term, 2);
     fx.checkpoint_with_outcome(&brief, &run, "handoff");
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     fx.stop_run(&run, JobRunState::Success);
     assert_eq!(store.consensus_lease().unwrap().unwrap().expires_at_ms, 0);
 

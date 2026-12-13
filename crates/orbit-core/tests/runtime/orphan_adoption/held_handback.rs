@@ -44,7 +44,7 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
     let completion_held =
         fx.delivered_leaf(301, "done", Shelf::Review, LeafEnd::Held(INCONCLUSIVE));
     fx.blocked(&completion_held, "hold-head", "orbit-bot", false, &[]);
-    orbit_core::test_support::EngineHost::new(fx.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &completion_held.task,
             TaskAutomationUpdate {
@@ -141,8 +141,7 @@ fn a_lineage_that_keeps_holding_on_the_same_head_stops_at_the_ceiling() {
     fx.blocked(&leaf, "same-head", "orbit-bot", false, &[]);
     // Fix PR offers the same hand-back.
     let readiness =
-        orbit_core::app::run::task_pr_auto_fix_readiness(fx.runtime.run(), &leaf.task, true)
-            .unwrap();
+        orbit_core::app::run::task_pr_auto_fix_readiness(&fx.runtime, &leaf.task, true).unwrap();
     assert_eq!(readiness["available"], true, "{readiness}");
     assert_eq!(readiness["hold_code"], INCONCLUSIVE, "{readiness}");
     let drain = fx.drain();
@@ -169,7 +168,7 @@ fn a_lineage_that_keeps_holding_on_the_same_head_stops_at_the_ceiling() {
     assert!(fx.retries(&newest).is_empty(), "{pass}");
     assert_eq!(out_of_run_records(&fx, &leaf.task).len(), 3);
     match orbit_core::app::run::start_task_pr_auto_fix(
-        fx.runtime.run(),
+        &fx.runtime,
         &leaf.task,
         true,
         Some("dashboard"),
@@ -243,15 +242,14 @@ fn a_check_runs_absent_hold_is_handed_back_once_the_head_reports_a_check() {
         assert!(out_of_run_records(&fx, &leaf.task).is_empty(), "{moved}");
     }
     let readiness =
-        orbit_core::app::run::task_pr_auto_fix_readiness(fx.runtime.run(), &leaf.task, true)
-            .unwrap();
+        orbit_core::app::run::task_pr_auto_fix_readiness(&fx.runtime, &leaf.task, true).unwrap();
     assert_eq!(readiness["available"], false, "{readiness}");
     assert_eq!(
         readiness["reason"], "publication_identity_changed",
         "{readiness}"
     );
     match orbit_core::app::run::start_task_pr_auto_fix(
-        fx.runtime.run(),
+        &fx.runtime,
         &leaf.task,
         true,
         Some("dashboard"),
@@ -381,14 +379,9 @@ fn auto_fix_stop_waits_for_green_on_published_head_then_resumes_completion() {
     let green = fx.pass(&drain, "done", true);
     let entry = started(&green, &leaf.task).unwrap_or_else(|| panic!("{green}"));
     assert_eq!(entry["reason"], "checks_green_after_hold");
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        fx.runtime.run(),
-        &[],
-        None,
-        10,
-        &[],
-    )
-    .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&fx.runtime, &[], None, 10, &[])
+            .unwrap();
     assert!(
         readiness["out_of_run_auto_fix"]
             .as_array()
@@ -489,7 +482,7 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
         assert!(fx.retries(&leaf.run).is_empty(), "{other}");
         assert!(out_of_run_records(&fx, &leaf.task).is_empty(), "{other}");
         let readiness =
-            orbit_core::app::run::task_pr_auto_fix_readiness(fx.runtime.run(), &leaf.task, true)
+            orbit_core::app::run::task_pr_auto_fix_readiness(&fx.runtime, &leaf.task, true)
                 .unwrap();
         assert_eq!(readiness["available"], false, "{readiness}");
         assert_eq!(
@@ -497,7 +490,7 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
             "{readiness}"
         );
         match orbit_core::app::run::start_task_pr_auto_fix(
-            fx.runtime.run(),
+            &fx.runtime,
             &leaf.task,
             true,
             Some("dashboard"),
@@ -527,7 +520,13 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
             status: orbit_types::telemetry::AuditEventStatus::Success,
             exit_code: 0,
             duration_ms: 0,
-            working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
+            working_directory: fx
+                .runtime
+                .base()
+                .paths()
+                .repo_root
+                .to_string_lossy()
+                .into_owned(),
             arguments_json: Some(
                 serde_json::json!({
                     "step": "pr_refresh",
@@ -547,7 +546,7 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
             host: None,
             pid: std::process::id(),
             session_id: None,
-            workspace_id: Some(fx.runtime.workspace_id().unwrap()),
+            workspace_id: Some(fx.runtime.base().workspace_id().unwrap()),
             caller_machine_id: None,
             caller_machine_name: None,
             process_machine_id: None,

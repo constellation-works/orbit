@@ -8,7 +8,7 @@ use super::*;
 
 struct Fixture {
     _root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     job: std::path::PathBuf,
     experiment: String,
     task: String,
@@ -62,10 +62,10 @@ enabled = true
         )
         .unwrap()
         .id;
-        experiment::change_experiment(runtime.run(), &experiment, ExperimentChange::Start, actor())
+        experiment::change_experiment(&runtime, &experiment, ExperimentChange::Start, actor())
             .unwrap();
         let task = task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: "Fresh admission after experiment or operator changes".into(),
                 complexity: TaskComplexity::Medium,
@@ -91,14 +91,14 @@ enabled = true
             input["crew"] = json!(crew);
         }
         let submitted = orbit_core::app::run::submit_job_run(
-            self.runtime.run(),
+            &self.runtime,
             self.job.to_str().unwrap(),
             input,
             Some("fixture"),
         )
         .unwrap();
         orbit_core::app::run::wait_pipeline_runs(
-            self.runtime.run(),
+            &self.runtime,
             std::slice::from_ref(&submitted.run_id),
             10,
             1,
@@ -111,7 +111,7 @@ enabled = true
 
     fn pin(&self) {
         task::update_task_as_human(
-            self.runtime.run(),
+            &self.runtime,
             &self.task,
             TaskUpdateParams {
                 crew: Some(Some("normal".into())),
@@ -146,7 +146,7 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
         let frozen = first.input.as_ref().unwrap();
         assert_eq!(frozen["crew_selection"]["crew"], "treated");
         let rows = experiment::task_experiments(f.runtime.stored(), &f.task).unwrap();
-        experiment::change_experiment(f.runtime.run(), &f.experiment, end, actor()).unwrap();
+        experiment::change_experiment(&f.runtime, &f.experiment, end, actor()).unwrap();
         let events = serde_json::to_value(
             experiment::experiment_view(f.runtime.stored(), &f.experiment).unwrap(),
         )
@@ -183,22 +183,23 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
         failed.state = JobRunState::Failed;
         failed.finished_at = Some(chrono::Utc::now());
         f.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&f.runtime.workspace_id().unwrap(), &failed, None)
+                    .put(&f.runtime.base().workspace_id().unwrap(), &failed, None)
             })
             .unwrap();
         let resumed = orbit_core::app::run::submit_resume_run(
-            f.runtime.run(),
+            &f.runtime,
             &first.run_id,
             Some("fixture"),
             None,
         )
         .unwrap();
         orbit_core::app::run::wait_pipeline_runs(
-            f.runtime.run(),
+            &f.runtime,
             std::slice::from_ref(&resumed.run_id),
             10,
             1,
@@ -273,12 +274,13 @@ fn explicit_same_crew_does_not_count_as_experiment_treatment() {
     let f = Fixture::new();
     // Fix the enrolled arm to isolate readout behavior from hash allocation.
     f.runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             orbit_core::app::experiment::assign_experiments(
                 tx,
-                &f.runtime.workspace_id().unwrap(),
+                &f.runtime.base().workspace_id().unwrap(),
                 &f.task,
                 orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                 &|records, _, _| {

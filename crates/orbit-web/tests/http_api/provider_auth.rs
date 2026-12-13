@@ -325,11 +325,12 @@ fn readiness_counts_recorded_draws_instead_of_the_task_crew() {
                     }
                     fixture
                         .runtime
+                        .stored()
                         .sqlite_store()
                         .unwrap()
                         .write(|tx| {
                             tx.job_run().put(
-                                &fixture.runtime.workspace_id().unwrap(),
+                                &fixture.runtime.base().workspace_id().unwrap(),
                                 &run,
                                 Some(&state),
                             )
@@ -460,11 +461,15 @@ fn save_failed(
     };
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
-            tx.job_run()
-                .put_step(&fixture.runtime.workspace_id().unwrap(), run_id, &step)
+            tx.job_run().put_step(
+                &fixture.runtime.base().workspace_id().unwrap(),
+                run_id,
+                &step,
+            )
         })
         .unwrap();
 }

@@ -36,7 +36,7 @@ const AUDIT_HTTP_POST_FILTER_SCAN_CAP: usize = 10_000;
 const AUDIT_HTTP_MAX_EXACT_IDS: usize = 10_000;
 
 /// Column filters both audit listing surfaces accept. A surface decides how
-/// its own input maps onto them; `OrbitRuntime::audit_listing_page` runs them.
+/// its own input maps onto them; `audit_listing_page` runs them.
 #[derive(Default)]
 pub struct AuditListingColumns {
     pub since: Option<DateTime<Utc>>,
@@ -157,7 +157,7 @@ impl AuditListingExactIds {
 }
 
 /// HTTP listing predicates with no store column, as requested. Blank values
-/// request nothing; `OrbitRuntime::audit_listing_page` normalizes the rest.
+/// request nothing; `audit_listing_page` normalizes the rest.
 #[derive(Default)]
 pub struct AuditListingPredicates {
     pub agent_family: Option<String>,
@@ -269,7 +269,7 @@ pub struct AuditPolicyDenialStats {
 
 /// Returns persistent audit events recorded by the CLI middleware across all invocations.
 /// Backed by SQLite; survives process restarts. For in-process session events only, see
-/// [`crate::runtime::RuntimeKernel::list_session_events`].
+/// [`crate::runtime::Base::list_session_events`].
 pub fn list_audit_events(
     rt: &Stored,
     since: Option<DateTime<Utc>>,

@@ -3,71 +3,7 @@ use orbit_types::identity::{Crew, HumanCrew, find_human_crew, human_crew_refusal
 use orbit_types::task::Task;
 use orbit_types::workflow::activity_job::ProviderSource;
 
-use crate::RuntimeKernel;
 use crate::host::Host;
-
-impl RuntimeKernel {
-    pub fn validate_crew_name(&self, crew: Option<&str>) -> Result<(), OrbitError> {
-        self.host().validate_crew_name(crew)
-    }
-
-    pub fn human_crew(&self, crew: Option<&str>) -> Option<HumanCrew> {
-        self.host().human_crew(crew)
-    }
-
-    pub fn is_human_crew(&self, crew: Option<&str>) -> bool {
-        self.host().is_human_crew(crew)
-    }
-
-    pub fn canonical_task_crew_name(
-        &self,
-        crew: Option<&str>,
-    ) -> Result<Option<String>, OrbitError> {
-        self.host().canonical_task_crew_name(crew)
-    }
-
-    pub fn effective_task_crew(&self, task: &Task) -> Result<Crew, OrbitError> {
-        self.host().effective_task_crew(task)
-    }
-
-    pub fn canonical_crew_name(&self, crew: Option<&str>) -> Result<Option<String>, OrbitError> {
-        self.host().canonical_crew_name(crew)
-    }
-
-    pub fn canonical_crew(&self, crew: Option<&str>) -> Result<Option<Crew>, OrbitError> {
-        self.host().canonical_crew(crew)
-    }
-
-    pub fn resolve_crew_for_task(
-        &self,
-        cli_override: Option<&str>,
-        task_crew: Option<&str>,
-    ) -> Result<Crew, OrbitError> {
-        self.host().resolve_crew_for_task(cli_override, task_crew)
-    }
-
-    pub fn lookup_crew_for_task(
-        &self,
-        cli_override: Option<&str>,
-        task_crew: Option<&str>,
-    ) -> Result<Crew, OrbitError> {
-        self.host().lookup_crew_for_task(cli_override, task_crew)
-    }
-
-    pub fn crew_unless_retired<'a>(&self, crew: Option<&'a str>) -> Option<&'a str> {
-        self.host().crew_unless_retired(crew)
-    }
-
-    pub fn resolve_and_log_crew_for_task_start(
-        &self,
-        task_id: &str,
-        crew_override: Option<&str>,
-        task_crew: Option<&str>,
-    ) -> Result<Crew, OrbitError> {
-        self.host()
-            .resolve_and_log_crew_for_task_start(task_id, crew_override, task_crew)
-    }
-}
 
 impl Host {
     /// The human crew `crew` names, if it names one, read from the current

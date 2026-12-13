@@ -41,6 +41,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                 let started = Utc::now();
                 let input = json!({});
                 let run = runtime
+                    .stored()
                     .stores()
                     .jobs()
                     .insert_job_run(
@@ -52,6 +53,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                     )
                     .unwrap();
                 runtime
+                    .stored()
                     .stores()
                     .jobs()
                     .mark_job_run_running(&run.run_id, started, std::process::id())
@@ -133,7 +135,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                     .finish();
                 tracing::subscriber::with_default(subscriber, || {
                     crate::app::run::finalize_v2_pipeline_run(
-                        runtime.run(),
+                        &runtime,
                         &run,
                         &input,
                         started,
@@ -248,11 +250,13 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
             let started = Utc::now();
             let input = json!({});
             let run = runtime
+                .stored()
                 .stores()
                 .jobs()
                 .insert_job_run(job, 1, started, Some(input.clone()), None)
                 .unwrap();
             runtime
+                .stored()
                 .stores()
                 .jobs()
                 .mark_job_run_running(&run.run_id, started, std::process::id())
@@ -275,7 +279,7 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
             let error = crate::OrbitError::Execution(limit.into());
             let outcome = if as_error { Err(&error) } else { Ok(&result) };
             crate::app::run::finalize_v2_pipeline_run(
-                runtime.run(),
+                &runtime,
                 &run,
                 &input,
                 started,
@@ -372,11 +376,13 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
     let started = Utc::now();
     let input = json!({});
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, started, Some(input.clone()), None)
         .unwrap();
     runtime
+        .stored()
         .stores()
         .jobs()
         .mark_job_run_running(&run.run_id, started, std::process::id())
@@ -401,7 +407,7 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
         parked: None,
     };
     crate::app::run::finalize_v2_pipeline_run(
-        runtime.run(),
+        &runtime,
         &run,
         &input,
         started,
@@ -435,11 +441,13 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
     let started = Utc::now();
     let input = json!({});
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, started, Some(input.clone()), None)
         .unwrap();
     runtime
+        .stored()
         .stores()
         .jobs()
         .mark_job_run_running(&run.run_id, started, std::process::id())
@@ -451,12 +459,12 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
     )
     .unwrap();
     let writer = V2AuditWriter::with_disk_sinks(
-        &runtime.paths().audit_dir,
-        runtime.stores().host_store().clone(),
-        runtime.workspace_id().unwrap(),
+        &runtime.base().paths().audit_dir,
+        runtime.stored().stores().host_store().clone(),
+        runtime.base().workspace_id().unwrap(),
         &run.run_id,
         "fixture",
-        Some(runtime.paths().repo_root.as_path()),
+        Some(runtime.base().paths().repo_root.as_path()),
     )
     .unwrap();
     let emit = |kind| writer.emit(kind).unwrap();
@@ -497,7 +505,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
         parked: None,
     };
     crate::app::run::finalize_v2_pipeline_run(
-        runtime.run(),
+        &runtime,
         &run,
         &input,
         started,

@@ -497,8 +497,9 @@ fn diagnostics_errors_join_steps_deduplicate_and_keep_windows_separate() {
                 body["run_id"] = json!(run);
                 fixture
                     .runtime
+                    .stored()
                     .insert_v2_audit_event(&V2AuditEventInsertParams {
-                        workspace_id: fixture.runtime.workspace_id().unwrap(),
+                        workspace_id: fixture.runtime.base().workspace_id().unwrap(),
                         event_id: id.into(),
                         source: "v2_envelope".into(),
                         schema_version: 1,
@@ -638,7 +639,7 @@ fn diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs() {
         "log::diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs",
         || {
             use chrono::{Duration, Utc};
-            use orbit_core::runtime::OrbitRuntime;
+            use orbit_core::runtime::Run;
             use orbit_core::test_support::V2AuditEventInsertParams;
             use orbit_types::workspace::WorkspaceCheckout;
             const OTHER: &str = "ws_http_other";
@@ -669,11 +670,11 @@ fn diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs() {
                 &workspace,
                 &checkout,
             )
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .unwrap();
 
             let recent = Utc::now() - Duration::minutes(2);
-            let finish = |runtime: &OrbitRuntime, run: &str, message: &str| {
+            let finish = |runtime: &Run, run: &str, message: &str| {
                 for (suffix, body) in [
                     (
                         "start",
@@ -690,8 +691,9 @@ fn diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs() {
                     body["ts"] = json!(recent.to_rfc3339());
                     body["run_id"] = json!(run);
                     runtime
+                        .stored()
                         .insert_v2_audit_event(&V2AuditEventInsertParams {
-                            workspace_id: runtime.workspace_id().unwrap(),
+                            workspace_id: runtime.base().workspace_id().unwrap(),
                             event_id: id,
                             source: "v2_envelope".into(),
                             schema_version: 1,
@@ -892,8 +894,9 @@ fn diagnostics_errors_report_the_stderr_blob_cap_as_the_coverage_start() {
                     "ts":ts.to_rfc3339(), "run_id":"run-a", "stderr_blob_ref":blob});
                 fixture
                     .runtime
+                    .stored()
                     .insert_v2_audit_event(&V2AuditEventInsertParams {
-                        workspace_id: fixture.runtime.workspace_id().unwrap(),
+                        workspace_id: fixture.runtime.base().workspace_id().unwrap(),
                         event_id: id,
                         source: "v2_envelope".into(),
                         schema_version: 1,

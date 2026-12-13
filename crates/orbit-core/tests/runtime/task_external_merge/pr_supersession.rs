@@ -42,12 +42,12 @@ fn settlement_records_each_superseded_pr_and_keeps_unrelated_prs_open() {
         }
 
         if owner_pass {
-            let settlements = task::settle_externally_merged_tasks(fx.runtime.run()).unwrap();
+            let settlements = task::settle_externally_merged_tasks(&fx.runtime).unwrap();
             assert_eq!(settlements.len(), 1);
             assert_eq!(settlements[0].pr_number, 12);
         } else {
             assert_eq!(
-                task::settle_externally_merged_task(fx.runtime.run(), &task)
+                task::settle_externally_merged_task(&fx.runtime, &task)
                     .unwrap()
                     .pr_number,
                 12

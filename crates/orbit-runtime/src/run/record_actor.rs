@@ -6,33 +6,10 @@ use orbit_types::identity::{
 };
 use orbit_types::tool::{McpTransport, ToolSessionContext};
 
-use crate::RuntimeKernel;
 use crate::host::Host;
 use crate::run::run_input::{
     carried_task_ids, managed_run_context_run_id_from_env, managed_run_context_task_id_from_env,
 };
-
-impl RuntimeKernel {
-    pub fn session_record_actor(
-        &self,
-        session: &ToolSessionContext,
-        run_id: Option<&str>,
-        task_id: Option<&str>,
-        agent: Option<&str>,
-        model: Option<&str>,
-    ) -> RecordActor {
-        self.host()
-            .session_record_actor(session, run_id, task_id, agent, model)
-    }
-
-    pub fn local_record_actor(&self) -> RecordActor {
-        self.host().local_record_actor()
-    }
-
-    pub fn automated_record_actor(&self, run_id: Option<&str>) -> RecordActor {
-        self.host().automated_record_actor(run_id)
-    }
-}
 
 impl Host {
     /// Resolve the actor from the accepting session and the bound run.

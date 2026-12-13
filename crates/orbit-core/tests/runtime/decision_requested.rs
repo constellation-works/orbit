@@ -9,7 +9,7 @@ use orbit_core::app::automation::{consumer_key, evaluate_routine};
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -25,20 +25,20 @@ struct Fixture {
     _root: TempDir,
     global: PathBuf,
     repo: PathBuf,
-    runtime: OrbitRuntime,
+    runtime: Run,
     jobs: Arc<JobRuns>,
     runs: std::cell::Cell<u32>,
 }
 
 impl Fixture {
-    fn automation_runtime(&self) -> OrbitRuntime {
+    fn automation_runtime(&self) -> Run {
         orbit_core::runtime::with_automation_machine_identity(
             orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
             Some("fixture-machine".into()),
         )
     }
 
-    fn human(&self) -> OrbitRuntime {
+    fn human(&self) -> Run {
         orbit_core::runtime::with_actor(
             orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit")).unwrap(),
             ActorIdentity::human("human:operator"),
@@ -47,7 +47,7 @@ impl Fixture {
 
     fn task(&self) -> String {
         let task = orbit_core::adapter::tool_execution::run_tool(
-            self.runtime.run(),
+            &self.runtime,
             "orbit.task.add",
             json!({
                 "title": "Decide an escalated block",
@@ -68,12 +68,8 @@ impl Fixture {
 
     fn update(&self, mut input: Value) {
         input["model"] = json!("codex");
-        orbit_core::adapter::tool_execution::run_tool(
-            self.runtime.run(),
-            "orbit.task.update",
-            input,
-        )
-        .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
+            .unwrap();
     }
 
     /// Start `task` and let final recovery escalate it as a two-option decision.
@@ -86,7 +82,7 @@ impl Fixture {
         )
         .unwrap();
         task::apply_final_recovery(
-            self.runtime.run(),
+            &self.runtime,
             &FinalRecoveryRequest {
                 task_id: task.to_string(),
                 run_id: format!("jrun-decision-{}", self.runs.get()),
@@ -123,7 +119,7 @@ impl Fixture {
 
     /// The one open decision request `escalate` raised on `task`'s episode.
     fn raise_request(&self, task: &str) -> orbit_types::task::DecisionRequest {
-        let requests = task::get_task_decision_requests(self.runtime.run(), task).unwrap();
+        let requests = task::get_task_decision_requests(&self.runtime, task).unwrap();
         assert_eq!(requests.len(), 1, "{requests:?}");
         assert_eq!(
             requests[0].state,
@@ -158,6 +154,7 @@ impl Fixture {
         )
         .unwrap();
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -205,8 +202,8 @@ fn fixture() -> Fixture {
     git(&["commit", "-qm", "seed"]);
     let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        runtime.sqlite_store().unwrap(),
-        runtime.workspace_id().unwrap(),
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
     );
     Fixture {
         _root: root,
@@ -241,19 +238,19 @@ fn fire(fx: &Fixture, task: &str, now: chrono::DateTime<Utc>) -> String {
     use orbit_types::workflow::automation::members::{MemberAttempt, StateTriggerKind};
     let runtime = fx.automation_runtime();
     let routine = decision_routine();
-    let observed = evaluate_routine(runtime.run(), &routine, false, now).unwrap();
+    let observed = evaluate_routine(&runtime, &routine, false, now).unwrap();
     assert_eq!(observed.reason, "debouncing", "{observed:?}");
     assert!(
         fx.members().pending.contains_key(task),
         "{:?}",
         fx.members()
     );
-    let due = evaluate_routine(runtime.run(), &routine, true, now + Duration::minutes(3)).unwrap();
+    let due = evaluate_routine(&runtime, &routine, true, now + Duration::minutes(3)).unwrap();
     assert_eq!(due.reason, "would_fire", "{due:?}");
     assert_eq!(due.batch.len(), 1, "{due:?}");
     assert_eq!(due.batch[0].task_ids, vec![task.to_string()]);
 
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     let state = fx.routine_state();
     let member = state.members.as_ref().unwrap().pending[task].clone();
     let id = digest(format!("attempt:{task}").as_bytes());
@@ -353,7 +350,7 @@ fn an_open_request_fires_once_per_binding_and_does_not_refire() {
     // A later pass while the run is in flight starts no second run.
     let runtime = fx.automation_runtime();
     let pending = evaluate_routine(
-        runtime.run(),
+        &runtime,
         &decision_routine(),
         false,
         now + Duration::minutes(4),
@@ -370,7 +367,7 @@ fn an_open_request_fires_once_per_binding_and_does_not_refire() {
     // fingerprint fires nothing again.
     stop_run(&fx, &run_id, JobRunState::Success);
     evaluate_routine(
-        runtime.run(),
+        &runtime,
         &decision_routine(),
         false,
         now + Duration::minutes(5),
@@ -382,7 +379,7 @@ fn an_open_request_fires_once_per_binding_and_does_not_refire() {
     assert!(members.failed.is_empty(), "{members:?}");
     assert_eq!(members.assessed[&task].resulting_fingerprint, request.id);
     let again = evaluate_routine(
-        runtime.run(),
+        &runtime,
         &decision_routine(),
         false,
         now + Duration::minutes(6),
@@ -406,22 +403,22 @@ fn a_member_settles_when_its_request_is_superseded_before_it_fires() {
     fx.raise_request(&task);
     let runtime = fx.automation_runtime();
     let now = Utc::now();
-    evaluate_routine(runtime.run(), &decision_routine(), false, now).unwrap();
+    evaluate_routine(&runtime, &decision_routine(), false, now).unwrap();
     assert!(fx.members().pending.contains_key(&task));
 
     // Leaving the block episode supersedes the request (slice 1's rule).
     orbit_core::adapter::tool_execution::run_tool(
-        fx.human().run(),
+        &fx.human(),
         "orbit.task.update",
         json!({"id": task, "status": "backlog"}),
     )
     .unwrap();
     assert_eq!(
-        task::get_task_decision_requests(fx.runtime.run(), &task).unwrap()[0].state,
+        task::get_task_decision_requests(&fx.runtime, &task).unwrap()[0].state,
         orbit_types::task::DecisionRequestState::Superseded
     );
     evaluate_routine(
-        runtime.run(),
+        &runtime,
         &decision_routine(),
         false,
         now + Duration::minutes(3),
@@ -442,7 +439,7 @@ fn an_active_member_settles_when_its_request_is_answered() {
     fire(&fx, &task, now);
 
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         &task,
         TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
@@ -479,13 +476,13 @@ fn an_active_member_settles_when_its_request_is_answered() {
     )
     .unwrap();
     assert_eq!(
-        task::get_task_decision_requests(fx.runtime.run(), &task).unwrap()[0].state,
+        task::get_task_decision_requests(&fx.runtime, &task).unwrap()[0].state,
         orbit_types::task::DecisionRequestState::Answered
     );
 
     let runtime = fx.automation_runtime();
     evaluate_routine(
-        runtime.run(),
+        &runtime,
         &decision_routine(),
         false,
         now + Duration::minutes(4),
@@ -510,14 +507,14 @@ fn an_active_member_settles_when_its_request_is_superseded() {
     let now = Utc::now();
     fire(&fx, &task, now);
     orbit_core::adapter::tool_execution::run_tool(
-        fx.human().run(),
+        &fx.human(),
         "orbit.task.update",
         json!({"id": task, "status": "backlog"}),
     )
     .unwrap();
     let runtime = fx.automation_runtime();
     evaluate_routine(
-        runtime.run(),
+        &runtime,
         &decision_routine(),
         false,
         now + Duration::minutes(4),
@@ -536,7 +533,7 @@ fn member_state_from_before_the_variant_still_loads_and_runs() {
     let runtime = fx.automation_runtime();
     let now = Utc::now();
     // Baseline the consumer so its epoch and branch match the routine.
-    evaluate_routine(runtime.run(), &decision_routine(), false, now).unwrap();
+    evaluate_routine(&runtime, &decision_routine(), false, now).unwrap();
     let state = fx.routine_state();
     let source = serde_json::to_value(&state.baseline).unwrap();
     // The pre-variant shape: pending/failed records naming only kinds and
@@ -586,7 +583,7 @@ fn member_state_from_before_the_variant_still_loads_and_runs() {
     let mut next = state.clone();
     next.generation += 1;
     next.members = Some(old);
-    let store = fx.runtime.sqlite_store().unwrap();
+    let store = fx.runtime.stored().sqlite_store().unwrap();
     assert!(
         store
             .write(|tx| orbit_automation::checkpoint::commit_state(tx, &state, &next, None))
@@ -595,7 +592,7 @@ fn member_state_from_before_the_variant_still_loads_and_runs() {
 
     // The old pending member's task is gone, so evaluation runs and the
     // member retires instead of erroring or firing.
-    let evaluated = evaluate_routine(runtime.run(), &decision_routine(), false, now).unwrap();
+    let evaluated = evaluate_routine(&runtime, &decision_routine(), false, now).unwrap();
     assert!(evaluated.state.is_some(), "{evaluated:?}");
     assert!(
         !fx.members().pending.contains_key("ORB-99999"),
@@ -617,7 +614,7 @@ fn a_notification_run_that_does_not_complete_leaves_its_member_to_retry() {
 
     stop_run(&fx, &run_id, JobRunState::Failed);
     evaluate_routine(
-        runtime.run(),
+        &runtime,
         &decision_routine(),
         false,
         now + Duration::minutes(5),
@@ -643,7 +640,7 @@ fn no_member_is_observed_while_the_decision_channel_is_off() {
     )
     .unwrap();
     evaluate_routine(
-        fx.automation_runtime().run(),
+        &fx.automation_runtime(),
         &decision_routine(),
         false,
         Utc::now(),
@@ -661,13 +658,7 @@ fn a_pending_member_does_not_fire_after_the_decision_channel_is_turned_off() {
     fx.escalate(&task);
     fx.raise_request(&task);
     let now = Utc::now();
-    evaluate_routine(
-        fx.automation_runtime().run(),
-        &decision_routine(),
-        false,
-        now,
-    )
-    .unwrap();
+    evaluate_routine(&fx.automation_runtime(), &decision_routine(), false, now).unwrap();
     assert!(fx.members().pending.contains_key(&task));
     std::fs::write(
         fx.repo.join(".orbit/config.toml"),
@@ -675,7 +666,7 @@ fn a_pending_member_does_not_fire_after_the_decision_channel_is_turned_off() {
     )
     .unwrap();
     let due = evaluate_routine(
-        fx.automation_runtime().run(),
+        &fx.automation_runtime(),
         &decision_routine(),
         true,
         now + Duration::minutes(3),

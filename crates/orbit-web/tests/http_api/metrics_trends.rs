@@ -32,7 +32,7 @@ fn diff_stats_keeps_named_crews_distinct_from_attribution_buckets() {
             };
 
             let fixture = Fixture::new();
-            let store = fixture.runtime.sqlite_store().unwrap();
+            let store = fixture.runtime.stored().sqlite_store().unwrap();
             let now = Utc::now();
             let deliveries = [
                 (Some("other"), 2),
@@ -135,7 +135,7 @@ pub(super) fn add_task(
     status: TaskStatus,
 ) -> String {
     task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: format!("{complexity:?} {status:?} metrics fixture"),
             description: "metrics trend fixture".into(),
@@ -162,6 +162,7 @@ fn record_run(
     outcome(fixture, run, at, JobRunState::Success, "performed");
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
@@ -179,6 +180,7 @@ fn record_run(
         .unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -200,8 +202,8 @@ fn outcome(fixture: &Fixture, name: &str, at: DateTime<Utc>, state: JobRunState,
     pipeline.pipeline["commit"] = json!({
         "phase": "commit", "decision": decision, "committed": decision == "performed",
     });
-    let store = fixture.runtime.sqlite_store().unwrap();
-    let workspace = fixture.runtime.workspace_id().unwrap();
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    let workspace = fixture.runtime.base().workspace_id().unwrap();
     store
         .write(|tx| tx.job_run().put(&workspace, &run, Some(&pipeline)))
         .unwrap();
@@ -296,6 +298,7 @@ fn implement_one_outcome_filters_every_aggregation_and_retry_attempt() {
             foreign_pipeline.pipeline["commit"] = json!({"decision":"performed", "committed":true});
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
@@ -303,13 +306,13 @@ fn implement_one_outcome_filters_every_aggregation_and_retry_attempt() {
                         .put("foreign", &foreign, Some(&foreign_pipeline))
                 })
                 .unwrap();
-            fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+            fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
             tx.connection().execute("DELETE FROM job_run_states WHERE workspace_id = 'ws_http_fixture' AND run_id = 'unknown'", [])
                 .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
             Ok(())
         }).unwrap();
 
-            fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
+            fixture.runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                 tx.connection().execute("UPDATE job_runs SET commit_decision = NULL, commit_committed = NULL WHERE workspace_id = 'ws_http_fixture' AND run_id = 'unknown'", [])
                     .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
                 Ok(())
@@ -384,7 +387,7 @@ pub(super) fn rewrite_task_events(
 pub(super) fn task_events_path(fixture: &Fixture, task: &str) -> std::path::PathBuf {
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -675,7 +678,7 @@ fn add_typed(
     regression_from: Option<&str>,
 ) -> String {
     task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: format!("{task_type:?} defect fixture"),
             description: "defect trend fixture".into(),
@@ -748,7 +751,7 @@ fn defect_trend_refreshes_types_preserved_by_older_writers() {
                     add_typed(&fixture, TaskType::Bug, &[], Some(&task));
                 }
                 task::update_task_as_human(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     &task,
                     TaskUpdateParams {
                         task_type: Some(to),
@@ -875,8 +878,8 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
                 record_run(&fixture, name, None, 20, at, None);
                 outcome(&fixture, name, at, JobRunState::Success, decision);
                 if name == "not-committed" {
-                    let store = fixture.runtime.sqlite_store().unwrap();
-                    let workspace = fixture.runtime.workspace_id().unwrap();
+                    let store = fixture.runtime.stored().sqlite_store().unwrap();
+                    let workspace = fixture.runtime.base().workspace_id().unwrap();
                     let jobs = orbit_core::runtime::JobRuns::new(store, workspace);
                     let mut state = jobs.read_run_state(name).unwrap().unwrap();
                     state.pipeline["commit"]["committed"] = json!(false);
@@ -885,6 +888,7 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
             }
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -902,6 +906,7 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
             record_run(&fixture, "new-committed", None, 30, at, None);
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .with_transaction(|tx| {
@@ -1021,7 +1026,7 @@ fn trend_endpoints_refuse_oversized_windows_and_bound_all_history() {
 
 fn add_crewed_task(fixture: &Fixture, crew: &str) -> String {
     task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: format!("{crew} delivery friction fixture"),
             description: "delivery friction fixture".into(),
@@ -1091,6 +1096,7 @@ fn delivery_friction_lists_done_crews_for_non_history_families() {
 fn record_spend(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>) {
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
@@ -1209,6 +1215,7 @@ fn record_implement(
 ) {
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: run.into(),
@@ -1226,6 +1233,7 @@ fn record_implement(
         .unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -1248,7 +1256,7 @@ fn add_closed(
     tags: &[&str],
 ) -> String {
     task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: format!("{complexity:?} {status:?} turns fixture"),
             description: "turns to first edit fixture".into(),
@@ -1911,7 +1919,7 @@ fn diff_stats_keeps_lead_only_crews_for_per_day() {
             };
 
             let fixture = Fixture::new();
-            let store = fixture.runtime.sqlite_store().unwrap();
+            let store = fixture.runtime.stored().sqlite_store().unwrap();
             let path = format!("/api/diagnostics/diff_stats?{WS}&since=24h");
             let empty = json_ok(fixture.server(false).get(&path));
             let lead_n = |series: &Value| {

@@ -66,9 +66,14 @@ fn task_scope_reserve_is_refused_by_a_hard_lease_and_granted_past_an_advisory_on
         TaskStatus::Backlog,
         &["file:src/lib.rs"],
     );
-    let workspace_id = runtime.workspace_id().expect("workspace id");
-    let orbit_dir = runtime.paths().orbit_dir.to_string_lossy().into_owned();
-    let leases = runtime.stores().task_reservations();
+    let workspace_id = runtime.base().workspace_id().expect("workspace id");
+    let orbit_dir = runtime
+        .base()
+        .paths()
+        .orbit_dir
+        .to_string_lossy()
+        .into_owned();
+    let leases = runtime.stored().stores().task_reservations();
     let lease = |mode| {
         leases
             .insert_lease(LeaseInsertParams {
@@ -116,6 +121,7 @@ fn task_scope_reserve_is_refused_by_a_hard_lease_and_granted_past_an_advisory_on
     .unwrap();
     assert_eq!(denied["conflicts"], expected);
     let denials = runtime
+        .stored()
         .sqlite_store()
         .expect("store")
         .read()

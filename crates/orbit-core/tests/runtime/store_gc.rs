@@ -4,7 +4,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::gc::test_support as gc;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 #[cfg(unix)]
 use orbit_engine::RunLifecycle;
 use orbit_store::Store;
@@ -67,7 +67,7 @@ fn with_concurrent_writer<T>(
     result.expect("GC must retry a concurrent writer's lock timeout")
 }
 
-fn gc_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn gc_runtime() -> (tempfile::TempDir, Run) {
     crate::scenarios::require_isolated_mutable_fixture("gc_runtime");
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
@@ -85,8 +85,8 @@ fn gc_runtime() -> (tempfile::TempDir, OrbitRuntime) {
 
 fn retention_retries_busy_batches_and_keeps_live_rows() {
     let (_root, runtime) = gc_runtime();
-    let store = runtime.sqlite_store().unwrap();
-    let workspace = runtime.workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
     let connection = store.connection();
     {
         let conn = connection.lock().unwrap();
@@ -142,18 +142,20 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
         let (_root, runtime) = gc_runtime();
         let owner = orbit_common::test_env::spawn_unrelated_process();
         let started = Utc::now() - chrono::Duration::minutes(9);
-        let run = orbit_core::test_support::EngineHost::new(runtime.run())
+        let run = orbit_core::test_support::EngineHost::new(&runtime)
             .insert_job_run("store_gc_pipeline", 1, started, None, None)
             .unwrap();
         runtime
+            .stored()
             .stores()
             .jobs()
             .mark_job_run_running(&run.run_id, started, owner.pid())
             .unwrap();
         let last_audit = started + chrono::Duration::milliseconds(45);
         runtime
+            .stored()
             .insert_v2_audit_event(&V2AuditEventInsertParams {
-                workspace_id: runtime.workspace_id().unwrap(),
+                workspace_id: runtime.base().workspace_id().unwrap(),
                 event_id: "started".into(),
                 source: "v2_envelope".into(),
                 schema_version: 1,
@@ -167,7 +169,7 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
             })
             .unwrap();
         assert_eq!(
-            orbit_core::app::run::show_job_run(runtime.run(), &run.run_id)
+            orbit_core::app::run::show_job_run(&runtime, &run.run_id)
                 .unwrap()
                 .state,
             JobRunState::Running,
@@ -177,7 +179,7 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
         drop(owner);
         let observed_at = Utc::now() - chrono::Duration::seconds(1);
         if exit_observed {
-            runtime.sqlite_store().unwrap().connection().lock().unwrap().execute(
+            runtime.stored().sqlite_store().unwrap().connection().lock().unwrap().execute(
                 "INSERT INTO audit_events (execution_id, timestamp, command, role, status,
                     exit_code, duration_ms, working_directory, pid, tool_name, job_run_id, arguments_json)
                  VALUES ('exit', ?1, 'pipeline', 'test', 'success', 0, 1, '.', 1,
@@ -187,7 +189,7 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
             ).unwrap();
         }
         let before_reconciliation = Utc::now();
-        let shown = orbit_core::app::run::show_job_run(runtime.run(), &run.run_id).unwrap();
+        let shown = orbit_core::app::run::show_job_run(&runtime, &run.run_id).unwrap();
         assert_eq!(shown.state, JobRunState::Interrupted);
         assert!(
             shown.duration_ms.unwrap() >= 538_000,
@@ -214,8 +216,8 @@ crate::scenario_table!(
 /// scoring reads keep working.
 fn backlog_forecast_retention_reports_then_prunes_old_snapshots() {
     let (_root, runtime) = gc_runtime();
-    let store = runtime.sqlite_store().unwrap();
-    let workspace = runtime.workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
     let now = chrono::Utc::now();
     for i in 0..65 {
         let at = now - chrono::Duration::days(100) + chrono::Duration::hours(i);

@@ -77,7 +77,7 @@ fn stored_task_spread(id: &str, complexity: &str) -> Value {
 /// three metrics.
 fn failed_attempt(fixture: &Fixture, at: DateTime<Utc>) {
     let id = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: "Failed attempt".into(),
             complexity: TaskComplexity::Medium,
@@ -90,7 +90,7 @@ fn failed_attempt(fixture: &Fixture, at: DateTime<Utc>) {
     .to_string();
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
+            &fixture.runtime.base().global_root(),
         ),
     )
     .unwrap();
@@ -139,6 +139,7 @@ fn failed_attempt(fixture: &Fixture, at: DateTime<Utc>) {
     std::fs::write(events_path, events).unwrap();
     fixture
         .runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: format!("failed-{id}"),
@@ -161,6 +162,7 @@ fn failed_attempt(fixture: &Fixture, at: DateTime<Utc>) {
         .unwrap();
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -230,7 +232,7 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
                 &[],
             );
             let pending_hard = task::add_task(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 TaskAddParams {
                     title: "Open hard".into(),
                     complexity: TaskComplexity::Hard,
@@ -391,7 +393,7 @@ fn repeated_snapshots_count_one_residual_per_task() {
                 &[],
             );
             let pending_hard = task::add_task(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 TaskAddParams {
                     title: "Open hard".into(),
                     complexity: TaskComplexity::Hard,

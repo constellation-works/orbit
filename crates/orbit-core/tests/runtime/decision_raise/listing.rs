@@ -104,8 +104,8 @@ fn seed_pilot_receipt(fx: &Fixture, task: &str) {
     let registry = TaskRegistryStore::open(&task_registry_path(&fx.global)).unwrap();
     let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        fx.runtime.workspace_id().unwrap(),
-        fx.runtime.sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap();
     let content = serde_json::to_vec(&json!({"assessment": {"disposition": "ready"}})).unwrap();
@@ -168,7 +168,7 @@ fn fresh_processes_reuse_decision_proofs() {
         };
         let listed = counted(expected, &phase, || {
             orbit_core::adapter::tool_execution::run_tool(
-                runtime.run(),
+                &runtime,
                 "orbit.decision.list",
                 json!({}),
             )
@@ -191,7 +191,7 @@ fn fresh_processes_reuse_decision_proofs() {
             );
             let closed = counted(1, "include closed", || {
                 orbit_core::adapter::tool_execution::run_tool(
-                    runtime.run(),
+                    &runtime,
                     "orbit.decision.list",
                     json!({"include_closed": true}),
                 )
@@ -210,7 +210,7 @@ fn fresh_processes_reuse_decision_proofs() {
             // the task with an open request is read again.
             let history = counted(1, "closed history summary", || {
                 orbit_core::adapter::tool_execution::run_tool(
-                    runtime.run(),
+                    &runtime,
                     "orbit.decision.list",
                     json!({"state": "answered", "projection": "summary", "q": "closed option"}),
                 )
@@ -223,7 +223,7 @@ fn fresh_processes_reuse_decision_proofs() {
             );
             assert_eq!(history["requests"][0]["state"], "answered");
             let request = counted(1, "owner lookup", || {
-                task::get_decision_request(runtime.run(), spec["closed_request"].as_str().unwrap())
+                task::get_decision_request(&runtime, spec["closed_request"].as_str().unwrap())
                     .unwrap()
             })
             .unwrap();
@@ -232,11 +232,11 @@ fn fresh_processes_reuse_decision_proofs() {
         if phase == "corrupt" {
             assert_eq!(listed["warnings"].as_array().unwrap().len(), 1, "{listed}");
             assert!(
-                task::list_decision_requests(runtime.run(), None, None, false).is_err(),
+                task::list_decision_requests(&runtime, None, None, false).is_err(),
                 "strict scans still reject corrupt bundles"
             );
             let request = counted(1, "lookup bypasses unrelated corrupt task", || {
-                task::get_decision_request(runtime.run(), spec["closed_request"].as_str().unwrap())
+                task::get_decision_request(&runtime, spec["closed_request"].as_str().unwrap())
                     .unwrap()
             });
             assert!(request.is_some());
@@ -247,7 +247,7 @@ fn fresh_processes_reuse_decision_proofs() {
     let fx = Fixture::new();
     let empty = fx.task("No decisions", "sol");
     task::update_task_with_identity(
-        fx.runtime.run(),
+        &fx.runtime,
         &empty,
         orbit_core::app::task::TaskUpdateParams {
             upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
@@ -272,7 +272,7 @@ fn fresh_processes_reuse_decision_proofs() {
         .unwrap();
     let request_id = raised["id"].as_str().unwrap();
     task::answer_decision_request_as_human(
-        fx.operator().run(),
+        &fx.operator(),
         request_id,
         "1",
         None,
@@ -310,7 +310,7 @@ fn fresh_processes_reuse_decision_proofs() {
     )
     .unwrap();
     let bundle = registry
-        .canonical_task_bundle_path(&fx.runtime.workspace_id().unwrap(), &empty)
+        .canonical_task_bundle_path(&fx.runtime.base().workspace_id().unwrap(), &empty)
         .unwrap();
     let file = task::get_task_artifact_manifest(fx.runtime.stored(), &empty)
         .unwrap()

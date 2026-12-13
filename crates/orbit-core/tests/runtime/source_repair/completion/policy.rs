@@ -17,7 +17,7 @@ pub(super) fn reload(f: &mut Fixture) {
 }
 
 fn capture_legacy_no_gate(f: &mut Fixture, checkout: &std::path::Path) {
-    let policy = f.runtime.operation_policy();
+    let policy = f.runtime.base().operation_policy();
     // The retired after-landing admission never gated the candidate. Its
     // provenance and unused reviewer fields need not equal today's no-gate snapshot.
     f.source.input.as_mut().unwrap()["review"] = json!({
@@ -228,7 +228,7 @@ pub(crate) fn candidate_drift_refuses_equivalent_policy_retry() {
                 answer["baseRefName"] = json!("other-base");
                 std::fs::write(&f.answer, answer.to_string()).unwrap();
             }
-            "receipt" => orbit_core::test_support::EngineHost::new(f.runtime.run())
+            "receipt" => orbit_core::test_support::EngineHost::new(&f.runtime)
                 .attach_task_validation_log(
                     &f.task,
                     &f.source.run_id,

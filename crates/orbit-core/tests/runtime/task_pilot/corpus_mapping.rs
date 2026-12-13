@@ -31,7 +31,7 @@ fn mapped_config() -> String {
 
 fn corpus_task(workspace: &Workspace, title: &str, description: &str, tags: &[&str]) -> Task {
     task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: title.into(),
             description: description.into(),

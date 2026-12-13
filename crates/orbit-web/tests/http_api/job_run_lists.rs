@@ -601,6 +601,7 @@ fn run_list_rows_carry_their_pipeline_state() {
 
             fixture
                 .runtime
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .connection()

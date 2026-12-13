@@ -1,10 +1,8 @@
 //! `Base` mutation wrappers that append session `OrbitEvent` entries, with their
-//! `RuntimeKernel` forwarders; imports `orbit_runtime`, `orbit-common`, and `orbit-types`.
 
 use orbit_common::OrbitError;
 use orbit_types::record::OrbitEvent;
 
-use crate::RuntimeKernel;
 use crate::base::Base;
 
 impl Base {
@@ -32,25 +30,5 @@ impl Base {
     pub fn record_event(&self, event: OrbitEvent) -> Result<(), OrbitError> {
         self.event_log.append(event);
         Ok(())
-    }
-}
-
-impl RuntimeKernel {
-    pub fn with_mutation<F, T>(&self, f: F) -> Result<T, OrbitError>
-    where
-        F: FnOnce() -> Result<(T, OrbitEvent), OrbitError>,
-    {
-        self.base().with_mutation(f)
-    }
-
-    pub fn with_optional_mutation_event<F, T>(&self, f: F) -> Result<T, OrbitError>
-    where
-        F: FnOnce() -> Result<(T, Option<OrbitEvent>), OrbitError>,
-    {
-        self.base().with_optional_mutation_event(f)
-    }
-
-    pub fn record_event(&self, event: OrbitEvent) -> Result<(), OrbitError> {
-        self.base().record_event(event)
     }
 }

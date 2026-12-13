@@ -23,7 +23,7 @@ pub(super) fn hu(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
 }
 
 fn hu_by(workspace: &Workspace, task: &Task, params: TaskUpdateParams, by: &str) {
-    task::update_task_as_human(workspace.runtime.run(), &task.id, params, by.into()).unwrap();
+    task::update_task_as_human(&workspace.runtime, &task.id, params, by.into()).unwrap();
 }
 
 fn hu_err(
@@ -31,13 +31,8 @@ fn hu_err(
     task: &Task,
     params: TaskUpdateParams,
 ) -> orbit_common::OrbitError {
-    task::update_task_as_human(
-        workspace.runtime.run(),
-        &task.id,
-        params,
-        "human:fixture".into(),
-    )
-    .unwrap_err()
+    task::update_task_as_human(&workspace.runtime, &task.id, params, "human:fixture".into())
+        .unwrap_err()
 }
 
 fn human_comment(workspace: &Workspace, task: &Task, comment: String) {
@@ -68,7 +63,7 @@ fn human_comment_err(
 
 fn agent_update(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
     task::update_task_with_identity(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &task.id,
         params,
         Some("codex".into()),
@@ -153,7 +148,7 @@ fn verdicts(workspace: &Workspace, task: &Task) -> Vec<PilotAdmissionVerdict> {
 fn assert_workflow_admitted(workspace: &Workspace, task: &Task) {
     assert_eq!(
         RunLifecycle::admit_task_for_workflow(
-            &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+            &orbit_core::test_support::EngineHost::new(&workspace.runtime),
             &task.id,
             "worktree_setup"
         )
@@ -165,7 +160,7 @@ fn assert_workflow_admitted(workspace: &Workspace, task: &Task) {
 
 fn workflow_refusal(workspace: &Workspace, task: &Task) -> String {
     RunLifecycle::admit_task_for_workflow(
-        &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &task.id,
         "worktree_setup",
     )
@@ -176,14 +171,14 @@ fn workflow_refusal(workspace: &Workspace, task: &Task) -> String {
 fn update_task_history(workspace: &Workspace, task: &Task, params: TaskHistoryUpdateParams) {
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(
-            &workspace.runtime.global_root(),
+            &workspace.runtime.base().global_root(),
         ),
     )
     .unwrap();
     orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
-        workspace.runtime.workspace_id().unwrap(),
-        workspace.runtime.sqlite_store().unwrap(),
+        workspace.runtime.base().workspace_id().unwrap(),
+        workspace.runtime.stored().sqlite_store().unwrap(),
     )
     .unwrap()
     .task
@@ -236,7 +231,7 @@ fn answer_req(
     note: Option<String>,
 ) -> DecisionRequest {
     task::answer_decision_request_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         request_id,
         answer,
         note,
@@ -326,7 +321,7 @@ fn answer_req_refused(
     msg: &'static str,
 ) -> String {
     task::answer_decision_request_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         request_id,
         answer,
         note,
@@ -349,12 +344,8 @@ fn set_deps(workspace: &Workspace, task: &Task, deps: Vec<String>) {
 }
 
 fn tool_update(workspace: &Workspace, value: serde_json::Value) {
-    orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
-        "orbit.task.update",
-        value,
-    )
-    .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(&workspace.runtime, "orbit.task.update", value)
+        .unwrap();
 }
 
 fn add_fixture_task(
@@ -367,7 +358,7 @@ fn add_fixture_task(
     context: &str,
 ) -> Task {
     task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: title.into(),
             description: description.into(),
@@ -435,7 +426,7 @@ fn channel_token(workspace: &Workspace, request_id: &str) -> String {
         vec![],
     )
     .unwrap();
-    task::mint_decision_token(workspace.runtime.run(), "email", request_id).unwrap()
+    task::mint_decision_token(&workspace.runtime, "email", request_id).unwrap()
 }
 
 fn fresh_backlog() -> (Workspace, Task) {
@@ -463,7 +454,7 @@ fn set_criteria(workspace: &Workspace, task: &Task, criteria: Vec<String>) {
 
 pub(super) fn task_at_status(workspace: &Workspace, status: TaskStatus) -> Task {
     task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Directly filed backlog work".into(),
             description: "Repair the README fixture.".into(),
@@ -787,7 +778,7 @@ pub(super) fn assert_admission(workspace: &Workspace, task: &Task, reason: Optio
         "{wave}"
     );
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &[],
         None,
         50,
@@ -845,6 +836,7 @@ fn changing_pilot_feasibility_rules_holds_old_receipts_until_reassessment() {
 
     let activity_path = workspace
         .runtime
+        .base()
         .global_root()
         .join("resources/activities/task_pilot.yaml");
     let updated_activity = std::fs::read_to_string(&activity_path).unwrap();
@@ -1048,13 +1040,14 @@ fn human_approved_validation_task_with_criteria(
     std::fs::write(
         workspace
             .runtime
+            .base()
             .global_root()
             .join("resources/activities/agent_implement.yaml"),
         serde_yaml::to_string(&policy).unwrap(),
     )
     .unwrap();
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             required_tools,
             title: "Human-approved validation work".into(),
@@ -1127,7 +1120,7 @@ fn operator_validation_holds_human_approved_work_and_requires_an_evidenced_decis
         // The call is accepted as ordinary discussion, so an unrelated input
         // error cannot stand in for the missing operator provenance below.
         orbit_core::adapter::tool_execution::run_tool(
-            workspace.runtime.run(),
+            &workspace.runtime,
             "orbit.task.update",
             json!({"id": task.id, "comment": comment}),
         )
@@ -1163,14 +1156,8 @@ fn operator_validation_holds_human_approved_work_and_requires_an_evidenced_decis
             ..Default::default()
         };
         if decision == "clear" {
-            task::update_task_with_identity(
-                workspace.runtime.run(),
-                &task.id,
-                resolution,
-                None,
-                None,
-            )
-            .unwrap();
+            task::update_task_with_identity(&workspace.runtime, &task.id, resolution, None, None)
+                .unwrap();
         } else {
             hu(&workspace, &task, resolution);
         }
@@ -1335,7 +1322,7 @@ fn repilot_clears_sign_off_warning_after_criteria_rewrite_despite_operator_descr
     // Full repilot path: initial pilot flags the real sign-off requirement;
     // rewriting criteria to name no sign-off clears it despite the description.
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Settle merged operator-started delivery".into(),
             description: operator_history_desc.into(),
@@ -1372,7 +1359,7 @@ fn repilot_clears_sign_off_warning_after_criteria_rewrite_despite_operator_descr
     // Recheck path: when another holding finding triggers `recheck` mode,
     // `validation_tool_warnings` is recomputed and never carried from prior_assessment.
     let held_task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Settle merged delivery with prior utility hold".into(),
             description: operator_history_desc.into(),
@@ -1625,11 +1612,11 @@ fn legacy_operator_warning_is_backfilled_once_at_admission_and_stales_on_edit() 
     session
         .effective_capabilities
         .insert(orbit_types::tool::McpCapability::Operator);
-    let revision = task::desktop_task_snapshot(workspace.runtime.run(), &task.id, &session)
+    let revision = task::desktop_task_snapshot(&workspace.runtime, &task.id, &session)
         .unwrap()
         .revision;
     task::desktop_task_write(
-        workspace.runtime.run(),
+        &workspace.runtime,
         orbit_types::desktop::DesktopTaskRequest {
             request_id: "legacy-requirements-rescope".into(),
             operation: orbit_types::desktop::DesktopTaskOperation::Edit {
@@ -1845,7 +1832,7 @@ pub(super) fn append_history(workspace: &Workspace, task: &Task, entry: TaskHist
 }
 
 fn decision_requests(workspace: &Workspace, task: &Task) -> Vec<DecisionRequest> {
-    task::get_task_decision_requests(workspace.runtime.run(), &task.id).unwrap()
+    task::get_task_decision_requests(&workspace.runtime, &task.id).unwrap()
 }
 
 fn decision_channel_workspace() -> Workspace {
@@ -1874,7 +1861,7 @@ fn an_enabled_pilot_hold_raises_one_open_decision_request() {
         Some(
             format!(
                 "{}/pilot_admission",
-                workspace.runtime.workspace_id().unwrap()
+                workspace.runtime.base().workspace_id().unwrap()
             )
             .as_str()
         )
@@ -1959,7 +1946,7 @@ fn an_evaluated_answer_still_listed_on_an_older_request_is_refused() {
     let comments_before = task_comments(&workspace, &task);
     let history_before = hist(&workspace, &task);
     let refused = task::answer_decision_request_as_human(
-        workspace.runtime.run(),
+        &workspace.runtime,
         &request_id,
         "evaluated",
         None,
@@ -2107,7 +2094,7 @@ fn a_changed_pilot_hold_supersedes_its_request_without_a_new_request() {
 fn resolving_one_typed_hold_raises_a_fresh_request_for_the_next_hold() {
     let workspace = decision_channel_workspace();
     let task = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Layered pilot holds work".into(),
             description: "Repair the README fixture.".into(),
@@ -2228,7 +2215,7 @@ fn submit_pilot_answer(
     token: &str,
     caller: DecisionSubmitCaller,
 ) -> Result<DecisionRequest, orbit_common::OrbitError> {
-    task::submit_decision_via_channel(workspace.runtime.run(), DecisionSubmitParams {
+    task::submit_decision_via_channel(&workspace.runtime, DecisionSubmitParams {
             channel: "email".into(),
             request_id: request_id.into(),
             answer_id: "approve_anyway".into(),
@@ -2415,7 +2402,7 @@ fn only_an_operator_skips_an_assessed_pilot_and_the_skip_is_audited() {
     let workspace = Workspace::new();
     let task = stale_backlog_task(&workspace);
     let refused = orbit_core::adapter::tool_execution::run_tool(
-        workspace.runtime.run(),
+        &workspace.runtime,
         "orbit.task.update",
         json!({"id": task.id, "model": "codex", "tags": ["no-pilot"], "priority": "high"}),
     )
@@ -2500,7 +2487,7 @@ fn no_pilot_keeps_every_other_admission_rule() {
     set_tags(&workspace, &task, &["no-pilot"]);
     let readiness_reason = |task: &Task| {
         let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            workspace.runtime.run(),
+            &workspace.runtime,
             &[],
             None,
             50,
@@ -2563,7 +2550,7 @@ fn no_pilot_keeps_every_other_admission_rule() {
     assert_eq!(readiness_reason(&task), "context_lock_conflict");
 
     let unassessed = task::add_task(
-        workspace.runtime.run(),
+        &workspace.runtime,
         TaskAddParams {
             title: "Unassessed skip".into(),
             description: "Filed without a size.".into(),

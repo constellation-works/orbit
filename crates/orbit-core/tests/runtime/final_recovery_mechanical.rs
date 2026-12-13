@@ -182,8 +182,8 @@ fn resume_run_resumes_the_failed_run_once_within_the_shared_bound() {
 
     let task = fx.task(&[]);
     let jobs = orbit_core::runtime::JobRuns::shared(
-        fx.runtime.sqlite_store().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -202,7 +202,7 @@ fn resume_run_resumes_the_failed_run_once_within_the_shared_bound() {
     jobs.finalize_job_run(&run.run_id, JobRunState::Failed, Utc::now(), Some(1))
         .unwrap();
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         &task,
         TaskAutomationUpdate {
             status: Some(TaskStatus::InProgress),

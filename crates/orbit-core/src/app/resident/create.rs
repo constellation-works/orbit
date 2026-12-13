@@ -117,7 +117,7 @@ pub fn create_resident_mandate_for_test(
     mandate: Value,
 ) -> Result<Value, OrbitError> {
     create_resident_mandate(
-        core.runtime(),
+        core.run()?,
         ResidentMandateCreateParams {
             title: "Dashboard resident".to_string(),
             description: String::new(),

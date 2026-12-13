@@ -139,7 +139,7 @@ fn process_actor_is_used_for_task_attribution() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Process actor attribution fixture".into(),
             ..Default::default()
@@ -193,7 +193,7 @@ fn automated_attribution_child() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
 
-    let routine = runtime.automated_record_actor(None);
+    let routine = runtime.host().automated_record_actor(None);
     assert_eq!(routine.actor_kind, RecordActorKind::Routine);
     assert_eq!(routine.label, "system");
     assert!(routine.session_id.is_none() && routine.formation_room.is_none());
@@ -202,11 +202,12 @@ fn automated_attribution_child() {
     let now = Utc::now();
     let run_id = "jrun-actor-identity-fixture";
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run().put(
-                &runtime.workspace_id().unwrap(),
+                &runtime.base().workspace_id().unwrap(),
                 &JobRun {
                     build: None,
                     run_id: run_id.into(),
@@ -232,7 +233,7 @@ fn automated_attribution_child() {
             )
         })
         .unwrap();
-    let actor = runtime.automated_record_actor(Some(run_id));
+    let actor = runtime.host().automated_record_actor(Some(run_id));
     assert_eq!(actor.actor_kind, RecordActorKind::JobRun);
     assert_eq!(actor.label, "codex");
     assert_eq!(actor.provider.as_deref(), Some("openai"));

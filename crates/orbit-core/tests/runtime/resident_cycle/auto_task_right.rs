@@ -13,14 +13,9 @@ const ADD: &str = "orbit.auto_task.add";
 const UPDATE: &str = "orbit.auto_task.update";
 
 fn held_requests(fx: &Fixture) -> usize {
-    task::list_decision_requests(
-        fx.runtime.run(),
-        Some(DecisionGate::ConsensusCall),
-        None,
-        true,
-    )
-    .unwrap()
-    .len()
+    task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+        .unwrap()
+        .len()
 }
 
 /// Approve the request a `consensus_held` refusal names, as the leader.
@@ -31,7 +26,7 @@ fn approve_named(fx: &Fixture, held: &str) {
         .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
         .collect();
     task::answer_decision_request_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &id,
         CONSENSUS_CALL_APPROVE,
         Some("Approved".into()),
@@ -50,7 +45,7 @@ fn the_shipped_cycle_policy_carries_the_auto_task_right_to_one_approved_edit() {
         return;
     }
     let fx = fixture();
-    let workspace = fx.runtime.workspace_id().unwrap();
+    let workspace = fx.runtime.base().workspace_id().unwrap();
     let watched = fx.task("Auto-task subject");
     let consensus = json!({
         "reason": "maintain work",
@@ -90,7 +85,7 @@ fn the_shipped_cycle_policy_carries_the_auto_task_right_to_one_approved_edit() {
         }
     });
     assert_eq!(held_requests(&fx), 0);
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 
     // With the right the cycle sees both, and only both are lifted.
     let mandate = fx.mandate(&watched);
@@ -193,5 +188,5 @@ fn the_shipped_cycle_policy_carries_the_auto_task_right_to_one_approved_edit() {
             .unwrap()
             .is_some_and(|definition| definition.enabled)
     );
-    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
 }

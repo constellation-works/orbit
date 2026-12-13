@@ -5,12 +5,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::OrbitError;
 use crate::app::routine::RoutineMachineIdentity;
 use crate::app::routine::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use crate::app::routine::sweep::{SweepContext, SweepOptions, run_sweep_pass};
-use crate::{OrbitError, OrbitRuntime};
+use crate::runtime::Run;
 
-struct BlockedWorkspace(Vec<(Workspace, OrbitRuntime)>);
+struct BlockedWorkspace(Vec<(Workspace, Run)>);
 
 impl RoutineWorkspaceProvider for BlockedWorkspace {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
@@ -31,19 +32,19 @@ impl RoutineWorkspaceProvider for BlockedWorkspace {
             entries: self
                 .0
                 .iter()
-                .map(|(workspace, runtime)| (workspace.clone(), runtime.run().clone()))
+                .map(|(workspace, runtime)| (workspace.clone(), runtime.clone()))
                 .collect(),
             ..DiscoveredWorkspaces::default()
         })
     }
 }
 
-struct OneWorkspace(OrbitRuntime);
+struct OneWorkspace(Run);
 
 impl RoutineWorkspaceProvider for OneWorkspace {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         let workspace = Workspace {
-            id: self.0.workspace_id().expect("workspace id"),
+            id: self.0.base().workspace_id().expect("workspace id"),
             name: "horizon".into(),
             retired_names: Vec::new(),
             owner_machine_id: None,
@@ -55,7 +56,7 @@ impl RoutineWorkspaceProvider for OneWorkspace {
             updated_at: chrono::Utc::now(),
         };
         Ok(DiscoveredWorkspaces {
-            entries: vec![(workspace, self.0.run().clone())],
+            entries: vec![(workspace, self.0.clone())],
             ..DiscoveredWorkspaces::default()
         })
     }
@@ -77,7 +78,7 @@ fn blocked_workspace_finishes_then_the_tick_reports_all_deferred_workspaces() {
         std::fs::create_dir_all(&global).unwrap();
         let runtime = crate::composition::from_roots(&global, &orbit).unwrap();
         let workspace = Workspace {
-            id: runtime.workspace_id().unwrap(),
+            id: runtime.base().workspace_id().unwrap(),
             name: name.into(),
             retired_names: Vec::new(),
             owner_machine_id: None,
@@ -154,14 +155,14 @@ fn a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires() 
         crate::composition::from_roots(&global, &orbit).unwrap(),
         Some("horizon-host".into()),
     );
-    let resources = runtime.paths().global_dir.join("resources/jobs");
+    let resources = runtime.base().paths().global_dir.join("resources/jobs");
     std::fs::create_dir_all(&resources).unwrap();
     std::fs::write(
         resources.join("fixture_pipeline.yaml"),
         "schemaVersion: 2\nkind: Job\nmetadata:\n  name: fixture_pipeline\nspec:\n  state: enabled\n  steps: []\n",
     )
     .unwrap();
-    let routines = runtime.shared_root().join("routines");
+    let routines = runtime.base().shared_root().join("routines");
     std::fs::create_dir_all(&routines).unwrap();
     std::fs::write(
         routines.join("every-minute.yaml"),
@@ -170,7 +171,7 @@ fn a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires() 
          timeout_minutes: 30\n",
     )
     .unwrap();
-    let auto_tasks = runtime.paths().local_dir.join("auto_tasks");
+    let auto_tasks = runtime.base().paths().local_dir.join("auto_tasks");
     std::fs::create_dir_all(&auto_tasks).unwrap();
     std::fs::write(
         auto_tasks.join("every-minute-duty.yaml"),

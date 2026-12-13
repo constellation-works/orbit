@@ -5,7 +5,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
@@ -35,7 +35,7 @@ struct StalledWorkspace {
 /// charging the measured read cost while `cost_ms` is set.
 struct HostFleet {
     targets: Vec<FederatedWorkspaceTarget>,
-    runtime: OrbitRuntime,
+    runtime: Run,
     cost_ms: AtomicU64,
     stalled: Option<StalledWorkspace>,
     fail_selector: Option<String>,
@@ -44,7 +44,7 @@ struct HostFleet {
 impl WorkspaceCatalog for HostFleet {
     fn attention_doctor_checks(
         &self,
-        _runtime: &orbit_runtime::RuntimeKernel,
+        _runtime: &orbit_runtime::Stored,
     ) -> Result<Option<Vec<AttentionHealthCheck>>, OrbitError> {
         Ok(Some(vec![AttentionHealthCheck {
             check: "fixture".into(),
@@ -76,10 +76,7 @@ impl WorkspaceCatalog for HostFleet {
         }
     }
 
-    fn open(
-        &self,
-        target: &FederatedWorkspaceTarget,
-    ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
+    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<orbit_runtime::Stored, OrbitError> {
         if let Some(stalled) = &self.stalled
             && target.workspace_id == stalled.selector
         {
@@ -90,17 +87,17 @@ impl WorkspaceCatalog for HostFleet {
             }
         }
         std::thread::sleep(Duration::from_millis(self.cost_ms.load(Ordering::Relaxed)));
-        Ok(orbit_core::runtime::into_kernel(self.runtime.clone()))
+        Ok(self.runtime.stored().clone())
     }
 }
 
-fn attention(runtime: &OrbitRuntime, input: Value) -> Value {
+fn attention(runtime: &Run, input: Value) -> Value {
     let session = ToolSessionContext {
         effective_capabilities: [McpCapability::Operator].into(),
         ..Default::default()
     };
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        runtime,
         "orbit.attention",
         input,
         None,
@@ -138,7 +135,7 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
     let home = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     // A proposal the pilot flagged: one task-level item per workspace read.
     let proposal = task::add_task(
-        home.run(),
+        &home,
         TaskAddParams {
             title: "Proposed warning".into(),
             status: Some(TaskStatus::Proposed),
@@ -147,7 +144,7 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
     )
     .unwrap();
     task::update_task_as_human(
-        home.run(),
+        &home,
         &proposal.id,
         TaskUpdateParams {
             comment: Some(format!(
@@ -210,7 +207,7 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
     );
 }
 
-fn setup_flagged_home() -> (tempfile::TempDir, OrbitRuntime) {
+fn setup_flagged_home() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let orbit = root.path().join("repo/.orbit");
@@ -219,7 +216,7 @@ fn setup_flagged_home() -> (tempfile::TempDir, OrbitRuntime) {
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
     let home = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     let proposal = task::add_task(
-        home.run(),
+        &home,
         TaskAddParams {
             title: "Proposed warning".into(),
             status: Some(TaskStatus::Proposed),
@@ -228,7 +225,7 @@ fn setup_flagged_home() -> (tempfile::TempDir, OrbitRuntime) {
     )
     .unwrap();
     task::update_task_as_human(
-        home.run(),
+        &home,
         &proposal.id,
         TaskUpdateParams {
             comment: Some(format!(
@@ -279,7 +276,7 @@ fn a_stalled_workspace_in_a_batch_preserves_completed_items_and_degrades() {
 
     let started = Instant::now();
     let response = orbit_core::app::attention::query_with_workspace_timeout_for_test(
-        runtime.run().clone(),
+        runtime.clone(),
         json!({"workspace": ["ws_fast", "ws_stalled"], "candidate_read": true}),
         &session,
         Duration::from_millis(150),
@@ -339,7 +336,7 @@ fn a_stale_selector_in_a_candidate_batch_preserves_available_workspace() {
     };
     let candidate =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime.run(),
+            &runtime,
             "orbit.attention",
             json!({"workspace": ["ws_fast", "ws_stale"], "candidate_read": true}),
             None,
@@ -374,7 +371,7 @@ fn a_stale_selector_in_a_candidate_batch_preserves_available_workspace() {
         ..Default::default()
     };
     let error = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        &runtime,
         "orbit.attention",
         json!({"workspace": ["ws_fast", "ws_stale"]}),
         None,
@@ -441,7 +438,7 @@ fn a_stalled_singleton_workspace_times_out_at_the_deadline_before_open_releases(
 
     let started = Instant::now();
     let response = orbit_core::app::attention::query_with_workspace_timeout_for_test(
-        runtime.run().clone(),
+        runtime.clone(),
         json!({"workspace": ["ws_stalled"], "candidate_read": true}),
         &session,
         Duration::from_millis(150),
@@ -511,7 +508,7 @@ fn a_completed_singleton_workspace_within_deadline_returns_items_and_degradation
     };
 
     let response = orbit_core::app::attention::query_with_workspace_timeout_for_test(
-        runtime.run().clone(),
+        runtime.clone(),
         json!({"workspace": ["ws_fast"], "candidate_read": true}),
         &session,
         Duration::from_secs(2),

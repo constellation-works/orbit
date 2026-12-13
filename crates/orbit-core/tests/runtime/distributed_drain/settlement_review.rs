@@ -28,8 +28,8 @@ fn evidence(pair: &Pair, leaf: &str) -> ClaimEvidence {
         summary: Some("executor returned this attempt".into()),
         claimed_review: Some(ClaimedReviewCarry {
             executor_machine_id: FOLLOWER.into(),
-            executor_data_root: pair.follower.global_root().display().to_string(),
-            executor_workspace_id: pair.follower.workspace_id().unwrap(),
+            executor_data_root: pair.follower.base().global_root().display().to_string(),
+            executor_workspace_id: pair.follower.base().workspace_id().unwrap(),
             ledgers: vec![ledger],
         }),
         ..Default::default()
@@ -47,12 +47,13 @@ fn mutation(fail: bool, evidence: ClaimEvidence) -> ClaimMutation {
 fn reset(pair: &Pair, ledger: &ReviewLedger) -> ReviewLedger {
     pair.wire
         .owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             orbit_core::test_support::review_ledger::review_reset(
                 tx,
-                &pair.wire.owner.workspace_id().unwrap(),
+                &pair.wire.owner.base().workspace_id().unwrap(),
                 &ReviewResetRequest {
                     lineage_key: &ledger.lineage_key,
                     task_id: &ledger.task_ids[0],
@@ -69,13 +70,14 @@ fn reset(pair: &Pair, ledger: &ReviewLedger) -> ReviewLedger {
 fn read(pair: &Pair, key: &str) -> Option<ReviewLedger> {
     pair.wire
         .owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .read()
         .and_then(|snapshot| {
             snapshot
                 .review()
-                .ledger(&pair.wire.owner.workspace_id().unwrap(), key)
+                .ledger(&pair.wire.owner.base().workspace_id().unwrap(), key)
         })
         .unwrap()
 }
@@ -93,12 +95,13 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
             let ledger = &original.claimed_review.as_ref().unwrap().ledgers[0];
             pair.wire
                 .owner
+                .stored()
                 .sqlite_store()
                 .unwrap()
                 .write(|tx| {
                     orbit_core::test_support::review_ledger::import_claimed_ledger(
                         tx,
-                        &pair.wire.owner.workspace_id().unwrap(),
+                        &pair.wire.owner.base().workspace_id().unwrap(),
                         ledger,
                     )
                 })
@@ -106,7 +109,7 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
             let before = reset(&pair, ledger);
             if refusal == "replay" {
                 orbit_core::unit::distributed::serve_claim_settle(
-                    pair.wire.owner.run(),
+                    &pair.wire.owner,
                     &session(FOLLOWER),
                     &claim.claim_id,
                     Some(&leaf),
@@ -116,7 +119,7 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
                 .unwrap();
             } else if refusal == "revoked" {
                 orbit_core::app::review::recover_claim_as_operator(
-                    pair.wire.owner.run(),
+                    &pair.wire.owner,
                     &claim.claim_id,
                     "running",
                     orbit_types::task::TaskStatus::Backlog,
@@ -136,7 +139,7 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
             let claims_before = pair.owner_claims();
             let task_before = pair.owner_task(&claim.task_id);
             let error = orbit_core::unit::distributed::serve_claim_settle(
-                pair.wire.owner.run(),
+                &pair.wire.owner,
                 &session(if refusal == "machine" {
                     "hm_other"
                 } else {
@@ -198,7 +201,7 @@ fn settlement_review_scope_and_replay_preserve_operator_reset() {
             }
             carry.ledgers.push(unrelated.clone());
             orbit_core::unit::distributed::serve_claim_settle(
-                pair.wire.owner.run(),
+                &pair.wire.owner,
                 &session(FOLLOWER),
                 &claim.claim_id,
                 Some(&leaf),

@@ -21,7 +21,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
             let mut tasks = Vec::new();
             // Purpose beats legacy; missing evidence never borrows wrapper/task identity.
             for case in 0..9 {
-                let task = task::add_task(fixture.runtime.run(), TaskAddParams {
+                let task = task::add_task(&fixture.runtime, TaskAddParams {
                 title: format!("Pilot activity attribution {case}"),
                 description: "A retained pilot receipt with a Terra wrapper, Haiku pilot and Sol implementer.".into(),
                 status: Some(TaskStatus::Backlog),
@@ -29,7 +29,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                 ..Default::default()
             }).unwrap();
                 task::force_update_task_with_identity(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     &task.id,
                     TaskUpdateParams {
                         implemented_by: Some(Some("sol".into())),
@@ -149,6 +149,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                 for (activity, model, task_ids) in invocations {
                     fixture
                         .runtime
+                        .stored()
                         .insert_invocation_trace_record(&InvocationInsertParams {
                             agent_execution_id: None,
                             job_run_id: run_id.clone(),
@@ -237,7 +238,7 @@ fn task_detail_names_recorded_crews_for_stored_attribution() {
             let fixture = Fixture::new();
             let add = |title: &str, agent: &str, model: &str, crew: &str| {
                 task::add_task_with_options(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     TaskAddParams {
                         title: title.into(),
                         description: "Stored attribution crews.".into(),
@@ -258,7 +259,7 @@ fn task_detail_names_recorded_crews_for_stored_attribution() {
             };
             let set = |id: &str, planned: &str, implemented: &str| {
                 task::force_update_task_with_identity(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     id,
                     TaskUpdateParams {
                         planned_by: Some(Some(planned.into())),

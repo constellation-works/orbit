@@ -146,7 +146,7 @@ pub(super) fn report(
     if let Some(refusal) = refuse_non_replica(checkout.role) {
         return Err(refusal);
     }
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let workspace_id = runtime.base().workspace_runtime_binding().map_or_else(
         || workspace.id.clone(),
         |binding| binding.logical_workspace_id.clone(),

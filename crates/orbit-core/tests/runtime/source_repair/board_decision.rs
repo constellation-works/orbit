@@ -324,7 +324,7 @@ fn board_reads(f: &Fixture, remote: &RemoteCalls, task_id: &str) -> BoardReads {
     .unwrap();
     path(&mut reads, "aggregate rows", rows);
     reads.waiting = orbit_core::app::task::list_decision_requests_projected(
-        f.runtime.run(),
+        &f.runtime,
         &DecisionListQuery {
             projection: Some("board".into()),
             ..Default::default()
@@ -370,7 +370,7 @@ fn assert_summaries(reads: &BoardReads, request: &DecisionRequest) {
 /// decision request.
 fn blocked_task_with_pull_request(f: &Fixture) -> String {
     let task = orbit_core::app::task::add_task(
-        f.runtime.run(),
+        &f.runtime,
         orbit_core::app::task::TaskAddParams {
             title: "Blocked with a pull request".into(),
             description: "No open decision".into(),
@@ -378,7 +378,7 @@ fn blocked_task_with_pull_request(f: &Fixture) -> String {
         },
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &task.id,
             orbit_engine::TaskAutomationUpdate {
@@ -397,12 +397,8 @@ fn blocked_task_with_pull_request(f: &Fixture) -> String {
 }
 
 fn shown(f: &Fixture, request: &DecisionRequest) -> Value {
-    orbit_core::app::task::decision_request_shown(
-        f.runtime.run(),
-        &request.id,
-        Some(f.task.as_str()),
-    )
-    .unwrap()
+    orbit_core::app::task::decision_request_shown(&f.runtime, &request.id, Some(f.task.as_str()))
+        .unwrap()
 }
 
 fn answer_ids(shown: &Value) -> Vec<String> {
@@ -503,7 +499,7 @@ fn board_reads_make_no_remote_calls_and_the_explicit_read_derives_the_answer() {
         count = control.len(),
     );
     // The compact show surfaces keep their full contract.
-    let compact = orbit_core::app::task::open_decisions_json(f.runtime.run(), &f.task).unwrap();
+    let compact = orbit_core::app::task::open_decisions_json(&f.runtime, &f.task).unwrap();
     assert!(
         compact[0]["answers"]
             .as_array()
@@ -559,7 +555,7 @@ fn the_chosen_answer_is_judged_again_on_fresh_evidence() {
         let task = orbit_core::app::task::get_task(f.runtime.stored(), &f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Blocked);
         assert_eq!(recorded_by_anyone(f, FINDING_ACCEPTANCE_EVENT), 0);
-        let current = orbit_core::app::task::get_task_decision_requests(f.runtime.run(), &f.task)
+        let current = orbit_core::app::task::get_task_decision_requests(&f.runtime, &f.task)
             .unwrap()
             .into_iter()
             .find(|candidate| candidate.id == request.id)
@@ -594,7 +590,7 @@ fn the_chosen_answer_is_judged_again_on_fresh_evidence() {
     let task_id = f.task.clone();
     let refused = orbit_core::test_support::with_decision_answer_checkpoint(
         move || {
-            orbit_core::test_support::EngineHost::new(runtime.run())
+            orbit_core::test_support::EngineHost::new(&runtime)
                 .apply_task_automation_update(
                     &task_id,
                     orbit_engine::TaskAutomationUpdate {

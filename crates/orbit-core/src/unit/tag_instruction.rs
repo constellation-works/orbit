@@ -76,7 +76,7 @@ pub(crate) enum TagInstructionFailure {
 /// Experiment owns arm capture and overlay policy, and it reads this module's
 /// revision helpers back, so a direct call from here would close a cycle.
 /// This port is the way in: experiment implements it on
-/// [`OrbitRuntime`](crate::OrbitRuntime), so composing the runtime binds it.
+/// `TagInstructionPort`, so composing the runtime binds it.
 /// Selection, default suppression, role filtering and the combined prompt
 /// budget stay here. The adapter is bound in `app::port`.
 pub(crate) trait TagInstructionExperimentPort {

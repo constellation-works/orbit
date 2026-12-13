@@ -513,7 +513,7 @@ pub const DESKTOP_TASK_COMPLETE: GovernedOperation = GovernedOperation {
 /// data root directly), not because there are two authorization models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OperationSurface {
-    /// A registry-backed tool, reached through `OrbitRuntime::run_tool*`.
+    /// A registry-backed tool, reached through `run_tool`.
     Tool,
     /// A CLI command that performs its destruction without a tool.
     CliCommand,

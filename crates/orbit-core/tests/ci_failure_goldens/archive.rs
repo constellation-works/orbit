@@ -48,7 +48,7 @@ fn automatic_pilot_archive_reports_the_status_actor_without_rewriting_history() 
     let (_root, runtime, commits) = operator_fixture(
         "[workflow]\nbase_branch = \"main\"\ndefault_crew = \"fixture\"\n[crews.fixture]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n",
     );
-    let repo = &runtime.paths().repo_root;
+    let repo = &runtime.base().paths().repo_root;
     let output = git_test_support::command()
         .args(["branch", "-f", "main", &commits[2]])
         .current_dir(repo)
@@ -57,7 +57,7 @@ fn automatic_pilot_archive_reports_the_status_actor_without_rewriting_history() 
     assert!(output.status.success(), "{output:?}");
     let first = file(&runtime, vec![failure(DOWNLOAD, 0, &commits[0])]);
     let owner = first["filed"][0]["task_id"].as_str().unwrap();
-    let prepared = orbit_core::test_support::EngineHost::new(runtime.run())
+    let prepared = orbit_core::test_support::EngineHost::new(&runtime)
         .run_deterministic(
             "prepare_task_pilot",
             &json!({}),
@@ -75,7 +75,7 @@ fn automatic_pilot_archive_reports_the_status_actor_without_rewriting_history() 
         .unwrap();
     assert!(tree.status.success());
     let evidence = format!("The registry finding is resolved by commit {}.", commits[2]);
-    let applied = orbit_core::test_support::EngineHost::new(runtime.run())
+    let applied = orbit_core::test_support::EngineHost::new(&runtime)
         .run_deterministic("apply_task_pilot_results", &json!({}), &json!({
         "workspace_path": repo, "prepared": prepared,
         "ci_sweep_filing": first["filed"][0], "promotion_authorized": true,
@@ -162,7 +162,7 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                 }
             };
             let historical = task::add_task(
-                runtime.run(),
+                &runtime,
                 TaskAddParams {
                     title: task.title,
                     description,
@@ -204,7 +204,7 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                 // the shared deduper's inbound supersedes relation either.
                 let superseding = add_titled(&runtime, "Download owner");
                 task::update_task_as_human(
-                    runtime.run(),
+                    &runtime,
                     &superseding.id,
                     TaskUpdateParams {
                         relations: Some(vec![orbit_types::task::TaskRelation {
@@ -312,7 +312,10 @@ fn unrelated_archive_unreadable_artifact_allows_compiler_filing() {
             "{status:?}"
         );
 
-        let blob = first_artifact_blob(&find_task_bundle_dir(&runtime.global_root(), &unrelated));
+        let blob = first_artifact_blob(&find_task_bundle_dir(
+            &runtime.base().global_root(),
+            &unrelated,
+        ));
         if remove_blob {
             std::fs::remove_file(&blob).unwrap();
         } else {
@@ -367,7 +370,8 @@ fn unrelated_archive_with_damaged_history_still_fails_strictly() {
     let unrelated = first["filed"][0]["task_id"].as_str().unwrap().to_string();
     archive_owner(&runtime, &unrelated, TaskStatus::Archived, None);
 
-    let events_path = find_task_bundle_dir(&runtime.global_root(), &unrelated).join("events.jsonl");
+    let events_path =
+        find_task_bundle_dir(&runtime.base().global_root(), &unrelated).join("events.jsonl");
     let mut damaged = b"{not valid jsonl\n".to_vec();
     damaged.extend_from_slice(&std::fs::read(&events_path).unwrap());
     std::fs::write(&events_path, damaged).unwrap();

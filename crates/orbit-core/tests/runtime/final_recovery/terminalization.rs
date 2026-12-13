@@ -54,7 +54,7 @@ impl_test_host! {
             match action {
                 "setup" => {
                     if !self.keep_status {
-                        orbit_core::test_support::EngineHost::new(self.fixture.runtime.run())
+                        orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
                             .apply_task_automation_update(
                                 self.task,
                                 TaskAutomationUpdate {
@@ -70,7 +70,7 @@ impl_test_host! {
                 "implement" => {
                     // A task may have returned to backlog before the failure.
                     if !self.keep_status {
-                        orbit_core::test_support::EngineHost::new(self.fixture.runtime.run())
+                        orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
                             .apply_task_automation_update(
                                 self.task,
                                 TaskAutomationUpdate {
@@ -109,7 +109,7 @@ impl_test_host! {
             task_id: &str,
             update: TaskAutomationUpdate,
         ) -> Result<(), OrbitError> {
-            orbit_core::test_support::EngineHost::new(self.fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
                 .apply_task_automation_update(task_id, update)
         }
     }
@@ -126,7 +126,7 @@ impl_test_host! {
             compound: &BTreeMap<String, Value>,
             script_outputs: &BTreeMap<String, orbit_types::workflow::activity_job::ScriptOutputSet>,
         ) -> Result<(), DispatchError> {
-            orbit_core::test_support::EngineHost::new(self.fixture.runtime.run()).checkpoint_step(
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime).checkpoint_step(
                 run_id,
                 index,
                 step_id,
@@ -138,7 +138,7 @@ impl_test_host! {
 
         fn final_recovery_log_tail(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
             Recovery::final_recovery_log_tail(
-                &orbit_core::test_support::EngineHost::new(self.fixture.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&self.fixture.runtime),
                 run_id,
             )
         }
@@ -148,7 +148,7 @@ impl_test_host! {
             run_id: &str,
             request: &FinalRecoveryAdmissionRequest,
         ) -> Result<FinalRecoveryAdmission, OrbitError> {
-            orbit_core::test_support::EngineHost::new(self.fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
                 .admit_final_recovery(run_id, request)
         }
 
@@ -158,7 +158,7 @@ impl_test_host! {
             application: &FinalRecoveryApplication,
         ) -> Result<FinalRecoveryApplied, OrbitError> {
             Recovery::apply_final_recovery(
-                &orbit_core::test_support::EngineHost::new(self.fixture.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&self.fixture.runtime),
                 run_id,
                 application,
             )
@@ -281,13 +281,13 @@ fn fail_pipeline_with(
         "the implementation step failed: {result:?}"
     );
     let before = orbit_core::adapter::tool_execution::run_tool(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "orbit.task.show",
         json!({"id": task}),
     )
     .unwrap();
     let now = Utc::now();
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .complete_job_run_step(
             run,
             &JobRunStepParams {
@@ -306,7 +306,7 @@ fn fail_pipeline_with(
             },
         )
         .unwrap();
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .finalize_job_run(run, JobRunState::Failed, now, Some(1))
         .unwrap();
     assert_eq!(
@@ -400,7 +400,7 @@ fn a_requeue_survives_failed_run_terminalization_even_if_the_outcome_write_fails
                     "the run failure must preserve its requeue decision [ORB-13994]: {job}, lose_outcome={lose_outcome}"
                 );
                 let after = orbit_core::adapter::tool_execution::run_tool(
-                    fixture.runtime.run(),
+                    &fixture.runtime,
                     "orbit.task.show",
                     json!({"id": task}),
                 )
@@ -521,7 +521,7 @@ fn other_recovery_outcomes_survive_failed_run_terminalization() {
             );
             assert_eq!(fixture.status(&task), status, "{job}: {kind}, {completion}");
             let after = orbit_core::adapter::tool_execution::run_tool(
-                fixture.runtime.run(),
+                &fixture.runtime,
                 "orbit.task.show",
                 json!({"id": task}),
             )
@@ -553,7 +553,7 @@ fn other_recovery_outcomes_survive_failed_run_terminalization() {
 fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
     let fixture = fixture("[\"sol\"]");
     let task = orbit_core::app::task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: "Already done with an open proposal".into(),
             plan: "Propose the definition change.".into(),
@@ -564,7 +564,7 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
     .unwrap();
     let task_id = task.id;
     orbit_core::adapter::tool_execution::run_tool(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "orbit.auto_task.add",
         json!({
             "name": "proposal-target",
@@ -587,7 +587,7 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
     )
     .unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "orbit.task.artifact.put",
         json!({
             "id": task_id,
@@ -599,7 +599,7 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
     .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
         orbit_core::app::task::update_task_with_identity(
-            fixture.runtime.run(),
+            &fixture.runtime,
             &task_id,
             TaskUpdateParams {
                 status: Some(status),
@@ -611,11 +611,10 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
         .unwrap();
     }
     orbit_core::app::task::force_update_task_with_identity(
-        (orbit_core::runtime::with_actor(
+        &orbit_core::runtime::with_actor(
             fixture.runtime.clone(),
             orbit_core::runtime::context::ActorIdentity::human("human:operator"),
-        ))
-        .run(),
+        ),
         &task_id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -656,7 +655,7 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
     );
     assert_eq!(fixture.status(&task_id), "done");
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        fixture.runtime.run(),
+        &fixture.runtime,
         "orbit.task.show",
         json!({"id": task_id}),
     )
@@ -708,7 +707,7 @@ fn failure_cleanup_still_blocks_backlog_without_a_current_requeue_from_that_run(
         let task = fixture.task();
         let mut run = fixture.running_run(&task);
         let couple = |run: &str, status| {
-            orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
                 .apply_task_automation_update(
                     &task,
                     TaskAutomationUpdate {
@@ -738,7 +737,7 @@ fn failure_cleanup_still_blocks_backlog_without_a_current_requeue_from_that_run(
             }
         }
         couple(&run, TaskStatus::Backlog);
-        orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+        orbit_core::test_support::EngineHost::new(&fixture.runtime)
             .finalize_job_run(&run, JobRunState::Failed, Utc::now(), Some(1))
             .unwrap();
         assert_eq!(fixture.status(&task), "blocked", "{case}");

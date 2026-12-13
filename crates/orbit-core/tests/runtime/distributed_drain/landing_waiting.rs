@@ -19,7 +19,7 @@ impl WaitingOwner {
         let mut pair =
             Pair::with_owner_config("[workflow]\ndistributed_completion = \"done\"\n", &[None]);
         let workers = LandingWorkers::new();
-        let jobs = pair.wire.owner.global_root().join("resources/jobs");
+        let jobs = pair.wire.owner.base().global_root().join("resources/jobs");
         std::fs::create_dir_all(&jobs).unwrap();
         std::fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_landing_pipeline.yaml"),
@@ -111,11 +111,11 @@ impl WaitingOwner {
                 },
             )
             .unwrap();
-            landing::dispatch_landing_requests(runtime.run()).unwrap();
+            landing::dispatch_landing_requests(runtime).unwrap();
         }
         pair.follower_jobs = orbit_core::runtime::JobRuns::shared(
-            runtime.sqlite_store().unwrap(),
-            runtime.workspace_id().unwrap(),
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
         );
         Self {
             owner: OwnerLocal {
@@ -146,7 +146,7 @@ impl WaitingOwner {
             |_| {},
             || {
                 orbit_engine::execute_deterministic_action(
-                    &orbit_core::test_support::EngineHost::new(self.owner.pair.wire.owner.run()),
+                    &orbit_core::test_support::EngineHost::new(&self.owner.pair.wire.owner),
                     "handoff_land",
                     &json!({}),
                     &json!({"handoff_id":self.handoff, "max_wait_seconds":0}),
@@ -182,7 +182,7 @@ impl WaitingOwner {
         &self,
         now: chrono::DateTime<Utc>,
     ) -> Vec<orbit_core::unit::landing::LandingDispatch> {
-        landing::dispatch_landing_requests_at(self.owner.pair.wire.owner.run(), now).unwrap()
+        landing::dispatch_landing_requests_at(&self.owner.pair.wire.owner, now).unwrap()
     }
 }
 
@@ -225,8 +225,7 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
                     && !reason.contains("resuming the held run"),
                 "held stop reason must describe waiting-gate/handoff retry: {reason}"
             );
-            let host =
-                orbit_core::test_support::EngineHost::new(fixture.owner.pair.wire.owner.run());
+            let host = orbit_core::test_support::EngineHost::new(&fixture.owner.pair.wire.owner);
             let context =
                 orbit_engine::ReviewGate::handoff_landing_context(&host, &fixture.handoff).unwrap();
             assert!(
@@ -247,8 +246,7 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
         }
         fixture.phase(recovered_phase);
         if gate == LandingWaitGate::ForgeObservationUnavailable {
-            let host =
-                orbit_core::test_support::EngineHost::new(fixture.owner.pair.wire.owner.run());
+            let host = orbit_core::test_support::EngineHost::new(&fixture.owner.pair.wire.owner);
             let context =
                 orbit_engine::ReviewGate::handoff_landing_context(&host, &fixture.handoff).unwrap();
             assert!(
@@ -401,7 +399,7 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
     }
 }
 
-struct WaitingOwnerProvider(OrbitRuntime);
+struct WaitingOwnerProvider(Run);
 
 impl RoutineWorkspaceProvider for WaitingOwnerProvider {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
@@ -409,7 +407,7 @@ impl RoutineWorkspaceProvider for WaitingOwnerProvider {
         Ok(DiscoveredWorkspaces {
             entries: vec![(
                 Workspace {
-                    id: self.0.workspace_id()?,
+                    id: self.0.base().workspace_id()?,
                     name: "waiting-owner".into(),
                     retired_names: Vec::new(),
                     owner_machine_id: Some(OWNER.into()),
@@ -420,7 +418,7 @@ impl RoutineWorkspaceProvider for WaitingOwnerProvider {
                     created_at: now,
                     updated_at: now,
                 },
-                self.0.run().clone(),
+                self.0.clone(),
             )],
             ..Default::default()
         })
@@ -433,10 +431,14 @@ fn the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not() {
     let runtime = &fixture.owner.pair.wire.owner;
     // Backdate only this fixture's stop instead of sleeping or creating load.
     stopped.updated_at = Utc::now() - TimeDelta::minutes(2);
-    runtime.sqlite_store().unwrap().with_transaction(|tx| {
+    runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
         let changed = tx.connection().execute(
             "UPDATE task_coordination_rows SET payload_json=?1 WHERE workspace_id=?2 AND kind='distributed-landing-attempt-v1' AND row_id=?3",
-            rusqlite::params![serde_json::to_string(&stopped).unwrap(), runtime.workspace_id().unwrap(), fixture.handoff],
+            rusqlite::params![
+                serde_json::to_string(&stopped).unwrap(),
+                 runtime.base().workspace_id().unwrap(),
+                 fixture.handoff
+            ],
         ).unwrap();
         assert_eq!(changed, 1, "the waiting stop from the incident is aged in isolation");
         Ok(())
@@ -445,7 +447,7 @@ fn the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not() {
     let provider = WaitingOwnerProvider(runtime.clone());
     for dry_run in [true, false] {
         orbit_core::test_support::run_sweep_at(
-            &runtime.global_root(),
+            &runtime.base().global_root(),
             SweepOptions {
                 dry_run,
                 ..Default::default()
@@ -543,7 +545,7 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
         &[None, None],
     );
     let workers = LandingWorkers::new();
-    let jobs = pair.wire.owner.global_root().join("resources/jobs");
+    let jobs = pair.wire.owner.base().global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     std::fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_landing_pipeline.yaml"),
@@ -612,10 +614,10 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
         approved.push((delivered.claim_id.clone(), accepted.handoff_id.clone()));
     }
     // Dispatch as the authorized-handoff path does, opening each landing job.
-    landing::dispatch_landing_requests(pair.wire.owner.run()).unwrap();
+    landing::dispatch_landing_requests(&pair.wire.owner).unwrap();
     pair.follower_jobs = orbit_core::runtime::JobRuns::shared(
-        pair.wire.owner.sqlite_store().unwrap(),
-        pair.wire.owner.workspace_id().unwrap(),
+        pair.wire.owner.stored().sqlite_store().unwrap(),
+        pair.wire.owner.base().workspace_id().unwrap(),
     );
     (
         OwnerLocal {
@@ -629,12 +631,12 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
 
 /// Leave a claim's landing context invalidated while its handoff authority
 /// stays unrevoked, so its landing start request remains `Pending`.
-fn invalidate_landing_context(runtime: &OrbitRuntime, claim_id: &str) {
+fn invalidate_landing_context(runtime: &Run, claim_id: &str) {
     runtime
-        .sqlite_store()
+        .stored().sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
-            let workspace = runtime.workspace_id().unwrap();
+            let workspace = runtime.base().workspace_id().unwrap();
             let payload: String = tx.connection().query_row(
                 "SELECT payload_json FROM task_coordination_rows WHERE workspace_id=?1 AND kind='distributed-claim-lifecycle-v1' AND row_id=?2",
                 rusqlite::params![workspace, claim_id],
@@ -682,7 +684,7 @@ fn an_invalidated_pending_landing_does_not_starve_later_landings() {
     let (failing_claim, _) = &approved[0];
     let (_, valid) = &approved[1];
     invalidate_landing_context(runtime, failing_claim);
-    let dispatched = landing::dispatch_landing_requests_at(runtime.run(), Utc::now())
+    let dispatched = landing::dispatch_landing_requests_at(runtime, Utc::now())
         .expect("one failing landing request does not fail the owner pass");
     let handoffs: Vec<&str> = dispatched.iter().map(|d| d.handoff_id.as_str()).collect();
     assert_eq!(handoffs, vec![valid.as_str()], "{dispatched:?}");

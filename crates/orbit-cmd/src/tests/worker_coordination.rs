@@ -4,7 +4,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_mcp::McpSessionAuthority;
 use orbit_mcp::federated::{
     DEFAULT_PROBE_TIMEOUT, DEFAULT_ROUTED_DELIVERY_TIMEOUT, Destination, DestinationProbe,
@@ -239,12 +239,12 @@ fn setup_registered_host(
     (global_root, owner_repo, owner_ws, owner_checkout, base_rev)
 }
 
-fn add_backlog_task(owner: &OrbitRuntime, title: &str, file: &str) -> String {
+fn add_backlog_task(owner: &Run, title: &str, file: &str) -> String {
     let added = orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.add",
         json!({
-            "workspace": owner.paths().repo_root,
+            "workspace": owner.base().paths().repo_root,
             "title": title,
             "description": "Owner repair routing regression fixture.",
             "complexity": "low",
@@ -255,7 +255,7 @@ fn add_backlog_task(owner: &OrbitRuntime, title: &str, file: &str) -> String {
     .expect("add task");
     let id = added["id"].as_str().expect("task id").to_string();
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.update",
         json!({
             "id": id,
@@ -265,7 +265,7 @@ fn add_backlog_task(owner: &OrbitRuntime, title: &str, file: &str) -> String {
     )
     .expect("set task plan");
     orbit_core::adapter::tool_execution::run_tool(
-        owner.run(),
+        owner,
         "orbit.task.update",
         json!({
             "id": id,
@@ -278,7 +278,7 @@ fn add_backlog_task(owner: &OrbitRuntime, title: &str, file: &str) -> String {
 }
 
 fn seed_stopped_follower_repair_pending(
-    owner: &OrbitRuntime,
+    owner: &Run,
     task_id: &str,
     base_rev: &SourceRevision,
     follower_rev: &SourceRevision,
@@ -321,9 +321,8 @@ fn seed_stopped_follower_repair_pending(
         labels: Vec::new(),
         admissible: None,
     };
-    let pull =
-        orbit_core::unit::distributed::serve_task_pull(owner.run(), &follower_session, &request)
-            .expect("admit follower claim");
+    let pull = orbit_core::unit::distributed::serve_task_pull(owner, &follower_session, &request)
+        .expect("admit follower claim");
     let claim = pull.receipt.claim.expect("follower claim");
     assert_eq!(claim.task_id, task_id);
 
@@ -337,7 +336,7 @@ fn seed_stopped_follower_repair_pending(
     .expect("bind follower leaf");
 
     let candidate = HandoffCandidate {
-        repository: owner.workspace_id().unwrap(),
+        repository: owner.base().workspace_id().unwrap(),
         source_branch: "orbit/follower-branch".to_string(),
         base_branch: "main".to_string(),
         landing_branch: "main".to_string(),
@@ -347,7 +346,7 @@ fn seed_stopped_follower_repair_pending(
     };
     let handoff = TaskHandoff {
         schema_version: 1,
-        workspace_id: owner.workspace_id().unwrap(),
+        workspace_id: owner.base().workspace_id().unwrap(),
         task_id: task_id.to_string(),
         claim_id: claim.claim_id.clone(),
         machine_id: FOLLOWER_MACHINE.to_string(),
@@ -381,7 +380,7 @@ fn seed_stopped_follower_repair_pending(
         light_delivery: Vec::new(),
     };
     orbit_core::app::review::accept_task_handoff(
-        owner.run(),
+        owner,
         &worker_context,
         "handoff-follower",
         handoff,
@@ -478,7 +477,8 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
         &owner_checkout,
     )
     .expect("open registered owner")
-    .into_runtime();
+    .into_run()
+    .unwrap();
     let transport = owner
         .drain_owner_transport()
         .cloned()
@@ -513,8 +513,8 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
 
     let owner_selector = format!("{OWNER_MACHINE}/{OWNER_WORKSPACE}");
     let owner_jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let repair_pull = owner_jobs
         .insert_job_run(
@@ -527,7 +527,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
                 "destination": PullDestination {
                     owner_machine_id: OWNER_MACHINE.to_string(),
                     selector: owner_selector.clone(),
-                    owner_workspace_id: owner.workspace_id().unwrap(),
+                    owner_workspace_id: owner.base().workspace_id().unwrap(),
                     execution_machine_id: OWNER_MACHINE.to_string(),
                 },
             })),
@@ -666,7 +666,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             owner.clone(),
             WorkerInvocation {
                 owner_machine_id: OWNER_MACHINE.to_string(),
-                owner_workspace_id: owner.workspace_id().unwrap(),
+                owner_workspace_id: owner.base().workspace_id().unwrap(),
                 owner_destination: owner_selector.clone(),
                 task_id: repaired_task.clone(),
                 claim_id: repair_claim_id.clone(),
@@ -679,7 +679,8 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             transport.worker_coordinator(),
         )
         .expect("bind repair leaf worker");
-        orbit_core::runtime::into_kernel(bound_leaf)
+        bound_leaf
+            .stored()
             .register_worker_process(std::process::id())
             .expect("register worker process binding");
         path_guard.take();
@@ -689,13 +690,13 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
         ]));
         let repair_handoff = TaskHandoff {
             schema_version: 1,
-            workspace_id: owner.workspace_id().unwrap(),
+            workspace_id: owner.base().workspace_id().unwrap(),
             task_id: repaired_task.clone(),
             claim_id: repair_claim_id.clone(),
             machine_id: OWNER_MACHINE.to_string(),
             run_id: "jrun-owner-repair-leaf".to_string(),
             candidate: HandoffCandidate {
-                repository: owner.workspace_id().unwrap(),
+                repository: owner.base().workspace_id().unwrap(),
                 source_branch: "orbit/owner-repair-branch".to_string(),
                 base_branch: "main".to_string(),
                 landing_branch: "main".to_string(),

@@ -314,7 +314,7 @@ fn the_grant_recognises_accept_shortfall_and_still_refuses_an_unknown_right() {
     let granted = fx.operator_call(
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": ["accept_shortfall"],
-               "workspaces": [fx.runtime.workspace_id().unwrap()]}),
+               "workspaces": [fx.runtime.base().workspace_id().unwrap()]}),
     );
     assert!(
         granted.to_string().contains("\"accept_shortfall\""),
@@ -364,14 +364,8 @@ fn try_checkpoint(
         "outcome": "progress",
         "probe": false
     });
-    resident::append_resident_checkpoint(
-        fx.runtime.run(),
-        mandate,
-        record,
-        Some("codex".into()),
-        None,
-    )
-    .map_err(|error| error.to_string())
+    resident::append_resident_checkpoint(&fx.runtime, mandate, record, Some("codex".into()), None)
+        .map_err(|error| error.to_string())
 }
 
 fn run_deferral_cycle(
@@ -623,8 +617,8 @@ fn configured_shortfall_deferral_threshold_controls_when_warn_is_posted() {
     .unwrap();
     fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
     fx.jobs = orbit_core::runtime::JobRuns::shared(
-        fx.runtime.sqlite_store().unwrap(),
-        fx.runtime.workspace_id().unwrap(),
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
     );
 
     let held = held_task(&fx, &[(1, "partial")], &[], true);

@@ -3,7 +3,7 @@
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
 use orbit_common::test_env;
 use orbit_core::app::run::JobRunListParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::workflow::JobRun;
 use serde_json::Value;
 use std::io::Write;
@@ -153,12 +153,12 @@ impl Drop for RoutineRuns {
     }
 }
 
-fn settle_run(runtime: &OrbitRuntime, id: &str) -> Result<JobRun, String> {
+fn settle_run(runtime: &Run, id: &str) -> Result<JobRun, String> {
     let deadline = Instant::now() + test_env::FIXTURE_STEP_DEADLINE;
     let mut cancelled = false;
     loop {
-        let run = orbit_core::app::run::show_job_run(runtime.run(), id)
-            .map_err(|error| error.to_string())?;
+        let run =
+            orbit_core::app::run::show_job_run(runtime, id).map_err(|error| error.to_string())?;
         let exited = run.pid.is_none_or(|pid| {
             probe_process_liveness(pid, run.pid_start_time.as_deref()) == ProcessLiveness::Exited
         });
@@ -172,8 +172,7 @@ fn settle_run(runtime: &OrbitRuntime, id: &str) -> Result<JobRun, String> {
                     test_env::host_load()
                 ));
             }
-            orbit_core::app::run::cancel_job_run(runtime.run(), id)
-                .map_err(|error| error.to_string())?;
+            orbit_core::app::run::cancel_job_run(runtime, id).map_err(|error| error.to_string())?;
             cancelled = true;
         }
         // After cancellation, allow its confirmed process termination to be

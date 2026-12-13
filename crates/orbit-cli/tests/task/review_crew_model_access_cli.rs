@@ -7,7 +7,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_core::app::task;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::workflow::{
     IMPLEMENT_ONE_STEP_ID, JobRunState, MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess,
@@ -37,8 +37,9 @@ provider = "muse"
 "#;
 
 /// The seeded `muse-wonder` model and provider account.
-fn wonder_access(runtime: &OrbitRuntime) -> (String, Option<String>) {
+fn wonder_access(runtime: &Run) -> (String, Option<String>) {
     let crew = runtime
+        .host()
         .resolve_crew_for_task(Some("muse-wonder"), None)
         .expect("muse-wonder resolves");
     (
@@ -72,7 +73,7 @@ fn consumer_with_pool(pool: &str) -> (Fixture, String, Option<String>) {
 /// Record one implementation run's Muse model-access observation, as the
 /// provider completion projection writes it, finished `ago` before now.
 fn seed_access(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     job: &str,
     access: &(String, Option<String>),
     refused: bool,
@@ -80,7 +81,7 @@ fn seed_access(
 ) {
     let at = Utc::now() - ago;
     let input = json!({"task_id": "ORB-1"});
-    let run = orbit_core::test_support::EngineHost::new(runtime.run())
+    let run = orbit_core::test_support::EngineHost::new(runtime)
         .insert_job_run(job, 1, at, Some(input.clone()), None)
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), input);
@@ -97,10 +98,10 @@ fn seed_access(
         },
     });
     orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
-    orbit_core::test_support::EngineHost::new(runtime.run())
+    orbit_core::test_support::EngineHost::new(runtime)
         .finalize_job_run(&run.run_id, JobRunState::Failed, at, None)
         .unwrap();
 }
@@ -213,6 +214,7 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
         );
         drawn.insert(crew);
         let minted = runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -257,9 +259,10 @@ fn a_pool_whose_every_model_is_refused_holds_the_batch_until_the_refusal_clears(
         None,
         "no review task is minted with a refused model"
     );
-    let held_state = |runtime: &OrbitRuntime| {
+    let held_state = |runtime: &Run| {
         let consumer = consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
         runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .read()
@@ -306,7 +309,7 @@ fn a_pool_whose_every_model_is_refused_holds_the_batch_until_the_refusal_clears(
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    let held = evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
+    let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())
         .expect("a held batch does not fail the tick");
     assert_eq!(held.reason, "stalled: crew_os_ineligible");
     let after = held_state(&runtime);
@@ -395,6 +398,7 @@ fn an_escalated_model_refusal_hold_names_model_access_not_os_tags() {
 fn pin_executor_host_os(fixture: &Fixture, executor: &str, host: orbit_types::task::HostOs) {
     let runtime = open_runtime(fixture);
     let mut definition = runtime
+        .stored()
         .list_executor_defs()
         .expect("list executors")
         .into_iter()
@@ -402,6 +406,7 @@ fn pin_executor_host_os(fixture: &Fixture, executor: &str, host: orbit_types::ta
         .unwrap_or_else(|| panic!("{executor} seeded"));
     definition.host_os = Some(std::collections::BTreeSet::from([host]));
     runtime
+        .stored()
         .upsert_executor_def(&definition)
         .unwrap_or_else(|error| panic!("pin {executor} host_os: {error}"));
 }
@@ -496,7 +501,7 @@ fn a_linux_tagged_model_refusal_resumes_for_a_crew_that_passes_both_filters() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    let held = evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
+    let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())
         .expect("an OS-ineligible replacement does not fail the tick");
     assert_eq!(held.reason, "stalled: crew_os_ineligible");
     let still = fixture.json(&["auto-task", "show", CONSUMER, "--json"]);

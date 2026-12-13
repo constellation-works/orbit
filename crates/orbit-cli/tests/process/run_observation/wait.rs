@@ -174,11 +174,12 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let add = |title: &str| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: title.into(),
                 description: "Explicit pilot eligibility fixture".into(),
@@ -204,7 +205,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     ] {
         let task = add(&format!("unsupported {status}"));
         task::force_update_task_with_identity(
-            runtime.run(),
+            &runtime,
             &task.id,
             TaskUpdateParams {
                 status: Some(status),
@@ -250,6 +251,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     let before = snapshot();
     let runs_before = fixture.snapshot();
     let reservations = runtime
+        .base()
         .paths()
         .state_dir
         .join("task-pilot-reservations.json");
@@ -303,7 +305,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
         let task = add(&format!("eligible {status}"));
         if status == TaskStatus::Backlog {
             task::update_task_as_human(
-                runtime.run(),
+                &runtime,
                 &task.id,
                 TaskUpdateParams {
                     status: Some(status),
@@ -372,7 +374,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
 /// Installs a fake codex provider that assesses every task id its prompt
 /// names, so a pilot run completes without a real provider.
 #[cfg(unix)]
-fn install_pilot_provider(fixture: &Fixture, runtime: &orbit_core::runtime::OrbitRuntime) {
+fn install_pilot_provider(fixture: &Fixture, runtime: &orbit_core::runtime::Run) {
     use orbit_types::resource::ExecutorResource;
     use orbit_types::workflow::ExecutorSandboxKind;
     use std::os::unix::fs::PermissionsExt;
@@ -438,6 +440,7 @@ sys.stdout.write(json.dumps({
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
@@ -477,7 +480,7 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
     install_pilot_provider(&fixture, &runtime);
     let add = |title: &str, crew: &str| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: title.into(),
                 description: "Explicit mixed-crew pilot fixture".into(),
@@ -525,9 +528,8 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
     let mut task_ids = Vec::new();
     for entry in runs {
         assert_eq!(entry["state"], "success", "{entry}");
-        let run =
-            orbit_core::app::run::show_job_run(runtime.run(), entry["run_id"].as_str().unwrap())
-                .unwrap();
+        let run = orbit_core::app::run::show_job_run(&runtime, entry["run_id"].as_str().unwrap())
+            .unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
         let state = orbit_core::app::run::read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
@@ -598,7 +600,7 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
     let ids: Vec<String> = (0..51)
         .map(|index| {
             task::add_task(
-                runtime.run(),
+                &runtime,
                 TaskAddParams {
                     title: format!("job default pilot task {index}"),
                     description: "Explicit job-default pilot fixture".into(),
@@ -721,11 +723,12 @@ fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
+        .stored()
         .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let add = |title: &str| {
         task::add_task(
-            runtime.run(),
+            &runtime,
             TaskAddParams {
                 title: title.into(),
                 description: "Held pilot fixture".into(),

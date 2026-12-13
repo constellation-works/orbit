@@ -15,7 +15,6 @@ use super::projection::{
     provider_processes_from_events, recovery_attempts_from_partitioned_rows, run_audit_event,
     step_index_by_id,
 };
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::stored::Stored;
 
@@ -418,7 +417,7 @@ pub struct RunAuditView {
     pub script_executions: Vec<super::RunScriptExecution>,
 }
 
-impl RuntimeKernel {
+impl crate::Stored {
     /// Provider subprocesses recorded for a run, oldest first, each with a
     /// liveness verdict for the ones that have not reported an exit.
     ///
@@ -432,97 +431,10 @@ impl RuntimeKernel {
     ) -> Result<Vec<RunProviderProcess>, OrbitError> {
         self.collect_run_provider_processes_with(run_id, probe_process_liveness)
     }
-
-    pub fn collect_run_provider_processes_with<P>(
-        &self,
-        run_id: &str,
-        probe: P,
-    ) -> Result<Vec<RunProviderProcess>, OrbitError>
-    where
-        P: Fn(u32, Option<&str>) -> ProcessLiveness,
-    {
-        self.stored()
-            .collect_run_provider_processes_with(run_id, probe)
-    }
-
-    pub fn collect_run_audit_view(&self, run_id: &str) -> Result<RunAuditView, OrbitError> {
-        self.stored().collect_run_audit_view(run_id)
-    }
-
-    pub fn collect_run_execution_progress(
-        &self,
-        run_id: &str,
-    ) -> Result<RunExecutionProgress, OrbitError> {
-        self.stored().collect_run_execution_progress(run_id)
-    }
-
-    pub fn collect_run_audit_events(&self, run_id: &str) -> Result<Vec<RunAuditEvent>, OrbitError> {
-        self.stored().collect_run_audit_events(run_id)
-    }
-
-    pub fn latest_run_audit_timestamp(
-        &self,
-        run_id: &str,
-    ) -> Result<Option<DateTime<Utc>>, OrbitError> {
-        self.stored().latest_run_audit_timestamp(run_id)
-    }
-
-    pub fn collect_run_audit_steps(&self, run_id: &str) -> Result<Vec<RunAuditStep>, OrbitError> {
-        self.stored().collect_run_audit_steps(run_id)
-    }
-
-    pub fn collect_latest_audit_step(
-        &self,
-        run_id: &str,
-    ) -> Result<Option<RunAuditStep>, OrbitError> {
-        self.stored().collect_latest_audit_step(run_id)
-    }
-
-    pub fn collect_run_audit_step_attempts(
-        &self,
-        run_id: &str,
-    ) -> Result<Vec<RunAuditStep>, OrbitError> {
-        self.stored().collect_run_audit_step_attempts(run_id)
-    }
-
-    pub fn collect_run_recovery_attempts(
-        &self,
-        run_id: &str,
-    ) -> Result<RunRecoveryAttempts, OrbitError> {
-        self.stored().collect_run_recovery_attempts(run_id)
-    }
-
-    pub fn collect_run_recovery_attempts_for_runs(
-        &self,
-        run_ids: &[String],
-    ) -> Result<RunRecoveryAttemptsPage, OrbitError> {
-        self.stored()
-            .collect_run_recovery_attempts_for_runs(run_ids)
-    }
-
-    pub fn collect_run_cli_invocations_bounded(
-        &self,
-        run_id: &str,
-        limit: Option<usize>,
-        blob_preview_max_bytes: Option<usize>,
-    ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
-        self.stored()
-            .collect_run_cli_invocations_bounded(run_id, limit, blob_preview_max_bytes)
-    }
-
-    pub fn collect_new_run_cli_invocations(
-        &self,
-        run_id: &str,
-        step_id: Option<&str>,
-        seen_event_ids: &HashSet<String>,
-    ) -> Result<Vec<RunCliInvocationRecord>, OrbitError> {
-        self.stored()
-            .collect_new_run_cli_invocations(run_id, step_id, seen_event_ids)
-    }
 }
 
 impl Stored {
-    /// Inner, testable form of [`RuntimeKernel::collect_run_provider_processes`] with the
+    /// Inner, testable form of [`Stored::collect_run_provider_processes`] with the
     /// liveness probe injected, so pairing and projection can be asserted
     /// without depending on real live PIDs.
     pub fn collect_run_provider_processes_with<P>(
@@ -544,7 +456,7 @@ impl Stored {
     /// `orbit run show` needs the steps because a v2 pipeline run keeps them
     /// only here: its job-run record's `steps` are empty while the same trail
     /// answers `orbit run events` in full [ORB-12113]. Paying for one read
-    /// rather than two is the same reason [`RuntimeKernel::collect_run_execution_progress`]
+    /// rather than two is the same reason [`Stored::collect_run_execution_progress`]
     /// exists.
     pub fn collect_run_audit_view(&self, run_id: &str) -> Result<RunAuditView, OrbitError> {
         self.collect_run_audit_view_with(run_id, probe_process_liveness)

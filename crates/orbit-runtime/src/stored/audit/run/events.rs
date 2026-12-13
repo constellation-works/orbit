@@ -11,11 +11,11 @@
 //!
 //! Two projections exist, one per entry point:
 //!
-//! - **Enriched** ([`RuntimeKernel::run_events_trail`], `orbit run events`):
+//! - **Enriched** ([`Stored::run_events_trail`], `orbit run events`):
 //!   the complete chronological trail as [`RunAuditEvent`]s. Payloads that are malformed or carry no
 //!   `event_id` are dropped, and [`RunAuditEvent::json_with_step_id`] adds
 //!   the inherited `step_id`.
-//! - **Stored** ([`RuntimeKernel::run_events_page`], the dashboard API): each
+//! - **Stored** ([`Stored::run_events_page`], the dashboard API): each
 //!   stored envelope exactly as written, a forward or tail page at a time. Only rows whose payload is not JSON
 //!   are dropped; a payload without an `event_id` is still returned.
 
@@ -30,7 +30,6 @@ use serde_json::Value;
 
 use super::body::RunTrailRow;
 use super::trail::RunAuditEvent;
-use crate::RuntimeKernel;
 use crate::stored::Stored;
 
 /// Hard cap on rows a kind-filtered forward page scans from one run.
@@ -69,7 +68,7 @@ pub enum RunEventsPage<'a> {
     Tail { offset: usize, limit: usize },
 }
 
-/// The outcome of [`RuntimeKernel::run_events_page`].
+/// The outcome of [`Stored::run_events_page`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum RunEventsPageResult {
     Forward(Vec<Value>),
@@ -82,34 +81,6 @@ pub enum RunEventsPageResult {
     /// [`RUN_EVENTS_MAX_SCAN_ROWS`] scanned rows while more rows remained.
     /// A page the budget did fill is returned as [`Self::Forward`].
     ScanBudgetExceeded,
-}
-
-impl RuntimeKernel {
-    pub fn run_events_trail(
-        &self,
-        run: &JobRun,
-        selection: RunEventsSelection<'_>,
-    ) -> Result<Vec<RunAuditEvent>, OrbitError> {
-        self.stored().run_events_trail(run, selection)
-    }
-
-    pub fn run_events_page(
-        &self,
-        run: &JobRun,
-        page: RunEventsPage<'_>,
-    ) -> Result<RunEventsPageResult, OrbitError> {
-        self.stored().run_events_page(run, page)
-    }
-
-    pub fn run_events_page_in_workspace(
-        &self,
-        workspace_id: &str,
-        run_id: &str,
-        page: RunEventsPage<'_>,
-    ) -> Result<RunEventsPageResult, OrbitError> {
-        self.stored()
-            .run_events_page_in_workspace(workspace_id, run_id, page)
-    }
 }
 
 impl Stored {

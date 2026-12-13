@@ -264,7 +264,6 @@ impl App for NoticeApp {
     }
 
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
-        let runtime = core.runtime();
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(
                 core,
@@ -272,15 +271,13 @@ impl App for NoticeApp {
                 input,
                 |runtime, input, caller| operation::dispatch(runtime, verb, input, caller),
             )?),
-            Command::List(filter) => {
-                Outcome::Listed(read::list_notices(runtime.stored(), &filter)?)
-            }
+            Command::List(filter) => Outcome::Listed(read::list_notices(core.stored()?, &filter)?),
             Command::Post { caller, fields } => {
                 let request = NoticePostRequest::parse_raw(fields)?;
-                Outcome::Posted(post::post_notice(runtime, &caller, request)?)
+                Outcome::Posted(post::post_notice(core.run()?, &caller, request)?)
             }
             Command::Close { caller, id, reason } => Outcome::Closed(close::close_notice(
-                runtime,
+                core.run()?,
                 &caller,
                 NoticeSelector::Id(id),
                 &reason,

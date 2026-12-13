@@ -4,10 +4,10 @@
 //! `[provider_limit]` or `[provider_refusal]` failed on the provider, not on
 //! the work. Run finalization moves its task to `backlog` under a
 //! `provider_failure_hold` history entry instead of blocking it
-//! (`RuntimeKernel::provider_failure_hold` builds the hold). [ORB-15573] A
+//! (`Host::provider_failure_hold` builds the hold). [ORB-15573] A
 //! claimed leaf its provider refused releases its claim, and the owner
 //! records the same hold with the release
-//! ([`RuntimeKernel::claimed_provider_failure_hold`]). Capacity and
+//! ([`Host::claimed_provider_failure_hold`]). Capacity and
 //! unavailability exclude the crew the run used, or the failing account's
 //! crews when an activity used another provider or account; a refusal excludes
 //! every crew of the refusing provider, since the content would be refused
@@ -63,7 +63,6 @@ use orbit_types::workflow::{
     provider_account_label,
 };
 
-use crate::RuntimeKernel;
 use crate::base::Base;
 use crate::base::managed_env::non_empty;
 use crate::host::Host;
@@ -86,7 +85,7 @@ struct ProviderFailure<'a> {
 }
 
 impl Base {
-    /// [`RuntimeKernel::provider_hold_on`] from history the caller already read, so
+    /// [`Stored::provider_hold_on`] from history the caller already read, so
     /// an admission pass that has the task's bundle does not read it again.
     pub fn provider_hold_on_from_history(
         &self,
@@ -95,51 +94,6 @@ impl Base {
         machine: Option<&str>,
     ) -> Option<ProviderFailureHold> {
         standing_provider_hold_from_history(task, history, Utc::now())?.on_machine(machine)
-    }
-}
-
-impl RuntimeKernel {
-    pub fn provider_hold_on(
-        &self,
-        task: &Task,
-        machine: Option<&str>,
-    ) -> Option<ProviderFailureHold> {
-        self.stored().provider_hold_on(task, machine)
-    }
-
-    pub fn provider_hold_on_from_history(
-        &self,
-        task: &Task,
-        history: &[TaskHistoryEntry],
-        machine: Option<&str>,
-    ) -> Option<ProviderFailureHold> {
-        self.base()
-            .provider_hold_on_from_history(task, history, machine)
-    }
-
-    pub fn provider_failure_hold(
-        &self,
-        task: &Task,
-        run: &JobRun,
-        class: ProviderFailureClass,
-        error_message: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<ProviderFailureHold, OrbitError> {
-        self.host()
-            .provider_failure_hold(task, run, class, error_message, now)
-    }
-
-    pub fn claimed_provider_failure_hold(
-        &self,
-        task: &Task,
-        run_id: &str,
-        run_crew: Option<&str>,
-        class: ProviderFailureClass,
-        error_message: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<ProviderFailureHold, OrbitError> {
-        self.host()
-            .claimed_provider_failure_hold(task, run_id, run_crew, class, error_message, now)
     }
 }
 

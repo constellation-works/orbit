@@ -423,6 +423,7 @@ fn agent_effort_is_recorded_after_resolution_and_survives_configuration_changes(
     }
     let runtime = fixture.registered_runtime();
     runtime
+        .stored()
         .insert_invocation_trace_record(
             &orbit_core::test_support::fixture_store::InvocationInsertParams {
                 agent_execution_id: None,
@@ -454,6 +455,7 @@ fn agent_effort_is_recorded_after_resolution_and_survives_configuration_changes(
     }
     let usage = serde_json::to_value(
         runtime
+            .stored()
             .managed_execution_cost(orbit_core::runtime::run::cost::MetricsWindow::Month)
             .unwrap(),
     )

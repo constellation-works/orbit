@@ -38,7 +38,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     let owner = OwnerLocal::requiring(KEPT_CHECK, IMPLEMENTER_CREW);
     let task = owner.pair.tasks[0].clone();
     task::update_task_as_human(
-        owner.pair.wire.owner.run(),
+        &owner.pair.wire.owner,
         &task,
         orbit_core::app::task::TaskUpdateParams {
             crew: Some(Some("implementer".into())),
@@ -71,7 +71,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         &["commit", "-q", "-am", "The candidate the claim keeps"],
     );
     let kept = git(&checkout, &["rev-parse", "HEAD"]).trim().to_string();
-    let workspace = owner.pair.wire.owner.workspace_id().unwrap();
+    let workspace = owner.pair.wire.owner.base().workspace_id().unwrap();
     let mut ledger = ReviewLedger::new(
         &format!("{workspace}/{task}/main/{first_claim}"),
         vec![task.clone()],
@@ -83,6 +83,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         .pair
         .wire
         .owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
@@ -150,7 +151,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     // leaf's worker has exited. It reports the candidate it resumes.
     drop(worker);
     let requeued = task::requeue_task_as_operator(
-        owner.pair.wire.owner.run(),
+        &owner.pair.wire.owner,
         &task,
         REQUEUE_REASON,
         task::OperatorRequeueDisposition::Resume,
@@ -196,7 +197,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     // The shipped job and activities, as `orbit init` deploys them. No worker
     // without this claim's binding runs the leaf.
     orbit_core::bootstrap::init::init_workspace_at_root(
-        &owner.pair.wire.owner.global_root(),
+        &owner.pair.wire.owner.base().global_root(),
         orbit_core::bootstrap::init::InitOptions {
             global_only: true,
             refresh_defaults: true,
@@ -204,7 +205,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         },
     )
     .expect("deploy the shipped jobs and activities");
-    let binding = orbit_core::runtime::worker_invocation((owner.bound(&next)).run())
+    let binding = orbit_core::runtime::worker_invocation(&owner.bound(&next))
         .cloned()
         .unwrap();
     let refusals = [
@@ -225,7 +226,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         ),
     ];
     for (case, worker) in refusals {
-        let refused = orbit_core::app::run::execute_pipeline_run_worker(worker.run(), &next)
+        let refused = orbit_core::app::run::execute_pipeline_run_worker(&worker, &next)
             .expect_err(&format!("{case} must be refused"));
         assert!(
             matches!(refused, OrbitError::PolicyDenied(_)),
@@ -246,7 +247,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     // The implementer is the one scripted step: it leaves the applied
     // candidate as it found it.
     implementer_succeeds(&owner.pair);
-    orbit_core::app::run::execute_pipeline_run_worker((owner.bound(&next)).run(), &next)
+    orbit_core::app::run::execute_pipeline_run_worker(&owner.bound(&next), &next)
         .expect("the claim's bound worker runs its leaf");
     assert_eq!(owner.pair.run_state(&next), JobRunState::Success);
     let state = orbit_core::app::run::read_run_state(owner.pair.follower.stored(), &next)
@@ -340,10 +341,14 @@ fn implementer_succeeds(pair: &Pair) {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let mut executor = runtime.get_executor_def(provider).unwrap().unwrap();
+        let mut executor = runtime
+            .stored()
+            .get_executor_def(provider)
+            .unwrap()
+            .unwrap();
         executor.command = Some(script.to_string_lossy().into_owned());
         executor.sandbox = Some(ExecutorSandboxKind::Off);
-        runtime.upsert_executor_def(&executor).unwrap();
+        runtime.stored().upsert_executor_def(&executor).unwrap();
     }
 }
 

@@ -231,14 +231,14 @@ fn reviewed_with_uncovered_gaps(
 fn held_completion(fixture: &Fixture) {
     // The review's own run ended with the settle.
     let review_run = fixture.input["job_run_id"].as_str().unwrap();
-    let host = orbit_core::test_support::EngineHost::new(fixture.runtime.run());
+    let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
     host.mark_job_run_running(review_run, Utc::now(), std::process::id())
         .unwrap();
     host.finalize_job_run(review_run, JobRunState::Success, Utc::now(), None)
         .unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
-        fixture.runtime.sqlite_store().unwrap(),
-        fixture.runtime.workspace_id().unwrap(),
+        fixture.runtime.stored().sqlite_store().unwrap(),
+        fixture.runtime.base().workspace_id().unwrap(),
     );
     let run = jobs
         .insert_job_run(
@@ -316,7 +316,7 @@ pub(super) fn a_required_check_queued_past_the_review_lands_its_reviewed_head_on
         // or stopping.
         held_completion(&fixture);
         assert!(
-            task::land_completion_authorized_tasks(fixture.runtime.run())
+            task::land_completion_authorized_tasks(&fixture.runtime)
                 .unwrap()
                 .is_empty()
         );
@@ -325,7 +325,7 @@ pub(super) fn a_required_check_queued_past_the_review_lands_its_reviewed_head_on
 
         // The job finishes on the same head.
         forge.set(later);
-        let landed = task::land_completion_authorized_tasks(fixture.runtime.run()).unwrap();
+        let landed = task::land_completion_authorized_tasks(&fixture.runtime).unwrap();
         let (ledger, _) = candidate_reviewed(&fixture);
         assert_eq!(
             ledger.attempts.len(),
@@ -468,7 +468,7 @@ pub(super) fn a_skipped_or_neutral_owed_check_keeps_the_reviewed_head_unmerged_u
     // though the forge reports the pull request mergeable.
     forge.set(Check::Inconclusive);
     for _ in 0..2 {
-        let landed = task::land_completion_authorized_tasks(fixture.runtime.run()).unwrap();
+        let landed = task::land_completion_authorized_tasks(&fixture.runtime).unwrap();
         assert!(landed.is_empty(), "{landed:?}");
         assert!(!forge.merged.load(Ordering::Relaxed));
         assert_eq!(status(&fixture), TaskStatus::Review);
@@ -476,7 +476,7 @@ pub(super) fn a_skipped_or_neutral_owed_check_keeps_the_reviewed_head_unmerged_u
 
     // A rerun reports an explicit success on the same head: it lands.
     forge.set(Check::Passed);
-    let landed = task::land_completion_authorized_tasks(fixture.runtime.run()).unwrap();
+    let landed = task::land_completion_authorized_tasks(&fixture.runtime).unwrap();
     assert_eq!(landed.len(), 1, "{landed:?}");
     assert_eq!(landed[0].merge_commit, head, "the reviewed head lands");
     assert!(forge.merged.load(Ordering::Relaxed));

@@ -3,7 +3,7 @@ use chrono::{DateTime, Utc};
 use orbit_common::test_fixtures::TEST_CODEX_MODEL;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::maintenance::task_registry::{
     TaskRegistryStore, task_registry_path,
@@ -31,9 +31,9 @@ fn contract(name: &str, body: impl FnOnce()) {
     isolated(&format!("task_contracts::{name}"), body);
 }
 
-fn seed_task_with_status(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
+fn seed_task_with_status(runtime: &Run, title: &str, status: TaskStatus) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}."),
@@ -44,20 +44,20 @@ fn seed_task_with_status(runtime: &OrbitRuntime, title: &str, status: TaskStatus
     .expect("seed task")
 }
 
-fn seed_backlog_task(runtime: &OrbitRuntime, title: &str) -> Task {
+fn seed_backlog_task(runtime: &Run, title: &str) -> Task {
     seed_task_with_status(runtime, title, TaskStatus::Backlog)
 }
 
 /// A task with `selectors` as its context files; the files they name must exist.
 fn seed_context_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     title: &str,
     status: TaskStatus,
     selectors: &[&str],
     tags: &[&str],
 ) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             description: "Context selector fixture".into(),
@@ -84,14 +84,14 @@ fn artifact(path: &str, media_type: &str, content: Vec<u8>) -> TaskArtifact {
 }
 
 fn seed_task_with_artifact_payload(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     path: &str,
     media_type: &str,
     content: Vec<u8>,
 ) -> Task {
     let task = seed_backlog_task(runtime, "Artifact task");
     task::update_task_with_identity(
-        runtime.run(),
+        runtime,
         &task.id,
         TaskUpdateParams {
             upsert_artifacts: vec![artifact(path, media_type, content)],
@@ -247,7 +247,7 @@ fn insert_prepared_journal(fixture: &Fixture, journal_id: &str, task_id: &str) {
              VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
             rusqlite::params![
                 journal_id,
-                fixture.runtime.workspace_id().unwrap(),
+                fixture.runtime.base().workspace_id().unwrap(),
                 task_id,
                 Utc::now().to_rfc3339()
             ],
@@ -274,17 +274,12 @@ fn assert_journal_aborted_by_core_read(fixture: &Fixture, journal_id: &str, task
 }
 
 /// Records a task-pilot assessment artifact and its operation comment.
-fn record_pilot_assessment(
-    runtime: &OrbitRuntime,
-    task_id: &str,
-    operation_id: &str,
-    audit: Value,
-) {
+fn record_pilot_assessment(runtime: &Run, task_id: &str, operation_id: &str, audit: Value) {
     let content = serde_json::to_vec(&audit).unwrap();
     let digest = orbit_common::security::release::sha256_hex(&content);
     let path = "pilot/assessment.json";
     task::update_task_as_human(
-        runtime.run(),
+        runtime,
         task_id,
         TaskUpdateParams {
             comment: Some(format!(
@@ -509,9 +504,12 @@ fn get_task_artifact_refuses_symlink_escaping_artifact_root() {
             let outside_twin =
                 orbit_core::runtime::data_root(fixture.runtime.base()).join("outside-twin.json");
             std::fs::write(&outside_twin, br#"{"ok":true}"#).expect("write outside twin");
-            let blob_path =
-                find_artifact_blob(&fixture.runtime.global_root(), &task.id, "subdir/file.json")
-                    .expect("artifact blob exists on disk");
+            let blob_path = find_artifact_blob(
+                &fixture.runtime.base().global_root(),
+                &task.id,
+                "subdir/file.json",
+            )
+            .expect("artifact blob exists on disk");
             assert!(
                 blob_path.components().any(|c| c.as_os_str() == "artifacts"),
                 "blob must live under the artifact directory: {}",
@@ -637,7 +635,7 @@ fn update_task_refuses_to_fabricate_or_reopen_a_completion() {
 }
 
 /// Selectors the task's latest creation grant names, `None` when it has none.
-fn creation_grant(runtime: &OrbitRuntime, task_id: &str) -> Option<Value> {
+fn creation_grant(runtime: &Run, task_id: &str) -> Option<Value> {
     let history = task::get_task_history(runtime.stored(), task_id).expect("task history");
     let grant = history
         .iter()
@@ -661,7 +659,7 @@ fn dashboard_allow_missing_context_records_durable_creation_intent() {
             let server = fixture.server(true);
             let runtime = &fixture.runtime;
             std::fs::write(
-                runtime.paths().repo_root.join("existing.rs"),
+                runtime.base().paths().repo_root.join("existing.rs"),
                 "pub fn fixture() {}\n",
             )
             .expect("fixture file");
@@ -720,7 +718,7 @@ fn task_list_and_detail_carry_readiness_for_proposed_and_backlog_only() {
             let proposed =
                 seed_task_with_status(runtime, "Unprepared proposal", TaskStatus::Proposed);
             let backlog = task::add_task(
-                runtime.run(),
+                runtime,
                 TaskAddParams {
                     title: "Assessed backlog task".to_string(),
                     description: "Fixture task without context selectors.".to_string(),
@@ -791,7 +789,7 @@ fn pilot_warnings_are_observational_in_task_displays() {
         let leaf = seed_backlog_task(runtime, "Transitive prerequisite");
         let add = |title: &str, status, dependency: &str| {
             task::add_task(
-                runtime.run(),
+                runtime,
                 TaskAddParams {
                     title: title.into(),
                     status: Some(status),
@@ -875,7 +873,7 @@ fn backlog_open_decisions_are_observational_in_task_detail() {
                 "task_pilot".into(),
                 Utc::now(),
             );
-            orbit_core::test_support::EngineHost::new(runtime.run())
+            orbit_core::test_support::EngineHost::new(runtime)
                 .apply_task_automation_update(
                     &backlog.id,
                     TaskAutomationUpdate {
@@ -931,7 +929,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
 
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
-            let engine = orbit_core::test_support::EngineHost::new(runtime.run());
+            let engine = orbit_core::test_support::EngineHost::new(runtime);
             let task = seed_backlog_task(runtime, "Blocked task with candidate decision");
             let report = ReviewReport {
                 external_evidence: Vec::new(),
@@ -952,7 +950,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                 escalation: None,
             };
             task::update_task_as_human(
-                runtime.run(),
+                runtime,
                 &task.id,
                 TaskUpdateParams {
                     upsert_artifacts: vec![artifact(
@@ -1109,7 +1107,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                          (workspace_id, kind, row_id, payload_json, journal_id, created_at) \
                          VALUES (?1, ?2, ?3, ?4, 'sql-only', ?5)",
                         rusqlite::params![
-                            runtime.workspace_id().unwrap(),
+                            runtime.base().workspace_id().unwrap(),
                             kind,
                             claim.claim_id,
                             payload,
@@ -1186,14 +1184,9 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
 }
 
 /// A task in `status` with an optional `github-pr` reference.
-fn seed_delivery_task(
-    runtime: &OrbitRuntime,
-    title: &str,
-    status: TaskStatus,
-    pr: Option<&str>,
-) -> Task {
+fn seed_delivery_task(runtime: &Run, title: &str, status: TaskStatus, pr: Option<&str>) -> Task {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             description: "Delivery attention fixture".into(),
@@ -1408,7 +1401,7 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                 surface: None,
                 caller: None,
             };
-            let engine = orbit_core::test_support::EngineHost::new(runtime.run());
+            let engine = orbit_core::test_support::EngineHost::new(runtime);
             let append = |task_id: &str, entries| {
                 let update = TaskAutomationUpdate {
                     append_history: entries,
@@ -1652,7 +1645,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                 "reserved.rs",
                 "expired.rs",
             ] {
-                std::fs::write(runtime.paths().repo_root.join(file), "").unwrap();
+                std::fs::write(runtime.base().paths().repo_root.join(file), "").unwrap();
             }
             let seed = |title: &str, status, selectors: &[&str], tags: &[&str]| {
                 seed_context_task(runtime, title, status, selectors, tags)
@@ -1709,11 +1702,13 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             let reserve = |task_ids: Vec<String>, file: &str| {
                 json!(
                     runtime
+                        .stored()
                         .stores()
                         .task_reservations()
                         .reserve_task_reservation(
                             fixture_store::contract::TaskReservationReserveParams {
                                 workspace_orbit_dir: runtime
+                                    .base()
                                     .paths()
                                     .orbit_dir
                                     .display()
@@ -1736,7 +1731,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             let expired = reserve(vec![], "expired.rs");
             assert_eq!(expired["reserved"], true, "{expired}");
             // Deterministically expire the fixture grant without sleeping or racing a TTL.
-            runtime.sqlite_store().unwrap().with_transaction(|tx| {
+            runtime.stored().sqlite_store().unwrap().with_transaction(|tx| {
                 tx.connection().execute(
                     "UPDATE task_reservations SET expires_at = '2000-01-01T00:00:00Z' WHERE reservation_id = ?1",
                     [expired["reservation_id"].as_str().unwrap()],
@@ -1751,8 +1746,17 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                     .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
                     .unwrap()
             };
-            let store_version =
-                || version(&runtime.sqlite_store().unwrap().connection().lock().unwrap());
+            let store_version = || {
+                version(
+                    &runtime
+                        .stored()
+                        .sqlite_store()
+                        .unwrap()
+                        .connection()
+                        .lock()
+                        .unwrap(),
+                )
+            };
             let registry_before = version(&registry_connection);
             let store_before = store_version();
             let envelope_before = std::fs::read(&envelope_path).unwrap();
@@ -1788,6 +1792,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             );
             assert!(
                 runtime
+                    .stored()
                     .stores()
                     .task_reservations()
                     .list_task_reservation_history(
@@ -1821,7 +1826,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                 "HTTP must not expire reservations or record expiry events"
             );
             let shared = orbit_core::adapter::tool_execution::run_tool(
-                runtime.run(),
+                runtime,
                 "orbit.task.locks",
                 json!({}),
             )
@@ -1939,7 +1944,7 @@ fn task_locks_reports_per_selector_active_contention_and_refreshes() {
         || {
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
-            let repo_root = &runtime.paths().repo_root;
+            let repo_root = &runtime.base().paths().repo_root;
             std::fs::create_dir_all(repo_root.join("src")).expect("source directory");
             std::fs::write(repo_root.join("src/shared.rs"), "pub fn one() {}\n")
                 .expect("source file");
@@ -2140,7 +2145,7 @@ fn task_locks_paced_history_probe() {
         use std::fs;
         let fixture = Fixture::new();
         let runtime = &fixture.runtime;
-        fs::write(runtime.paths().repo_root.join("held.rs"), "").unwrap();
+        fs::write(runtime.base().paths().repo_root.join("held.rs"), "").unwrap();
         let seed =
             |status, title: &str| seed_context_task(runtime, title, status, &["file:held.rs"], &[]);
         let template = seed(TaskStatus::Done, "Historical template");
@@ -2195,6 +2200,7 @@ fn task_locks_paced_history_probe() {
             .replace_task_indexes("ws_http_fixture", &envelopes)
             .unwrap();
         let reserved = runtime
+            .stored()
             .stores()
             .task_reservations()
             .reserve_task_reservation(fixture_store::contract::TaskReservationReserveParams {

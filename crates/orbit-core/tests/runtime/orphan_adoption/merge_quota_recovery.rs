@@ -225,7 +225,7 @@ fn held_merges_that_are_owned_held_or_maybe_sent_are_left_alone() {
         .unwrap();
     let tagged = quota_leaf(&fx, 603, held_at, reset);
     task::update_task_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &tagged.task,
         orbit_core::app::task::TaskUpdateParams {
             tags: Some(vec!["no-drain".into()]),
@@ -236,7 +236,7 @@ fn held_merges_that_are_owned_held_or_maybe_sent_are_left_alone() {
     .unwrap();
     let on_hold = quota_leaf(&fx, 606, held_at, reset);
     task::update_task_as_human(
-        fx.runtime.run(),
+        &fx.runtime,
         &on_hold.task,
         orbit_core::app::task::TaskUpdateParams {
             hold: Some(TaskHoldInput::Set(TaskHoldText {

@@ -162,7 +162,7 @@ fn settle_claim(fixture: &mut Fixture, command: &str, sources: &[&str]) -> Strin
 /// The admission snapshot's entry for the fixture's task.
 fn readiness(fixture: &Fixture) -> Value {
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &[],
         None,
         50,
@@ -239,7 +239,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
 
     // The pipeline's failure handoff receives the typed refusal.
     let handoff = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "pr_failure_handoff",
         &json!({}),
         &json!({
@@ -280,7 +280,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
     assert_eq!(git(&fixture.repo, &["rev-parse", "HEAD"]), candidate);
     // Assessed, so admission reaches the red-base check.
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task_id,
         TaskUpdateParams {
             complexity: Some(TaskComplexity::Low),
@@ -321,7 +321,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
     std::fs::write(fixture.repo.join("check.sh"), GREEN).unwrap();
     git(&fixture.repo, &["commit", "--quiet", "-am", "fix the base"]);
     let green = git(&fixture.repo, &["rev-parse", "HEAD"]);
-    let refresh = task::refresh_baseline_holds(fixture.runtime.run(), None).unwrap();
+    let refresh = task::refresh_baseline_holds(&fixture.runtime, None).unwrap();
     assert_eq!(refresh.lifted, vec![fixture.task_id.clone()], "{refresh:?}");
     // The fixture has no PR route, so admission still withholds it for that.
     assert_ne!(
@@ -329,11 +329,11 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
         "baseline_red_hold",
         "a base where the check passes lifts the hold"
     );
-    let previous = orbit_core::app::run::show_job_run(fixture.runtime.run(), &run_id).unwrap();
-    let next = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let previous = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+    let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .apply_task_automation_update(
             &fixture.task_id,
             orbit_engine::TaskAutomationUpdate {
@@ -346,7 +346,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
     fixture.input["job_run_id"] = json!(next.run_id);
     git(&fixture.repo, &["checkout", "--quiet", "--detach", &green]);
     let resumed = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "candidate_resume",
         &json!({}),
         &json!({
@@ -377,7 +377,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
         &["checkout", "--quiet", "-b", "resumed-final"],
     );
     let validated = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "candidate_validate",
         &json!({}),
         &json!({
@@ -498,7 +498,7 @@ pub(super) fn held_on_red_base() -> (Fixture, BaselineRedHold) {
         failures: Default::default(),
     };
     let handoff = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "pr_failure_handoff",
         &json!({}),
         &json!({
@@ -518,7 +518,7 @@ pub(super) fn held_on_red_base() -> (Fixture, BaselineRedHold) {
     .unwrap();
     assert_eq!(handoff["decision"], "held_baseline_red", "{handoff}");
     task::update_task_with_identity(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &fixture.task_id,
         TaskUpdateParams {
             complexity: Some(TaskComplexity::Low),
@@ -557,7 +557,7 @@ fn a_moved_base_never_runs_the_check_inside_a_snapshot() {
 
     let started = std::time::Instant::now();
     let entry = readiness(&fixture);
-    let backlog = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+    let backlog = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -590,7 +590,7 @@ fn a_moved_base_never_runs_the_check_inside_a_snapshot() {
     // A tick whose budget is already spent reads no hold, so it neither
     // checks one nor dispatches a refresh run.
     let refresh =
-        task::run_baseline_hold_tick(fixture.runtime.run(), std::time::Instant::now()).unwrap();
+        task::run_baseline_hold_tick(&fixture.runtime, std::time::Instant::now()).unwrap();
     assert_eq!(
         refresh,
         orbit_core::app::task::BaselineHoldRefresh::default()
@@ -906,7 +906,7 @@ fn a_selection_hold_lifts_only_on_a_tip_that_passes_the_selection() -> Outcome {
         "base stops honouring the selection",
     );
     match orbit_engine::baseline_hold_status(
-        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &fixture.repo,
         &hold,
     ) {
@@ -922,7 +922,7 @@ fn a_selection_hold_lifts_only_on_a_tip_that_passes_the_selection() -> Outcome {
     assert!(
         matches!(
             orbit_engine::baseline_hold_status(
-                &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
                 &fixture.repo,
                 &hold
             ),
@@ -1424,7 +1424,7 @@ fn settlement_replay_reconciles_missing_known_red_history_scenario() {
     // The certificate is the replay checkpoint. Seed the second verified
     // check there without its history entry, as an interrupted settle leaves it.
     let connection =
-        rusqlite::Connection::open(fixture.runtime.global_root().join("orbit.db")).unwrap();
+        rusqlite::Connection::open(fixture.runtime.base().global_root().join("orbit.db")).unwrap();
     assert_eq!(
         connection
             .execute(

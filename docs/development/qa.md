@@ -423,7 +423,7 @@ Shared mutable runtime fixture constructors panic in the libtest parent via `sce
 - `scenario_table!` sets `ORBIT_TEST_TASK_FIXTURE_CHILD` and `ORBIT_RUNTIME_SCENARIO_ROW`; a row re-executed with `ORBIT_RUNTIME_SCENARIO_ROW` alone still counts.
 - Custom children calling a covered constructor set `ORBIT_TEST_TASK_FIXTURE_CHILD` or `ORBIT_TEST_DISPATCH_ADMISSION_CHILD`.
 - Covered constructors: `resident_cycle::fixture`, `recovery_fixture` (`fixture`, `fixture_with_config`, `fixture_with_forge`), `resident_authority::runtime_at`, `human_crew_work`'s fixture, decision, script, tag-instruction, external-merge, attention, audit-commit, sandbox-off, and review-gate builders, and `dispatch_admission` (`runtime`, `configured_runtime`, `gap_fit::build`, `submission_notices::throttled_runtime`).
-- New mutable setup goes through a covered constructor, or calls `require_isolated_mutable_fixture` before `OrbitRuntime::from_roots`.
+- New mutable setup goes through a covered constructor, or calls `require_isolated_mutable_fixture` before `composition::from_roots`.
 
 ### Temp roots, build budgets, and test-wait hooks
 

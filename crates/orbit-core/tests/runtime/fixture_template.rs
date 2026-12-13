@@ -12,7 +12,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -119,7 +119,7 @@ pub(crate) fn seed_store(global: &Path) {
 }
 
 /// Open a fresh workspace under `root`, seeded from the template when `seeded`.
-fn open(root: &Path, seeded: bool) -> OrbitRuntime {
+fn open(root: &Path, seeded: bool) -> Run {
     let global = root.join("global");
     let workspace = root.join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -129,9 +129,9 @@ fn open(root: &Path, seeded: bool) -> OrbitRuntime {
     orbit_core::composition::from_roots(&global, &workspace).unwrap()
 }
 
-fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
+fn add_task(runtime: &Run, title: &str) -> String {
     task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: title.into(),
             ..Default::default()

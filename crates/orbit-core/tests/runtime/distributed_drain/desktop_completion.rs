@@ -71,7 +71,7 @@ struct Delivery {
     // refusal and unwind paths alike.
     _workers: crate::worker_fixture::OwnedWorkers,
     pair: Pair,
-    owner: OrbitRuntime,
+    owner: Run,
     repo: PathBuf,
     task: String,
     leaf: String,
@@ -95,7 +95,7 @@ impl Delivery {
         let (pair, leaf, task) = handed_off_pair_with(Some(&cfg), |_, _| {});
         assert_eq!(pair.owner_status(&task), "review");
         let claim =
-            review::distributed_claim_console(pair.wire.owner.run()).unwrap()["claims"][0].clone();
+            review::distributed_claim_console(&pair.wire.owner).unwrap()["claims"][0].clone();
         let cand = &claim["handoff"]["candidate"];
         std::fs::write(
             home().join("pr-branch"),
@@ -144,8 +144,9 @@ impl Delivery {
             refresh_defaults: true,
             ..Default::default()
         };
-        init_workspace_at_root(&pair.wire.owner.global_root(), opts).expect("seed shipped job");
-        let owner = open_owner(&pair.wire.owner.global_root(), &repo);
+        init_workspace_at_root(&pair.wire.owner.base().global_root(), opts)
+            .expect("seed shipped job");
+        let owner = open_owner(&pair.wire.owner.base().global_root(), &repo);
         // The real dispatcher runs the reviewer on the configured crew; only
         // the provider's answer is fixed: the report in `review.json`, naming
         // the reconciliation its prompt carries.
@@ -159,10 +160,10 @@ impl Delivery {
         std::fs::write(&provider, cmd).unwrap();
         executable(&provider);
         follower_cli(&owner, "codex", "sh");
-        let mut exec = owner.get_executor_def("codex").unwrap().unwrap();
+        let mut exec = owner.stored().get_executor_def("codex").unwrap().unwrap();
         exec.command = Some(provider.to_string_lossy().to_string());
         exec.sandbox = Some(ExecutorSandboxKind::Off);
-        owner.upsert_executor_def(&exec).unwrap();
+        owner.stored().upsert_executor_def(&exec).unwrap();
         // Each submitted run executes in-process through `Self::execute`.
         // The substitute child test stands in for the detached worker until
         // then, so the supervisor never sees a worker that exited before its
@@ -298,7 +299,7 @@ impl Delivery {
     }
 
     fn ws(&self) -> String {
-        self.owner.workspace_id().unwrap()
+        self.owner.base().workspace_id().unwrap()
     }
 
     fn owner_task(&self) -> Value {
@@ -309,7 +310,7 @@ impl Delivery {
         self.reconcile_on(&self.owner, input)
     }
 
-    fn reconcile_on(&self, owner: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
+    fn reconcile_on(&self, owner: &Run, input: Value) -> Result<Value, OrbitError> {
         reconcile_as(owner, &self.task, McpCapability::Operator, input)
     }
 
@@ -322,27 +323,27 @@ impl Delivery {
         self.submit_on(&self.owner, key)
     }
 
-    fn submit_on(&self, owner: &OrbitRuntime, key: &str) -> Value {
+    fn submit_on(&self, owner: &Run, key: &str) -> Value {
         self.reconcile_on(owner, json!({"action": "submit", "request_key": key}))
             .expect("operator submission")
     }
 
-    fn submit_err(&self, owner: &OrbitRuntime, key: &str, needle: &str, case: &str) -> OrbitError {
+    fn submit_err(&self, owner: &Run, key: &str, needle: &str, case: &str) -> OrbitError {
         let res = self.reconcile_on(owner, json!({"action": "submit", "request_key": key}));
         assert_err_contains(res, needle, case)
     }
 
     /// The owner after an operator edits its configuration: a fresh runtime
     /// over the same roots reads the new file.
-    fn reconfigured(&self, config: &str) -> OrbitRuntime {
+    fn reconfigured(&self, config: &str) -> Run {
         std::fs::write(self.repo.join(".orbit/config.toml"), config).unwrap();
-        open_owner(&self.pair.wire.owner.global_root(), &self.repo)
+        open_owner(&self.pair.wire.owner.base().global_root(), &self.repo)
     }
 
     /// Execute a submitted run the way its detached worker would, then let
     /// its substitute exit.
-    fn execute_on(&self, owner: &OrbitRuntime, run_id: &str) {
-        let _ = run::execute_pipeline_run_worker(owner.run(), run_id);
+    fn execute_on(&self, owner: &Run, run_id: &str) {
+        let _ = run::execute_pipeline_run_worker(owner, run_id);
         std::fs::write(self.pair._root.path().join(format!("started-{run_id}")), "").unwrap();
     }
 
@@ -350,7 +351,7 @@ impl Delivery {
         self.run_on(&self.owner, submitted)
     }
 
-    fn run_on(&self, owner: &OrbitRuntime, submitted: &Value) -> Value {
+    fn run_on(&self, owner: &Run, submitted: &Value) -> Value {
         self.execute_on(
             owner,
             submitted["run_id"].as_str().expect("an admitted run"),
@@ -373,7 +374,7 @@ impl Delivery {
     }
 
     fn snapshot(&self, capability: McpCapability) -> DesktopTaskSnapshot {
-        task::desktop_task_snapshot(self.owner.run(), &self.task, &session(capability)).unwrap()
+        task::desktop_task_snapshot(&self.owner, &self.task, &session(capability)).unwrap()
     }
 
     fn op_snapshot(&self) -> DesktopTaskSnapshot {
@@ -443,11 +444,11 @@ impl Delivery {
     }
 
     fn db(&self) -> Connection {
-        Connection::open(self.owner.global_root().join("orbit.db")).unwrap()
+        Connection::open(self.owner.base().global_root().join("orbit.db")).unwrap()
     }
 
     fn stored(&self, rec_id: &str) -> ReviewReconciliation {
-        let (ws, store) = (self.ws(), self.owner.sqlite_store().unwrap());
+        let (ws, store) = (self.ws(), self.owner.stored().sqlite_store().unwrap());
         store
             .read()
             .and_then(|snap| snap.review().reconciliation(&ws, rec_id))
@@ -492,7 +493,7 @@ impl Delivery {
             check.landed_commit = None;
         }
         record.binding_digest = sha256_hex(serde_json::to_vec(&record.binding).unwrap());
-        let (ws, store) = (self.ws(), self.owner.sqlite_store().unwrap());
+        let (ws, store) = (self.ws(), self.owner.stored().sqlite_store().unwrap());
         let refused = store
             .write(|tx| review_ledger::update_reconciliation(tx, &ws, &record))
             .expect_err("the store never rewrites a binding or schema");
@@ -510,9 +511,9 @@ impl Delivery {
 
 /// Model an older owner's isolated task bundle, before handoff acceptance
 /// recorded PR refs. Keep unrelated references for the repair to preserve.
-pub(super) fn retain_legacy_missing_pr_ref(owner: &OrbitRuntime, task: &str) {
-    let reg = TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap();
-    let ws = owner.workspace_id().unwrap();
+pub(super) fn retain_legacy_missing_pr_ref(owner: &Run, task: &str) {
+    let reg = TaskRegistryStore::open(&task_registry_path(&owner.base().global_root())).unwrap();
+    let ws = owner.base().workspace_id().unwrap();
     let path = reg
         .canonical_task_bundle_path(&ws, task)
         .unwrap()
@@ -552,7 +553,7 @@ fn handed_off_pair_with(
     (pair, leaf, task)
 }
 
-fn open_owner(global_root: &Path, repo: &Path) -> OrbitRuntime {
+fn open_owner(global_root: &Path, repo: &Path) -> Run {
     let rt = from_roots(global_root, &repo.join(".orbit")).unwrap();
     calm_host(with_automation_machine_identity(rt, Some(OWNER.into())))
 }
@@ -622,20 +623,20 @@ fn rev(repo: &Path, spec: &str) -> String {
     git(repo, &["rev-parse", spec]).trim().to_string()
 }
 
-fn set_external_refs(owner: &OrbitRuntime, task: &str, external_refs: Vec<ExternalRef>) {
+fn set_external_refs(owner: &Run, task: &str, external_refs: Vec<ExternalRef>) {
     let update = TaskAutomationUpdate {
         external_refs,
         ..Default::default()
     };
-    EngineHost::new(owner.run())
+    EngineHost::new(owner)
         .apply_task_automation_update(task, update)
         .unwrap();
 }
 
-fn recover_claim(owner: &OrbitRuntime, claim_id: &str, phase: &str, reason: &str) {
+fn recover_claim(owner: &Run, claim_id: &str, phase: &str, reason: &str) {
     let blk = TaskStatus::Blocked;
     review::recover_claim_as_operator(
-        owner.run(),
+        owner,
         claim_id,
         phase,
         blk,
@@ -647,7 +648,7 @@ fn recover_claim(owner: &OrbitRuntime, claim_id: &str, phase: &str, reason: &str
 }
 
 fn reconcile_as(
-    owner: &OrbitRuntime,
+    owner: &Run,
     task: &str,
     cap: McpCapability,
     mut input: Value,
@@ -657,15 +658,15 @@ fn reconcile_as(
         session_context: session(cap),
         ..ToolContext::default()
     };
-    EngineHost::new(owner.run()).run_tool_with_context(RECONCILE, input, ctx)
+    EngineHost::new(owner).run_tool_with_context(RECONCILE, input, ctx)
 }
 
 fn submit_reconcile_run(
-    owner: &OrbitRuntime,
+    owner: &Run,
     input: Value,
 ) -> Result<run::PipelineInvokeResult, OrbitError> {
     run::submit_pipeline_run(
-        owner.run(),
+        owner,
         REVIEW_RECONCILIATION_JOB,
         input,
         None,
@@ -717,22 +718,22 @@ fn review_req(id: &str, rev: &str, vrd: DesktopReviewVerdict, req: &str) -> Desk
 }
 
 fn write_op(
-    owner: &OrbitRuntime,
+    owner: &Run,
     req: DesktopTaskRequest,
     cap: McpCapability,
 ) -> Result<DesktopTaskWriteResult, OrbitError> {
-    task::desktop_task_write(owner.run(), req, None, None, &session(cap))
+    task::desktop_task_write(owner, req, None, None, &session(cap))
 }
 
 /// The ordinary transitions an operator takes from `blocked` back to review.
-fn back_to_review(owner: &OrbitRuntime, task: &str, summary: Option<&str>) {
+fn back_to_review(owner: &Run, task: &str, summary: Option<&str>) {
     let resume = json!({"id": task, "status": "in-progress", "model": "codex"});
-    tool_execution::run_tool(owner.run(), "orbit.task.update", resume).expect("resume");
+    tool_execution::run_tool(owner, "orbit.task.update", resume).expect("resume");
     let mut update = json!({"id": task, "status": "review", "model": "codex"});
     if let Some(summary) = summary {
         update["execution_summary"] = json!(summary);
     }
-    tool_execution::run_tool(owner.run(), "orbit.task.update", update).expect("back to review");
+    tool_execution::run_tool(owner, "orbit.task.update", update).expect("back to review");
 }
 
 /// Owner configuration requiring `commands`, reviewing on `review_crew`, with
@@ -906,7 +907,7 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
     let claims = task::inspect_execution_claims(owner.stored()).unwrap();
     let requests = review::landing_start_requests(owner.stored()).unwrap();
     assert_eq!(
-        review::repair_missing_handoff_pr_refs(owner.run()).unwrap(),
+        review::repair_missing_handoff_pr_refs(owner).unwrap(),
         vec![task.clone()]
     );
     let expected = vec![
@@ -922,7 +923,7 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
         TaskStatus::Review
     );
     assert!(
-        review::repair_missing_handoff_pr_refs(owner.run())
+        review::repair_missing_handoff_pr_refs(owner)
             .unwrap()
             .is_empty()
     );
@@ -1163,7 +1164,7 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
     assert_contains(&audit, &format!("pull_request={PR_URL}"), "recovered");
     assert_contains(&audit, &rec_id, "recovered");
     assert_single_desktop_mutation(&completed, "recovered");
-    let retained = review::distributed_claim_console(owner.run()).unwrap();
+    let retained = review::distributed_claim_console(owner).unwrap();
     assert_eq!(retained["claims"][0]["phase"], "revoked", "recovered");
     let retained_handoff = &retained["claims"][0]["handoff"]["handoff_id"];
     assert_eq!(*retained_handoff, del.handoff_id.as_str(), "recovered");
@@ -1221,7 +1222,7 @@ fn a_baseline_failure_completes_only_on_an_operator_disposition() {
         "redacts HOME"
     );
     let log_in = json!({"id": del.task, "path": recorded["commands"][0]["head"]["log"]["path"]});
-    let log_res = tool_execution::run_tool(del.owner.run(), "orbit.task.artifact.get", log_in)
+    let log_res = tool_execution::run_tool(&del.owner, "orbit.task.artifact.get", log_in)
         .expect("read report");
     let head_log = log_res["content"].as_str().expect("text validation report");
     let home_str = home().to_string_lossy().into_owned();
@@ -1399,7 +1400,7 @@ fn a_baseline_failure_completes_only_on_an_operator_disposition() {
 
     // No ordinary review certificate was invented for the merged head.
     let merged = &retained["record"]["binding"]["pull_request"];
-    let store = del.owner.sqlite_store().unwrap();
+    let store = del.owner.stored().sqlite_store().unwrap();
     let (repo_name, tree) = (
         merged["repository"].as_str().unwrap(),
         merged["merged_head"]["tree"].as_str().unwrap(),
@@ -1894,10 +1895,10 @@ fn a_same_named_owner_run_never_stands_in_for_a_follower_run() {
     let operator = session(McpCapability::Operator);
 
     // A live claim fences the task, and its reason says how to recover it.
-    let live = task::desktop_task_snapshot(owner.run(), &task, &operator).unwrap();
+    let live = task::desktop_task_snapshot(owner, &task, &operator).unwrap();
     assert_completion_refusal(&live, "recover the claim", "same-run");
 
-    let claim = review::distributed_claim_console(owner.run()).unwrap()["claims"][0].clone();
+    let claim = review::distributed_claim_console(owner).unwrap()["claims"][0].clone();
     recover_claim(
         owner,
         claim["claim_id"].as_str().unwrap(),
@@ -1906,13 +1907,16 @@ fn a_same_named_owner_run_never_stands_in_for_a_follower_run() {
     );
 
     // The owner's own job store gains a successful run with the leaf's id.
-    let jobs = JobRuns::shared(owner.sqlite_store().unwrap(), owner.workspace_id().unwrap());
+    let jobs = JobRuns::shared(
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
+    );
     let local = jobs
         .insert_job_run(LEAF_JOB, 1, Utc::now(), None, None)
         .unwrap()
         .run_id;
-    let store = owner.sqlite_store().unwrap();
-    let ws = owner.workspace_id().unwrap();
+    let store = owner.stored().sqlite_store().unwrap();
+    let ws = owner.base().workspace_id().unwrap();
     store
         .with_transaction(|tx| {
             let sql = "UPDATE job_runs SET run_id = ?1 WHERE workspace_id = ?2 AND run_id = ?3";
@@ -1932,7 +1936,7 @@ fn a_same_named_owner_run_never_stands_in_for_a_follower_run() {
     );
 
     back_to_review(owner, &task, Some("Recovered."));
-    let snap = task::desktop_task_snapshot(owner.run(), &task, &operator).unwrap();
+    let snap = task::desktop_task_snapshot(owner, &task, &operator).unwrap();
     assert_completion_refusal(&snap, "recovered before the run handed off", "same-run");
     let shown = pair.owner_task(&task);
     let req = review_req(
@@ -1996,7 +2000,10 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     assert_eq!(settlement.leaf_run_id.as_deref(), Some(leaf.as_str()));
     assert_eq!(settlement.machine_id, FOLLOWER, "release");
     assert_eq!(pair.run_state(&leaf), JobRunState::Held, "release");
-    let owner_jobs = JobRuns::shared(owner.sqlite_store().unwrap(), owner.workspace_id().unwrap());
+    let owner_jobs = JobRuns::shared(
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
+    );
     assert!(owner_jobs.get_job_run(&leaf).unwrap().is_none(), "release");
 
     back_to_review(
@@ -2007,8 +2014,11 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     // A settlement on one host/run cannot substitute for another binding.
     // Build these hostile documents through the public store fixture surface;
     // production callers cannot rewrite the trusted execution location.
-    let reg = TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap();
-    let (ws, store) = (owner.workspace_id().unwrap(), owner.sqlite_store().unwrap());
+    let reg = TaskRegistryStore::open(&task_registry_path(&owner.base().global_root())).unwrap();
+    let (ws, store) = (
+        owner.base().workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+    );
     let docs = CoordinatedWorkspaceBackends::workspace_coordinated_backends(reg, ws, store)
         .unwrap()
         .task
@@ -2046,12 +2056,12 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     ];
     for (run_id, loc, reason) in hostile {
         bind(run_id, loc);
-        let refused = task::desktop_task_snapshot(owner.run(), &task, &operator).unwrap();
+        let refused = task::desktop_task_snapshot(owner, &task, &operator).unwrap();
         assert_completion_refusal(&refused, reason, "release");
     }
     bind(orig.job_run_id, orig.job_run_machine);
     let shown = pair.owner_task(&task);
-    let snap = task::desktop_task_snapshot(owner.run(), &task, &operator).unwrap();
+    let snap = task::desktop_task_snapshot(owner, &task, &operator).unwrap();
     assert!(
         snap.actions.complete.enabled,
         "release: {:?}",

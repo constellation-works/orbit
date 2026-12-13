@@ -77,7 +77,7 @@ impl Workspace {
     fn bind(&mut self, binding: WorkerInvocation) {
         self.fixture.binding = binding.clone();
         self.fixture.runtime = crate::runtime::with_worker_invocation(
-            crate::runtime::without_worker_routing(self.fixture.runtime.run()),
+            crate::runtime::without_worker_routing(&self.fixture.runtime),
             binding,
             self.owner.clone(),
         )
@@ -210,7 +210,7 @@ fn a_remote_owners_claimed_worker_reads_any_task_of_its_claimed_workspace() {
     run.task_id = Some(fixture.binding.task_id.clone());
     let dispatch = Arc::new(
         crate::adapter::command::dispatch::brokered::RunDispatch::new(
-            fixture.runtime.run().clone(),
+            fixture.runtime.clone(),
             run.clone(),
         ),
     );
@@ -483,7 +483,7 @@ fn a_claimed_worker_on_its_owners_machine_reads_and_writes_review_artifacts_only
         ..fixture.binding.clone()
     };
     fixture.runtime = crate::runtime::with_worker_invocation(
-        crate::runtime::without_worker_routing(fixture.runtime.run()),
+        crate::runtime::without_worker_routing(&fixture.runtime),
         local.clone(),
         fixture.owner.clone(),
     )
@@ -610,7 +610,7 @@ fn a_claimed_worker_on_its_owners_machine_reads_and_writes_review_artifacts_only
         json!({"task_id": fixture.binding.task_id, "path": "evidence-alias.json", "source_path": ordinary_source}),
     );
     let ordinary_put = crate::adapter::command::execute_tool_command(
-        fixture.runtime.run(),
+        &fixture.runtime,
         &ordinary_tool,
         ordinary_input,
         None,

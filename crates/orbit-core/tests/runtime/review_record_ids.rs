@@ -118,9 +118,13 @@ fn seed_post_session_report(fixture: &Fixture, current: &Value) {
 
 fn store_report_artifacts(fixture: &Fixture, report_bytes: Vec<u8>, history_bytes: Vec<u8>) {
     let registry =
-        TaskRegistryStore::open(&task_registry_path(&fixture.runtime.global_root())).unwrap();
+        TaskRegistryStore::open(&task_registry_path(&fixture.runtime.base().global_root()))
+            .unwrap();
     let bundle = registry
-        .canonical_task_bundle_path(&fixture.runtime.workspace_id().unwrap(), &fixture.task_id)
+        .canonical_task_bundle_path(
+            &fixture.runtime.base().workspace_id().unwrap(),
+            &fixture.task_id,
+        )
         .unwrap();
     let artifacts = bundle.join(TASK_ARTIFACTS_DIR_NAME);
     let manifest_path = artifacts.join(TASK_ARTIFACT_MANIFEST_FILE_NAME);

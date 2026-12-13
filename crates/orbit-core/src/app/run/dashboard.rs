@@ -44,7 +44,7 @@ macro_rules! dashboard_reads {
             $(#[$doc])*
             pub fn $name($($arg: $ty),*) -> Self {
                 Self::new(Operation::dashboard_read("run", $subcommand), move |core| {
-                    let $rt = core.runtime();
+                    let $rt = core.run()?;
                     $body
                 })
             }
@@ -136,11 +136,7 @@ impl<'a> Command<'a, ()> {
     pub fn ingest_invocation(params: &'a InvocationInsertParams) -> Self {
         Self::new(
             Operation::dashboard_read("run", "ingest-invocation"),
-            move |core| {
-                core.runtime()
-                    .stored()
-                    .insert_invocation_trace_record(params)
-            },
+            move |core| core.stored()?.insert_invocation_trace_record(params),
         )
     }
 }

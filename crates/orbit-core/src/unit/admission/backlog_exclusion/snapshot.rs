@@ -64,7 +64,7 @@ pub(super) enum BacklogReadMode<'a> {
 
 /// The ship mode an unattended drain delivers in.
 ///
-/// [`crate::runtime::RuntimeKernel::automatic_delivery_ship_mode`]: the workspace binding's
+/// [`crate::runtime::Base::automatic_delivery_ship_mode`]: the workspace binding's
 /// mode, local when the workspace is unregistered. Readiness and doctor call
 /// the same method.
 pub(crate) fn workspace_ship_mode(runtime: &Base) -> ShipMode {

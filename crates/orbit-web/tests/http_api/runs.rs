@@ -218,8 +218,7 @@ fn child_dispatches_body(fixture: &Fixture) {
     let dispatches = detail["run"]["child_dispatches"].as_array().unwrap();
     assert_eq!(dispatches.len(), children.len() + 1);
     for (dispatch, child) in dispatches.iter().zip(&children) {
-        let stored =
-            orbit_core::app::run::show_job_run(fixture.runtime.run(), &child.run_id).unwrap();
+        let stored = orbit_core::app::run::show_job_run(&fixture.runtime, &child.run_id).unwrap();
         assert_eq!(dispatch["child_run_id"], stored.run_id);
         assert_eq!(dispatch["state"], json!(stored.state));
         assert_eq!(dispatch["started_at"], json!(stored.started_at));
@@ -256,7 +255,7 @@ scenario_test!(
 fn run_tasks_body(fixture: &Fixture) {
     let tasks = ["First delivered task", "Second delivered task"].map(|title| {
         task::add_task(
-            fixture.runtime.run(),
+            &fixture.runtime,
             TaskAddParams {
                 title: title.into(),
                 description: "run projection fixture".into(),
@@ -1338,7 +1337,7 @@ scenario_test!(
 
 fn held_on_another_host_body(fixture: &Fixture) {
     let task = task::add_task(
-        fixture.runtime.run(),
+        &fixture.runtime,
         TaskAddParams {
             title: "Claimed elsewhere".into(),
             description: "a follower ran it".into(),
@@ -1386,11 +1385,12 @@ fn cancel_and_replay_body(fixture: &Fixture) {
     let seed = |run_id: &str, state: JobRunState| {
         let run = make_job_run(run_id, "replay_fixture", state, Utc::now(), None);
         second
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&second.workspace_id().unwrap(), &run, None)
+                    .put(&second.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
     };
@@ -1404,7 +1404,7 @@ fn cancel_and_replay_body(fixture: &Fixture) {
         json!({}),
     ));
     assert_eq!(
-        orbit_core::app::run::show_job_run(second.run(), "jrun-held-running")
+        orbit_core::app::run::show_job_run(&second, "jrun-held-running")
             .unwrap()
             .state,
         JobRunState::Cancelled,
@@ -1418,14 +1418,14 @@ fn cancel_and_replay_body(fixture: &Fixture) {
     let replay_id = replay["run_id"].as_str().unwrap();
     assert_ne!(replay_id, "jrun-held-source", "{replay}");
     assert!(
-        orbit_core::app::run::show_job_run(second.run(), replay_id).is_ok(),
+        orbit_core::app::run::show_job_run(&second, replay_id).is_ok(),
         "replay must be submitted to the holding workspace: {replay}"
     );
     // The replay's owner executes it: the substitute worker resolves the run in
     // the holding workspace, so the run finishes there rather than only existing.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let finished = loop {
-        let run = orbit_core::app::run::show_job_run(second.run(), replay_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&second, replay_id).unwrap();
         if run.state.is_terminal() || std::time::Instant::now() >= deadline {
             break run;
         }
@@ -1437,7 +1437,7 @@ fn cancel_and_replay_body(fixture: &Fixture) {
         "the holding workspace's worker executes the replay: {finished:?}"
     );
     assert!(
-        orbit_core::app::run::show_job_run(fixture.runtime.run(), replay_id).is_err(),
+        orbit_core::app::run::show_job_run(&fixture.runtime, replay_id).is_err(),
         "the selected workspace must not receive the replay: {replay}"
     );
 }
@@ -1461,11 +1461,12 @@ fn run_detail_workspace_id_body(fixture: &Fixture) {
         None,
     );
     second
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&second.workspace_id().unwrap(), &run, None)
+                .put(&second.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
     let local = fixture.seed_run("jrun-local-c1", "owner_fixture", JobRunState::Success);

@@ -62,7 +62,7 @@ records what this doc used to leave open:
    Run IDs are host-local and friction IDs workspace-local, so neither routes.
 5. **Does the split table survive bearing 2?** Bearing 2 of the north-star
    decision (knowledge/execution split) would move the knowledge nouns' handlers
-   away from the current `OrbitRuntime`. If handlers end up in a crate that can
+   away from the runtime layers. If handlers end up in a crate that can
    sit below the surfaces, the spec and handler halves could merge — the shape
    bearing 1 originally described.
 6. **Is per-noun verb enum the right granularity?** A single global verb enum

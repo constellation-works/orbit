@@ -11,7 +11,7 @@
 use orbit_common::{Env, OrbitError};
 use orbit_core::app::workspace::Opening;
 use orbit_registry::workspace_registry;
-use orbit_runtime::RuntimeKernel;
+use orbit_runtime::Stored;
 use orbit_runtime::workspace::catalog::{
     FederatedWorkspaceTarget, PartialWorkspaceScope, WorkspaceCatalog, WorkspaceScope,
 };
@@ -143,6 +143,16 @@ impl RegistryWorkspaceCatalog {
 }
 
 impl WorkspaceCatalog for RegistryWorkspaceCatalog {
+    fn drain_owner_transport(
+        &self,
+        machine_id: &str,
+    ) -> Option<Arc<dyn orbit_tools::DrainOwnerTransport>> {
+        Some(crate::worker_coordination::drain_owner_transport(
+            self.global_root.clone(),
+            machine_id.to_owned(),
+        ))
+    }
+
     fn attention_registered_hosts(
         &self,
     ) -> Result<Vec<orbit_runtime::workspace::catalog::RegisteredAttentionHost>, OrbitError> {
@@ -164,26 +174,30 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
 
     fn attention_doctor_checks(
         &self,
-        runtime: &orbit_runtime::RuntimeKernel,
+        runtime: &orbit_runtime::Stored,
     ) -> Result<Option<Vec<orbit_types::tool::AttentionHealthCheck>>, OrbitError> {
         use orbit_core::app::doctor::{WorkspaceDoctorStatus, attention_workspace_doctor};
         Ok(Some(
-            attention_workspace_doctor(runtime.run(), &self.env, &crate::doctor_host::DoctorHost)?
-                .into_iter()
-                .filter_map(|row| {
-                    let status = match row.status {
-                        WorkspaceDoctorStatus::Error => "error",
-                        WorkspaceDoctorStatus::Warning => "warning",
-                        _ => return None,
-                    };
-                    Some(orbit_types::tool::AttentionHealthCheck {
-                        check: row.check_name,
-                        status: status.into(),
-                        message: row.message,
-                        remediation: row.remediation,
-                    })
+            attention_workspace_doctor(
+                &orbit_runtime::Run::open(runtime.clone())?,
+                &self.env,
+                &crate::doctor_host::DoctorHost,
+            )?
+            .into_iter()
+            .filter_map(|row| {
+                let status = match row.status {
+                    WorkspaceDoctorStatus::Error => "error",
+                    WorkspaceDoctorStatus::Warning => "warning",
+                    _ => return None,
+                };
+                Some(orbit_types::tool::AttentionHealthCheck {
+                    check: row.check_name,
+                    status: status.into(),
+                    message: row.message,
+                    remediation: row.remediation,
                 })
-                .collect(),
+            })
+            .collect(),
         ))
     }
 
@@ -238,27 +252,24 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
         Ok(PartialWorkspaceScope { targets, failed })
     }
 
-    fn open_observational(
-        &self,
-        target: &FederatedWorkspaceTarget,
-    ) -> Result<RuntimeKernel, OrbitError> {
+    fn open_observational(&self, target: &FederatedWorkspaceTarget) -> Result<Stored, OrbitError> {
         let resolved = self.resolve_target(target)?;
         RegisteredRuntimeFactory::open_registered_checkout_observational(
             &self.global_root,
             &resolved.workspace,
             &resolved.checkout,
         )
-        .map(Opening::into_kernel)
+        .and_then(Opening::into_stored)
     }
 
-    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<RuntimeKernel, OrbitError> {
+    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<Stored, OrbitError> {
         let resolved = self.resolve_target(target)?;
         RegisteredRuntimeFactory::open_registered_checkout(
             &self.global_root,
             &resolved.workspace,
             &resolved.checkout,
         )
-        .map(Opening::into_kernel)
+        .and_then(Opening::into_stored)
     }
 }
 

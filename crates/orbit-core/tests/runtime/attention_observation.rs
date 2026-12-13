@@ -9,7 +9,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_engine::activity_job::load_job_asset;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{DispatchError, V2AuditWriter, execute_job_with_resume};
@@ -37,7 +37,7 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Operator work\"\n";
 
 struct PausingHost {
-    runtime: OrbitRuntime,
+    runtime: Run,
     pause_step: String,
     entered: mpsc::Sender<()>,
     release: Mutex<Option<mpsc::Receiver<()>>>,
@@ -65,7 +65,7 @@ impl_test_host! {
             script_outputs: &BTreeMap<String, ScriptOutputSet>,
         ) -> Result<(), DispatchError> {
             orbit_engine::Recovery::checkpoint_step(
-                &orbit_core::test_support::EngineHost::new(self.runtime.run()),
+                &orbit_core::test_support::EngineHost::new(&self.runtime),
                 run_id,
                 step_index,
                 step_id,
@@ -99,7 +99,7 @@ impl_test_host! {
 
 struct StaleBaseFx {
     _root: tempfile::TempDir,
-    runtime: OrbitRuntime,
+    runtime: Run,
     repo: PathBuf,
     base: String,
     local: String,
@@ -198,7 +198,10 @@ impl StaleBaseFx {
             0,
             Some(self.msg(&self.repo, "release", &rel_local)),
         );
-        let (mut db, ws) = (open_db(&self.runtime), self.runtime.workspace_id().unwrap());
+        let (mut db, ws) = (
+            open_db(&self.runtime),
+            self.runtime.base().workspace_id().unwrap(),
+        );
         let tx = db.transaction().unwrap();
         let (inp, msg) = (
             sync_in("agent-main", "local").to_string(),
@@ -222,7 +225,7 @@ impl StaleBaseFx {
     }
 }
 
-fn base_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn base_runtime() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let (global, orbit) = (
         root.path().join("home/.orbit"),
@@ -237,7 +240,7 @@ fn base_runtime() -> (tempfile::TempDir, OrbitRuntime) {
     )
 }
 
-fn attention_runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn attention_runtime() -> (tempfile::TempDir, Run) {
     let (root, rt) = base_runtime();
     (
         root,
@@ -245,12 +248,12 @@ fn attention_runtime() -> (tempfile::TempDir, OrbitRuntime) {
     )
 }
 
-fn replica_rt(rt: OrbitRuntime) -> OrbitRuntime {
+fn replica_rt(rt: Run) -> Run {
     orbit_core::runtime::with_coordination_write_owner(rt, Some("hm_owner".into()))
 }
 
-fn open_db(rt: &OrbitRuntime) -> rusqlite::Connection {
-    rusqlite::Connection::open(rt.global_root().join("orbit.db")).unwrap()
+fn open_db(rt: &Run) -> rusqlite::Connection {
+    rusqlite::Connection::open(rt.base().global_root().join("orbit.db")).unwrap()
 }
 
 fn session(cap: McpCapability) -> ToolSessionContext {
@@ -260,9 +263,9 @@ fn session(cap: McpCapability) -> ToolSessionContext {
     }
 }
 
-fn call(rt: &OrbitRuntime, input: Value, sess: &ToolSessionContext) -> Value {
+fn call(rt: &Run, input: Value, sess: &ToolSessionContext) -> Value {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        rt.run(),
+        rt,
         "orbit.attention",
         input,
         None,
@@ -274,7 +277,7 @@ fn call(rt: &OrbitRuntime, input: Value, sess: &ToolSessionContext) -> Value {
     .unwrap_or_else(|e| panic!("attention call failed: {e}"))
 }
 
-fn op_kind(rt: &OrbitRuntime, kind: &str) -> Value {
+fn op_kind(rt: &Run, kind: &str) -> Value {
     call(rt, json!({"kind": kind}), &session(McpCapability::Operator))
 }
 
@@ -322,7 +325,7 @@ fn qdelta(before: (u64, u64), steps: u64, rows: Option<u64>, ctx: &str) -> u64 {
     delta
 }
 
-fn journal_state(rt: &OrbitRuntime, journal_id: &str) -> Option<String> {
+fn journal_state(rt: &Run, journal_id: &str) -> Option<String> {
     open_db(rt)
         .query_row(
             "SELECT state FROM task_commit_journal WHERE journal_id = ?1",
@@ -342,16 +345,11 @@ fn insert_pending_journal_at(db: &Path, ws_id: &str, journal_id: &str, task_id: 
         .unwrap();
 }
 
-fn check_pending_journal(
-    rt: &OrbitRuntime,
-    title: &str,
-    jid: &str,
-    observe: impl FnOnce(&OrbitRuntime),
-) {
+fn check_pending_journal(rt: &Run, title: &str, jid: &str, observe: impl FnOnce(&Run)) {
     let tid = add_named_task(rt, title, TaskStatus::Backlog);
     insert_pending_journal_at(
-        &rt.global_root().join("orbit.db"),
-        &rt.workspace_id().unwrap(),
+        &rt.base().global_root().join("orbit.db"),
+        &rt.base().workspace_id().unwrap(),
         jid,
         &tid,
     );
@@ -393,12 +391,12 @@ fn degraded_kinds(r: &Value) -> Vec<String> {
         .collect()
 }
 
-fn add_named_task(rt: &OrbitRuntime, title: &str, status: TaskStatus) -> String {
+fn add_named_task(rt: &Run, title: &str, status: TaskStatus) -> String {
     add_task_with(rt, title, status, &[], &[])
 }
 
 fn add_task_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     title: &str,
     status: TaskStatus,
     tags: &[&str],
@@ -413,16 +411,10 @@ fn add_task_with(
         dependencies: deps.iter().map(|&s| s.into()).collect(),
         ..Default::default()
     };
-    task::add_task(rt.run(), params).unwrap().id
+    task::add_task(rt, params).unwrap().id
 }
 
-fn add_proposed_warning(
-    rt: &OrbitRuntime,
-    title: &str,
-    tags: &[&str],
-    deps: &[&str],
-    a: Value,
-) -> String {
+fn add_proposed_warning(rt: &Run, title: &str, tags: &[&str], deps: &[&str], a: Value) -> String {
     let id = add_task_with(rt, title, TaskStatus::Proposed, tags, deps);
     let comment = format!(
         "operation_id={}\n{}",
@@ -430,7 +422,7 @@ fn add_proposed_warning(
         json!({"assessment": a})
     );
     task::update_task_as_human(
-        rt.run(),
+        rt,
         &id,
         TaskUpdateParams {
             comment: Some(comment),
@@ -442,23 +434,23 @@ fn add_proposed_warning(
     id
 }
 
-fn settle_task(rt: &OrbitRuntime, id: &str) {
+fn settle_task(rt: &Run, id: &str) {
     let params = TaskUpdateParams {
         status: Some(TaskStatus::Done),
         execution_summary: Some("Landed through a later run.".into()),
         ..Default::default()
     };
-    task::update_task_with_identity(rt.run(), id, params, Some("codex".into()), None).unwrap();
+    task::update_task_with_identity(rt, id, params, Some("codex".into()), None).unwrap();
 }
 
 fn seed_job_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_id: &str,
     at: DateTime<Utc>,
     input: Option<Value>,
     final_state: Option<JobRunState>,
 ) -> String {
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     let run = jobs.insert_job_run(job_id, 1, at, input, None).unwrap();
     jobs.mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
@@ -469,7 +461,7 @@ fn seed_job_run(
 }
 
 fn record_step(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     step: (usize, &str, JobRunState),
     times: (DateTime<Utc>, DateTime<Utc>),
@@ -491,13 +483,14 @@ fn record_step(
         error_code,
         error_message,
     };
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .complete_job_run_step(run_id, &params)
         .unwrap();
 }
 
-fn fail_run(rt: &OrbitRuntime, task_id: Option<&str>) -> String {
+fn fail_run(rt: &Run, task_id: Option<&str>) -> String {
     seed_job_run(
         rt,
         "task_pr_pipeline",
@@ -507,7 +500,7 @@ fn fail_run(rt: &OrbitRuntime, task_id: Option<&str>) -> String {
     )
 }
 
-fn fail_task_run(rt: &OrbitRuntime, title: &str, status: TaskStatus) -> (String, String) {
+fn fail_task_run(rt: &Run, title: &str, status: TaskStatus) -> (String, String) {
     let task = add_named_task(rt, title, status);
     let run_id = fail_run(rt, Some(&task));
     (task, run_id)
@@ -550,7 +543,7 @@ fn parent_run_ctx(run_id: &str) -> AdmissionRunContext {
 }
 
 pub(crate) fn seed_bound_claim(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     run_id: &str,
     phase: ExecutionClaimPhase,
@@ -592,7 +585,7 @@ pub(crate) fn seed_bound_claim(
         late_leaf_effort: None,
         late_leaf_model: None,
     };
-    let (conn, ws_id) = (open_db(rt), rt.workspace_id().unwrap());
+    let (conn, ws_id) = (open_db(rt), rt.base().workspace_id().unwrap());
     let sql = "INSERT INTO task_coordination_rows (workspace_id, kind, row_id, payload_json, \
                journal_id, created_at) VALUES (?1, ?2, ?3, ?4, 'fixture', ?5)";
     for (kind, payload) in [
@@ -613,12 +606,7 @@ pub(crate) fn seed_bound_claim(
     }
 }
 
-pub(crate) fn seed_local_pull(
-    rt: &OrbitRuntime,
-    run_id: &str,
-    phase: LocalPullPhase,
-    req_id: &str,
-) {
+pub(crate) fn seed_local_pull(rt: &Run, run_id: &str, phase: LocalPullPhase, req_id: &str) {
     let dest = PullDestination {
         owner_machine_id: "owner-m".into(),
         owner_workspace_id: "owner-ws".into(),
@@ -647,7 +635,7 @@ pub(crate) fn seed_local_pull(
         .execute(
             "INSERT INTO local_pull_admissions (workspace_id, owner_machine, owner_workspace, execution_machine, request_id, claim_id, leaf_run_id, record_json) \
              VALUES (?1, 'owner-m', 'owner-ws', 'exec-m', ?2, NULL, ?3, ?4)",
-            rusqlite::params![rt.workspace_id().unwrap(), req_id, run_id, rec],
+            rusqlite::params![rt.base().workspace_id().unwrap(), req_id, run_id, rec],
         )
         .unwrap();
 }
@@ -728,7 +716,7 @@ fn pilot_warning_attention_disappears_after_reassignment_to_human_crew() {
         crew: Some(Some("dk".into())),
         ..Default::default()
     };
-    task::update_task_as_human(runtime.run(), &id, params, "human:daniel".into()).unwrap();
+    task::update_task_as_human(&runtime, &id, params, "human:daniel".into()).unwrap();
 
     let after = op_kind(&runtime, "pilot_warning");
     assert!(
@@ -795,7 +783,7 @@ fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
         blocked,
     );
 
-    let reg = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+    let reg = TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
     let bdir = reg
         .find_task_binding(&prereq)
         .unwrap()
@@ -805,8 +793,8 @@ fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
     let lease = dir.join(&prereq);
     std::fs::create_dir_all(&dir).unwrap();
     let (ws_id, db, journal) = (
-        runtime.workspace_id().unwrap(),
-        runtime.global_root().join("orbit.db"),
+        runtime.base().workspace_id().unwrap(),
+        runtime.base().global_root().join("orbit.db"),
         "attention-pilot-warning",
     );
     let interrupt = {
@@ -891,7 +879,7 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
         ("delivery_repair_dispatched", "show", "run show"),
     ] {
         let (_root, rt) = base_runtime();
-        let (ws, now) = (rt.workspace_id().unwrap(), Utc::now());
+        let (ws, now) = (rt.base().workspace_id().unwrap(), Utc::now());
         let tid = add_named_task(&rt, "Delivery hold attention fixture", TaskStatus::Review);
         let run_id = seed_job_run(
             &rt,
@@ -908,7 +896,8 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
             Some((code, "held".into())),
             None,
         );
-        rt.stores()
+        rt.stored()
+            .stores()
             .jobs()
             .finalize_job_run(&run_id, JobRunState::Held, now, None)
             .unwrap();
@@ -953,7 +942,7 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
 
 fn run_stuck_respects_declared_windows_and_progress() {
     let (_root, runtime) = base_runtime();
-    let (jobs, now) = (runtime.stores().jobs(), Utc::now());
+    let (jobs, now) = (runtime.stored().stores().jobs(), Utc::now());
 
     // Seed running run started `started` ago; `dl` stamps window, `prog` sets `updated_at`.
     let seed = |job: &str, secs: Option<u64>, started: i64, dl: Option<i64>, prog: Option<i64>| {
@@ -1006,7 +995,7 @@ fn run_stuck_respects_declared_windows_and_progress() {
     );
 }
 
-fn run_paused_probes(rt: &OrbitRuntime, specs: &[(&str, &[&str], bool)]) -> (Value, Value) {
+fn run_paused_probes(rt: &Run, specs: &[(&str, &[&str], bool)]) -> (Value, Value) {
     let pstep = |id: &str| {
         json!({"id": id, "default_input": {"label": id},
                "spec": {"type": "deterministic", "action": "probe", "config": {}}})
@@ -1023,8 +1012,14 @@ fn run_paused_probes(rt: &OrbitRuntime, specs: &[(&str, &[&str], bool)]) -> (Val
         load_job_asset(&doc.to_string()).unwrap().spec
     };
     let (mut hosts, mut audits) = (Vec::new(), Vec::new());
-    let (ws, host_st) = (rt.workspace_id().unwrap(), rt.stores().host_store().clone());
-    let (adir, repo) = (&rt.paths().audit_dir, Some(rt.paths().repo_root.as_path()));
+    let (ws, host_st) = (
+        rt.base().workspace_id().unwrap(),
+        rt.stored().stores().host_store().clone(),
+    );
+    let (adir, repo) = (
+        &rt.base().paths().audit_dir,
+        Some(rt.base().paths().repo_root.as_path()),
+    );
     for &(run_id, ids, parallel) in specs {
         let ((etx, erx), (rtx, rrx)) = (mpsc::channel(), mpsc::channel());
         let host = PausingHost {
@@ -1074,7 +1069,7 @@ fn step_eq(item: &Value, src: &str, id: Option<&str>, st: Option<&str>) {
 /// abandoned one. A run with no recorded step reports null.
 fn run_stuck_names_the_current_step() {
     let (_root, runtime) = attention_runtime();
-    let jobs = runtime.stores().jobs();
+    let jobs = runtime.stored().stores().jobs();
     let started = Utc::now() - Duration::hours(3);
 
     let mut child = std::process::Command::new("true").spawn().unwrap();
@@ -1141,7 +1136,7 @@ fn run_stuck_names_the_current_step() {
 
     let slow_item = run_item(&r, &slow);
     let (ws, cancel) = (
-        runtime.workspace_id().unwrap(),
+        runtime.base().workspace_id().unwrap(),
         &slow_item["next"]["also"][0],
     );
     let cancel_in = json!({"run_id": slow, "confirm": true, "workspace": ws});
@@ -1149,7 +1144,7 @@ fn run_stuck_names_the_current_step() {
     assert_eq!(cancel["input"], cancel_in, "{slow_item}");
     let cancel_cmd = format!("orbit --workspace '{ws}' run cancel {slow}");
     assert_eq!(cancel["command"], cancel_cmd, "{slow_item}");
-    let reg = runtime.tool_registry();
+    let reg = runtime.host().tool_registry();
     let (op, call) = reg
         .resolve_tool_call(cancel["tool"].as_str().unwrap(), cancel_in)
         .unwrap();
@@ -1264,7 +1259,7 @@ fn follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read() {
 
 fn watcher_supersession_requires_a_newer_verified_delivery() {
     let (_root, rt) = attention_runtime();
-    let (jobs, db, now) = (rt.stores().jobs(), open_db(&rt), Utc::now());
+    let (jobs, db, now) = (rt.stored().stores().jobs(), open_db(&rt), Utc::now());
     for (title, newer, delivery, matches_task) in [
         ("Replaced", true, true, true),
         ("Current parent", false, true, true),
@@ -1302,7 +1297,7 @@ fn watcher_supersession_requires_a_newer_verified_delivery() {
             job_run_id: Some(Some(owner.run_id)),
             ..Default::default()
         };
-        task::update_task_with_identity(rt.run(), &task, p, Some("codex".into()), None).unwrap();
+        task::update_task_with_identity(&rt, &task, p, Some("codex".into()), None).unwrap();
         let r = op_kind(&rt, "run_failed");
         let item = run_item(&r, &wid);
         if newer && delivery && matches_task {
@@ -1438,7 +1433,7 @@ fn setup_diverged_owner_base(repo: &Path) -> (String, String, String) {
 }
 
 fn record_setup(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job: &str,
     inp: Value,
     t: [DateTime<Utc>; 4],
@@ -1459,7 +1454,8 @@ fn record_setup(
         err,
         None,
     );
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .finalize_job_run(&run_id, st, t[3], None)
         .unwrap();
@@ -1499,8 +1495,12 @@ fn raw_run(
     ).unwrap();
 }
 
-fn insert_historical_setup_runs(rt: &OrbitRuntime, at: DateTime<Utc>, count: usize) {
-    let (mut db, ws, ts) = (open_db(rt), rt.workspace_id().unwrap(), at.to_rfc3339());
+fn insert_historical_setup_runs(rt: &Run, at: DateTime<Utc>, count: usize) {
+    let (mut db, ws, ts) = (
+        open_db(rt),
+        rt.base().workspace_id().unwrap(),
+        at.to_rfc3339(),
+    );
     let tx = db.transaction().unwrap();
     let jobs = [
         "task_pr_pipeline",
@@ -1702,7 +1702,10 @@ fn stale_owner_base_attention_bounds_queries_across_historical_runs() {
     empty(&r["degraded"], "empty history");
     qdelta(before, 0, Some(0), "empty history");
 
-    let (db, ws) = (open_db(&fx.runtime), fx.runtime.workspace_id().unwrap());
+    let (db, ws) = (
+        open_db(&fx.runtime),
+        fx.runtime.base().workspace_id().unwrap(),
+    );
     let local_in =
         json!({"base_branch": "agent-main", "base_sync": "local", "extra_payload": "ignored"});
     let rec_bad = |secs, step_st, err| {

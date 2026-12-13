@@ -60,7 +60,7 @@ fn stop_handoff_for_repair(leaf: &ReviewedLeaf, delivered_candidate: &HandoffCan
             .expect("landing transition");
     }
     ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner.run()),
+        &orbit_core::test_support::EngineHost::new(owner),
         &orbit_engine::HandoffLandingUpdate {
             handoff_id,
             step: orbit_engine::HandoffLandingStep::Stop { repairable: true },
@@ -73,7 +73,7 @@ fn stop_handoff_for_repair(leaf: &ReviewedLeaf, delivered_candidate: &HandoffCan
 
 /// Bind `leaf` on `pair.follower` for review-gate execution against
 /// `pair.wire.owner`.
-fn bind_claimed_leaf(pair: &Pair, leaf: &str) -> (OrbitRuntime, String, Value) {
+fn bind_claimed_leaf(pair: &Pair, leaf: &str) -> (Run, String, Value) {
     let record = pair.admission(leaf);
     let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
     let bound = orbit_core::runtime::with_worker_invocation(
@@ -106,9 +106,10 @@ fn bind_claimed_leaf(pair: &Pair, leaf: &str) -> (OrbitRuntime, String, Value) {
 /// Overwrite `run.input` directly in the follower store to simulate a legacy
 /// claimed leaf persisted before owner-off admissions wrote `input.review`, or
 /// a submitted pull supervisor carrying its local review config.
-fn replace_job_run_input(follower: &OrbitRuntime, run_id: &str, input: Value) {
-    let workspace_id = follower.workspace_id().unwrap();
+fn replace_job_run_input(follower: &Run, run_id: &str, input: Value) {
+    let workspace_id = follower.base().workspace_id().unwrap();
     follower
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
@@ -190,7 +191,7 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
 
     // Owner console and history capture the owner-off decision on the repair claim.
     let console =
-        orbit_core::app::review::distributed_claim_console(leaf.pair.wire.owner.run()).unwrap();
+        orbit_core::app::review::distributed_claim_console(&leaf.pair.wire.owner).unwrap();
     let console_repair = console["claims"]
         .as_array()
         .unwrap()
@@ -268,7 +269,7 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
     );
 
     // Review gates report owner-off rather than `review_admission_missing`.
-    let before_pr_gate = orbit_core::test_support::EngineHost::new(bound.run())
+    let before_pr_gate = orbit_core::test_support::EngineHost::new(&bound)
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -282,7 +283,7 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
     assert_eq!(before_pr_gate["timing_source"], "claim");
 
     gate_input["before_landing"] = json!(true);
-    let landing_gate = orbit_core::test_support::EngineHost::new(bound.run())
+    let landing_gate = orbit_core::test_support::EngineHost::new(&bound)
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -300,7 +301,7 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
     let mut legacy_input = repair_input.clone();
     legacy_input.as_object_mut().unwrap().remove("review");
     replace_job_run_input(&leaf.pair.follower, &repair_leaf, legacy_input);
-    let legacy_gate = orbit_core::test_support::EngineHost::new(bound.run())
+    let legacy_gate = orbit_core::test_support::EngineHost::new(&bound)
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -394,7 +395,7 @@ fn claimed_landing_repair_retains_before_landing_contract_and_enforces_exact_rep
 
     // Owner and follower retain the before-landing contract across the repair.
     let console =
-        orbit_core::app::review::distributed_claim_console(first.pair.wire.owner.run()).unwrap();
+        orbit_core::app::review::distributed_claim_console(&first.pair.wire.owner).unwrap();
     let console_repair = console["claims"]
         .as_array()
         .unwrap()
@@ -446,7 +447,7 @@ fn claimed_landing_repair_retains_before_landing_contract_and_enforces_exact_rep
     replace_job_run_input(&first.pair.follower, &repair_leaf_id, stripped);
     let mut missing_input = gate_input.clone();
     missing_input["before_landing"] = json!(true);
-    let refused = orbit_core::test_support::EngineHost::new(bound.run())
+    let refused = orbit_core::test_support::EngineHost::new(&bound)
         .run_deterministic(
             "review_gate_admit",
             &json!({}),

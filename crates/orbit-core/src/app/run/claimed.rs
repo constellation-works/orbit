@@ -2,7 +2,7 @@
 //!
 //! Two independent facts must agree before a claimed leaf may do anything:
 //!
-//! 1. the **process worker binding** — resolved by `OrbitRuntime::open` from
+//! 1. the **process worker binding** — resolved by `composition` from
 //!    the host-only authority record this process (or a live ancestor) was
 //!    registered under, and required outright when the launcher set
 //!    `ORBIT_WORKER_CONTEXT_REQUIRED`; and

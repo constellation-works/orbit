@@ -222,7 +222,7 @@ impl Fixture {
             &registry.workspaces[0],
             &registry.checkouts[0],
         )
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .expect("disposable registered runtime");
         Self {
             temp,
@@ -298,7 +298,7 @@ impl Fixture {
             &registry.workspaces[0],
             &registry.checkouts[0],
         )
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .expect("reopened disposable runtime");
         Self {
             temp,
@@ -330,7 +330,7 @@ impl Fixture {
             &registry.workspaces[0],
             &registry.checkouts[0],
         )
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .expect("reopened disposable replica runtime");
 
         Self {
@@ -609,11 +609,12 @@ impl Fixture {
 
     pub(super) fn save_run(&self, run: &JobRun) {
         self.runtime
+            .stored()
             .sqlite_store()
             .unwrap()
             .write(|tx| {
                 tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), run, None)
+                    .put(&self.runtime.base().workspace_id().unwrap(), run, None)
             })
             .unwrap();
     }
@@ -1032,14 +1033,14 @@ pub(super) fn serve_fixture() {
             &registry.workspaces[0],
             &registry.checkouts[0],
         )
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap();
         // fixture_command runs from root, outside repo and its .orbit directory.
         assert_eq!(
             std::env::current_dir().unwrap(),
             root.canonicalize().unwrap()
         );
-        assert_ne!(runtime.workspace_id().unwrap(), "default");
+        assert_ne!(runtime.base().workspace_id().unwrap(), "default");
         orbit_web::serve(fixture_core(&runtime), args, &orbit_common::Env::capture()).unwrap();
     } else {
         // `ORBIT_HTTP_GLOBAL_DETOUR=1` serves a root through a missing parent
@@ -1098,11 +1099,11 @@ pub(super) fn execute_replay_worker() {
         };
         let runtime =
             orbit_cmd::test_support::open_registered_checkout(&global, workspace, checkout)
-                .map(orbit_core::composition::Opening::into_runtime)
+                .and_then(orbit_core::composition::Opening::into_run)
                 .unwrap();
         // The read-only lookup: NotFound from any other workspace's store.
         if orbit_core::app::run::show_job_run_observed(runtime.stored(), &run_id).is_ok() {
-            orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &run_id).unwrap();
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run_id).unwrap();
             return;
         }
     }
@@ -1133,6 +1134,7 @@ pub(super) fn error_code(response: Response, status: u16, code: &str) -> Value {
 pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
     fixture
         .runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -1212,16 +1214,20 @@ pub(super) fn id_set(ids: &[&str]) -> BTreeSet<String> {
 }
 
 pub(super) fn ws_id(fixture: &Fixture) -> String {
-    fixture.runtime.workspace_id().unwrap()
+    fixture.runtime.base().workspace_id().unwrap()
 }
 
 pub(super) fn store(fixture: &Fixture) -> fixture_store::Store {
-    fixture.runtime.sqlite_store().unwrap()
+    fixture.runtime.stored().sqlite_store().unwrap()
 }
 
 /// The one `v2_audit_events` insert shape every scenario seeds through.
 pub(super) fn insert_audit(fixture: &Fixture, params: V2AuditEventInsertParams) {
-    fixture.runtime.insert_v2_audit_event(&params).unwrap();
+    fixture
+        .runtime
+        .stored()
+        .insert_v2_audit_event(&params)
+        .unwrap();
 }
 
 /// [`insert_audit`] with the default source and the fixture agent.
@@ -1410,7 +1416,7 @@ pub(super) fn add_workspace(fixture: &Fixture, id: &str, name: &str) -> FixtureR
     registry.checkouts.push(checkout.clone());
     orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
     orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
-        .map(orbit_core::composition::Opening::into_runtime)
+        .and_then(orbit_core::composition::Opening::into_run)
         .unwrap()
 }
 
@@ -1431,11 +1437,12 @@ pub(super) fn seed_other_run(
         Some(json!({"task_id": "ORB-2"})),
     );
     runtime
+        .stored()
         .sqlite_store()
         .unwrap()
         .write(|tx| {
             tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &run, None)
+                .put(&runtime.base().workspace_id().unwrap(), &run, None)
         })
         .unwrap();
 }

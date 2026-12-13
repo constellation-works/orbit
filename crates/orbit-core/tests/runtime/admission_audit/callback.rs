@@ -6,7 +6,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::plugin::paths::plugin_install_path;
 use orbit_tools::plugin::PluginCallbackSession;
 use orbit_types::plugin::{InstalledPlugin, PluginProvenance};
@@ -15,8 +15,8 @@ use std::path::Path;
 
 const ORBIT_PLUGIN_ENV: &str = "ORBIT_PLUGIN";
 
-fn record_callback_plugin(runtime: &OrbitRuntime, orbit_tools: &[&str]) {
-    let root = plugin_install_path(&runtime.global_root(), "callback", "1.0.0");
+fn record_callback_plugin(runtime: &Run, orbit_tools: &[&str]) {
+    let root = plugin_install_path(&runtime.base().global_root(), "callback", "1.0.0");
     record_callback_plugin_tree(&root, orbit_tools);
     crate::admission_audit::store_support::plugins(runtime)
         .write(|tx| {
@@ -82,7 +82,7 @@ fn set_plugin_callback_env(plugin: &str, allowed_tools: Option<&str>) {
 /// A live session whose ceiling is everything the recorded install requests:
 /// the spawning caller was unrestricted, which is the shape every test that
 /// predates the ceiling assumes.
-fn bind_live_callback_session(runtime: &OrbitRuntime) -> PluginCallbackSession {
+fn bind_live_callback_session(runtime: &Run) -> PluginCallbackSession {
     let requested = recorded_orbit_tools_request(runtime);
     bind_live_callback_session_with_ceiling(runtime, &requested)
 }
@@ -90,7 +90,7 @@ fn bind_live_callback_session(runtime: &OrbitRuntime) -> PluginCallbackSession {
 /// The same session minted for a caller whose own allowlist was narrower than
 /// the plugin's manifest request [ORB-12801].
 fn bind_live_callback_session_with_ceiling(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     effective_tools: &[String],
 ) -> PluginCallbackSession {
     let installed = crate::admission_audit::store_support::plugins(runtime)
@@ -99,7 +99,7 @@ fn bind_live_callback_session_with_ceiling(
         .expect("read plugin")
         .expect("callback plugin is recorded");
     let mut session = PluginCallbackSession::mint(
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         &PluginProvenance {
             name: installed.name,
             version: installed.version,
@@ -138,7 +138,7 @@ fn present_callback_descriptor(session: &PluginCallbackSession) -> std::fs::File
 }
 
 /// What the recorded manifest asks for under `permissions.orbit_tools`.
-fn recorded_orbit_tools_request(runtime: &OrbitRuntime) -> Vec<String> {
+fn recorded_orbit_tools_request(runtime: &Run) -> Vec<String> {
     let installed = crate::admission_audit::store_support::plugins(runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("callback"))
@@ -153,7 +153,7 @@ fn recorded_orbit_tools_request(runtime: &OrbitRuntime) -> Vec<String> {
 }
 
 fn dispatch_entry(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     tool: &str,
     entry_point: ToolEntryPoint,
 ) -> Result<serde_json::Value, OrbitError> {
@@ -166,8 +166,7 @@ fn dispatch_entry(
         other => panic!("dispatch fixture does not cover {other}"),
     };
     orbit_core::adapter::command::execute_tool_command_dispatch(
-        (orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture()))
-            .run(),
+        &orbit_core::test_support::with_runtime_env(runtime.clone(), orbit_common::Env::capture()),
         tool,
         input,
         None,
@@ -177,7 +176,7 @@ fn dispatch_entry(
     .map(|outcome| outcome.value)
 }
 
-fn dispatch_cli(runtime: &OrbitRuntime, tool: &str) -> Result<serde_json::Value, OrbitError> {
+fn dispatch_cli(runtime: &Run, tool: &str) -> Result<serde_json::Value, OrbitError> {
     dispatch_entry(runtime, tool, ToolEntryPoint::Cli)
 }
 
@@ -247,7 +246,7 @@ fn plugin_callback_refuses_retired_credentials() {
     // caller. An unbound session has no ancestry match, just as a descendant
     // that has left its original process tree has none.
     let marker_session = PluginCallbackSession::mint(
-        &runtime.global_root(),
+        &runtime.base().global_root(),
         &PluginProvenance {
             name: "callback".to_string(),
             version: "1.0.0".to_string(),
@@ -349,7 +348,7 @@ fn env_guard() -> orbit_common::test_env::ScopedEnv {
     ])
 }
 
-fn fresh_runtime() -> OrbitRuntime {
+fn fresh_runtime() -> Run {
     let _ = orbit_core::adapter::command::take_tool_audit_recorded();
     orbit_core::composition::in_memory().expect("build in-memory runtime")
 }

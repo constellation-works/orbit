@@ -63,7 +63,7 @@ becomes just the first definition.
   and durable batch/receipt state for delivery-trigger definitions. Auto-tasks
   are shown on the Operations auto-task panel, not on the routines surface.
 - **Listing state** — whether a definition fires on this host is decided once,
-  in `OrbitRuntime::auto_task_listing_state`, and `orbit auto-task list`, MCP
+  in `auto_task_listing_state`, and `orbit auto-task list`, MCP
   `orbit.auto_task` action `list` (plain and bounded) and `GET /api/auto-tasks` render
   that decision. It carries the effective enabled state (the definition's own
   `enabled` flag), the skip reason when it

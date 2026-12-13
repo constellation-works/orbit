@@ -78,8 +78,8 @@ fn operator_reconciliation_output_preserves_ids_outcomes_and_exact_next_steps() 
         "an empty status has an explicit human response"
     );
 
-    let workspace = runtime.workspace_id().unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     for (index, outcome) in [
         Value::Null,
         json!({"kind": "accepted"}),

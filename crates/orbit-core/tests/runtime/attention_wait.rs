@@ -6,7 +6,7 @@ use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::attention::AttentionWaitStatus;
 use orbit_core::app::attention::wait_with_grant as wait_with_core;
 use orbit_core::composition::core_for_command;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
@@ -21,12 +21,12 @@ fn session(capabilities: &[McpCapability]) -> ToolSessionContext {
 }
 
 fn attention(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     session: ToolSessionContext,
 ) -> Result<Value, OrbitError> {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime.run(),
+        runtime,
         "orbit.attention",
         input,
         None,
@@ -39,7 +39,7 @@ fn attention(
 
 /// A shell wait for `token`, run the way the command line runs it.
 pub(crate) fn wait_with_grant(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     token: &str,
     input: Value,
     timeout: &str,
@@ -54,7 +54,7 @@ pub(crate) fn wait_with_grant(
     )
 }
 
-fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
+fn runtime() -> (tempfile::TempDir, Run) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let orbit = root.path().join("repo/.orbit");
@@ -175,8 +175,8 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
     }
 }
 
-fn grant_dir_of(runtime: &OrbitRuntime) -> std::path::PathBuf {
-    runtime.global_root().join("attention-wait-grants")
+fn grant_dir_of(runtime: &Run) -> std::path::PathBuf {
+    runtime.base().global_root().join("attention-wait-grants")
 }
 
 fn grant_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {

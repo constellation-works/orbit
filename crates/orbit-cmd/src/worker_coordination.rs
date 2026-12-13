@@ -360,14 +360,12 @@ impl OwnerCoordinator for FederatedWorkerRoute {
 }
 
 pub(crate) fn attach(runtime: Opening) -> Opening {
-    let env = crate::hosts::host_route_env();
-    let runtime = attach_drain_owner(runtime, &env);
     if !runtime.is_worker() {
         return runtime;
     }
     let transport = Arc::new(WorkerOwner {
         runtime: runtime.clone(),
-        env,
+        env: crate::hosts::host_route_env(),
     });
     runtime.with_owner_coordinator(transport)
 }
@@ -376,14 +374,13 @@ pub(crate) fn attach(runtime: Opening) -> Opening {
 /// [ORB-13625] [ORB-14448]. Nothing is contacted here: the file is read
 /// when a pull drain actually calls, so a host that never pulls pays nothing
 /// and one whose destinations change picks them up on the next call.
-fn attach_drain_owner(runtime: Opening, env: &Env) -> Opening {
-    let Some(machine_id) = runtime.automation_machine_identity().map(ToOwned::to_owned) else {
-        return runtime;
-    };
-    let transport = Arc::new(FederatedDrainOwner {
-        global_root: runtime.global_root(),
+pub(crate) fn drain_owner_transport(
+    global_root: PathBuf,
+    machine_id: String,
+) -> Arc<dyn DrainOwnerTransport> {
+    Arc::new(FederatedDrainOwner {
+        global_root,
         machine_id,
-        env: env.clone(),
-    });
-    runtime.with_drain_owner_transport(transport)
+        env: crate::hosts::host_route_env(),
+    })
 }

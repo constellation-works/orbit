@@ -33,13 +33,13 @@ use std::sync::atomic::AtomicBool;
 use tempfile::TempDir;
 
 use super::review::{FOLLOWER, GET, OWNER, Owner, PUT, TASK};
-use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
 };
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::composition::tests::fixture::{admission_receipt, admission_request};
+use crate::runtime::Run;
 use crate::runtime::plugin::broker::{
     BrokerDispatch, BrokerRequest, EntryPoint, PeerAnchor, PluginBroker,
 };
@@ -67,9 +67,9 @@ pub(super) struct Leaf {
     worktree: PathBuf,
     pub(super) owner: Arc<Owner>,
     /// The follower's runtime without the claim's binding, for host records.
-    host: OrbitRuntime,
+    host: Run,
     /// The follower's runtime bound to the claim, as its step runner is.
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: Run,
     pub(super) binding: WorkerInvocation,
     destination: PullDestination,
     request_id: String,
@@ -99,7 +99,7 @@ impl Leaf {
             crate::composition::from_roots(&global_root, &worktree.join(".orbit")).unwrap(),
             Some(FOLLOWER.into()),
         );
-        let jobs = host.stores().jobs();
+        let jobs = host.stored().stores().jobs();
         let drain = jobs
             .insert_job_run(
                 "workspace_pull_pipeline",
@@ -243,11 +243,21 @@ impl Leaf {
         fixture
     }
 
+    pub(super) fn serve_run(&self, runtime: &Run, run: PluginBrokerRun) -> PluginBroker {
+        let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run.clone()));
+        let broker = PluginBroker::start(&self.global_root, &run.run_id, dispatch).unwrap();
+        broker.bind_anchor(PeerAnchor::Ancestor(
+            process_start_key(std::process::id()).unwrap(),
+        ));
+        broker
+    }
+
     /// Record the leaf's final recovery as admitted for its failed step, the
     /// way admission writes it, and decided when `decision` is given.
     fn set_recovery(&self, decision: Option<FinalRecoveryDecision>) {
         let leaf = self.leaf.clone();
         self.host
+            .stored()
             .stores()
             .jobs()
             .update_run_state(&self.leaf, &mut |_, state| {
@@ -274,6 +284,7 @@ impl Leaf {
 
     pub(super) fn advance(&self, mutation: LocalPullMutation) {
         self.host
+            .stored()
             .stores()
             .jobs()
             .mutate_local_pull(&self.destination, &self.request_id, &mutation)
@@ -310,15 +321,6 @@ impl Leaf {
                 proc_disallowed_programs: None,
             },
         }
-    }
-
-    pub(super) fn serve_run(&self, runtime: &OrbitRuntime, run: PluginBrokerRun) -> PluginBroker {
-        let dispatch = Arc::new(RunDispatch::new(runtime.run().clone(), run.clone()));
-        let broker = PluginBroker::start(&self.global_root, &run.run_id, dispatch).unwrap();
-        broker.bind_anchor(PeerAnchor::Ancestor(
-            process_start_key(std::process::id()).unwrap(),
-        ));
-        broker
     }
 
     pub(super) fn serve(&self, activity: &str) -> PluginBroker {
@@ -631,7 +633,7 @@ fn final_recovery_reads_nothing_of_another_task_or_workspace() {
         other => panic!("another workspace is refused before the broker: {other:?}"),
     }
     let serving = RunDispatch::new(
-        fixture.runtime.run().clone(),
+        fixture.runtime.clone(),
         fixture.run(FINAL_RECOVERY_ACTIVITY),
     );
     let refused = serving.call(
@@ -737,6 +739,7 @@ fn final_recovery_reads_only_while_its_leaf_and_recovery_are_live() {
     read(&fixture, &broker).expect("an undecided recovery reads");
     fixture
         .host
+        .stored()
         .stores()
         .jobs()
         .finalize_job_run(&fixture.leaf, JobRunState::Failed, Utc::now(), None)

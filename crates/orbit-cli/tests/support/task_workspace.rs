@@ -356,7 +356,7 @@ fn seed_if_requested() -> bool {
     );
     let runtime = orbit_core::runtime::with_actor(
         orbit_cmd::test_support::open_resolved_roots(roots)
-            .map(orbit_core::composition::Opening::into_runtime)
+            .and_then(orbit_core::composition::Opening::into_run)
             .unwrap(),
         orbit_core::runtime::context::ActorIdentity::human("fixture"),
     );
@@ -365,7 +365,7 @@ fn seed_if_requested() -> bool {
         .map(|task| {
             let history = task.history;
             let created = orbit_core::app::task::add_task(
-                runtime.run(),
+                &runtime,
                 TaskAddParams {
                     title: task.title,
                     description: task.description,
@@ -379,7 +379,7 @@ fn seed_if_requested() -> bool {
             .expect("seed task through runtime");
             if !history.is_empty() {
                 RunLifecycle::apply_task_automation_update(
-                    &orbit_core::test_support::EngineHost::new(runtime.run()),
+                    &orbit_core::test_support::EngineHost::new(&runtime),
                     &created.id,
                     TaskAutomationUpdate {
                         append_history: history,

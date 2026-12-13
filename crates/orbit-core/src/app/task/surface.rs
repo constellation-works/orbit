@@ -215,7 +215,7 @@ pub(super) fn operation_fields(
     verb: TaskVerb,
     mut fields: Value,
 ) -> Result<Outcome, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let command_line = core.caller() == Caller::CommandLine;
     if command_line && acts_on_this_checkout(verb) {
         // The command line names no workspace: these act on its checkout.
@@ -416,7 +416,7 @@ pub(super) fn decision_fields(
     verb: DecisionVerb,
     fields: Value,
 ) -> Result<Outcome, OrbitError> {
-    let runtime = core.runtime();
+    let runtime = core.run()?;
     let required = |name: &str| {
         fields
             .get(name)

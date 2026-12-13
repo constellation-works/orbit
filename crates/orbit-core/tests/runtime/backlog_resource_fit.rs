@@ -7,7 +7,7 @@ use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_core::unit::backlog_forecast::backlog_forecast;
 use orbit_store::contract::{InvocationInsertParams, RunResourceMinute};
@@ -56,7 +56,7 @@ impl Fixture {
         }
         for path in ["a", "b", "c", "d"] {
             task::add_task(
-                runtime.run(),
+                &runtime,
                 TaskAddParams {
                     title: format!("Pending {path}"),
                     status: Some(TaskStatus::Backlog),
@@ -74,7 +74,7 @@ impl Fixture {
         self.root.path().join("global")
     }
 
-    fn runtime(&self, mode: &str) -> OrbitRuntime {
+    fn runtime(&self, mode: &str) -> Run {
         let workspace = self.root.path().join("repo/.orbit");
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::write(
@@ -103,7 +103,7 @@ impl Fixture {
 
     fn forecast(&self, mode: &str) -> Value {
         let mut forecast =
-            backlog_forecast(self.runtime(mode).run(), Default::default(), Some(4), None).unwrap();
+            backlog_forecast(&self.runtime(mode), Default::default(), Some(4), None).unwrap();
         // This fixture isolates resource fit, without regression-fix history.
         let predictions = forecast["forecast"]["task_predictions"].take();
         forecast["forecast"] = forecast["forecast"]["pre_regression_baseline"].take();
@@ -114,9 +114,9 @@ impl Fixture {
 
 /// One finished hour-long medium delivery that used `cores` and 1 GiB every
 /// minute: the profile every pending task is priced by.
-fn profile_delivery(runtime: &OrbitRuntime, cores: f64) {
-    let store = runtime.sqlite_store().unwrap();
-    let workspace = runtime.workspace_id().unwrap();
+fn profile_delivery(runtime: &Run, cores: f64) {
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
     let admitted = Utc::now() - Duration::days(2);
     let run = JobRun {
         build: None,
@@ -168,9 +168,9 @@ fn profile_delivery(runtime: &OrbitRuntime, cores: f64) {
 }
 
 /// A done medium task with one hour of recorded agent work.
-fn delivery(runtime: &OrbitRuntime) {
+fn delivery(runtime: &Run) {
     let task = task::add_task(
-        runtime.run(),
+        runtime,
         TaskAddParams {
             title: "Observed delivery".into(),
             status: Some(TaskStatus::Done),
@@ -180,6 +180,7 @@ fn delivery(runtime: &OrbitRuntime) {
     )
     .unwrap();
     runtime
+        .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: format!("delivery-{}", task.id),

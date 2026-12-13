@@ -42,11 +42,10 @@ call back into them either. A kernel mechanism that needs a use case's answer
 takes it as an argument, and a flow that needs both lives in `orbit-core`
 [ORB-28395].
 
-`orbit_core::OrbitRuntime` stays the public runtime type. It owns a
-`RuntimeKernel` and dereferences to it, so callers reach kernel methods
-directly. Application and adapter methods are inherent on the wrapper.
-`orbit_core::runtime` re-exports the kernel crate, so `orbit_core::runtime::…`
-paths still resolve.
+Surfaces hold an opaque `Core` and call the owning app. Composition builds
+`Base` first and opens `Stored`, `Host` and `Run` on demand. See the
+[current map](../../architecture/orbit-core.md) for the layer and port bindings.
+The migration history below describes the earlier wrapper and its guards.
 
 At the crate level, `orbit-core` reaches `orbit-policy` only in tests:
 integration fixtures drive `PolicyEngine` directly, while shipped code reaches
@@ -78,7 +77,7 @@ source scan, enforces the runtime direction.
 
 ## 2. Core Concepts
 
-- **Runtime kernel** — `orbit-runtime`'s `RuntimeKernel`: stores, engine
+- **Runtime layers** — `orbit-runtime`: stores, engine
   handles, event bus, audit, claims, reservations, process/tool execution
   mechanisms, and construction from an already-resolved config value. The
   actor context, root paths and cost types live there too.
@@ -124,7 +123,7 @@ source scan, enforces the runtime direction.
 | Concern | File | Task |
 |---|---|---|
 | Runtime mechanisms | `crates/orbit-runtime/src/` | [ORB-10886], [ORB-17906] |
-| Kernel re-export and `OrbitRuntime` wrapper | `crates/orbit-core/src/runtime/` | [ORB-17906] |
+| Runtime layer re-exports and builders | `crates/orbit-core/src/runtime/` | [ORB-17906] |
 | Apps and shared units | `crates/orbit-core/src/app/`, `crates/orbit-core/src/unit/` | [ORB-10886] |
 | Shared constants and DTOs | the app that owns each shape, or the lower of the units that share it (`app/task/`, `app/run/`, `app/review/`, `unit/crew_pool/`) | [ORB-17924] |
 | Clock settings and schedule display state below `routines` | `crates/orbit-clock/src/clock_settings.rs`, `crates/orbit-core/src/app/auto_task/schedule_display.rs` | [ORB-22623], [ORB-22688] |
@@ -148,8 +147,8 @@ source scan, enforces the runtime direction.
 | Tool/engine/command adapters | `crates/orbit-core/src/adapter/` | [ORB-10886] |
 | Initialization and managed defaults | `crates/orbit-core/src/bootstrap/` | [ORB-10886] |
 | Config loading and runtime assembly | `crates/orbit-core/src/composition/runtime.rs` | [ORB-10886] |
-| Context assembly | `crates/orbit-runtime/src/host/context.rs` | — |
-| Resolved-config consumption | `crates/orbit-runtime/src/builder.rs` | [ORB-10885], [ORB-10886] |
+| Host assembly | `crates/orbit-runtime/src/host/open.rs` | — |
+| Resolved-config consumption | `crates/orbit-runtime/src/base/open.rs` | [ORB-10885], [ORB-10886] |
 | Config layering and admission (owning crate); pure TOML path access and the typed dotted-path read are in its private `document::paths` leaf below aliases, seeding, operation policy and the key registry; the key registry sits above the domain admission modules (`aliases`, `attention`, `crew`, `operation`, `provider_limit`, `seeding`), which may not name it, and its snapshot projections live beside `ConfigSnapshot`; no-follow file reads and path admission are in its private `document::io` leaf below loading, diagnostics and the mutable `ConfigStore`, and that leaf stays free of TOML; the shared parse of an admitted file into one document is in its private `document::parse` leaf, which calls `document::io` and admits no policy; the built-in crew registry is in its private `crew_defaults` leaf below snapshot admission, resolved config and seeding, and the registry may not name resolved config (guarded by `scripts/architecture/check-dependency-direction.sh`) | `crates/orbit-config/src/` | [ORB-10885] |
 | Registered runtime + routine composition | `crates/orbit-cmd/src/registry/runtime/mod.rs`, `crates/orbit-cmd/src/registry/routines.rs` | — |
 | Host identity + local workspace catalog | `crates/orbit-registry/src/` | — |
@@ -166,7 +165,7 @@ job runs, executor and policy `FileStore`s, and the host SQLite `Store`. Core
 uses these stores and repositories directly; for example, executor definition
 reads and writes go through a `FileStore` and its `executor_def` repository.
 These handles are internal, not an external SDK surface. Outer crates use
-explicit `OrbitRuntime` methods and application APIs. Runtime exposes
+the owning application APIs. Runtime exposes
 mechanisms; coordination across stores or side effects belongs to the owning
 application operation.
 

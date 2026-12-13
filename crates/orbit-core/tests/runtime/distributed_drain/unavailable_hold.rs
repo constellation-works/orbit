@@ -34,8 +34,8 @@ model = \"claude-opus\"
 fn owner_run_fails(pair: &Pair, task: &str, crew: &str, class: ProviderFailureClass) {
     let owner = &pair.wire.owner;
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let input = json!({ "task_ids": [task], "crew": crew });
     let now = Utc::now();
@@ -49,7 +49,7 @@ fn owner_run_fails(pair: &Pair, task: &str, crew: &str, class: ProviderFailureCl
         &PipelineState::new(run.run_id.clone(), run.job_id, input),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(owner.run())
+    orbit_core::test_support::EngineHost::new(owner)
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -59,7 +59,7 @@ fn owner_run_fails(pair: &Pair, task: &str, crew: &str, class: ProviderFailureCl
             },
         )
         .unwrap();
-    orbit_core::test_support::EngineHost::new(owner.run())
+    orbit_core::test_support::EngineHost::new(owner)
         .complete_job_run_step(
             &run.run_id,
             &JobRunStepParams {
@@ -81,7 +81,7 @@ fn owner_run_fails(pair: &Pair, task: &str, crew: &str, class: ProviderFailureCl
             },
         )
         .unwrap();
-    orbit_core::test_support::EngineHost::new(owner.run())
+    orbit_core::test_support::EngineHost::new(owner)
         .finalize_job_run(&run.run_id, JobRunState::Failed, now, Some(1))
         .unwrap();
 }
@@ -110,7 +110,7 @@ fn an_owners_failed_login_does_not_keep_the_task_from_a_follower() {
     );
 
     // On the owner, whose login failed, the task waits.
-    let backlog = orbit_core::test_support::EngineHost::new(pair.wire.owner.run())
+    let backlog = orbit_core::test_support::EngineHost::new(&pair.wire.owner)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),

@@ -26,7 +26,7 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
     }
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        runtime.run(),
+        &runtime,
         TaskAddParams {
             title: "Held candidate".into(),
             description: "A run held its candidate before stopping.".into(),
@@ -36,12 +36,13 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
     )
     .expect("add task");
     let run = runtime
+        .stored()
         .stores()
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .expect("insert run");
     crate::app::run::finalize_job_run_with_reservation_cleanup(
-        runtime.run(),
+        &runtime,
         &run.run_id,
         JobRunState::Interrupted,
         Utc::now(),
@@ -50,7 +51,7 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
     )
     .expect("stop the run");
     RunLifecycle::apply_task_automation_update(
-        &runtime.run().engine_host(),
+        &runtime.engine_host(),
         &task.id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::Blocked),
@@ -74,6 +75,7 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
             .spec_digest(),
     };
     runtime
+        .stored()
         .stores()
         .task_records()
         .update(
@@ -99,7 +101,7 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
         .expect("record the held candidate");
 
     let requeued = requeue_task_as_operator(
-        runtime.run(),
+        &runtime,
         &task.id,
         "resume the held candidate",
         OperatorRequeueDisposition::Resume,

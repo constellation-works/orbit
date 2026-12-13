@@ -361,7 +361,7 @@ fn the_owner_accepts_only_owner_owed_codeql_its_rule_declared_hosted() {
         .join(&forged_evidence.certificate.path);
     std::fs::write(&source, forged).unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        leaf.bound.run(),
+        &leaf.bound,
         "orbit.task.artifact.put",
         json!({
             "id": leaf.task,

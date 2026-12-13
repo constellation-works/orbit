@@ -19,7 +19,6 @@ use crate::app::task;
 use crate::app::task::resident_triage_refusal;
 use crate::runtime::Host;
 use crate::runtime::Run;
-use crate::runtime::recovery_authority::RecoveryAuthority;
 use crate::runtime::run_input::carried_task_ids;
 
 #[derive(Serialize, Deserialize)]
@@ -84,7 +83,8 @@ pub(crate) fn record_completion_core_quota_hold(
         quota,
     };
     let evidence = serde_json::to_string(&evidence).map_err(|error| refuse(error.to_string()))?;
-    RecoveryAuthority::open(&rt.base().global_root())?
+    rt.stored()
+        .recovery_authority()?
         .record_completion_core_quota_hold(run_id, &evidence)
 }
 
@@ -96,8 +96,10 @@ pub(super) fn submit_resident_quota_completion(
     source_id: &str,
     actor: &str,
 ) -> Result<Option<Value>, OrbitError> {
-    let Some(raw) =
-        RecoveryAuthority::open(&rt.base().global_root())?.completion_core_quota_hold(source_id)?
+    let Some(raw) = rt
+        .stored()
+        .recovery_authority()?
+        .completion_core_quota_hold(source_id)?
     else {
         return Ok(None);
     };

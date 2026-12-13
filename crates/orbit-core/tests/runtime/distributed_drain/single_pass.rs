@@ -36,11 +36,11 @@ fn pull_request_ids(pair: &Pair) -> Vec<String> {
 
 /// `pair`'s follower over the same roots and store, bound to a registered
 /// logical workspace, as `orbit run auto --pull` opens it.
-fn bound_follower(pair: &Pair) -> (OrbitRuntime, String) {
+fn bound_follower(pair: &Pair) -> (Run, String) {
     let logical = "ws_replica".to_string();
     let binding = orbit_core::runtime::WorkspaceRuntimeBinding {
         logical_workspace_id: logical.clone(),
-        task_partition_id: pair.follower.workspace_id().unwrap(),
+        task_partition_id: pair.follower.base().workspace_id().unwrap(),
         owner_machine_id: None,
         checkout_role: None,
         repo_root: pair.follower_repo.clone(),
@@ -51,7 +51,7 @@ fn bound_follower(pair: &Pair) -> (OrbitRuntime, String) {
         orbit_core::runtime::with_coordination_write_owner(
             orbit_core::runtime::with_automation_machine_identity(
                 orbit_core::composition::from_roots_with_binding(
-                    &pair.follower.global_root(),
+                    &pair.follower.base().global_root(),
                     &pair.follower_repo.join(".orbit"),
                     binding,
                 )
@@ -67,7 +67,7 @@ fn bound_follower(pair: &Pair) -> (OrbitRuntime, String) {
 
 fn install_pull_job_assets(pair: &Pair) {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let resources = pair.follower.global_root().join("resources");
+    let resources = pair.follower.base().global_root().join("resources");
     for (kind, name) in [
         ("jobs", "workspace_pull_pipeline"),
         ("activities", "drain_window"),
@@ -131,7 +131,7 @@ fn a_credentialless_pull_drain_excludes_claude_provider_aliases_before_claiming(
     assert_eq!(pair.run_state(&drain), JobRunState::Success);
     let (follower, _) = bound_follower(&pair);
     let warnings = orbit_core::app::run::submission_notices(
-        follower.run(),
+        &follower,
         orbit_core::app::run::SubmissionKind::PullDrain,
     )
     .warnings();
@@ -161,7 +161,7 @@ fn run_single_pass_drain(
     install_pull_job_assets(pair);
     let (follower, selector) = bound_follower(pair);
     let submitted = orbit_core::unit::distributed::submit_workspace_pull_run(
-        follower.run(),
+        &follower,
         orbit_core::unit::distributed::WorkspacePullRequest {
             selector: &selector,
             for_seconds,
@@ -179,8 +179,8 @@ fn run_single_pass_drain(
     // `max_iterations` (6000) as a success. With no poll sleep, a loaded host
     // ran those passes before a slow leaf worker exited, so the drain ended
     // with a claim unsettled [ORB-27064].
-    let store = pair.follower.sqlite_store().unwrap();
-    let workspace = pair.follower.workspace_id().unwrap();
+    let store = pair.follower.stored().sqlite_store().unwrap();
+    let workspace = pair.follower.base().workspace_id().unwrap();
     store
         .with_transaction(|tx| {
             let changed = tx
@@ -198,7 +198,7 @@ fn run_single_pass_drain(
         .unwrap();
     std::fs::write(root.join(format!("drain-{run_id}")), "").unwrap();
     std::fs::write(root.join("leaves-exit"), "").unwrap();
-    let executed = orbit_core::app::run::execute_pipeline_run_worker(follower.run(), &run_id);
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(&follower, &run_id);
     std::fs::write(root.join(format!("started-{run_id}")), "").unwrap();
     executed.expect("the drain runs to its end");
     let state = orbit_core::app::run::read_run_state(pair.follower.stored(), &run_id)
@@ -378,7 +378,7 @@ fn a_stop_before_the_single_pass_takes_it_away() {
     let pair = Pair::new(1);
     let drain = pair.run_drain();
     let stopped = orbit_core::app::run::stop_workspace_auto_admissions(
-        pair.follower.run(),
+        &pair.follower,
         DrainAdmissionsStopRequest {
             actor: "operator",
             source: "run_auto_stop",
@@ -409,7 +409,7 @@ fn a_cancel_before_the_single_pass_admits_nothing() {
     let pair = Pair::new(1);
     let drain = pair.run_drain();
     orbit_core::app::run::cancel_job_run_with_options(
-        pair.follower.run(),
+        &pair.follower,
         &drain,
         "operator",
         "cli",
@@ -504,7 +504,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
     crate::worker_fixture::install(&release, "created");
     let (follower, selector) = bound_follower(&pair);
     let source = orbit_core::unit::distributed::submit_workspace_pull_run(
-        follower.run(),
+        &follower,
         orbit_core::unit::distributed::WorkspacePullRequest {
             selector: &selector,
             for_seconds: None,
@@ -542,7 +542,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         .unwrap();
 
     let resumed =
-        orbit_core::app::run::submit_resume_run(follower.run(), &source, Some("review-test"), None)
+        orbit_core::app::run::submit_resume_run(&follower, &source, Some("review-test"), None)
             .expect("resume through the supported job API")
             .run_id;
     let run = pair
@@ -561,7 +561,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         "the legacy checkpoint remains marker-free"
     );
 
-    let pass = orbit_core::test_support::EngineHost::new(follower.run())
+    let pass = orbit_core::test_support::EngineHost::new(&follower)
         .run_deterministic(
             "pull_refill",
             &json!({}),
@@ -621,7 +621,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
     .unwrap();
     let replayed = replay.run_id;
     assert_eq!(replay.retry_source_run_id.as_deref(), Some(source.as_str()));
-    let replayed_pass = orbit_core::test_support::EngineHost::new(follower.run())
+    let replayed_pass = orbit_core::test_support::EngineHost::new(&follower)
         .run_deterministic(
             "pull_refill",
             &json!({}),

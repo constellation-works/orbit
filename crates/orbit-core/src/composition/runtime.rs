@@ -1,5 +1,5 @@
 //! Runtime composition: root resolution, runtime construction and configuration
-//! initialization for [`OrbitRuntime`].
+//! initialization for [`Run`].
 
 use orbit_common::fs::generation::{
     Access, GenerationGuard, ParticipantRequest, ParticipantRole, process_handover,
@@ -12,6 +12,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::Opening;
 use crate::app::workspace::validate_roots;
 use crate::bootstrap::global_defaults::global_defaults_are_current;
 use crate::bootstrap::init;
@@ -22,15 +23,13 @@ use crate::bootstrap::workspace_authority::{
 };
 #[cfg(target_os = "macos")]
 use crate::runtime::run_input::managed_dispatch_context_from_env;
-use crate::runtime::run_input::managed_run_context_from_env;
 use crate::runtime::{
-    OrbitRuntime, OrbitRuntimeRoots, ResolvedOrbitRoots, RuntimeConfigLoader, RuntimeKernel,
-    RuntimeOpenOptions, WorkspaceRootHint, WorkspaceRuntimeBinding,
-    resolve_bootstrap_roots_with_hint, resolve_global_root, resolve_initialize_roots,
-    resolve_initialize_roots_with_hint,
+    Base, OrbitRuntimeRoots, ResolvedOrbitRoots, Run, RuntimeConfigLoader, StateAccess, Stored,
+    WorkspaceRootHint, WorkspaceRuntimeBinding, resolve_bootstrap_roots_with_hint,
+    resolve_global_root, resolve_initialize_roots, resolve_initialize_roots_with_hint,
 };
 
-pub fn initialize() -> Result<OrbitRuntime, OrbitError> {
+pub fn initialize() -> Result<Run, OrbitError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let roots = resolve_roots_for_cwd(&cwd, None)?;
     initialize_from_resolved_roots(roots, None)
@@ -39,7 +38,7 @@ pub fn initialize() -> Result<OrbitRuntime, OrbitError> {
 pub fn initialize_from_resolved_roots(
     roots: OrbitRuntimeRoots,
     binding: Option<WorkspaceRuntimeBinding>,
-) -> Result<OrbitRuntime, OrbitError> {
+) -> Result<Run, OrbitError> {
     initialize_from_resolved_roots_with_task_prefix(roots, binding, None)
 }
 
@@ -53,7 +52,12 @@ pub fn initialize_from_resolved_roots_with_task_prefix(
     roots: OrbitRuntimeRoots,
     binding: Option<WorkspaceRuntimeBinding>,
     task_prefix: Option<&str>,
-) -> Result<OrbitRuntime, OrbitError> {
+) -> Result<Run, OrbitError> {
+    Opening::initialize(roots, binding, task_prefix)?.into_run()
+}
+
+/// Initialize defaults before a write-capable command.
+pub(super) fn bootstrap(roots: &OrbitRuntimeRoots) -> Result<(), OrbitError> {
     validate_roots(&[&roots.global_root, &roots.shared_root, &roots.local_root])?;
     // Library consumers must also refuse before bootstrap can migrate or
     // reconcile resources under a participating persistent CLI/MCP client.
@@ -64,7 +68,7 @@ pub fn initialize_from_resolved_roots_with_task_prefix(
         verify_workspace_layout_authority(&roots.global_root, &roots.shared_root)?;
     }
     init::ensure_orbit_root_initialized(&roots.global_root, &roots.shared_root)?;
-    build_runtime(&roots, binding, false, task_prefix)
+    Ok(())
 }
 
 /// Open an existing workspace for an observation-only command without
@@ -72,7 +76,7 @@ pub fn initialize_from_resolved_roots_with_task_prefix(
 pub fn initialize_from_resolved_roots_read_only(
     roots: OrbitRuntimeRoots,
     binding: Option<WorkspaceRuntimeBinding>,
-) -> Result<OrbitRuntime, OrbitError> {
+) -> Result<Run, OrbitError> {
     build_runtime(&roots, binding, true, None)
 }
 
@@ -114,7 +118,7 @@ pub fn resolve_bootstrap_roots_for_cwd_with_hint(
     )
 }
 
-pub fn from_roots(global_root: &Path, workspace_root: &Path) -> Result<OrbitRuntime, OrbitError> {
+pub fn from_roots(global_root: &Path, workspace_root: &Path) -> Result<Run, OrbitError> {
     from_resolved_roots(global_root, workspace_root, workspace_root)
 }
 
@@ -122,7 +126,7 @@ pub fn from_roots_with_binding(
     global_root: &Path,
     workspace_root: &Path,
     binding: WorkspaceRuntimeBinding,
-) -> Result<OrbitRuntime, OrbitError> {
+) -> Result<Run, OrbitError> {
     from_resolved_roots_with_binding_for_task_prefix(
         global_root,
         workspace_root,
@@ -136,7 +140,7 @@ pub fn from_resolved_roots(
     global_root: &Path,
     shared_root: &Path,
     local_root: &Path,
-) -> Result<OrbitRuntime, OrbitError> {
+) -> Result<Run, OrbitError> {
     from_resolved_roots_with_task_prefix(global_root, shared_root, local_root, None)
 }
 
@@ -148,7 +152,7 @@ pub fn from_resolved_roots_with_task_prefix(
     shared_root: &Path,
     local_root: &Path,
     task_prefix: Option<&str>,
-) -> Result<OrbitRuntime, OrbitError> {
+) -> Result<Run, OrbitError> {
     let roots = OrbitRuntimeRoots {
         global_root: global_root.to_path_buf(),
         shared_root: shared_root.to_path_buf(),
@@ -166,7 +170,7 @@ pub fn from_resolved_roots_with_binding_for_task_prefix(
     local_root: &Path,
     binding: WorkspaceRuntimeBinding,
     task_prefix: Option<&str>,
-) -> Result<OrbitRuntime, OrbitError> {
+) -> Result<Run, OrbitError> {
     let roots = OrbitRuntimeRoots {
         global_root: global_root.to_path_buf(),
         shared_root: shared_root.to_path_buf(),
@@ -180,7 +184,7 @@ pub fn from_resolved_roots_read_only_with_binding(
     shared_root: &Path,
     local_root: &Path,
     binding: WorkspaceRuntimeBinding,
-) -> Result<OrbitRuntime, OrbitError> {
+) -> Result<Run, OrbitError> {
     let roots = OrbitRuntimeRoots {
         global_root: global_root.to_path_buf(),
         shared_root: shared_root.to_path_buf(),
@@ -195,7 +199,7 @@ pub fn from_resolved_roots_observational_with_binding(
     global_root: &Path,
     shared_root: &Path,
     binding: WorkspaceRuntimeBinding,
-) -> Result<OrbitRuntime, OrbitError> {
+) -> Result<Run, OrbitError> {
     let roots = OrbitRuntimeRoots {
         global_root: global_root.to_path_buf(),
         shared_root: shared_root.to_path_buf(),
@@ -213,47 +217,49 @@ pub fn from_resolved_roots_observational_with_binding(
 pub fn initialize_from_resolved_roots_observational(
     roots: OrbitRuntimeRoots,
     binding: Option<WorkspaceRuntimeBinding>,
-) -> Result<OrbitRuntime, OrbitError> {
-    validate_roots(&[&roots.global_root, &roots.shared_root, &roots.local_root])?;
-    let _generation = pin_executable_generation(&roots.global_root, true)?;
-    let layout_report = observe_or_upgrade_layout(&roots.shared_root, true)?;
-    let env = super::process_env();
-    let config = ResolvedConfig::load(
-        &env,
-        &ConfigRoots::new(&roots.global_root, &roots.shared_root),
-    )?;
-    let config_loader = runtime_config_loader(env, &roots.global_root, &roots.shared_root);
-    let store = super::open_store_read_only(&config.persistence.audit_db)?;
-    RuntimeKernel::build_from_resolved_config_write_free(
-        &roots,
-        binding,
-        &config,
-        layout_report,
-        config_loader,
-        store,
-    )
-    .map(crate::runtime::from_kernel)
+) -> Result<Run, OrbitError> {
+    Opening::initialize_observational(roots, binding)?.into_run()
 }
 
-pub fn in_memory() -> Result<OrbitRuntime, OrbitError> {
+pub fn in_memory() -> Result<Run, OrbitError> {
     let temp_dir = tempfile::Builder::new()
         .prefix("orbit-in-memory-")
-        .tempdir()
-        .map_err(|error| OrbitError::Io(error.to_string()))?;
+        .tempdir()?;
     let data_root = temp_dir.path().to_path_buf();
     let workspace_root = data_root.join(".orbit");
+    let binding = WorkspaceRuntimeBinding {
+        logical_workspace_id: "ws_memory".into(),
+        task_partition_id: "ws_memory".into(),
+        owner_machine_id: None,
+        checkout_role: None,
+        repo_root: data_root.clone(),
+        ship_mode: orbit_types::workflow::ShipMode::Local,
+        base_branch: None,
+    };
+    let roots = OrbitRuntimeRoots {
+        global_root: data_root,
+        shared_root: workspace_root.clone(),
+        local_root: workspace_root,
+    };
     let env = super::process_env();
-    let runtime_config = prepare_resolved_config(&env, &data_root, &workspace_root)?;
-    let store = super::open_store(&runtime_config.persistence.audit_db)?;
-    RuntimeKernel::build_in_memory_from_resolved_config(
-        &data_root,
-        &workspace_root,
-        &runtime_config,
-        temp_dir,
-        runtime_config_loader(env, &data_root, &workspace_root),
+    let config = prepare_resolved_config(&env, &roots.global_root, &roots.shared_root)?;
+    let paths = Stored::workspace_paths(&roots, Some(&binding), false)?;
+    let base = Base::open(
+        paths,
+        Some(binding),
+        &config,
+        runtime_config_loader(env, &roots.global_root, &roots.shared_root),
+        None,
+        Some(temp_dir),
+    )?;
+    let store = super::open_store(&base.persistence().audit_db)?;
+    Run::open(Stored::open(
+        base,
         store,
-    )
-    .map(crate::runtime::from_kernel)
+        StateAccess::Write,
+        None,
+        Default::default(),
+    )?)
 }
 
 /// Join `root`'s generation before bootstrap, in the role and with the
@@ -308,13 +314,36 @@ fn build_runtime(
     binding: Option<WorkspaceRuntimeBinding>,
     read_only: bool,
     task_prefix: Option<&str>,
-) -> Result<OrbitRuntime, OrbitError> {
-    let global_root = roots.global_root.as_path();
-    let shared_root = roots.shared_root.as_path();
-    let local_root = roots.local_root.as_path();
-    validate_roots(&[global_root, shared_root, local_root])?;
-    let generation = pin_executable_generation(global_root, read_only)?;
-    let write_free = generation.joined_foreign_generation();
+) -> Result<Run, OrbitError> {
+    prepare(
+        roots,
+        binding,
+        if read_only {
+            StateAccess::ReadOnly
+        } else {
+            StateAccess::Write
+        },
+        task_prefix,
+    )?
+    .into_run()
+}
+
+pub(super) fn prepare(
+    roots: &OrbitRuntimeRoots,
+    binding: Option<WorkspaceRuntimeBinding>,
+    access: StateAccess,
+    task_prefix: Option<&str>,
+) -> Result<Opening, OrbitError> {
+    let global_root = &roots.global_root;
+    let shared_root = &roots.shared_root;
+    validate_roots(&[global_root, shared_root, &roots.local_root])?;
+    let generation = pin_executable_generation(global_root, access != StateAccess::Write)?;
+    let access = if generation.joined_foreign_generation() {
+        StateAccess::WriteFree
+    } else {
+        access
+    };
+    let write_free = access == StateAccess::WriteFree;
     let authority = if write_free {
         None
     } else {
@@ -331,43 +360,22 @@ fn build_runtime(
         prepare_resolved_config(&env, global_root, shared_root)?
     };
     let config_loader = runtime_config_loader(env.clone(), global_root, shared_root);
-    if !write_free && !read_only {
+
+    if access == StateAccess::Write {
         init::refresh_workspace_catalog_copies_on_open(global_root, shared_root);
     }
-    let kernel = if write_free {
-        RuntimeKernel::build_from_resolved_config_write_free(
-            roots,
-            binding,
-            &runtime_config,
-            layout_report,
-            config_loader,
-            super::open_store_read_only(&runtime_config.persistence.audit_db)?,
-        )?
-    } else {
-        RuntimeKernel::build_from_resolved_config(
-            roots,
-            &runtime_config,
-            super::open_store(&runtime_config.persistence.audit_db)?,
-            RuntimeOpenOptions {
-                binding,
-                layout_report,
-                read_only,
-                config_loader,
-                task_prefix: if read_only { None } else { task_prefix },
-            },
-        )?
-    };
-    let runtime = crate::runtime::from_kernel(kernel);
-    let _generation = generation;
-    if !read_only && !write_free && !managed_run_context_from_env(&env) {
-        crate::app::run::reconcile_stale_job_runs_on_open(runtime.run());
-    }
-    if !write_free && !read_only && !managed_run_context_from_env(&env) {
-        // Records an earlier release wrote with pre-family tool names
-        // converge once per root, with no manual step [ORB-23552].
-        crate::migrate::tool_name::migrate_pre_family_tool_names_on_open(runtime.stored());
-    }
-    Ok(runtime)
+    // Explicit data directories can need a registry lookup. Resolve the checkout
+    // and authenticated process binding before handing plain values to Base.
+    let paths = Stored::workspace_paths(roots, binding.as_ref(), write_free)?;
+    let worker = Run::current_worker_invocation(&env, global_root)?;
+    let base = Base::open(paths, binding, &runtime_config, config_loader, worker, None)?;
+    Ok(Opening::new(
+        base,
+        access,
+        layout_report,
+        task_prefix,
+        runtime_config.tasks_id_start,
+    ))
 }
 
 fn runtime_config_loader(env: Env, global_root: &Path, shared_root: &Path) -> RuntimeConfigLoader {
@@ -406,13 +414,8 @@ fn observe_or_upgrade_layout(
     }
 }
 
-fn prepare_resolved_config(
-    env: &Env,
-    global_root: &Path,
-    workspace_root: &Path,
-) -> Result<ResolvedConfig, OrbitError> {
-    let resolved = ResolvedConfig::load(env, &ConfigRoots::new(global_root, workspace_root))?;
-    if let Some(start) = resolved.tasks_id_start
+pub(super) fn apply_id_start(global_root: &Path, start: Option<u32>) -> Result<(), OrbitError> {
+    if let Some(start) = start
         && let Err(error) = apply_configured_id_start(global_root, start)
     {
         if error.is_readonly_or_access_failure() {
@@ -426,6 +429,15 @@ fn prepare_resolved_config(
             return Err(error);
         }
     }
+    Ok(())
+}
+
+fn prepare_resolved_config(
+    env: &Env,
+    global_root: &Path,
+    workspace_root: &Path,
+) -> Result<ResolvedConfig, OrbitError> {
+    let resolved = ResolvedConfig::load(env, &ConfigRoots::new(global_root, workspace_root))?;
     // Not every runtime open bootstraps its global root: opening a registered
     // checkout or an observation-only runtime goes straight to composition, so
     // the shipped default policy is seeded here. `policy_dir` is derived from

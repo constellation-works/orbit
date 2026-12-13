@@ -43,7 +43,7 @@ fn keep_publisher_candidate(f: &Fixture) {
 /// --discard-candidate`.
 fn discard(f: &Fixture) {
     task::update_task_as_human(
-        f.runtime.run(),
+        &f.runtime,
         &f.task,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -58,7 +58,7 @@ fn discard(f: &Fixture) {
 /// Admit the next owner attempt and run its candidate adoption with the
 /// prior run its worktree setup recorded.
 fn attempt(f: &Fixture) -> (JobRun, Value, Result<Value, String>) {
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -74,7 +74,7 @@ fn attempt(f: &Fixture) -> (JobRun, Value, Result<Value, String>) {
 
 fn adopt(f: &Fixture, run: &JobRun, setup: &Value) -> Result<Value, String> {
     execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
         &json!({}),
         &json!({"job_run_id":run.run_id,"task_ids":[f.task],
@@ -289,7 +289,7 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
             "publisher_preserved" => {
                 let note = json!({"schema_version":1,"source_run_id":f.source.run_id,
                     "task_digest":"fixture"});
-                orbit_core::test_support::EngineHost::new(f.runtime.run())
+                orbit_core::test_support::EngineHost::new(&f.runtime)
                     .apply_task_automation_update(
                         &f.task,
                         TaskAutomationUpdate {
@@ -314,7 +314,7 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
             "newer_execution" => {}
             _ => unreachable!(),
         }
-        orbit_core::test_support::EngineHost::new(f.runtime.run())
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -325,7 +325,7 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
             .unwrap();
         let (incoming, setup) = next(&f);
         if case == "newer_execution" {
-            let mut newer = orbit_core::test_support::EngineHost::new(f.runtime.run())
+            let mut newer = orbit_core::test_support::EngineHost::new(&f.runtime)
                 .insert_job_run(
                     "task_pr_pipeline",
                     1,
@@ -373,7 +373,7 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
         json!({"phase":"push","local_sha":f.head,"branch":f.branch}),
     );
     orbit_core::app::run::write_run_state(f.runtime.stored(), &held.run_id, &state).unwrap();
-    orbit_core::test_support::EngineHost::new(f.runtime.run())
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -383,7 +383,7 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
         )
         .unwrap();
 
-    let mut incoming = orbit_core::test_support::EngineHost::new(f.runtime.run())
+    let mut incoming = orbit_core::test_support::EngineHost::new(&f.runtime)
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -469,9 +469,8 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
         .filter(|entry| entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT)
         .count();
     let status_before = task::get_task(f.runtime.stored(), &f.task).unwrap().status;
-    let executed =
-        orbit_core::app::run::execute_pipeline_run_worker(f.runtime.run(), &incoming.run_id);
-    let run = orbit_core::app::run::show_job_run(f.runtime.run(), &incoming.run_id).unwrap();
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(&f.runtime, &incoming.run_id);
+    let run = orbit_core::app::run::show_job_run(&f.runtime, &incoming.run_id).unwrap();
     let step = run
         .steps
         .iter()

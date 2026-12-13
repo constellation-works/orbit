@@ -24,6 +24,14 @@ type OrphanReconcileCallback = Box<dyn FnOnce() + Send>;
 #[cfg(any(test, feature = "test-support"))]
 type OrphanReconcileHook = Arc<std::sync::Mutex<Option<OrphanReconcileCallback>>>;
 
+/// A local drain cannot issue a federated pull. Only the registry can
+/// supply the destinations for a cross-machine route.
+#[derive(Clone)]
+enum DrainRoute {
+    Local,
+    Federated(Arc<dyn orbit_tools::DrainOwnerTransport>),
+}
+
 /// The layer code inside a drain or a worker runs against.
 #[derive(Clone)]
 pub struct Run {
@@ -31,25 +39,36 @@ pub struct Run {
     /// composition layer that holds the federated destinations [ORB-13625].
     /// Absent on a standalone runtime, whose pull drain then refuses rather
     /// than reaching for a local store.
-    pub(crate) drain_owner_transport: Option<Arc<dyn orbit_tools::DrainOwnerTransport>>,
+    drain_route: DrainRoute,
     /// One-shot hook run at the start of the next orphaned-leaf reconciliation.
     /// The pull-refill boundary test persists a graceful cancel there. Empty
     /// in production. Instance-scoped so concurrent tests cannot collide.
     #[cfg(any(test, feature = "test-support"))]
     orphan_reconcile_hook: OrphanReconcileHook,
     // Declared last so what the run holds is dropped before the host below.
-    host: Host,
+    host: Arc<Host>,
 }
 
 impl Run {
-    /// A run as a runtime opens it, with nothing yet supplied by composition.
-    pub(crate) fn new(host: Host) -> Self {
+    /// Build the same owner route for a command, a service or a catalog open.
+    pub fn new(host: Host) -> Self {
+        let stored = host.stored();
+        let drain_route = stored
+            .workspace_catalog()
+            .zip(stored.automation_machine_identity())
+            .and_then(|(catalog, machine)| catalog.drain_owner_transport(machine))
+            .map_or(DrainRoute::Local, DrainRoute::Federated);
         Self {
-            drain_owner_transport: None,
+            drain_route,
             #[cfg(any(test, feature = "test-support"))]
             orphan_reconcile_hook: Arc::new(std::sync::Mutex::new(None)),
-            host,
+            host: Arc::new(host),
         }
+    }
+
+    /// Open a run for a workspace a catalog resolved.
+    pub fn open(stored: Stored) -> Result<Self, orbit_common::OrbitError> {
+        Host::open(stored).map(Self::new)
     }
 
     /// The layer below.
@@ -101,7 +120,7 @@ impl Run {
     }
 
     pub(crate) fn host_mut(&mut self) -> &mut Host {
-        &mut self.host
+        Arc::make_mut(&mut self.host)
     }
 
     /// Layer `defaults` under this run's child environment policy.
@@ -111,4 +130,20 @@ impl Run {
             .base_mut()
             .apply_child_env_defaults(defaults);
     }
+
+    pub fn map_host(mut self, update: impl FnOnce(Host) -> Host) -> Self {
+        self.host = Arc::new(update(Arc::unwrap_or_clone(self.host)));
+        self
+    }
+
+    pub fn map_stored(self, update: impl FnOnce(Stored) -> Stored) -> Self {
+        self.map_host(|host| host.map_stored(update))
+    }
+
+    pub fn map_base(self, update: impl FnOnce(Base) -> Base) -> Self {
+        self.map_stored(|stored| stored.map_base(update))
+    }
 }
+
+#[cfg(test)]
+mod tests;

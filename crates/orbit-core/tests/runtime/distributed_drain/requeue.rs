@@ -26,13 +26,14 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
     assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
     let owner = &pair.wire.owner;
     let jobs = orbit_core::runtime::JobRuns::shared(
-        owner.sqlite_store().unwrap(),
-        owner.workspace_id().unwrap(),
+        owner.stored().sqlite_store().unwrap(),
+        owner.base().workspace_id().unwrap(),
     );
     let unrelated = jobs
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .unwrap();
     owner
+        .stored()
         .sqlite_store()
         .unwrap()
         .with_transaction(|tx| {
@@ -41,7 +42,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
                     "UPDATE job_runs SET run_id = ?1 WHERE workspace_id = ?2 AND run_id = ?3",
                     [
                         leaf.as_str(),
-                        owner.workspace_id().unwrap().as_str(),
+                        owner.base().workspace_id().unwrap().as_str(),
                         unrelated.run_id.as_str(),
                     ],
                 )
@@ -93,7 +94,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
                 JobRunState::Failed
             }
         );
-        orbit_core::test_support::EngineHost::new(owner.run())
+        orbit_core::test_support::EngineHost::new(owner)
             .apply_task_automation_update(
                 &task_id,
                 orbit_engine::TaskAutomationUpdate {
@@ -106,8 +107,8 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
     }
 }
 
-fn requeue(owner: &OrbitRuntime, task: &str) -> Result<Value, OrbitError> {
-    orbit_core::test_support::EngineHost::new(owner.run()).run_tool_with_context(
+fn requeue(owner: &Run, task: &str) -> Result<Value, OrbitError> {
+    orbit_core::test_support::EngineHost::new(owner).run_tool_with_context(
         "orbit.task.requeue",
         json!({"id": task, "reason": "retry after the delivery stops"}),
         ToolContext {
@@ -165,8 +166,8 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
         None,
     ] {
         let jobs = orbit_core::runtime::JobRuns::shared(
-            owner.sqlite_store().unwrap(),
-            owner.workspace_id().unwrap(),
+            owner.stored().sqlite_store().unwrap(),
+            owner.base().workspace_id().unwrap(),
         )
         .with_execution_location(location.clone());
         let local = jobs
@@ -180,7 +181,7 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
             .unwrap();
         jobs.mark_job_run_running(&local.run_id, Utc::now(), std::process::id())
             .unwrap();
-        orbit_core::test_support::EngineHost::new(owner.run())
+        orbit_core::test_support::EngineHost::new(owner)
             .apply_task_automation_update(
                 &task,
                 orbit_engine::TaskAutomationUpdate {
