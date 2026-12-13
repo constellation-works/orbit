@@ -402,6 +402,8 @@
         "app/task/pilot/tests/prepare.rs::pilot_checks_named_family_actions_against_partial_grants",
         "app/task/pilot/tests/prepare.rs::test_subject_criteria_do_not_hold_the_allowlist_check",
         "app/task/pilot/tests/prepare.rs::unliftable_required_tool_is_a_blocking_pilot_finding",
+        "app/task/pilot/validation_tools.rs::path_and_provenance_criteria_do_not_warn_for_transport_or_a_missing_tool",
+        "app/task/pilot/validation_tools.rs::transport_protocol_and_invocation_literals_still_warn_when_ungranted",
         "app/task/requeue/tests/requeue.rs::requeue_reports_the_candidate_its_stopped_run_held",
         "app/task/tests/add.rs::creation_provenance_failure_keeps_one_task",
         "app/task/tests/add.rs::filing_accepts_a_disallowed_read_only_tool_a_grant_can_lift",

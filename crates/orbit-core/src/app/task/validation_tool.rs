@@ -25,6 +25,10 @@ const DENIAL_MARKERS: &[&str] = &[
 /// `through`, `with`, `from`, `by`). A validation verb alone (`validate
 /// `tool``) does not count: it may only describe checking the tool's own
 /// behaviour, and silence is preferred over inventing a requirement.
+///
+/// A cue that only names where a value came from is not one of these calls:
+/// `` returned by `tool` `` and `` from `tool`'s output ``. `run` followed
+/// by `parameter` names that parameter.
 const INVOCATION_CUES: &[&str] = &[
     "run",
     "runs",
@@ -51,6 +55,14 @@ const INVOCATION_CUES: &[&str] = &[
     "from",
     "by",
 ];
+
+/// Verbs that make a following `by` describe where a value came from
+/// (`` returned by `tool` ``) rather than a call.
+const PROVENANCE_RETURN_VERBS: &[&str] = &["return", "returns", "returned", "returning"];
+
+/// Nouns that, immediately after `run`, show it names a parameter
+/// (`` the `run` parameter of `tool` ``) rather than an imperative.
+const RUN_PARAMETER_NOUNS: &[&str] = &["parameter", "param", "parameters", "params"];
 
 /// Passive verbs that, after a tool mention, still ask for a call:
 /// `` `tool` is invoked to … ``.
@@ -277,8 +289,11 @@ fn is_tool_name_char(character: char) -> bool {
 /// whose subject is an automated test (`A runtime test calls …`, `Tests
 /// run …`) describes what the test code calls, so its cues do not count;
 /// an imperative after a coordinator (`… and run …`) opens a new clause for
-/// the implementer. When no cue is present the distinction cannot be drawn,
-/// and silence is preferred over inventing a requirement (see `tools_named_in`).
+/// the implementer. A provenance cue (`` returned by `tool` ``,
+/// `` from `tool`'s output ``) and a `run` that names a parameter do not
+/// count.
+/// When no cue is present the distinction cannot be drawn, and silence is
+/// preferred over inventing a requirement (see `tools_named_in`).
 pub(crate) fn sentence_requires_tool_invocation(sentence: &str, tool: &str) -> bool {
     let lowered = sentence.to_ascii_lowercase();
     lowered.match_indices(tool).any(|(index, _)| {
@@ -295,14 +310,11 @@ pub(crate) fn sentence_requires_tool_invocation(sentence: &str, tool: &str) -> b
             .unwrap_or_default();
         let clause_words: Vec<&str> = clause.split_whitespace().map(normalize_cue_word).collect();
         let before_words = imperative_clause(&clause_words);
+        let after_tool = &lowered[index + tool.len()..];
         // A test subject's own predicate describes the test code's calls, so a
         // cue there asks the implementer for nothing.
         if !starts_with_test_subject(before_words)
-            && before_words
-                .iter()
-                .rev()
-                .take(4)
-                .any(|word| INVOCATION_CUES.contains(word))
+            && preceding_cue_asks_for_call(before_words, after_tool)
         {
             return true;
         }
@@ -338,6 +350,60 @@ fn normalize_cue_word(word: &str) -> &str {
     word.trim_matches(|character: char| {
         !character.is_ascii_alphanumeric() && !matches!(character, '/' | '_' | '-')
     })
+}
+
+/// Whether one of the four words before the mention asks for a call.
+///
+/// Provenance is not a call: `` returned by `tool` `` and
+/// `` from `tool`'s output `` say where a value came from.
+/// `` the `run` parameter `` names that parameter; an imperative
+/// `` run `tool` `` has no parameter noun between the verb and the tool,
+/// so it still counts.
+fn preceding_cue_asks_for_call(before_words: &[&str], after_tool: &str) -> bool {
+    let start = before_words.len().saturating_sub(4);
+    before_words
+        .iter()
+        .enumerate()
+        .skip(start)
+        .any(|(position, word)| cue_asks_for_call(before_words, position, word, after_tool))
+}
+
+fn cue_asks_for_call(words: &[&str], position: usize, word: &str, after_tool: &str) -> bool {
+    INVOCATION_CUES.contains(&word)
+        && !is_provenance_cue(words, position, word, after_tool)
+        && !(word == "run" && run_names_a_parameter(words, position))
+}
+
+fn is_provenance_cue(words: &[&str], position: usize, word: &str, after_tool: &str) -> bool {
+    match word {
+        "by" => position.checked_sub(1).is_some_and(|previous| {
+            words
+                .get(previous)
+                .is_some_and(|prior| PROVENANCE_RETURN_VERBS.contains(prior))
+        }),
+        // The opening backtick of `` `tool` `` is its own whitespace token in
+        // the prefix and normalizes to an empty word, so `from` is not the
+        // vector's last entry even when it immediately introduces the tool.
+        "from" => {
+            words[position + 1..].iter().all(|word| word.is_empty())
+                && names_possessive_output(after_tool)
+        }
+        _ => false,
+    }
+}
+
+/// `` `tool`'s output `` immediately after the mention: the cue `from`
+/// introduces the value's source, not a route to a call.
+fn names_possessive_output(after_tool: &str) -> bool {
+    let rest = after_tool.trim_start();
+    let rest = rest.strip_prefix('`').unwrap_or(rest).trim_start();
+    rest.starts_with("'s output") || rest.starts_with("\u{2019}s output")
+}
+
+fn run_names_a_parameter(words: &[&str], position: usize) -> bool {
+    words
+        .get(position + 1)
+        .is_some_and(|next| RUN_PARAMETER_NOUNS.contains(next))
 }
 
 /// The words from a clause's last coordinator that opens an imperative
