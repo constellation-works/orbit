@@ -1889,7 +1889,7 @@ fn concluded_experiment_is_judged_on_its_collected_sample() {
     )
     .unwrap();
     experiment::change_experiment(
-        runtime.run(),
+        &runtime,
         &experiment.id,
         ExperimentChange::Start,
         actor.clone(),
@@ -1916,7 +1916,7 @@ fn concluded_experiment_is_judged_on_its_collected_sample() {
     assert_eq!(running.verdict.state, "collecting");
 
     experiment::change_experiment(
-        runtime.run(),
+        &runtime,
         &experiment.id,
         ExperimentChange::Pause,
         actor.clone(),
@@ -1927,7 +1927,7 @@ fn concluded_experiment_is_judged_on_its_collected_sample() {
     assert_eq!(paused.verdict.state, "collecting");
 
     experiment::change_experiment(
-        runtime.run(),
+        &runtime,
         &experiment.id,
         ExperimentChange::Conclude { arm: None },
         actor,
