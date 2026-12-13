@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Orbit code map: end-to-end data flow, store and federation, MCP and dashboard surfaces, and per-crate pages."
-last_validated: 2026-11-29
+last_validated: 2026-12-13
 tags: [architecture, code-map]
 ---
 
@@ -56,8 +56,11 @@ pass in `orbit-core`'s `crates/orbit-core/src/app/routine/`.
 
 - **Store.** `orbit-store` is the persistence crate: record shapes and query parameters in
   `crates/orbit-store/src/contract/`, private SQLite/file drivers in
-  `crates/orbit-store/src/driver/`, concrete repositories in `repository`, explicit
-  import/export/repair/upgrade in `migrate`, construction on store types. Two roots:
+  `crates/orbit-store/src/driver/`, concrete repositories in `crates/orbit-store/src/repository/`,
+  the task commit protocol in `crates/orbit-store/src/boundary/`, execution-claim rules in
+  `crates/orbit-store/src/claim/`, the task record store in `crates/orbit-store/src/task/`, and
+  explicit import/export/repair/upgrade in `crates/orbit-store/src/migrate/`, with construction on
+  store types. Two roots:
   global `~/.orbit/` and workspace `.orbit/` (see Scoping rules in
   `ARCHITECTURE.md`). `orbit-search` maintains its own SQLite FTS5 index
   (`LexicalIndex`); `orbit-registry` persists machine identity and the

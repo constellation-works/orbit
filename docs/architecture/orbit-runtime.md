@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-runtime: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-12-09
+last_validated: 2026-12-13
 tags: [architecture, orbit-runtime]
 ---
 
@@ -26,7 +26,7 @@ Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCH
 
 Start reading at `crates/orbit-runtime/src/lib.rs`.
 
-Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this page describes the code as it is; the design folder holds intent.
+Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) and [docs/design/architecture-restructure/](../../docs/design/architecture-restructure/) — this page describes the code as it is; the design folders hold intent.
 
 ## Runtime layers
 

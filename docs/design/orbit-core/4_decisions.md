@@ -2,7 +2,7 @@
 title: Orbit Core — Decisions
 owner: claude
 created_date: 2026-07-04
-updated_date: 2026-11-28
+updated_date: 2026-12-13
 status: Accepted
 feature: orbit-core
 doc_role: decisions
@@ -11,8 +11,8 @@ summary: Decision log for orbit-core crate-boundary decisions, starting with the
 tags: [orbit-core, orbit-cmd, architecture, north-star]
 paths: ["crates/orbit-core/**", "crates/orbit-cmd/**"]
 related_features: [orbit-core]
-related_artifacts: [ORB-10026, ORB-10545, ORB-12772]
-last_validated: 2026-11-26
+related_artifacts: [ORB-10026, ORB-10545, ORB-12772, ORB-28457]
+last_validated: 2026-12-13
 ---
 
 # Orbit Core — Decisions
@@ -218,6 +218,7 @@ downgraded to review.
 ## Standing against STD-02@5 (R2, R6, R18, R39–R44)
 
 **Recorded:** 2026-11-24 · [ORB-27886]
+**Superseded by:** [Post-restructure standing against STD-02](#post-restructure-standing-against-std-02) ([ORB-28457]) — `STD-02@5 §R42` resolved; `§R2`, `§R6`, `§R18`, `§R39`, `§R40`, `§R41`, `§R43` and `§R44` restated after the restructure.
 
 ### Context
 
@@ -342,6 +343,7 @@ sync [ORB-27881]).
 ## CLI boundary deviation under STD-02@8 §R7
 
 **Recorded:** 2026-11-24 · [ORB-28199]
+**Superseded by:** [Post-restructure standing against STD-02](#post-restructure-standing-against-std-02) ([ORB-28457]) — CLI authorization/audit, direct `std::env` reads and `OrbitRuntime` coupling resolved; the eight-dependency crate boundary restated against `STD-02@8 §R7`.
 
 ### Context
 
@@ -393,6 +395,7 @@ owns the implementation work.
 ## Policy YAML decoder deviation under STD-02@8 §R47
 
 **Recorded:** 2026-11-25 · [ORB-28227]
+**Superseded by:** [Post-restructure standing against STD-02](#post-restructure-standing-against-std-02) ([ORB-28457]) — restated against `STD-02@8 §R47` after the restructure.
 
 ### Context
 
@@ -453,6 +456,7 @@ do not trigger a relocation.
 ## Parameter-count deviation under STD-02@10 §R51
 
 **Recorded:** 2026-11-26 · [ORB-28956]
+**Superseded by:** [Post-restructure standing against STD-02](#post-restructure-standing-against-std-02) ([ORB-28457]) — resolved across all ten crates (`ef75ab2594`, [ORB-28981]); baseline is 0 and `canon.toml` entry removed.
 
 ### Context
 
@@ -520,6 +524,70 @@ provision. Baseline counts recorded in
    `scripts/architecture/too-many-arguments-baseline.json` via `--write-baseline` in the same
    change.
 
+## Post-restructure standing against STD-02
+
+**Recorded:** 2026-12-13 · [ORB-28457]
+**Code anchors:** `ARCHITECTURE.md`, `canon.toml`, `scripts/architecture/check-dependency-direction.sh`, `scripts/architecture/check-architecture-map.py`, `scripts/architecture/check-architecture-ratchet.py`, `scripts/architecture/too-many-arguments-baseline.json`
+
+### Context
+
+The [Architecture Restructure](../architecture-restructure/1_overview.md) (phases 0–7, [ORB-28362] through [ORB-28456]) shipped the restructure that [Standing against STD-02@5](#standing-against-std-025-r2-r6-r18-r39r44) ([ORB-27886]), [CLI boundary deviation under STD-02@8 §R7](#cli-boundary-deviation-under-std-028-r7) ([ORB-28199]) and [Policy YAML decoder deviation under STD-02@8 §R47](#policy-yaml-decoder-deviation-under-std-028-r47) ([ORB-28227]) deferred to, and the [Parameter-count deviation under STD-02@10 §R51](#parameter-count-deviation-under-std-0210-r51) ([ORB-28956]) cleanup tasks completed alongside it. Every deviation below was re-verified against the tree at `bad6e4e869` (2026-12-13).
+
+### Resolved deviations
+
+- **`STD-02@5 §R42` (ports belong to the caller; concrete storage; no catch-all contract files) — Resolved.**
+  - `92cb215fd3` ([ORB-28386]) deleted all 32 `*Backend` traits in `orbit-store`, closed `Store` behind concrete repositories (`Store::read`/`Store::write`) and removed application classification/validation rules from `orbit-store::contract/` (which now holds only persisted record shapes and query parameters, permitted by STD-02 §R45).
+  - `a9c0f5fbc6` ([ORB-28395]) emptied and deleted `orbit-runtime`'s `ApplicationPort` and `from_kernel_ref`.
+  - `c818170553` ([ORB-28408]), `4c3cf89eac` ([ORB-28409]), `79237c3dcc` ([ORB-28410]) and `4cb6c2d341` ([ORB-28414]) split `orbit-engine`'s `RuntimeHost` into five caller-owned capability traits, moved settings getters into `RunSettings`, implemented them on `adapter::engine_host::EngineHost` and deleted `NullRuntimeHost`.
+  - `55c38a3525` ([ORB-28450]) dissolved `crates/orbit-core/src/application/contracts/` into owning apps and units and bound caller-owned inter-app ports in `crates/orbit-core/src/app/port.rs`.
+  - Removed `STD-02@5 §R42` from `canon.toml`.
+- **`STD-02@10 §R51` (parameter count ≤ 7, no `clippy::too_many_arguments` allow/expect) — Resolved.**
+  - All ten per-crate cleanup tasks landed: `18120df12f` ([ORB-28973] `orbit-common`), `be2bcfec0c` ([ORB-28974] `orbit-config`), `a4779cf551` ([ORB-28975] `orbit-exec`), `4d54e72135` ([ORB-28976] `orbit-search`), `42a6ac7abf` ([ORB-29097] `orbit-store`), `927df785ba` ([ORB-28978] `orbit-engine`), `023d5b6e3b` ([ORB-28979] `orbit-runtime`), `37efe330a3` ([ORB-28980] `orbit-core`), `32a9c2b76b` ([ORB-28982] `orbit-web`), and finally `ef75ab2594` ([ORB-28981] `orbit-cli`).
+  - `scripts/architecture/too-many-arguments-baseline.json` holds `0` across all ten crates (`python3 scripts/architecture/check-too-many-arguments.py` reports 0 attributes across 0 crates), and `clippy.toml` pins `too-many-arguments-threshold = 7`.
+  - Removed `STD-02@10 §R51` from `canon.toml`.
+
+### Restated standing deviations
+
+Each rule below remains in `canon.toml` because part or all of the original departure still stands at `bad6e4e869`. Where the restructure closed part of the gap, the resolving commits are recorded beside the remaining scope.
+
+- **`STD-02@5 §R2` (inside `orbit-cmd`) — Restated (narrowed).**
+  - *Resolved portion:* `b5141df2cb` ([ORB-28404]) moved `doctor` into `orbit-core::app::doctor`, `ab71b319b8` ([ORB-28405]) moved `host` CRUD and `browser_kit` into `orbit-core::app::host`, and `c804bfca69` ([ORB-28416]) reduced `orbit-cmd`'s workspace opening to returning an opaque `Core`.
+  - *Standing deviation:* Beyond workspace construction and the host/doctor/catalog ports (`registry/`, `doctor_host.rs`, `hosts/`, `worker_coordination.rs`, `workspace_catalog.rs`), `crates/orbit-cmd/src/` still holds non-construction command and host-management logic: `agent_rules.rs` (200 lines), `linux_host.rs` (728 lines), `log_format.rs` (265 lines), `mcp_client/` (15 files), `migrate.rs` (57 lines), `task/` (3 files), `update/` (7 files), `workspace_rebind.rs` (519 lines) and `workspace_removal.rs` (394 lines).
+  - *Rationale:* These modules compose host-local registry, filesystem and OS-installer operations that sit above a single opened workspace; relocating them is outside the completed restructure and remains incremental cleanup.
+- **`STD-02@5 §R6` and `STD-02@5 §R39` (machine-checked direction, acyclic in-crate order) — Restated (narrowed).**
+  - *Resolved portion:* The `orbit-core` `application/` 11-module chain gap recorded in [ORB-27886] is resolved: `55c38a3525` ([ORB-28450]) deleted `application/`, `b6810f4ea6` ([ORB-31022]) declared one total order over every app, frame module, binder and unit in `docs/architecture/orbit-core.md#app-order`, `7aeb4a1c08` ([ORB-31738]) drove wrong-direction app/frame edges to zero, and `bad6e4e869` ([ORB-28456]) retired that ratchet to the hard `app_order.py check-order` / `check-names` gate in `scripts/architecture/check-dependency-direction.sh`. The same guard enforces `orbit-runtime`'s four-layer chain and no extra top-level modules (`3c2294edf1` [ORB-28388], `57be171f41` [ORB-28389], `bad6e4e869` [ORB-28456]), `orbit-store`'s internal unit order (`0680a16a00` [ORB-32784]), `orbit-core` surface crate edges (`9e01a28836` [ORB-28417]), and production `rusqlite` confinement (`92cb215fd3` [ORB-28386]); `clippy.toml` enforces `std::env` (`84d8b6d13f` [ORB-28371]) and `Store::open` (`46fafd45f3` [ORB-28383]); `check-architecture-ratchet.py` bans global environment accessors unconditionally (`e15de70a9d` [ORB-36432]).
+  - *Standing deviation:* (1) Under `STD-02@5 §R39` and `§R6`, there is still no general in-crate cycle check or declared total module order across the other workspace crates that have more than ten top-level modules (`orbit-config` 30, `orbit-web` 23, `orbit-tools` 21, `orbit-common` 17, `orbit-cmd` 15, `orbit-exec` 13, `orbit-types` 12, `orbit-clock` 11, `orbit-mcp` 11), beyond targeted rules for `orbit-web` and `orbit-engine`. (2) Under `STD-02@5 §R6`, three restructure gate follow-ups remain open in backlog: 492 `.process_env()` calls ratcheted in `architecture-ratchet-baseline.json` ([ORB-36485]), 18 `worker_or_owner_reads` ratcheted in the same baseline ([ORB-36486]), and closing visibility so `app/exec/` is the sole caller of authorization and audit functions ([ORB-36487]).
+- **`STD-02@5 §R18` (size heuristic: >800 lines, spread `impl` blocks, ungrouped sibling modules) — Restated (narrowed).**
+  - *Resolved portion:* The 324-file `impl OrbitRuntime` spread and the 44 ungrouped sibling modules of `application/mod.rs` are gone (`55c38a3525` [ORB-28450] deleted `application/`; `b8fa69bd54` [ORB-28455] deleted `OrbitRuntime` and `RuntimeKernel`).
+  - *Standing deviation:* 126 production `*.rs` files under `crates/` (outside `*/tests/*` and `*tests.rs`) exceed 800 lines at `bad6e4e869` (63 in `orbit-core`, 13 in `orbit-engine`, 10 in `orbit-store`, 8 in `orbit-types`, 6 each in `orbit-common` and `orbit-runtime`, 5 in `orbit-cli`, 4 in `orbit-mcp`, 3 in `orbit-automation`, 2 each in `orbit-cmd`, `orbit-tools` and `orbit-web`, 1 each in `orbit-config` and `orbit-exec`; largest: `crates/orbit-core/src/app/task/mod.rs` at 1,648 lines). In addition, `crates/orbit-core/src/app/` (29 subject apps) and `crates/orbit-core/src/unit/` (18 subsystem units) stay flat directories by design so surface paths remain stable across tier changes ([ORB-31016]).
+- **`STD-02@5 §R40` (persistence stores; it does not decide) — Restated (narrowed).**
+  - *Resolved portion:* Phase 2 (`d397cb1e6b` [ORB-28372] through `92cb215fd3` [ORB-28386]) removed all 32 `*Backend` traits, moved review/automation/incident/job-run rules out of `orbit-store` into calling crates, and made `Store::write` the single transactional write facade; slices 1–6 of the boundary split (`acfd627ca4` [ORB-32779] through `0680a16a00` [ORB-32784]) isolated the commit protocol in `crates/orbit-store/src/boundary/` so `boundary/` interprets no coordination payload.
+  - *Standing deviation:* Ten execution-claim domain rule families (`admission`, `branch_observation`, `handoff`, `landing`, `lease_notices`, `lifecycle`, `owner_wave`, `perf_lane`, `repair`, `selection`) still live inside `crates/orbit-store/src/claim/` (`TaskCoordination`, forwarded by `TaskV2Store` in `crates/orbit-store/src/task/operations.rs`). Moving those families to `orbit-core` remains an open operator choice in [store-boundary.md](../architecture-restructure/specs/store-boundary.md#choices-for-the-operator). The crate edge holds: `orbit-store` imports no application unit.
+- **`STD-02@5 §R41` (operations load, decide, effect, commit with pure decision functions) — Restated.**
+  - *Progress:* Phase 5 ([ORB-28418]–[ORB-28454], final Pass A `55c38a3525`, final Pass B `6b6c94aafb`) and `b8fa69bd54` ([ORB-28455]) converted operations into functions in `app/<subject>/` taking the lowest runtime layer (`&Base`, `&Stored`, `&Host`, `&Run`).
+  - *Standing deviation:* Because Pass A and Pass B were move-only conversions, mixed I/O-and-decision flows were not decomposed into pure decision functions testable without filesystem, database or network. Separating pure decision functions remains per-subject follow-up work ([architecture-restructure `2_design.md` §12](../architecture-restructure/2_design.md#12-concerns--honest-limitations)).
+- **`STD-02@5 §R43` (unit map gate and no catch-all module names outside foundation) — Restated (narrowed).**
+  - *Resolved portion:* The per-crate and per-module unit map, path existence, first-line `//!` doc comments, app tier/names declarations and app entry points are enforced by `scripts/architecture/check-architecture-map.py` (`8bcfb3f8bb` [ORB-28200], `b6810f4ea6` [ORB-31022], `55c38a3525` [ORB-28450]).
+  - *Standing deviation:* Five production modules outside the foundation crates (`orbit-common`, `orbit-types`) still carry catch-all names (`helpers` or `common`), apart from `crates/orbit-cli/src/output/common/` which STD-02 §R48 mandates: `crates/orbit-core/src/app/task/helpers.rs`, `crates/orbit-web/src/api/helpers.rs`, `crates/orbit-agent/src/providers/common.rs`, `crates/orbit-cmd/src/mcp_client/providers/common.rs`, and `crates/orbit-tools/src/builtin/github/common.rs`.
+- **`STD-02@5 §R44` (legacy and upgrade code quarantined in one unit) — Restated (narrowed).**
+  - *Resolved portion:* `orbit-store` consolidated bulk task/layout/friction migrations under `crates/orbit-store/src/migrate/` (`92cb215fd3` [ORB-28386], `acfd627ca4` [ORB-32779]), and `orbit-core` holds its one-shot migrations under `crates/orbit-core/src/migrate/`.
+  - *Standing deviation:* Superseded-format readers and format migrations remain quarantined beside their format owners across crates rather than in a single workspace-wide unit: `crates/orbit-config/src/operation/legacy.rs`, `crates/orbit-common/src/fs/generation/admission/legacy.rs`, `crates/orbit-cmd/src/migrate.rs`, `crates/orbit-core/src/migrate/`, `crates/orbit-core/src/app/plugin/lifecycle/migrate.rs`, `crates/orbit-core/src/app/task/legacy_decision.rs`, `crates/orbit-core/src/bootstrap/task_migration.rs`, `crates/orbit-store/src/migrate/`, `crates/orbit-store/src/driver/file/task_bundle/migrations.rs`, `crates/orbit-store/src/repository/friction/legacy.rs`, `crates/orbit-search/src/lexical/migration.rs`, and `crates/orbit-tools/src/plugin/migrate.rs`. Lower crates cannot import a single higher-layer migration unit without inverting crate dependencies.
+- **`STD-02@8 §R7` (CLI boundary: one internal crate, no composition/adapters/env reads) — Restated (narrowed).**
+  - *Resolved portion:* `7235d027b3` ([ORB-28407]) deleted `crates/orbit-cli/src/audit_middleware.rs` and moved authorization/audit into `orbit-core::app::exec`; `c4d0591624` ([ORB-28365]), `3cf4f641a5` ([ORB-28370]) and `84d8b6d13f` ([ORB-28371]) replaced all direct `std::env` reads in `orbit-cli` (including `host_route.rs`) with the single `Env::capture()` in `main`; `9e01a28836` ([ORB-28417]) closed `orbit-core`'s exports so `orbit-cli` holds only `Core` and has no edge to `orbit-runtime`, `orbit-store` or `orbit-engine`; MCP client reconciliation moved to `orbit-cmd::mcp_client`.
+  - *Standing deviation:* `crates/orbit-cli/Cargo.toml` `[dependencies]` still declares eight internal crates (`orbit-cmd`, `orbit-common`, `orbit-config`, `orbit-core`, `orbit-mcp`, `orbit-registry`, `orbit-types`, `orbit-web`) rather than a single internal library crate, because the restructure preserved the 20-crate workspace graph ([architecture-restructure `1_overview.md`](../architecture-restructure/1_overview.md#what-does-not-change)).
+- **`STD-02@8 §R47` (a subject stays whole: policy YAML decoder) — Restated.**
+  - *Standing deviation:* `orbit_common::protocol::yaml::parse_policy_resource` (`crates/orbit-common/src/protocol/yaml.rs`) remains in `orbit-common`, shared by `crates/orbit-store/src/driver/file/policy_def_store/mod.rs` and `crates/orbit-core/src/bootstrap/policy.rs`. The restructure did not relocate it into `orbit-store`, so the departure recorded in [ORB-28227] stands unchanged.
+
+### Decision
+
+Retire the two resolved deviations (`STD-02@5 §R42` and `STD-02@10 §R51`) from `canon.toml`, and keep the ten remaining restated deviations (`STD-02@5 §R2`, `§R6`, `§R18`, `§R39`, `§R40`, `§R41`, `§R43`, `§R44`, `STD-02@8 §R7`, `STD-02@8 §R47`) recorded in `canon.toml` and anchored to this entry until follow-up work retires each one.
+
+### Consequences
+
+- `canon.toml` matches the verified post-restructure codebase rather than pre-restructure deferrals.
+- Every remaining departure has current file paths, counts and an explicit boundary explaining why it was not closed by phases 0–7.
+- Cost: ten STD-02 deviations remain active in `canon.toml` and require review discipline (and follow-ups [ORB-36485], [ORB-36486], [ORB-36487] plus per-subject R41/R18/R43/R2 cleanups and the R40 claim-rule operator decision) to retire further.
+
 ## Task References
 
 - [ORB-00289] — trimmed six admin and maintenance tools from the agent MCP surface.
@@ -540,17 +608,53 @@ provision. Baseline counts recorded in
 - [ORB-27881] — synced the vendored constellation standards STD-02@4 → @5.
 - [ORB-27886] — recorded Orbit's standing and deviations against STD-02@5 §R2, §R6, §R18 and §R39–R44 ([Standing against STD-02@5 (R2, R6, R18, R39–R44)](#standing-against-std-025-r2-r6-r18-r39r44)).
 - [ORB-28199] — recorded Orbit's current CLI boundary deviation against STD-02@8 §R7.
+- [ORB-28200] — added the unit-map structure gate (`scripts/architecture/check-architecture-map.py`) for STD-02 §R43.
 - [ORB-28227] — recorded the policy YAML decoder deviation against STD-02@8 §R47 ([Policy YAML decoder deviation under STD-02@8 §R47](#policy-yaml-decoder-deviation-under-std-028-r47)).
+- [ORB-28362] — added the architecture ratchet check and baseline (start of architecture restructure).
+- [ORB-28365] — captured the process environment once in `main`.
+- [ORB-28370] — migrated `orbit-cli`, `orbit-cmd`, `orbit-web` and `orbit-mcp` onto `Env`.
+- [ORB-28371] — banned `std::env` reads outside `Env::capture` with Clippy.
+- [ORB-28372] — added `Store::read` and `Store::write`.
+- [ORB-28383] — disallowed `Store::open` outside composition with Clippy.
+- [ORB-28386] — deleted `orbit-store`'s `*Backend` traits, closed writer visibility and confined production `rusqlite`.
+- [ORB-28388] — laid out `orbit-runtime`'s `base` and `stored` layers.
+- [ORB-28389] — laid out `orbit-runtime`'s `host` and `run` layers.
+- [ORB-28395] — emptied and deleted `orbit-runtime`'s `ApplicationPort` and `from_kernel_ref`.
+- [ORB-28404] — moved `doctor` out of `orbit-cmd` into `orbit-core::app::doctor`.
+- [ORB-28405] — moved `host` CRUD and `browser_kit` out of `orbit-cmd` into `orbit-core::app::host`.
+- [ORB-28407] — deleted `orbit-cli/src/audit_middleware.rs` and moved authorization/audit into `app::exec`.
+- [ORB-28408] — split `RuntimeHost` into five capability traits.
+- [ORB-28409] — moved settings getters into `RunSettings`.
+- [ORB-28410] — implemented `RuntimeHost` traits on `adapter::engine_host::EngineHost`.
+- [ORB-28414] — deleted `NullRuntimeHost` and the supertrait ratchet.
+- [ORB-28416] — reduced `orbit-cmd` workspace opening to returning `Core`.
+- [ORB-28417] — closed `orbit-core`'s exports to `app`, `Core` and `Error`.
+- [ORB-28418] — moved agent operations into `app::agent` (first Pass A move).
+- [ORB-28450] — dissolved `application/contracts/` and deleted `application/`.
+- [ORB-28454] — narrowed remaining flows to `&Run`, ending Pass B.
+- [ORB-28455] — deleted `OrbitRuntime` and `RuntimeKernel` and built runtime layers on demand.
+- [ORB-28456] — retired zeroed ratchet counts to hard gates.
+- [ORB-28457] — marked the architecture restructure shipped and recorded [Post-restructure standing against STD-02](#post-restructure-standing-against-std-02).
 - [ORB-28956] — set `too-many-arguments-threshold = 7` in `clippy.toml`, added the per-crate attribute ratchet guard and baseline, and recorded the STD-02@10 §R51 deviation ([Parameter-count deviation under STD-02@10 §R51](#parameter-count-deviation-under-std-0210-r51)).
 - [ORB-28973] — trim parameter lists in `orbit-common` (STD-02 §R51 cleanup).
 - [ORB-28974] — trim parameter lists in `orbit-config` (STD-02 §R51 cleanup).
 - [ORB-28975] — trim parameter lists in `orbit-exec` (STD-02 §R51 cleanup).
 - [ORB-28976] — drop the stale parameter allow in `orbit-search` (STD-02 §R51 cleanup).
-- [ORB-28977] — trim parameter lists in `orbit-store` (STD-02 §R51 cleanup).
+- [ORB-28977] — trim parameter lists in `orbit-store` (STD-02 §R51 cleanup; landed via [ORB-29097]).
 - [ORB-28978] — trim parameter lists in `orbit-engine` (STD-02 §R51 cleanup).
 - [ORB-28979] — trim parameter lists in `orbit-runtime` (STD-02 §R51 cleanup).
 - [ORB-28980] — trim parameter lists in `orbit-core` (STD-02 §R51 cleanup).
-- [ORB-28981] — trim parameter lists in `orbit-cli` (STD-02 §R51 cleanup).
+- [ORB-28981] — trim parameter lists in `orbit-cli` (final STD-02 §R51 cleanup, bringing baseline to 0).
 - [ORB-28982] — trim parameter lists in `orbit-web` tests (STD-02 §R51 cleanup).
+- [ORB-29097] — trim parameter lists in `orbit-store` (STD-02 §R51 cleanup).
+- [ORB-31016] — designed `orbit-core`'s flat three-tier app layout.
+- [ORB-31022] — declared `orbit-core`'s app order, tiers and tier-line gate.
+- [ORB-31738] — eliminated the last wrong-direction app edges.
+- [ORB-32779] — moved bulk task maintenance to `orbit-store/src/migrate/task/`.
+- [ORB-32784] — completed `orbit-store`'s boundary split (`TaskCoordination` in `claim/`).
+- [ORB-36432] — passed entry `Env` through composition and banned static snapshot accessors.
+- [ORB-36485] — follow-up: replace remaining `.process_env()` method calls with resolved values.
+- [ORB-36486] — follow-up: make worker invocation and coordination owner private to `orbit-runtime`.
+- [ORB-36487] — follow-up: make `app/exec/` the sole caller of authorization and audit functions.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-store: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-12-05
+last_validated: 2026-12-13
 tags: [architecture, orbit-store]
 ---
 
@@ -54,7 +54,7 @@ Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCH
 
 Start reading at [`crates/orbit-store/src/lib.rs`](../../crates/orbit-store/src/lib.rs). The rules for how the store's modules depend on each other (private drivers, `repository` invariants, explicit `migrate` operations, constructors on store types) are in [Crates in ARCHITECTURE.md](../../ARCHITECTURE.md#crates). Task writes commit through one boundary: [task commit boundary](../design-patterns/task_commit_boundary.md).
 
-Design intent: [docs/design/state-compatibility/](../../docs/design/state-compatibility/) — this page describes the code as it is; the design folder holds intent.
+Design intent: [docs/design/state-compatibility/](../../docs/design/state-compatibility/) and [docs/design/architecture-restructure/specs/store-boundary.md](../../docs/design/architecture-restructure/specs/store-boundary.md) — this page describes the code as it is; the design folders hold intent.
 
 ## Ownership by module
 

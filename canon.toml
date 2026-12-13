@@ -47,10 +47,6 @@ rule = "STD-02@5 §R41"
 decision = "docs/design/orbit-core/4_decisions.md"
 
 [[adopt.deviation]]
-rule = "STD-02@5 §R42"
-decision = "docs/design/orbit-core/4_decisions.md"
-
-[[adopt.deviation]]
 rule = "STD-02@5 §R43"
 decision = "docs/design/orbit-core/4_decisions.md"
 
@@ -64,10 +60,6 @@ decision = "docs/design/orbit-core/4_decisions.md"
 
 [[adopt.deviation]]
 rule = "STD-02@8 §R47"
-decision = "docs/design/orbit-core/4_decisions.md"
-
-[[adopt.deviation]]
-rule = "STD-02@10 §R51"
 decision = "docs/design/orbit-core/4_decisions.md"
 
 [[adopt.deviation]]
