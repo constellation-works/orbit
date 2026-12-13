@@ -132,9 +132,16 @@ fn show_blocks(value: &Value) -> Vec<Block> {
                         .join(" ")
                 })
                 .unwrap_or_default();
+            // The citation proves settlement, not execution: the words are
+            // claimed to have run only when the act's row records that they did.
+            let claim = if line_ran(&resolution["act_apply"]) {
+                "ran with no shell"
+            } else {
+                "approved words"
+            };
             let _ = write!(
                 out,
-                "\npre-approved: {} (`{}`), ran with no shell: {words}",
+                "\npre-approved: {} (`{}`), {claim}: {words}",
                 text(&allowed["entry"]),
                 text(&allowed["pattern"]),
             );
@@ -171,6 +178,23 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         card::raiser_section(&mut out, value);
     }
     vec![Block::text(out)]
+}
+
+/// Whether a pre-approved line's words ran, as the act's rows record it: a
+/// row that applied, or one that failed after the line exited, timed out or
+/// was signalled (a failure that writes an `output`; a refusal before the
+/// line starts writes none). A pending row and an unknown one make no claim
+/// that the words ran.
+fn line_ran(act_apply: &Value) -> bool {
+    act_apply["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|row| match row["state"].as_str() {
+            Some("applied") => true,
+            Some("failed") => !row["output"].is_null(),
+            _ => false,
+        })
 }
 
 /// What a `script_grant` answer consents to: the script, both digests, the
