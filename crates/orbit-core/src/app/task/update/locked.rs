@@ -447,42 +447,7 @@ pub(super) fn update_task_locked(
         && !system_writer
         && !params.discard_candidate
     {
-        let mut preview = task.clone();
-        if let Some(title) = &params.title {
-            preview.title = title.clone();
-        }
-        if let Some(description) = &params.description {
-            preview.description = description.clone();
-        }
-        if let Some(criteria) = &params.acceptance_criteria {
-            preview.acceptance_criteria = criteria.clone();
-        }
-        if let Some(plan) = &params.plan {
-            preview.plan = plan.clone();
-        }
-        if let Some(context_files) = &params.context_files {
-            preview.context_files = context_files.clone();
-        }
-        if let Some(tags) = &params.tags {
-            preview.tags = tags.clone();
-        }
-        if let Some(relations) = &params.relations {
-            preview.relations = relations.clone();
-        }
-        if let Some(task_type) = params.task_type {
-            preview.task_type = task_type;
-        }
-        if let Some(crew) = &params.crew {
-            preview.crew = crew.clone();
-        }
-        // The write applies the provenance resolved with the crew, and the
-        // publication digest covers it, so the preview carries it too.
-        if let Some(source) = &crew_source {
-            preview.crew_source = source.clone();
-        }
-        if let Some(complexity) = params.complexity {
-            preview.complexity = Some(complexity);
-        }
+        let preview = super::publication_preview(&task, &params, &crew_source);
         task::authenticate_published_backlog_return(rt, &preview)?
     } else {
         None

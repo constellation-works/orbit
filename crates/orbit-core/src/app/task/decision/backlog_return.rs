@@ -35,16 +35,21 @@ pub(super) fn backlog_return_refusal(rt: &Run, operation: &str, call: &Value) ->
     if !matches!(target.status, TaskStatus::Blocked | TaskStatus::Review) {
         return None;
     }
-    let mut preview = target.clone();
-    if let Some(description) = call.get("description").and_then(Value::as_str) {
-        preview.description = description.to_string();
-    }
-    if let Some(criteria) = call
-        .get("acceptance_criteria")
-        .and_then(|value| serde_json::from_value::<Vec<String>>(value.clone()).ok())
-    {
-        preview.acceptance_criteria = criteria;
-    }
+    let params = match task::write::task_update_params_from_input(call, Some(TaskStatus::Backlog)) {
+        Ok(params) => params,
+        Err(error) => return Some(error.to_string()),
+    };
+    let edits = match task::update::validate_and_normalize_task_field_edits(
+        rt,
+        id,
+        &target,
+        params,
+        task::update::TaskFieldWriter::Operator,
+    ) {
+        Ok(edits) => edits,
+        Err(error) => return Some(error.to_string()),
+    };
+    let preview = task::update::publication_preview(&target, &edits.params, &edits.crew_source);
     // A run held on a read-only forge observation is not a requeue source:
     // the update refuses it whatever it records, and its resume is the route.
     let held = crate::app::port::TaskJob(rt)

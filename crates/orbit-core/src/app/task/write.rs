@@ -841,7 +841,7 @@ fn parse_hold(input: &Value) -> Result<Option<TaskHoldInput>, OrbitError> {
     Ok(Some(TaskHoldInput::Set(text)))
 }
 
-fn task_update_params_from_input(
+pub(super) fn task_update_params_from_input(
     input: &Value,
     status: Option<TaskStatus>,
 ) -> Result<TaskUpdateParams, OrbitError> {
