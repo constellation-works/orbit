@@ -1,1 +1,1 @@
-{"capabilities":["memory.show","memory.note"],"scope":"office"}
+{"grants":["office.read","office.note"]}
