@@ -168,14 +168,18 @@ with that refusal and the hold stays.
 
 Per such task the sweep dispatches one `review_evidence_fulfilment_pipeline`
 run, one at a time. It executes an admitted command at the held commit and
-attaches the result, which queues a fresh review. A failed or incomplete run
-attaches only its log, with a typed reason, and the hold stays. Each run needs
-`min_free_mib` free (30 GiB by default; override in a workspace copy of the job)
-and is audited as `review.evidence_fulfilment`.
+attaches the result, which returns the task to the backlog. A failed or
+incomplete run attaches only its log, with a typed reason, and the hold stays.
+Each run needs `min_free_mib` free (30 GiB by default; override in a workspace
+copy of the job) and is audited as `review.evidence_fulfilment`.
 
 It never runs on a follower, inside a claimed worker, or on another platform.
 See
 [owner fulfilment](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-04-codeql-local.md#owner-fulfilment).
+
+The next run queues a fresh review. It settles the held certificate without a
+reviewer only for an unchanged candidate and base tree, an evidence-only hold
+and no repair commits; a follower claim still runs its implementer first.
 
 ## GitHub evidence sweeps
 

@@ -470,9 +470,9 @@ The result is `passed` only when the script exits zero, reports completed analys
 - `evidence/<name>.json`;
 - its log, `evidence/<name>.log.json`, which records the exit, SARIF summary and output tails.
 
-Receipt of every result moves the task to the backlog for a fresh review, which verifies them.
+Receipt of every result moves the task to the backlog. The next run queues a fresh review that verifies the results, unless the held certificate settles instead.
 
-When a host-evidence rule owed every held check, the owner's next run resumes the held candidate (`resumed_held`). It settles the held review without a reviewer, as long as the candidate rebuilds to the same tree on the same base. Delivery then continues to the pull request.
+When a host-evidence rule owed every held check, an owner-local run resumes the held candidate (`resumed_held`) without the implementer. A follower claim still runs the implementer in continuation mode on the kept candidate. In both, the held certificate settles without a reviewer only when the candidate rebuilds to the same tree on the same base, the hold is evidence-only and the certificate has no repair commits. Any other tree gets the fresh review, and a patch-identical rebase carries the evidence onto it without skipping that review ([distributed drain inspection](RB-36-distributed-drain-inspection.md), Before-PR review). Delivery then continues to the pull request.
 
 ### Read a result with findings
 
