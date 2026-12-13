@@ -23,11 +23,12 @@ use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
 use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use super::support::{Fixture, Server, error_code, isolated, json_ok, write_json};
+use super::support::{Fixture, HOLD_PROJECTION, Server, error_code, isolated, json_ok, write_json};
 
 macro_rules! assert_fields {
     ($row:expr, $($key:literal: $val:expr),+ $(,)?) => {{
@@ -116,7 +117,7 @@ projections_test!(
     fixture,
     Fixture::new(),
     {
-        let server = fixture.server(true);
+        let server = fixture.server_with_envs(true, &[(HOLD_PROJECTION, OsStr::new("1"))]);
         let id = send_ok(
             &server,
             "POST",

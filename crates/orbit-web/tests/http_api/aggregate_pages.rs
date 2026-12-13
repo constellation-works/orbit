@@ -11,7 +11,7 @@ use orbit_types::workspace::{
 use std::path::{Path, PathBuf};
 
 use super::pagination::task_pages_match;
-use super::support::{isolated, json_ok, spawn_server};
+use super::support::{HOLD_PROJECTION, isolated, json_ok, spawn_server};
 
 fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, PathBuf) {
     let repo_root = base.join(name);
@@ -1058,7 +1058,7 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
                 false,
                 &tmp.path().join("process.log"),
                 None,
-                &[],
+                &[(HOLD_PROJECTION, std::ffi::OsStr::new("1"))],
             );
             let all = json_ok(server.get("/api/tasks/all"));
             let row = |workspace: &str| {
@@ -1103,6 +1103,82 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
                 written["human_crew"]["name"], "ops",
                 "a write response keeps it"
             );
+        },
+    );
+}
+
+/// The two test seams on a row's projection budget: forced expiry returns the
+/// degraded summary row with no `crew`, and holding the budget open returns the
+/// full row for the same task, so a test reading full-row fields never depends
+/// on the wall clock.
+#[test]
+fn held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them() {
+    isolated(
+        "aggregate_pages::held_projection_budget_returns_full_rows_and_forced_expiry_degrades_them",
+        || {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let global = tmp.path().join("global");
+            std::fs::create_dir_all(&global).unwrap();
+            let (alpha_orbit, alpha_repo) = seed_workspace(&global, tmp.path(), "alpha");
+            std::fs::write(
+                alpha_orbit.join("config.toml"),
+                "[crews.ops]\nkind = \"human\"\ndescription = \"Operator work\"\n",
+            )
+            .unwrap();
+            let runtime = orbit_core::runtime::with_actor(
+                orbit_core::composition::from_roots(&global, &alpha_orbit).expect("runtime"),
+                ActorIdentity::human("human"),
+            );
+            task::add_task(
+                &runtime,
+                TaskAddParams {
+                    title: "ops backlog".into(),
+                    description: "assigned to ops".into(),
+                    status: Some(TaskStatus::Backlog),
+                    crew: Some("ops".into()),
+                    ..Default::default()
+                },
+            )
+            .expect("add ops task");
+            write_registry(&global, &[("alpha", &alpha_repo)]);
+            let expire_projection = tmp.path().join("expire-projection");
+            let server = spawn_server(
+                tmp.path(),
+                true,
+                false,
+                false,
+                &tmp.path().join("process.log"),
+                None,
+                &[
+                    (HOLD_PROJECTION, std::ffi::OsStr::new("1")),
+                    (
+                        "ORBIT_HTTP_TEST_EXPIRE_PROJECTION",
+                        expire_projection.as_os_str(),
+                    ),
+                ],
+            );
+            let row = || {
+                let all = json_ok(server.get("/api/tasks/all"));
+                all["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item["title"] == "ops backlog")
+                    .unwrap_or_else(|| panic!("ops row in {all}"))
+                    .clone()
+            };
+            let full = row();
+            assert_eq!(full["crew"], "ops", "held open: {full}");
+            assert!(full.get("degraded").is_none(), "held open: {full}");
+
+            std::fs::write(&expire_projection, "expire").unwrap();
+            let degraded = row();
+            assert_eq!(degraded["degraded"], true, "forced expiry: {degraded}");
+            assert!(degraded.get("crew").is_none(), "forced expiry: {degraded}");
+            std::fs::remove_file(&expire_projection).unwrap();
+
+            let full = row();
+            assert_eq!(full["crew"], "ops", "held open again: {full}");
         },
     );
 }
