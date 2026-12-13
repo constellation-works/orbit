@@ -849,8 +849,14 @@ export function drainBacklogForecastLink(summary) {
     link.title = `${detail}\nAnalytics › Forecast`;
     if (summary) link.dataset.forecastReason = summary.reasonKind || "unknown";
     const bars = backlogBarList(summary?.baselineBars, null, summary?.baselineCaveat);
-    link.append(el("span", { class: "drain-section-label", text: "Backlog forecast unavailable" }));
-    link.append(el("span", { class: "drain-backlog-forecast-reason", text: `· ${drainBacklogUnavailableReason(summary)}` }));
+    // The label and reason are one text run so the reason wraps beneath the label
+    // and the chevron keeps the label row. The separator sits directly after the
+    // label with no space before it (STD-07 R40), so it stays with the label's
+    // last word and never starts a wrapped line.
+    link.append(el("span", { class: "drain-backlog-forecast-text" }, [
+      el("span", { class: "drain-section-label", text: "Backlog forecast unavailable" }),
+      el("span", { class: "drain-backlog-forecast-reason", text: `· ${drainBacklogUnavailableReason(summary)}` }),
+    ]));
     link.append(el("span", { class: "drain-backlog-forecast-go", text: "›", "aria-hidden": "true" }));
     if (bars) {
       bars.classList.add("baseline");
