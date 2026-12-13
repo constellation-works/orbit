@@ -135,9 +135,11 @@ The variables are `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` for `claude`
 
 CLI jobs, including repilots from non-login shells, use the same owner defaults as clock, dashboard and MCP jobs. A non-empty value in the launching process wins. For a missing or empty value, Orbit checks the owner's private `~/.orbit/clock.env` for admitted `pass` names and crew variable sources.
 
+Older Orbit binaries without this CLI fallback need a login shell when the intended credential is exported only by the login profile, for example `bash -lc 'orbit run auto'` from the workspace. Current CLI jobs use the owner's `clock.env` fallback and do not borrow the live environment of a running web service.
+
 If neither source supplies a `pass` name, the provider may use another login. The warning alone does not refuse the start or force API-key authentication.
 
-If Claude authentication fails on one run, check the run’s missing names, the selected crew and account, and the file permissions on the launching host before rotating a token. A successful login in another shell alone does not verify the worker’s credentials.
+If Claude authentication fails on one run, check the run’s missing names, the selected crew and account, and the file permissions on the launching host before considering token rotation. An `Unset env:` name means the effective launch environment lacked that name; a missing or refused `clock.env` means no defaults came from that file. Treat either as a launch-source omission only when the intended credential was not already present in the launching process. Treat the failure as provider-side only when the intended credential for the selected account reached the provider and the provider explicitly refused it. Do not infer credential contents or expiry from these diagnostics. A later run succeeding with the same account confirms that later launch only; compare its path and credential source with the failed run. A successful login in another shell alone does not verify the worker’s credentials. Never print or log credential values.
 
 ### Where the warning shows
 
