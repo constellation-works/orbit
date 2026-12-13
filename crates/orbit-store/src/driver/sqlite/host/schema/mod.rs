@@ -32,7 +32,7 @@ mod hosts;
 mod hub_registry_metadata;
 mod introspect;
 mod invocations;
-mod job_run_bindings;
+mod job_run_binding;
 mod job_run_id_allocations;
 mod job_run_states;
 mod job_run_steps;
@@ -1017,7 +1017,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         version: 112,
         name: "job_run_bindings",
         compat: MigrationCompatibility::Additive,
-        apply: job_run_bindings::apply_job_run_bindings,
+        apply: job_run_binding::apply_job_run_bindings,
     },
     Migration {
         version: 113,
@@ -1028,4 +1028,4 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
 ];
 
 #[cfg(test)]
-mod tests;
+mod test;

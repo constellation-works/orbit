@@ -16,6 +16,7 @@ use chrono::{DateTime, Utc};
 use orbit_common::governance::authorization::{CallerCapabilities, CallerEnvelope};
 use orbit_common::{OrbitError, RunBindingRefusalCode};
 use orbit_config::RunBindings;
+use orbit_runtime::Run;
 use orbit_tools::ActivityBinding;
 use orbit_types::tool::McpCapability;
 use orbit_types::workflow::{
@@ -23,8 +24,6 @@ use orbit_types::workflow::{
     RunBindingDispatcher, RunBindingState,
 };
 use serde_json::Value;
-
-use orbit_runtime::Run;
 
 /// A run's binding and whether it still admits its plugin's calls, as
 /// `orbit run show` reports it.
@@ -280,4 +279,4 @@ fn unauthorized(message: impl Into<String>) -> OrbitError {
 }
 
 #[cfg(test)]
-mod tests;
+mod test;

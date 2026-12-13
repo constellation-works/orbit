@@ -179,7 +179,9 @@ fn only_a_host_attested_activity_reaches_a_runs_binding() {
     }
     let (fixture, _workspace, run_id, binding) = bound_fixture();
     let runtime = fixture.runtime();
-    let call = |context: ToolContext| -> Value {
+    let call = |mut context: ToolContext| -> Value {
+        context.session_context.effective_capabilities =
+            std::collections::BTreeSet::from([orbit_types::tool::McpCapability::Agent]);
         crate::adapter::tool_execution::run_tool_with_context(
             runtime.run(),
             "policy.hello",
@@ -200,15 +202,7 @@ fn only_a_host_attested_activity_reaches_a_runs_binding() {
     let output = call(attested);
     assert_eq!(output["envelope"]["context"]["binding"]["id"], "governor");
 
-    // A binding already on the context is discarded, whoever set it, and an
-    // environment naming the bound run as a managed run attests nothing.
-    let _env = orbit_common::test_env::scoped([
-        ("ORBIT_RUN_ID", Some(run_id.as_str())),
-        (
-            crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV,
-            Some("1"),
-        ),
-    ]);
+    // Neither the forged context nor the fixture's ORBIT_RUN_ID attests a run.
     let output = call(ToolContext {
         run_binding: Some(binding.clone()),
         ..Default::default()

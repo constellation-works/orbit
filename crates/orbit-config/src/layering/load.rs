@@ -23,7 +23,7 @@ use crate::registry::{
     CONFIG_KEY_REGISTRY, GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range,
 };
 use crate::resolved::{LayeredInputs, ResolvedConfig, warn_compatibility_keys};
-use crate::run_bindings::{RUN_BINDINGS_KEY, RunBindings, reject_workspace_run_bindings};
+use crate::run_binding::{RUN_BINDINGS_KEY, RunBindings, reject_workspace_run_bindings};
 
 pub(super) struct ConfigDocument {
     pub(super) path: PathBuf,

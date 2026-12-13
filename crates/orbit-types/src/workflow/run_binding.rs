@@ -133,14 +133,6 @@ pub struct RunBindingDeclaration {
     pub dispatchers: Vec<RunBindingDispatcher>,
 }
 
-/// One resolved `[run_bindings.<id>]` definition and its revision.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunBindingDefinition {
-    declaration: RunBindingDeclaration,
-    revision: String,
-    snapshot: RoleSnapshot,
-}
-
 /// Canonical owner role bytes for the intended plugin only.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RoleSnapshot {
@@ -158,12 +150,15 @@ impl fmt::Debug for RoleSnapshot {
     }
 }
 
-impl RunBindingDefinition {
-    /// Snapshot that contributed to this revision.
-    pub fn snapshot(&self) -> &RoleSnapshot {
-        &self.snapshot
-    }
+/// One resolved `[run_bindings.<id>]` definition and its revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunBindingDefinition {
+    declaration: RunBindingDeclaration,
+    revision: String,
+    snapshot: RoleSnapshot,
+}
 
+impl RunBindingDefinition {
     /// Validate `declaration` and compute its revision over the canonical
     /// declaration and `role_definition`, the role's owner-side definition.
     pub fn new(
@@ -207,6 +202,11 @@ impl RunBindingDefinition {
             revision,
             snapshot,
         })
+    }
+
+    /// Snapshot that contributed to this revision.
+    pub fn snapshot(&self) -> &RoleSnapshot {
+        &self.snapshot
     }
 
     /// The owner-declared fields.
@@ -257,33 +257,6 @@ pub struct RunBindingActor {
     pub provider: String,
 }
 
-/// The binding a run was issued, as its run record stores it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunBinding {
-    /// The binding's id in the owner config.
-    pub id: String,
-    /// The revision it was issued at.
-    pub revision: String,
-    /// The run's resolved crew; `None` until resolved, and for a run that
-    /// dispatches no agent.
-    #[serde(default)]
-    pub actor: Option<RunBindingActor>,
-    /// The workspace id it was issued in.
-    pub workspace: String,
-    /// The plugin namespace whose calls receive it.
-    pub plugin: String,
-    /// Opaque subject.
-    pub subject: String,
-    /// Opaque role id.
-    pub role: String,
-    /// Opaque mandate.
-    pub mandate: String,
-    /// When it was issued.
-    pub issued_at: DateTime<Utc>,
-    /// When it stops admitting calls.
-    pub expires_at: DateTime<Utc>,
-}
-
 /// Whether a stored binding still admits its plugin's calls, and if not, why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -317,6 +290,33 @@ impl fmt::Display for RunBindingState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// The binding a run was issued, as its run record stores it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunBinding {
+    /// The binding's id in the owner config.
+    pub id: String,
+    /// The revision it was issued at.
+    pub revision: String,
+    /// The run's resolved crew; `None` until resolved, and for a run that
+    /// dispatches no agent.
+    #[serde(default)]
+    pub actor: Option<RunBindingActor>,
+    /// The workspace id it was issued in.
+    pub workspace: String,
+    /// The plugin namespace whose calls receive it.
+    pub plugin: String,
+    /// Opaque subject.
+    pub subject: String,
+    /// Opaque role id.
+    pub role: String,
+    /// Opaque mandate.
+    pub mandate: String,
+    /// When it was issued.
+    pub issued_at: DateTime<Utc>,
+    /// When it stops admitting calls.
+    pub expires_at: DateTime<Utc>,
 }
 
 impl RunBinding {

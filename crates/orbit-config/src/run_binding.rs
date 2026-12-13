@@ -31,17 +31,17 @@ const RUN_BINDING_FIELDS: &[&str] = &[
     "dispatchers",
 ];
 
-/// The owner's declared run bindings.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RunBindings {
-    entries: BTreeMap<String, RunBindingEntry>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RunBindingEntry {
     plugin: String,
     /// `None` while the role definition the entry names is not declared.
     definition: Option<RunBindingDefinition>,
+}
+
+/// The owner's declared run bindings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunBindings {
+    entries: BTreeMap<String, RunBindingEntry>,
 }
 
 impl RunBindings {

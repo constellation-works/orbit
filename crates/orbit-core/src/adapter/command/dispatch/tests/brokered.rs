@@ -190,6 +190,36 @@ impl Fixture {
         self.plugin_kind(name, backend, secrets, "exec");
     }
 
+    /// The record the step runner builds for a sandboxed run whose activity
+    /// allows `allowed`.
+    pub(super) fn run(&self, allowed: &[&str]) -> PluginBrokerRun {
+        PluginBrokerRun {
+            run_id: RUN_ID.to_string(),
+            job_run_id: Some(RUN_ID.to_string()),
+            task_id: Some(RUN_TASK.to_string()),
+            activity_name: "agent_implement".to_string(),
+            agent_name: Some("codex".to_string()),
+            model_name: None,
+            workspace: None,
+            // An activity list names a family action as `family:action`.
+            allowed_tools: allowed
+                .iter()
+                .map(|tool| orbit_types::tool::tool_call_name(tool).into_owned())
+                .collect(),
+            tool_deny_policy: None,
+            caller: BrokeredCaller {
+                worktree: self.worktree.clone(),
+                fs_profile: ResolvedFsProfile {
+                    name: "broker-e2e".to_string(),
+                    read: vec!["/**".to_string()],
+                    modify: vec![format!("{}/**", self.worktree.display())],
+                },
+                proc_allowed_programs: Vec::new(),
+                proc_disallowed_programs: None,
+            },
+        }
+    }
+
     fn plugin_kind(&self, name: &str, backend: &str, secrets: Option<&str>, kind: &str) {
         let root = self
             .sources
@@ -224,36 +254,6 @@ impl Fixture {
         .expect("install plugin");
         enable_plugin(runtime.host(), name, &PluginEnableOptions::default())
             .expect("enable plugin");
-    }
-
-    /// The record the step runner builds for a sandboxed run whose activity
-    /// allows `allowed`.
-    pub(super) fn run(&self, allowed: &[&str]) -> PluginBrokerRun {
-        PluginBrokerRun {
-            run_id: RUN_ID.to_string(),
-            job_run_id: Some(RUN_ID.to_string()),
-            task_id: Some(RUN_TASK.to_string()),
-            activity_name: "agent_implement".to_string(),
-            agent_name: Some("codex".to_string()),
-            model_name: None,
-            workspace: None,
-            // An activity list names a family action as `family:action`.
-            allowed_tools: allowed
-                .iter()
-                .map(|tool| orbit_types::tool::tool_call_name(tool).into_owned())
-                .collect(),
-            tool_deny_policy: None,
-            caller: BrokeredCaller {
-                worktree: self.worktree.clone(),
-                fs_profile: ResolvedFsProfile {
-                    name: "broker-e2e".to_string(),
-                    read: vec!["/**".to_string()],
-                    modify: vec![format!("{}/**", self.worktree.display())],
-                },
-                proc_allowed_programs: Vec::new(),
-                proc_disallowed_programs: None,
-            },
-        }
     }
 }
 
