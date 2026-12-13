@@ -5,6 +5,8 @@
 //! Spaces separate words, quotes group them and a backslash escapes. Nothing
 //! is expanded, substituted or redirected: a line that would need any of
 //! that is not plain, and only a plain line can match an entry.
+//! [`read_shell_words`] keeps operators and assignments, and refuses a line
+//! the shell would expand or that cannot be read.
 
 use std::fmt;
 
@@ -168,6 +170,27 @@ pub(super) fn is_assignment(word: &str) -> bool {
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Read `line` into the words quote and backslash removal produce.
+///
+/// Shell operators and a `NAME=value` assignment stay words: this is the
+/// line a shell would see before expansion, not the plain-line subset
+/// [`read_plain_words`] admits. A `$` or backtick the shell would expand,
+/// an unclosed quote, a trailing backslash or a control character cannot
+/// be read, because the words that would run are not this literal text.
+pub fn read_shell_words(line: &str) -> Result<Vec<String>, NotPlain> {
+    let words = read_marked(line)?;
+    if let Some(c) = words
+        .iter()
+        .flatten()
+        .filter(|c| !c.quoted)
+        .map(|c| c.value)
+        .find(|c| matches!(c, '$' | '`'))
+    {
+        return Err(NotPlain::ShellCharacter(c));
+    }
+    Ok(words.iter().map(|word| text(word)).collect())
 }
 
 /// Read `line` into the words it would run, or say why it is not plain.

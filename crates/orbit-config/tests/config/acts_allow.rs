@@ -2,7 +2,9 @@
 //! words, never as text, and an entry that breaks the pattern rules fails
 //! the load.
 
-use orbit_config::{ActsSettings, ConfigRoots, NotPlain, ResolvedConfig, read_plain_words};
+use orbit_config::{
+    ActsSettings, ConfigRoots, NotPlain, ResolvedConfig, read_plain_words, read_shell_words,
+};
 use std::fs;
 use std::path::Path;
 use tempfile::tempdir;
@@ -119,6 +121,44 @@ fn words_are_read_by_the_shell_quoting_rules_and_nothing_more() {
         ("A=1 make", NotPlain::Assignment("A=1".into())),
     ] {
         assert_eq!(read_plain_words(line), Err(why), "{line:?}");
+    }
+}
+
+/// Operators and assignments stay words. Expansion and an unfinished quote
+/// do not: the words that would run are not the literal text.
+#[test]
+fn shell_words_keep_operators_and_refuse_expansion() {
+    for (line, words) in [
+        ("echo ran > out", &["echo", "ran", ">", "out"][..]),
+        (
+            r"env ORB\IT_OPERATOR=1 true",
+            &["env", "ORBIT_OPERATOR=1", "true"][..],
+        ),
+        (
+            "env 'ORB''IT_OPERATOR=1' true",
+            &["env", "ORBIT_OPERATOR=1", "true"][..],
+        ),
+        (
+            r#"env "ORB""IT_OPERATOR=1" true"#,
+            &["env", "ORBIT_OPERATOR=1", "true"][..],
+        ),
+        ("A=1 make index", &["A=1", "make", "index"][..]),
+        ("echo '$HOME'", &["echo", "$HOME"][..]),
+    ] {
+        let words: Vec<String> = words.iter().map(|word| (*word).to_string()).collect();
+        assert_eq!(read_shell_words(line), Ok(words), "{line}");
+    }
+    for (line, why) in [
+        ("", NotPlain::Empty),
+        ("echo $HOME", NotPlain::ShellCharacter('$')),
+        ("echo \"$HOME\"", NotPlain::Substitution('$')),
+        ("echo \"`id`\"", NotPlain::Substitution('`')),
+        ("echo `id`", NotPlain::ShellCharacter('`')),
+        ("echo 'open", NotPlain::Unclosed('\'')),
+        ("echo trailing\\", NotPlain::TrailingBackslash),
+        ("echo a\nrm b", NotPlain::Control),
+    ] {
+        assert_eq!(read_shell_words(line), Err(why), "{line:?}");
     }
 }
 

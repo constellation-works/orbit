@@ -777,8 +777,10 @@ and shows it on the card, in `orbit decision show` as an `approval` line: `opera
 `machine_approval` is `off` or `shadow` (the table is not read while `off`), the kind's value
 while `on`, and `operator` under any table for an `orbit` act whose call
 `act_floor_reason` places on the floor, for a `script` act whose press would grant the script,
-for a `free_form` line that names an `ORBIT_*` variable (so no council approves a line written
-`ORBIT_OPERATOR=1 orbit …`), and for a host whose `[acts]` table cannot be read. The floor
+for a `free_form` line that names an `ORBIT_*` variable after the shell removes quotes and
+backslashes (so no council approves a line written `ORBIT_OPERATOR=1 orbit …`, nor a quoting
+that spells the same name), for a `free_form` line whose shell words cannot be read, and for a
+host whose `[acts]` table cannot be read. The floor
 (`crates/orbit-common/src/governance/consensus_policy/floor.rs`) gains `orbit.script.grant`,
 `script grant` and the dashboard's `script.grant`, `orbit.decision.apply_tool_allow` and
 `orbit.decision.apply_tool_revoke`, `orbit.decision.channel_register`, and the dashboard's
