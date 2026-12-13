@@ -509,29 +509,56 @@ fn slash_delimited_mcp_transport_warns_for_cli_only_tool_even_when_granted() {
         activities.join("agent_implement.yaml"),
     )
     .expect("seed agent_implement");
-    for (criterion, required_tools, wants_transport) in [
+    // The original crate-path incident mentioned the internal docs, source,
+    // and sync script together. Keep that exact criterion at the prepare
+    // boundary so its path references cannot be mistaken for MCP transport.
+    const PATH_AND_CLI_ONLY_TOOL: &str = concat!(
+        "`crates/orbit-core/assets/skills/orbit/references/setup/distributed-drain-setup.md` ",
+        "lists all six internal drain RPC operations (including `effort` / ",
+        "`orbit.drain.claim.effort`) matching `crates/orbit-mcp/src/internal_drain.rs:10-24`, and ",
+        "`scripts/plugins/sync-plugin-skills.sh` syncs ",
+        "`plugin/skills/orbit/references/setup/distributed-drain-setup.md`.",
+    );
+    for (criterion, required_tools, wants_transport, wants_allowlist_warning) in [
         // The regression: an explicit public MCP call to a registered
         // CLI-only tool, granted yet still a transport contradiction.
         (
             "Call `orbit.drain.claim.effort` over MCP/JSON-RPC.",
             vec!["orbit.drain.claim.effort".to_string()],
             true,
+            false,
         ),
         (
             "Call `orbit.drain.claim.effort` over MCP/JSON-RPC.",
             Vec::<String>::new(),
             true,
+            false,
         ),
-        // Preserved positive controls: plain MCP and protocol markers warn.
+        // Preserved positive controls: explicit MCP labels and protocol
+        // markers warn for a registered CLI-only tool.
         (
             "Call `orbit.drain.claim.effort` over MCP.",
             vec!["orbit.drain.claim.effort".to_string()],
             true,
+            false,
         ),
         (
             "Call `orbit.drain.claim.effort` through tools/call.",
             vec!["orbit.drain.claim.effort".to_string()],
             true,
+            false,
+        ),
+        (
+            "Call `orbit.drain.claim.effort` via MCP.",
+            vec!["orbit.drain.claim.effort".to_string()],
+            true,
+            false,
+        ),
+        (
+            "Call `orbit.drain.claim.effort` through tools/list.",
+            vec!["orbit.drain.claim.effort".to_string()],
+            true,
+            false,
         ),
         // Previously fixed ORB-36026 examples stay silent: a crate path and
         // provenance prose name no transport.
@@ -539,22 +566,29 @@ fn slash_delimited_mcp_transport_warns_for_cli_only_tool_even_when_granted() {
             "The `crates/orbit-mcp/src/internal_drain.rs` module documents `orbit.drain.claim.effort` for operators.",
             Vec::<String>::new(),
             false,
+            false,
         ),
+        (PATH_AND_CLI_ONLY_TOOL, Vec::<String>::new(), false, false),
         // ORB-36328: a relative path rooted at `mcp/` is a module path,
         // not a transport, even though it starts with `mcp/`.
         (
             "The `mcp/mod.rs` module under orbit-tools/src shows why `orbit.drain.claim.effort` is absent from the public tool catalog.",
             Vec::<String>::new(),
             false,
+            false,
         ),
         (
             "The `mcp/server/mod.rs` module documents `orbit.drain.claim.effort` for operators.",
             Vec::<String>::new(),
             false,
+            false,
         ),
+        // The GitHub run-parameter provenance criterion names tool schemas;
+        // it neither invokes the tools nor depends on lane credentials.
         (
             "The `run` parameter description of `github.run.view` and `github.run.logs` states that it takes the `run_id` value returned by `github.run.list` or `github.run.view`, and that it is passed as `run`.",
             Vec::<String>::new(),
+            false,
             false,
         ),
     ] {
@@ -585,14 +619,20 @@ fn slash_delimited_mcp_transport_warns_for_cli_only_tool_even_when_granted() {
             .filter_map(Value::as_str)
             .any(|item| item.contains("over MCP"));
         assert_eq!(transport, wants_transport, "{criterion}: {warnings:?}");
-        if !required_tools.is_empty() {
-            assert!(
-                warnings
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .all(|item| !item.contains("allowlist does not grant")),
-                "granted tool must not warn for the allowlist: {criterion}: {warnings:?}"
-            );
-        }
+        let allowlist_warning = warnings
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|item| item.contains("allowlist does not grant"));
+        assert_eq!(
+            allowlist_warning, wants_allowlist_warning,
+            "allowlist warning for {criterion}: {warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .filter_map(Value::as_str)
+                .all(|item| !item.contains("GitHub authentication")),
+            "unexpected GitHub authentication warning for {criterion}: {warnings:?}"
+        );
     }
 }
