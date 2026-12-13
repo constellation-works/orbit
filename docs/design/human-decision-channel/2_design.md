@@ -341,8 +341,12 @@ per request:
   label and consequence), the one the agent recommends first as `1`, and no rewrite or action.
   It is task-scoped: no store, table or precedent lookup; the record is the task's history.
   Raising is bounded: the same open question (case- and spacing-insensitive, same topic)
-  returns the existing request, a task holds one open request, and open agent-raised requests
-  are capped at 20 per workspace and 5 per filer, refused past either with nothing written.
+  returns the existing request, a task holds one open request, and all open agent-raised
+  requests—plain requests and act requests—are capped independently at 20 per workspace and
+  5 per resolved filer label. For raises with an MCP origin session, that session is separately
+  limited to 5 open requests across those request types. A cap refusal creates no new decision
+  request. Orbit retires ended auto-filed act holders before checking the caps, so a refusal may
+  coincide with cleanup that archives an existing holder whose request expired or was superseded.
   Only the operator answers (an agent label is refused `caller_not_allowed`): the answer
   records who, when and which option, comments the option's consequence, moves the human-crew
   task to `done` as the operator (the human-crew bypass) and so satisfies its `blocked_by`
