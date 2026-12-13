@@ -1074,36 +1074,38 @@ pub(crate) fn inspection_capable_default_crew(
     )))
 }
 
-/// Positive-weight complexity and type pool members, before host filters.
-pub(crate) fn pool_health_crew_names(
+/// Positive-weight complexity and type pool members, before host filters, each
+/// with the pool keys that list it.
+pub(crate) fn pool_health_crew_pools(
     rt: &Host,
     input: &serde_json::Value,
-) -> Result<std::collections::BTreeSet<String>, orbit_common::OrbitError> {
+) -> Result<
+    std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    orbit_common::OrbitError,
+> {
     let mut pools = auto_crew_pools_for_input(rt, input)?;
     // Pull coordinators do not capture local task-draw policy. Their
     // configured pools still need health observations.
     if pools.is_empty() {
         pools = capture_auto_crew_pools(rt, &serde_json::Value::Null)?;
     }
-    let mut names = pools
-        .values()
-        .flat_map(|pool| &pool.crews)
-        .filter(|entry| entry.weight > 0)
-        .map(|entry| entry.name.clone())
-        .collect::<std::collections::BTreeSet<_>>();
+    let mut members =
+        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    for pool in pools.values() {
+        for entry in pool.crews.iter().filter(|entry| entry.weight > 0) {
+            members
+                .entry(entry.name.clone())
+                .or_default()
+                .insert(pool.source.clone());
+        }
+    }
     let crew_settings = rt.admission_crew_settings();
     for (task_type, tier, entries) in crew_settings.type_complexity_crews.iter() {
-        let pool = orbit_config::canonical_crew_pool(
-            entries,
-            &crew_settings.crews,
-            &orbit_config::type_complexity_crews_key(task_type, tier),
-        )?;
-        names.extend(
-            pool.entries
-                .into_iter()
-                .filter(|entry| entry.weight > 0)
-                .map(|entry| entry.name),
-        );
+        let key = orbit_config::type_complexity_crews_key(task_type, tier);
+        let pool = orbit_config::canonical_crew_pool(entries, &crew_settings.crews, &key)?;
+        for entry in pool.entries.into_iter().filter(|entry| entry.weight > 0) {
+            members.entry(entry.name).or_default().insert(key.clone());
+        }
     }
-    Ok(names)
+    Ok(members)
 }

@@ -58,7 +58,7 @@ pub use candidate::workspace_complexity_crew_pools;
 pub(crate) use candidate::{
     auto_crew_pools_for_input, auto_task_crew_candidates, complexity_pool_candidates,
     dispatch_crew_pools, inspection_capable_default_crew, inspection_capable_pool,
-    pool_health_crew_names, unheld_claimed_leaf_crew_candidates, unheld_task_crew_candidates,
+    pool_health_crew_pools, unheld_claimed_leaf_crew_candidates, unheld_task_crew_candidates,
 };
 pub(crate) use candidate_assignment::{
     creation_crew_assignment, rerate_task_crew, task_crew_source,

@@ -925,4 +925,96 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         !filed.iter().any(|body| body.contains("Pool crew `sol`")),
         "[ORB-25555] the intentionally restricted crew files no friction: {filed:?}"
     );
+    assert!(
+        filed.iter().all(|body| body.contains(
+            "managed launcher's environment; after repairing an env source, restart the service"
+        ) && !body.contains("orbit config set")),
+        "ORB-35965: every env-source friction keeps the env repair and restart advice: {filed:?}"
+    );
+}
+
+#[test]
+fn disabled_pool_crew_names_its_enable_command() {
+    if !isolated("dispatch_admission::crew_env::disabled_pool_crew_names_its_enable_command") {
+        return;
+    }
+    let config = r#"
+[workflow]
+default_crew = "sol"
+medium_complexity_crews = ["sol", "off"]
+[crews.sol]
+provider = "codex"
+model = "fixture-shared"
+[crews.off]
+provider = "codex"
+model = "fixture-off"
+enabled = false
+"#;
+    let (_root, runtime, _) = configured_runtime(config, &["src/fixture.rs"]);
+    task::add_task(
+        runtime.run(),
+        TaskAddParams {
+            title: "Disabled pool crew fixture".into(),
+            description: "Reproduce a disabled crew that the medium pool still lists".into(),
+            acceptance_criteria: vec!["The disabled crew names its enable command".into()],
+            plan: "Observe admission".into(),
+            complexity: TaskComplexity::Medium,
+            context_files: vec!["file:src/fixture.rs".into()],
+            crew: Some("sol".into()),
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let drain = running_run(
+        &runtime,
+        "workspace_auto_pipeline",
+        json!({
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(runtime.host()).unwrap(),
+        }),
+    );
+    classify(&runtime, &drain);
+    let mut state = orbit_core::app::run::read_run_state(runtime.stored(), &drain)
+        .unwrap()
+        .unwrap();
+    for streak in state.pull_drain.crew_pool_exclusions.values_mut() {
+        streak.since -= chrono::Duration::seconds(121);
+    }
+    orbit_core::app::run::write_run_state(runtime.stored(), &drain, &state).unwrap();
+    classify(&runtime, &drain);
+    let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
+        runtime.sqlite_store().unwrap(),
+        runtime.workspace_id().unwrap(),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
+    )
+    .unwrap();
+    let filed: Vec<String> = frictions
+        .list(&orbit_store::contract::FrictionListFilter::default())
+        .unwrap()
+        .into_iter()
+        .map(|row| row.record.body)
+        .collect();
+    let off: Vec<&String> = filed
+        .iter()
+        .filter(|body| body.contains("Pool crew `off`"))
+        .collect();
+    assert_eq!(
+        off.len(),
+        1,
+        "ORB-35965: the disabled pool crew files one friction: {filed:?}"
+    );
+    let body = off[0];
+    assert!(
+        body.contains("orbit config set crews.off.enabled true")
+            && body.contains("`workflow.medium_complexity_crews`"),
+        "ORB-35965: the friction names the enable command and the pool key: {body}"
+    );
+    assert!(
+        !body.contains("restart the service") && !body.contains("repairing an env source"),
+        "ORB-35965: a disabled crew needs no env repair or restart: {body}"
+    );
+    assert!(
+        body.contains("dedupe-key: crew-pool-excluded:off:"),
+        "ORB-35965: the dedupe key keeps its crew-and-cause form: {body}"
+    );
 }
