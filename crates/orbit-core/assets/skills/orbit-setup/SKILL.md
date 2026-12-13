@@ -55,7 +55,7 @@ Open a file only when its condition holds; each stands alone.
 | Roll out a tuned policy, optional features, a worked example | [workspace-tuning-rollout](references/workspace-tuning-rollout.md) |
 | Turn the scheduler on, enable or disable a routine as operator, verify it, tell an enabled routine from a host-local pause or the host clock, "why didn't it fire?" | [automation-scheduler](references/automation-scheduler.md) |
 | The seeded routines, authoring a routine, changing a trigger, condition triggers, routines a plugin seeds | [automation-routines](references/automation-routines.md) |
-| Final recovery of blocked tasks, red-base re-checks, Linux CodeQL evidence for held reviews, GitHub evidence sweeps | [automation-built-in](references/automation-built-in.md) |
+| Final recovery of blocked tasks, red-base re-checks, Linux evidence for held reviews, GitHub evidence sweeps | [automation-built-in](references/automation-built-in.md) |
 | Workspace scripts (`target: script:<name>` job steps): grant or revoke one, grant staleness, network and root grants, verify a grant | [automation-scripts](references/automation-scripts.md) |
 | Task-pilot eligibility or freshness, readiness, requesting a later assessment; see also [task-pilot admission](../orbit-orchestrate/references/orchestration-pilot-admission.md) | [automation-task-pilot](references/automation-task-pilot.md) |
 | Create a recurring QA or other task template: fields, dedupe, skipping a tick, completion contracts | [auto-tasks-authoring](references/auto-tasks-authoring.md) |
