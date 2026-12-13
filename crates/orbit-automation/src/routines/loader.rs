@@ -755,19 +755,6 @@ fn load_routine_file(
         ));
     }
 
-    // [ORB-12236] Definitions carry no host pin. A file that still has one
-    // loads and is evaluated here; the warning names it so the key can be
-    // dropped before the next release rejects it.
-    if definition.has_legacy_host_pin() {
-        tracing::warn!(
-            target: "orbit.routines",
-            path = %path.display(),
-            routine = %definition.name,
-            "routine still declares the retired `hosts:` key; it is ignored and the routine \
-             is evaluated on this host — remove the key from the definition",
-        );
-    }
-
     check_routine_definition(&definition)?;
 
     Ok(RoutineLoadOutcome {

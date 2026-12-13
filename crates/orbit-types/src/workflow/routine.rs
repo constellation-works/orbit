@@ -47,14 +47,6 @@ pub struct RoutineDefinition {
     /// Versioned global kill-switch. Absent means enabled.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Retired host pin [ORB-12236]. Definitions carry no host field: every
-    /// registered owner checkout is an independent schedule. The key is still
-    /// accepted here — and ignored — so a checkout that has not dropped it
-    /// keeps loading instead of failing `deny_unknown_fields`; the loader
-    /// warns and names the file. Delete this field and its warning in the
-    /// release after 2026-12-01, after which `hosts:` is an unknown key.
-    #[serde(default, rename = "hosts", skip_serializing)]
-    pub legacy_hosts: Option<Vec<String>>,
     /// When the routine is due.
     pub trigger: RoutineTrigger,
     /// What fires: a catalog reference (`job:<name>`).
@@ -148,11 +140,6 @@ impl RoutineDefinition {
             )));
         }
         Ok(())
-    }
-
-    /// Whether this definition still carries the retired `hosts:` key.
-    pub fn has_legacy_host_pin(&self) -> bool {
-        self.legacy_hosts.is_some()
     }
 }
 

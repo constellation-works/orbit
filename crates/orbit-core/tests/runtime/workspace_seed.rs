@@ -41,6 +41,7 @@ fn routine_adoption_requires_the_seeded_name_and_preserves_collisions_across_ref
         serde_yaml::from_str(&matching_shipped).expect("task pilot document");
     matching["description"] = "operator-customized pilot".into();
     matching["enabled"] = true.into();
+    matching["hosts"] = vec!["hm_operator"].into();
     matching["trigger"]["state"]["owner_machine"] = "hm_operator".into();
     matching["trigger"]["state"]["branch"] = "operator-branch".into();
     let matching_body = serde_yaml::to_string(&matching).expect("customized pilot");
@@ -834,6 +835,7 @@ fn unmanifested_crew_memory_dream_retires_with_its_job() {
             .expect("shipped routine parses")
             .enabled
     );
+    let body = format!("{body}\nhosts: [hm_test]\n");
     let active = catalog.join(format!("{name}.yaml"));
     std::fs::write(&active, &body).expect("write unmanifested copy");
     let authored = "schemaVersion: 1\nname: my-dream\ndescription: Operator schedule\nenabled: true\ntrigger:\n  cron: \"0 3 * * 1\"\n  missed_run: skip\ntarget: job:crew_memory_dream_pipeline\npolicy:\n  timeout_minutes: 30\n  overlap: forbid\n";
