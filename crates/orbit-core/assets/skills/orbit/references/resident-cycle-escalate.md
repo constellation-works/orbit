@@ -61,16 +61,15 @@ repeat the refused repair target.
 
 To escalate, in this order:
 
-1. Reuse an open choice before filing. The same question, ignoring case and
-   spacing, and the same topic, is one request. Raise `orbit.decision` action
-   `raise` on the human-crew task that already holds it. A replay returns
-   `deduplicated: true` and the same `id`, including while the open-request
-   cap would refuse a new request. Do not file another human-crew task for
-   that question.
+1. Reuse an open choice before filing. The same question (ignoring case and
+   spacing), topic and option count on the same holder is one request. Raise
+   `orbit.decision` action `raise` on that holder. A replay returns
+   `deduplicated: true` and the same `id`, including while the open-request cap
+   would refuse a new request. A different option count on that holder is
+   refused until answered. Do not file another human-crew task for that question.
 2. If this question has no recorded request id, read the latest checkpoint's
    `actions[]` for an entry of kind `open-request-cap` whose `subject` names a
-   human-crew task id for this question. Retry the raise on that same task. Do this on a wake whose brief and `requests[]` carry no decision
-   request id.
+   human-crew task id for this question. Retry the raise on that same task.
    - Do not file another human-crew task. If the cap still refuses,
      carry that same entry on this cycle's one checkpoint. One retry of that raise per
      wake. An answer frees a slot. Until then the same question still dedupes,
@@ -279,9 +278,9 @@ Across cycles, the same open question keeps `export-column` in each cycle's
 format to ship, takes a new `id` that no earlier request on this assignment used
 (`export-format`), not `export-column` or a bare cycle label such as `q1`.
 
-The decision request stays the answer surface. The operator answers it there,
-not in this comment. The comment and the checkpoint entry only index that id,
-so do not raise a second decision for the same question.
+The answer surface is the decision request, not this comment. The comment and
+checkpoint entry only index its id, so do not raise a second decision for the
+same question.
 
 ## 5. Record refusals and capability failures
 

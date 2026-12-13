@@ -39,8 +39,8 @@ A refusal applies nothing. The refusal codes are `channel_not_registered`,
 `request_not_found` and `decision_channel_disabled`.
 
 A parse-level
-refusal does not consume the token. `dkim_verification_unavailable` is the only
-retryable refusal: retry the same submission unchanged; it consumes nothing.
+refusal does not consume the token. Only `dkim_verification_unavailable` is
+retryable: retry the same submission unchanged; it consumes nothing.
 
 **Digest.** `orbit_decision_digest` takes one `channel`. For every proposed task
 without an open `proposed_approval` request, and every review task without an
@@ -48,9 +48,9 @@ open `review_approval` request, it raises one open request per (task, gate,
 binding), with answers `approve` and `reject` and `raised_by` `digest`.
 
 A proposed or review task with an open plugin request is skipped: the digest
-raises no approval request for it. A plugin the channel is not bound to is
-refused `channel_not_registered`; an unregistered or revoked channel is refused
-with `channel_not_registered` or `channel_revoked`.
+raises no approval request for it. A plugin the channel is not bound to, or an
+unregistered channel, is refused `channel_not_registered`; a revoked channel is
+refused `channel_revoked`.
 
 - `proposed_approval` binds to the task's description and acceptance criteria
   plus its proposed status.
@@ -63,22 +63,18 @@ The result carries `requests` (the digest), `raised` (what this call raised) and
 plugin request). Repeated calls reuse requests for unchanged task bindings;
 newly eligible tasks can add requests.
 
-With the decision channel disabled in this workspace, the call raises nothing,
-writes nothing and returns no requests or notice list.
+With the channel disabled in this workspace, the call raises and writes nothing
+and returns no requests or notices.
 
-When enabled, the result can also include `notices`, ordered oldest first
-(notice id breaks ties). Each entry has `id`, `title`, `workspace` (the home
-workspace's `id` and `name`), `linked_task` (or `null`), and `age_seconds`
-(whole seconds since opening).
+When enabled, the result can include `notices`, oldest first (notice id breaks
+ties), each with `id`, `title`, `workspace` (its `id` and `name`), `linked_task`
+(or `null`) and `age_seconds` (seconds open).
 
 Only readable, effective-open `warn` notices in this workspace or globally
-qualify; operator-authored notices and resident status-line notices are
-excluded. A notice must have been open for `notice_after` (60 minutes by
-default). The list includes notices that still stand whether or not the
-transport already notified the human.
-
-The field is omitted when none qualify, when `notice_after` is `off`, or when
-the decision channel is disabled.
+qualify, excluding operator-authored and resident status-line notices, once open
+for `notice_after` (60 minutes by default). Standing notices are listed whether or
+not the transport already notified the human. The field is omitted when none
+qualify or when `notice_after` is `off`.
 
 `orbit.decision` action `list` (`orbit.decision.list`) lists open human decision
 requests on held work (or all with `include_closed`), filtered by `gate`,
@@ -98,18 +94,16 @@ A listing that includes a closed state is newest first and returns at most
 every match and `truncated` says more remain. Read one request in full with
 action `show`. An earlier answer is evidence, never a rule.
 
-Channel administration (`orbit decision channel
-register|list|revoke|rotate-key`) is operator CLI only (refused from agent
-envelopes and plugin callbacks): `register` generates the channel key, mirrors
-it to the bound plugin's `channel_key` secret; a new channel name starts at key
-epoch 1. An active name cannot be registered again; revoke it first (or use
-`rotate-key` to replace its key).
+Channel administration (`orbit decision channel register|list|revoke|rotate-key`)
+is operator CLI only (refused from agent envelopes and plugin callbacks).
+`register` generates the channel key and mirrors it to the bound plugin's
+`channel_key` secret; a new channel name starts at key epoch 1. An active name
+cannot be registered again; revoke it first (or use `rotate-key`). Re-registering
+a revoked name uses the previous epoch + 1.
 
-Re-registering a revoked name uses the previous epoch + 1. Registration also
-accepts optional `require_dkim_verification`. `revoke` immediately stops
-verifying outstanding tokens (`channel_revoked`); `rotate-key` generates and
-mirrors a fresh key and bumps the key epoch, invalidating tokens minted under
-prior epochs.
+Registration also takes `require_dkim_verification`. `revoke` stops verifying
+outstanding tokens (`channel_revoked`); `rotate-key` mirrors a fresh key and
+bumps the epoch, invalidating tokens minted under prior epochs.
 
 ## Raising a decision
 
@@ -132,29 +126,35 @@ For a denied Orbit write whose tool and targets are known, attach concrete
     `irreversible`, `authority` or `spend`. An omitted tier is `unknown`;
     unrecognised values are refused. A plain agent decision takes the highest
     tier among its options, with `unknown` ranking above `spend`.
-  - An act request is `authority` for each act-bearing option and for the
-    request itself, even when a non-act option declares `spend` or omits its
-    tier. The request also gets a category derived at raise. These fields do not
-    answer the request.
+  - An act request is tiered `authority` ([Acts](tool-surface-decisions-acts.md)).
+    It also gets a category derived at raise. These fields do not answer the
+    request.
 - `topic` (optional): a structured token of 1-64 characters (letters, digits and
   `. _ : / -`), or a corpus rule id.
 
-The per-filer cap counts the session, not an input `model`.
+The request has gate `agent_request` and `raised_by` `agent_request`. A plain
+request matches an open request on the same task when the question (ignoring
+case and spacing), topic and option count match: it returns with
+`deduplicated: true` and writes nothing. A different option count on that
+occupied task is refused until answered.
 
-The request has gate `agent_request` and `raised_by` `agent_request`. It is
-bounded: the same open question (same text ignoring case and spacing, same
-topic) returns the existing request with `deduplicated: true` and writes nothing;
-a task holds one open request; and open agent-raised requests are capped at 20
-per workspace and 5 per filer. Past a cap, or on a task that is not a human
-crew's, the call is refused with the reason and nothing is written; answering a
-request frees its slot.
+An act request matches on its per-answer act digests (in answer order) and
+filer, ignoring wording and `topic`; a supplied `task_id` limits the match to
+that task
+([Acts](tool-surface-decisions-acts.md#raising)). A task holds one open request:
+a raise on a task holding another is refused until answered.
+
+Open agent-raised requests are capped at 20 per workspace, 5 per filer (the
+session, not an input `model`) and 5 per MCP session. Past a cap, or on a task
+that is not a human crew's, the call is refused and nothing is written; answering
+a request frees its slot.
 
 Answering stays the operator's (`orbit decision answer`, the dashboard or a
 registered channel), except for a resident cycle granted `answer_triage` on a
-low-risk, reversible final-recovery triage request, and except when the request's `topic` names a `file/rule`, or a
-rule id that appears in exactly one decision file, and that rule is a current
-corpus rule the operator marked `auto` with an option you offered. That match
-answers immediately.
+low-risk, reversible final-recovery triage request, and except when the
+request's `topic` names a `file/rule` or a rule id that is in exactly one
+decision file, a current corpus rule the operator marked `auto`, with an option
+you offered. That match answers immediately.
 
 The history actor is `precedent`, the record names the rule id and the rule's citations, and it
 states that the operator approved the rule. A comment tells the operator how
