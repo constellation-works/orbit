@@ -1,11 +1,13 @@
 //! A local quota refusal discharges only the mutation the guard stopped.
 
-use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
+use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore, GithubResourceStatus};
 use orbit_types::workflow::{
     DeliveryRefusal, PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent,
+    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
     pr_completion_has_mutation_provenance,
 };
 
+use super::owed_evidence::{bubblewrap_coverage, notes, seed_bubblewrap_report};
 use super::*;
 
 /// Core calls left when the merge is requested: exactly the delivery reserve.
@@ -292,6 +294,202 @@ fn accepted_merge_is_confirmed_at_the_delivery_reserve_through_the_rest_rollup()
                 assert_eq!(core.refused.delivery_mutation, 0, "{core:?}");
                 assert!(core.calls.delivery_mutation >= 2, "{core:?}");
             }
+        },
+    );
+}
+
+/// Calls the `rules/branches` policy read sent to the forge.
+fn policy_reads(fx: &Fixture) -> usize {
+    fx.forge_calls()
+        .iter()
+        .filter(|call| call.contains("rules/branches/"))
+        .count()
+}
+
+fn core_status(store: &GithubQuotaStore, now: u64) -> GithubResourceStatus {
+    let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+    store
+        .status(&GithubQuotaPolicy::default(), &account, now)
+        .resources
+        .into_iter()
+        .find(|resource| resource.resource == github_quota::RESOURCE_CORE)
+        .unwrap()
+}
+
+/// Core calls the quota store recorded for the policy read under `class`.
+fn policy_consumer_calls(core: &GithubResourceStatus, class: &str) -> u64 {
+    core.consumers
+        .iter()
+        .filter(|entry| {
+            entry.consumer.starts_with(&format!("{class} api"))
+                && entry.consumer.contains("rules/branches/")
+        })
+        .map(|entry| entry.calls)
+        .sum()
+}
+
+fn seed_required_checks_report(host: &DeliveryHost) {
+    let report = json!({
+        "run_id": "impl-run",
+        "criteria": [{
+            "criterion": 3,
+            "status": "partial",
+            "reason": "the PR checks run after handoff",
+            "owed_to": "required_checks",
+        }]
+    });
+    locked(&host.history)
+        .entry(TASK_ID.to_string())
+        .or_default()
+        .push(
+            TaskHistoryEntry::new(Utc::now(), "system", UNMET_CRITERIA_REPORTED_EVENT)
+                .with_note(Some(report.to_string())),
+        );
+}
+
+/// Completion's final pass reads the base branch's required-check policy
+/// before it requests a merge owed hosted Bubblewrap coverage. That read is a
+/// delivery mutation: it may spend the Core delivery reserve, and the merge is
+/// still requested once afterwards.
+#[test]
+fn final_pass_policy_read_spends_the_delivery_reserve() {
+    isolated(
+        "merge_quota::final_pass_policy_read_spends_the_delivery_reserve",
+        |sandbox| {
+            let test_id = "orbit-engine example::test";
+            let (fx, host) = fx_host(sandbox);
+            fx.script_checks(&["success"]);
+            open_for_completion(&fx, &host);
+            seed_bubblewrap_report(&host, test_id);
+            host.script_bubblewrap(vec![Ok(Some(bubblewrap_coverage(
+                &fx.candidate,
+                &[test_id],
+            )))]);
+            let now = u64::try_from(Utc::now().timestamp()).unwrap();
+            quota_capacity(&fx, now + 300, RESERVE_AFTER_POLL, RESERVE_AFTER_POLL);
+            let store = GithubQuotaStore::new(fx.forge.join("quota-final-pass"));
+            let reads = policy_reads(&fx);
+
+            let result = complete_at(&host, &fx.complete_input(), now, store.clone()).unwrap();
+
+            assert_eq!(result["merge"]["merged"], true, "{result}");
+            assert_eq!(fx.merge_requests(), squash(&fx.candidate), "merged once");
+            assert_eq!(policy_reads(&fx), reads + 1, "the policy read was sent");
+            assert_eq!(
+                host.bubblewrap_calls(),
+                vec![(42, fx.candidate.clone(), true)],
+                "the hosted read followed the policy read as part of the final pass"
+            );
+            assert_eq!(host.status(TASK_ID), TaskStatus::Done);
+            assert_eq!(notes(&host, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT).len(), 1);
+            let core = core_status(&store, now);
+            assert_eq!(core.refused.delivery_mutation, 0, "{core:?}");
+            assert_eq!(core.refused.delivery, 0, "{core:?}");
+            // Only the policy read and the merge request spent Core, both as
+            // delivery mutations.
+            assert_eq!(core.calls.delivery_mutation, 2, "{core:?}");
+            assert_eq!(
+                policy_consumer_calls(&core, "delivery_mutation"),
+                1,
+                "{core:?}"
+            );
+            assert_eq!(core.remaining, Some(RESERVE_AFTER_POLL - 2), "{core:?}");
+        },
+    );
+}
+
+/// The same policy read made as an ordinary evidence read stops at the Core
+/// delivery reserve: the merge spends the reserve, so the read that follows
+/// the merge is refused locally, sends nothing to GitHub and the owed
+/// criterion keeps holding. With room above the reserve it is observed.
+#[test]
+fn ordinary_policy_read_stops_at_the_delivery_reserve() {
+    isolated(
+        "merge_quota::ordinary_policy_read_stops_at_the_delivery_reserve",
+        |sandbox| {
+            for (case, capacity, observed) in [
+                ("above the reserve", 4000, true),
+                ("at the reserve", RESERVE_AFTER_POLL, false),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    fx.script_checks(&["success"]);
+                    open_for_completion(&fx, &host);
+                    seed_required_checks_report(&host);
+                    let now = u64::try_from(Utc::now().timestamp()).unwrap();
+                    quota_capacity(&fx, now + 300, capacity, capacity);
+                    let store = GithubQuotaStore::new(fx.forge.join("quota-ordinary"));
+
+                    let result =
+                        complete_at(&host, &fx.complete_input(), now, store.clone()).unwrap();
+
+                    assert_eq!(result["merge"]["merged"], true, "{case}: {result}");
+                    assert_eq!(fx.merge_requests(), squash(&fx.candidate), "{case}");
+                    let met = notes(&host, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT);
+                    let held = notes(&host, UNMET_CRITERIA_HELD_EVENT);
+                    let core = core_status(&store, now);
+                    if observed {
+                        assert_eq!(policy_reads(&fx), 1, "{case}");
+                        assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
+                        assert_eq!(met.len(), 1, "{case}: {met:?}");
+                        assert!(held.is_empty(), "{case}: {held:?}");
+                        assert_eq!(core.refused.delivery, 0, "{case}: {core:?}");
+                        assert_eq!(policy_consumer_calls(&core, "delivery"), 1, "{case}");
+                    } else {
+                        assert_eq!(policy_reads(&fx), 0, "{case}: nothing was sent");
+                        assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
+                        assert_eq!(result["unmet_criteria_task_ids"], json!([TASK_ID]));
+                        assert!(met.is_empty(), "{case}: {met:?}");
+                        assert_eq!(held.len(), 1, "{case}: {held:?}");
+                        assert!(held[0].contains("criterion 3 partial"), "{case}: {held:?}");
+                        assert!(core.refused.delivery >= 1, "{case}: {core:?}");
+                        assert_eq!(core.refused.delivery_mutation, 0, "{case}: {core:?}");
+                        assert_eq!(core.calls.delivery_mutation, 1, "{case}: only the merge");
+                        assert_eq!(policy_consumer_calls(&core, "delivery_mutation"), 0);
+                        assert_eq!(policy_consumer_calls(&core, "delivery"), 0);
+                    }
+                });
+            }
+        },
+    );
+}
+
+/// An exhausted Core bucket blocks the final-pass policy read too: nothing
+/// is sent, the hosted read never runs, no merge is requested and the
+/// criterion is not observed as passed.
+#[test]
+fn exhausted_core_blocks_the_final_pass_policy_read() {
+    isolated(
+        "merge_quota::exhausted_core_blocks_the_final_pass_policy_read",
+        |sandbox| {
+            let test_id = "orbit-engine example::test";
+            let (fx, host) = fx_host(sandbox);
+            fx.script_checks(&["success"]);
+            open_for_completion(&fx, &host);
+            seed_bubblewrap_report(&host, test_id);
+            host.script_bubblewrap(vec![Ok(Some(bubblewrap_coverage(
+                &fx.candidate,
+                &[test_id],
+            )))]);
+            let now = u64::try_from(Utc::now().timestamp()).unwrap();
+            quota_capacity(&fx, now + 300, 0, RESERVE_AFTER_POLL);
+            let store = GithubQuotaStore::new(fx.forge.join("quota-exhausted"));
+            let reads = policy_reads(&fx);
+
+            let error = complete_at(&host, &fx.complete_input(), now, store.clone()).unwrap_err();
+
+            assert!(
+                error
+                    .to_string()
+                    .contains("required checks and the deferred Bubblewrap tests must pass"),
+                "{error}"
+            );
+            assert_eq!(policy_reads(&fx), reads, "nothing was sent");
+            assert!(host.bubblewrap_calls().is_empty(), "no evidence observed");
+            assert!(fx.merge_requests().is_empty());
+            assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+            assert!(notes(&host, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT).is_empty());
+            assert!(host.landings().is_empty());
         },
     );
 }
