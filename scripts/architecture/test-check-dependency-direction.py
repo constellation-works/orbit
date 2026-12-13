@@ -4859,6 +4859,14 @@ class RunnerReportingTests(unittest.TestCase):
                                 if self.mine:
                                     spawned.append(self)
 
+                            def poll(self):
+                                # On Darwin a zombie-only group can yield EPERM.
+                                # Popen.send_signal then polls the leader, which
+                                # would reap our simulated unreapable child.
+                                if stubborn and self.mine:
+                                    return None
+                                return super().poll()
+
                             def wait(self, timeout=None):
                                 if not (stubborn and self.mine):
                                     return super().wait(timeout=timeout)
