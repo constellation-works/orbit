@@ -57,7 +57,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `review_skip_tags`: Workspace `[workflow.review_skip_tags.<tag>]` admission; imports `document`, `tag_instructions`, `orbit-common`, and `orbit-types`.
 - `roots`: Explicit global and workspace configuration directory roots (`ConfigRoots`); imports `std` only.
 - `seed`: Rendering and writing a fresh default `config.toml`; imports `crew_defaults`, `layering`, `plugin_enablement`, `resolved`, `roots`, `store`, `orbit-common`, and `orbit-types`.
-- `run_binding` validates global run bindings and loads protected role snapshots.
+- `run_binding`: Validates global run bindings and loads protected role snapshots.
 - `seeding`: `seeding.routines` and `seeding.auto_tasks` workspace default policy; imports `roots`, `document`, and `orbit-common`.
 - `store`: Surgical, comment-preserving `config.toml` reads and atomic writes (`ConfigStore`); imports `document`, `layering`, `operation`, `persistence`, `plugin_enablement`, `plugins`, `registry`, `resolved`, `roots`, `orbit-common`, and `orbit-types`.
 - `tag_instructions`: `[workflow.tag_instructions.<tag>]` extra-instruction file mapping; imports `document`, `orbit-common`, and `orbit-types`.

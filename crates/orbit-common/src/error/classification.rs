@@ -24,6 +24,14 @@ const UNKNOWN_INTERNAL_DRAIN_OPERATION_RPC_MESSAGE: &str = "unknown internal dra
 pub const LOCK_BUSY_ERROR_CODE: &str = RemoteToolCode::LockBusy.as_str();
 
 impl OrbitError {
+    /// Construct a run-binding refusal with its stable code.
+    pub fn run_binding_refused(code: RunBindingRefusalCode, message: impl Into<String>) -> Self {
+        Self::RunBindingRefused {
+            code,
+            message: message.into(),
+        }
+    }
+
     /// Construct a typed resident checkpoint validation or redaction refusal
     /// carrying its refusal code and optional offending field directly.
     pub fn resident_checkpoint_refused(
@@ -373,14 +381,6 @@ impl OrbitError {
     /// Construct an explicit task-pilot submission refusal with its stable code.
     pub fn task_pilot_refused(code: TaskPilotRefusalCode, message: impl Into<String>) -> Self {
         Self::TaskPilotRefused {
-            code,
-            message: message.into(),
-        }
-    }
-
-    /// Construct a run-binding refusal with its stable code.
-    pub fn run_binding_refused(code: RunBindingRefusalCode, message: impl Into<String>) -> Self {
-        Self::RunBindingRefused {
             code,
             message: message.into(),
         }
