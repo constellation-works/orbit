@@ -9,7 +9,7 @@ use super::*;
 fn add(runtime: &OrbitRuntime, title: &str, file: &str, status: TaskStatus) -> String {
     std::fs::write(runtime.paths().repo_root.join(file), "fixture\n").unwrap();
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: format!("Fixture task: {title}"),
@@ -28,7 +28,7 @@ fn add(runtime: &OrbitRuntime, title: &str, file: &str, status: TaskStatus) -> S
 /// Record that the task entered `status` `hours` ago, the way a transition does.
 fn entered(runtime: &OrbitRuntime, id: &str, status: TaskStatus, hours: i64) {
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         id,
         TaskAutomationUpdate {
             append_history: vec![
@@ -90,7 +90,7 @@ fn in_progress_no_drain_holder_guidance_never_offers_tag_removal_as_release() {
     let (_root, runtime) = attention_runtime();
     std::fs::write(runtime.paths().repo_root.join("shared.txt"), "fixture\n").unwrap();
     let holder = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "In-progress no-drain holder".into(),
             description: "Fixture task: in-progress no-drain holder.".into(),
@@ -128,7 +128,7 @@ fn in_progress_no_drain_holder_guidance_never_offers_tag_removal_as_release() {
     // Removing the tag un-parks the holder so the item clears, but the
     // in-progress lock still overlaps the blocked task at admission.
     task::update_task_as_human(
-        &runtime,
+        runtime.run(),
         &holder,
         TaskUpdateParams {
             tags: Some(Vec::new()),

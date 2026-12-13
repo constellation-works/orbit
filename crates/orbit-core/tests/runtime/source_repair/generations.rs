@@ -25,7 +25,7 @@ fn checkpoint(f: &Fixture, id: &str, step: &str, output: Value) {
     state.record_step(index, JobRunState::Success, Some(output.clone()), None);
     state.record_pipeline_output(step, output);
     orbit_core::app::run::write_run_state(f.runtime.stored(), id, &state).unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .complete_job_run_step(
             id,
             &JobRunStepParams {
@@ -120,7 +120,7 @@ fn publish_generation(
         answer["number"] = json!(18);
         std::fs::write(&f.answer, answer.to_string()).unwrap();
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
             "pr_open",
             &json!({}),
             &input,
@@ -145,7 +145,7 @@ fn publish_generation(
         assert_eq!(opened["pr_number"], "17");
         assert_eq!(opened["pr_reused"], true);
         checkpoint(f, id, "pr_open", opened);
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -196,7 +196,7 @@ fn assert_refused(f: &Fixture, id: &str, binding: &Value, case: &str) {
     submit["source_repair"]["request_key"] = json!("changed-evidence");
     for input in [inspect_source(f, id), submit] {
         let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             input,
         )
@@ -304,13 +304,13 @@ fn changed_adoption_and_admission_refuse(f: &Fixture, id: &str, binding: &Value)
     // superseded original source cannot authorize a fresh request either.
     assert!(
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             f.request("inspect")
         )
         .is_err()
     );
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -320,7 +320,7 @@ fn changed_adoption_and_admission_refuse(f: &Fixture, id: &str, binding: &Value)
         )
         .unwrap();
     assert_refused(f, id, binding, "task binding");
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -335,7 +335,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     let f = Fixture::with_policy("before-landing");
     let original = f.submit(f.inspect());
     let first = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         original.clone(),
     )
@@ -344,7 +344,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     let head = publish_and_cancel(&f, id, 1);
     assert_ne!(head, f.head);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         original,
     )
@@ -352,7 +352,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     assert_eq!(replay["run_id"], id);
     assert_eq!(replay["state"], "cancelled");
     let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         inspect_source(&f, id),
     )
@@ -363,7 +363,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     changed_adoption_and_admission_refuse(&f, id, &inspected["binding"]);
     // One automatic fix and two explicit generations share the same budget;
     // cancelling either generation must never refund its reservation.
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(&f.task, TaskAutomationUpdate {
         append_history: vec![orbit_types::task::TaskHistoryEntry {
             actor: None,
@@ -378,7 +378,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     submit["id"] = json!(id);
     submit["source_repair"]["request_key"] = json!("repair-2");
     let second = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         submit.clone(),
     )
@@ -389,7 +389,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     let second_head = publish_and_cancel(&f, second_id, 2);
     assert_ne!(head, second_head);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         submit,
     )
@@ -397,7 +397,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     assert_eq!(replay["run_id"], second_id);
     assert_eq!(replay["state"], "cancelled");
     let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         inspect_source(&f, second_id),
     )
@@ -407,7 +407,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     third["id"] = json!(second_id);
     third["source_repair"]["request_key"] = json!("repair-3");
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         third,
     )
@@ -423,7 +423,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
     );
     // A conflicting durable link must not let an otherwise intact admission
     // authenticate a different run. Append-only history is never repaired here.
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -445,7 +445,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
         )
         .unwrap();
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         inspect_source(&f, second_id),
     )

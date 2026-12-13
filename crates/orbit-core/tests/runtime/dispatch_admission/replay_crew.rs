@@ -61,7 +61,7 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
         std::fs::write(&config_path, config(&original_pool, "held")).unwrap();
         let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let task = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "Replay crew admission fixture".into(),
                 complexity: TaskComplexity::Medium,
@@ -111,7 +111,7 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
                 not_before: Utc::now() + Duration::hours(1),
                 run_id: source.run_id.clone(),
             };
-            orbit_core::test_support::EngineHost::new(&runtime)
+            orbit_core::test_support::EngineHost::new(runtime.run())
                 .apply_task_automation_update(
                     &task.id,
                     TaskAutomationUpdate {
@@ -120,7 +120,7 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
                     },
                 )
                 .unwrap();
-            orbit_core::test_support::EngineHost::new(&runtime)
+            orbit_core::test_support::EngineHost::new(runtime.run())
                 .apply_task_automation_update(
                     &task.id,
                     TaskAutomationUpdate {
@@ -140,9 +140,9 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
         )
         .unwrap();
         let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-        let before = orbit_core::app::run::show_job_run(&runtime, &source.run_id).unwrap();
+        let before = orbit_core::app::run::show_job_run(runtime.run(), &source.run_id).unwrap();
         let replay = orbit_core::app::run::submit_replay_run(
-            &runtime,
+            runtime.run(),
             &source.run_id,
             None,
             None,
@@ -198,7 +198,7 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
             Some(source.run_id.as_str())
         );
         assert_eq!(
-            orbit_core::app::run::show_job_run(&runtime, &source.run_id).unwrap(),
+            orbit_core::app::run::show_job_run(runtime.run(), &source.run_id).unwrap(),
             before
         );
     }

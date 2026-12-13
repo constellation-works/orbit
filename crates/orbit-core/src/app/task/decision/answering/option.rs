@@ -8,7 +8,6 @@ use orbit_types::task::{
 };
 
 use super::{CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, TriageEdit, decision_comment};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TriageTarget;
@@ -19,6 +18,7 @@ use crate::app::task::{
 };
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Apply a one-click option as the human: its rewrite, then its action,
@@ -32,7 +32,7 @@ use crate::runtime::Stored;
 /// of the backlog return. A `split` files its follow-up only after that
 /// authentication, so a refusal applies nothing.
 pub(super) fn apply_option_answer(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: &DecisionRequest,
     answer: &DecisionAnswer,
     option: &DecisionOption,
@@ -326,15 +326,11 @@ pub(super) fn apply_option_answer(
 /// Under the answer's task lock, request the assessment of the edited
 /// requirements. Record the answer first so a re-check sees the choice
 /// in its inputs, and preserve it if job submission fails.
-pub(super) fn request_pilot_after_decision_rewrite(
-    rt: &OrbitRuntime,
-    task_id: &str,
-    actor_label: &str,
-) {
+pub(super) fn request_pilot_after_decision_rewrite(rt: &Run, task_id: &str, actor_label: &str) {
     let request_pilot = || -> Result<(), OrbitError> {
         let task = task::get_task(rt.stored(), task_id)?;
         if pilot_assessable_status(task.status)
-            && !rt.is_human_crew(task.crew.as_deref())
+            && !rt.host().is_human_crew(task.crew.as_deref())
             && matches!(
                 crate::app::task::pilot::pilot_admission_hold(rt.host(), task_id)?,
                 Some(PilotAdmissionHold::StaleAssessment(_))
@@ -355,7 +351,7 @@ pub(super) fn request_pilot_after_decision_rewrite(
         let message = format!(
             "The decision answer was saved, but Orbit could not request a fresh pilot. {error}. An operator can run `orbit task repilot {task_id}` on the owner once the task is eligible."
         );
-        if let Err(record_error) = rt.stores().task_records().update(
+        if let Err(record_error) = rt.stored().stores().task_records().update(
             task_id,
             TaskRecordUpdateParams {
                 actor: "system".into(),

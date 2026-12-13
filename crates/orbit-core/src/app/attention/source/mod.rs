@@ -15,7 +15,7 @@ use orbit_types::tool::{AttentionDegraded, AttentionHost, AttentionItem, Attenti
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 pub(super) use item::{
     attention_reason, attention_task, finalize_attention_item, workspace_degraded,
@@ -34,7 +34,7 @@ pub(super) enum ProviderRead {
 
 /// Shared inputs for sources that inspect one workspace in an attention query.
 pub(super) struct AttentionSourceContext<'a> {
-    pub(super) runtime: &'a OrbitRuntime,
+    pub(super) runtime: &'a Run,
     pub(super) workspace: &'a AttentionWorkspace,
     pub(super) host: &'a AttentionHost,
     pub(super) filter: &'a AttentionFilter,

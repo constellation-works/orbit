@@ -19,13 +19,13 @@ use super::snapshot::backlog_snapshot_in_mode;
 use super::{
     BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason, workspace_ship_mode,
 };
-use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
 use crate::app::task::ci_sweep_resolution::{CiSweepResolution, repair_candidate};
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::lock_context_files_for_task;
@@ -93,7 +93,7 @@ fn perf_lane_exclusion(task_id: String, holder: &str) -> BacklogTaskExclusion {
 }
 
 pub(crate) fn list_backlog_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -101,14 +101,14 @@ pub(crate) fn list_backlog_tasks(
 }
 
 pub(crate) fn preview_named_backlog_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
 ) -> Result<Value, DispatchError> {
     list_backlog_tasks_impl(runtime, "ship preflight", input, true)
 }
 
 fn list_backlog_tasks_impl(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     preview: bool,
@@ -206,8 +206,8 @@ fn list_backlog_tasks_impl(
             };
             let edits = !lock_context_files_for_task(
                 task,
-                runtime.paths().repo_root.as_path(),
-                runtime.unlocked_context_paths(),
+                runtime.base().paths().repo_root.as_path(),
+                runtime.base().unlocked_context_paths(),
             )
             .is_empty();
             match wave.awaiting(task).or_else(|| wave.check(task, edits)) {
@@ -255,7 +255,7 @@ fn list_backlog_tasks_impl(
         // Built on first need and reused: the hierarchy read and walk cover
         // the whole workspace, so doing them per epic candidate is quadratic.
         let mut epic_roots: Option<BTreeMap<String, Vec<String>>> = None;
-        let executor_host_os = runtime.executor_host_os_limits().map_err(|error| {
+        let executor_host_os = runtime.host().executor_host_os_limits().map_err(|error| {
             DispatchError::DeterministicActionFailed {
                 action: action.to_string(),
                 message: format!("read executor host operating systems: {error}"),
@@ -268,7 +268,7 @@ fn list_backlog_tasks_impl(
                     message: error.to_string(),
                 }
             })?;
-        let kit_verified = runtime.browser_kit_verified();
+        let kit_verified = runtime.host().browser_kit_verified();
         // An operator's explicit ship overrides the drain's readiness gates
         // (see `operator_override`); a drain child carrying task ids does not.
         let operator_override = input
@@ -283,7 +283,12 @@ fn list_backlog_tasks_impl(
         let ci_resolution = LazyCell::new(|| CiSweepResolution::load(runtime.stored()));
         let selecting_run = LazyCell::new(|| {
             let run_id = input.get("run_id").and_then(Value::as_str)?;
-            let run = runtime.stores().jobs().get_job_run(run_id).ok()??;
+            let run = runtime
+                .stored()
+                .stores()
+                .jobs()
+                .get_job_run(run_id)
+                .ok()??;
             (run.job_id == orbit_types::workflow::TASK_AUTO_PIPELINE_JOB).then_some(run_id)
         });
         for task_id in &explicit_task_ids {
@@ -440,6 +445,7 @@ fn list_backlog_tasks_impl(
             std::collections::BTreeSet::new()
         } else {
             runtime
+                .stored()
                 .stores()
                 .tasks()
                 .task_envelopes_for_ids(&claimed_tasks)
@@ -452,12 +458,12 @@ fn list_backlog_tasks_impl(
                 .map(|task| task.id)
                 .collect()
         };
-        let workspace_root = runtime.paths().repo_root.as_path();
+        let workspace_root = runtime.base().paths().repo_root.as_path();
         tasks.retain(|task| {
             let Some((claim, overlapping)) = holders.refusing_work_start(
                 task,
                 workspace_root,
-                runtime.footprint_lock_modes(),
+                runtime.base().footprint_lock_modes(),
                 |holder| no_diff_holders.contains(holder),
             ) else {
                 return true;
@@ -483,8 +489,8 @@ fn list_backlog_tasks_impl(
                 } else {
                     lock_context_files_for_task(
                         task,
-                        runtime.paths().repo_root.as_path(),
-                        runtime.unlocked_context_paths(),
+                        runtime.base().paths().repo_root.as_path(),
+                        runtime.base().unlocked_context_paths(),
                     )
                 },
             })
@@ -493,13 +499,15 @@ fn list_backlog_tasks_impl(
             Vec::new()
         } else {
             runtime
+                .stored()
                 .stores()
                 .task_coordination()
                 .admit_owner_wave(
                     &candidates,
                     runtime
+                        .stored()
                         .automation_machine_identity()
-                        .or(runtime.workspace_owner_machine_id()),
+                        .or(runtime.base().workspace_owner_machine_id()),
                 )
                 .map_err(|error| DispatchError::DeterministicActionFailed {
                     action: action.to_string(),
@@ -582,7 +590,7 @@ pub(crate) fn allowlist_from_input(
 }
 
 pub(super) fn active_pilot_preparations(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
 ) -> Result<BTreeMap<String, std::collections::BTreeSet<String>>, PassError> {
     crate::app::automation::active_task_pilot_preparations(runtime)

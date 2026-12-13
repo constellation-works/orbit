@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use super::TaskRunReadPort;
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Changed paths of a retained candidate listed in the agent input and in an
 /// escalation; the rest are counted.
@@ -225,7 +225,7 @@ struct CandidatePathListing {
 /// Locate the failed run's worktree by the rule its setup used and list
 /// what it changed, without writing to it.
 pub(crate) fn retained_candidate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     failed_run_id: Option<&str>,
     failed_run: Option<&JobRun>,
@@ -236,7 +236,7 @@ pub(crate) fn retained_candidate(
     };
     let Some(run) = failed_run else {
         return absent(match &task.job_run_machine {
-            Some(location) if !rt.task_run_is_local(task) => format!(
+            Some(location) if !rt.stored().task_run_is_local(task) => format!(
                 "run {run_id} executed on {} ({}); its worktree is on that machine",
                 location
                     .machine_name
@@ -247,8 +247,8 @@ pub(crate) fn retained_candidate(
             _ => format!("run {run_id} has no record on this machine"),
         });
     };
-    let repo_root = &rt.paths().repo_root;
-    let paths = match run_worktree_paths(rt.env(), repo_root, run) {
+    let repo_root = &rt.base().paths().repo_root;
+    let paths = match run_worktree_paths(rt.base().env(), repo_root, run) {
         Ok(paths) => paths,
         Err(error) => return absent(format!("run {run_id} names no worktree: {error}")),
     };

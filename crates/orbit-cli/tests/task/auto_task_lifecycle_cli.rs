@@ -772,7 +772,7 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
     // Recreate the origin branch to establish a fresh consumer, then remove
     // it again so forced deletion exercises teardown under the same failure.
     publish_origin_if_configured(&fixture);
-    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
     move_origin_head_off_branch(&fixture);
     git(
         &fixture,
@@ -1228,7 +1228,7 @@ pub(crate) fn baselined_delivery_consumer(
     // A configured origin is observed by fetching it. Publish the branch first
     // so the baseline is that remote head rather than a fetch failure.
     publish_origin_if_configured(fixture);
-    evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
+    evaluate_auto_task(runtime.run(), &definition, false, Utc::now()).unwrap();
     (runtime, definition)
 }
 
@@ -1619,7 +1619,7 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         },
         || {
             orbit_core::app::automation::reset_auto_task(
-                &runtime,
+                runtime.run(),
                 &definition,
                 &request,
                 Utc::now(),

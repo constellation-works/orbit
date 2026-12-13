@@ -11,15 +11,16 @@ use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+use crate::JobRun;
 use crate::app::tool_call::ToolInvocationPort;
-use crate::{JobRun, OrbitRuntime};
+use crate::runtime::Run;
 
 pub type LockHolders = std::collections::BTreeMap<String, Vec<String>>;
 
 /// Holders of every selector a non-terminal run is waiting on. Empty for a
 /// run that waits on no lock, or when the projection cannot be read.
 pub(super) fn waiting_lock_holders(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &JobRun,
     state: Option<&PipelineState>,
 ) -> LockHolders {
@@ -42,7 +43,7 @@ pub(super) fn waiting_lock_holders(
         &selectors,
         &locks,
         &run_task_ids(run),
-        runtime.footprint_lock_modes(),
+        runtime.base().footprint_lock_modes(),
     )
 }
 

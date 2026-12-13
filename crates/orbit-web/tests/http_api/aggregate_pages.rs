@@ -28,7 +28,7 @@ fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, Path
         ActorIdentity::human("human"),
     );
     task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: format!("{name} task"),
             description: "seed".to_string(),
@@ -127,7 +127,7 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
             );
             std::fs::write(bravo_repo.join("ready.rs"), "fixture").unwrap();
             task::add_task(
-                &bravo,
+                bravo.run(),
                 TaskAddParams {
                     title: "Idle ready work".into(),
                     description: "Ready work must remain visible without a drain".into(),
@@ -219,7 +219,7 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
             // A waiting task gets a reason in the fleet, rather than looking
             // identical to an empty workspace.
             task::add_task(
-                &bravo,
+                bravo.run(),
                 TaskAddParams {
                     title: "Needs preparation".into(),
                     description: "Incomplete task waits for preparation".into(),
@@ -400,9 +400,10 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
                 }
             };
             let blocker =
-                task::add_task(&bravo, ready_task("Blocker", &bravo_repo, Vec::new())).unwrap();
+                task::add_task(bravo.run(), ready_task("Blocker", &bravo_repo, Vec::new()))
+                    .unwrap();
             task::add_task(
-                &alpha,
+                alpha.run(),
                 ready_task("Dependent", &alpha_repo, vec![blocker.id.clone()]),
             )
             .unwrap();
@@ -452,7 +453,7 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
             // No read cache stands between the dependency's change and the row.
             for status in [TaskStatus::InProgress, TaskStatus::Review, TaskStatus::Done] {
                 task::update_task_as_human(
-                    &bravo,
+                    bravo.run(),
                     &blocker.id,
                     orbit_core::app::task::TaskUpdateParams {
                         status: Some(status),
@@ -928,7 +929,7 @@ fn aggregate_task_page_opens_only_the_returned_bundles() {
             );
             for title in ["alpha newer", "alpha newest"] {
                 task::add_task(
-                    &alpha,
+                    alpha.run(),
                     TaskAddParams {
                         title: title.to_string(),
                         description: "page".to_string(),
@@ -1036,7 +1037,7 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
                     ActorIdentity::human("human"),
                 );
                 let task = task::add_task(
-                    &runtime,
+                    runtime.run(),
                     TaskAddParams {
                         title: "ops backlog".into(),
                         description: "assigned to ops".into(),
@@ -1210,10 +1211,11 @@ fn task_detail_under_all_resolves_the_owning_workspace() {
             let (bravo_orbit, bravo_repo) = seed_workspace(&global, tmp.path(), "bravo");
             let add = |orbit_dir: &Path, title: &str, status: TaskStatus| {
                 task::add_task(
-                    &orbit_core::runtime::with_actor(
+                    (orbit_core::runtime::with_actor(
                         orbit_core::composition::from_roots(&global, orbit_dir).expect("runtime"),
                         ActorIdentity::human("human"),
-                    ),
+                    ))
+                    .run(),
                     TaskAddParams {
                         title: title.into(),
                         description: "owned by one workspace".into(),
@@ -1388,14 +1390,15 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
                     .find(|checkout| checkout.workspace_id == workspace_id)
                     .expect("checkout");
                 task::add_task(
-                    &orbit_core::runtime::with_actor(
+                    (orbit_core::runtime::with_actor(
                         orbit_cmd::test_support::open_registered_checkout(
                             &global, workspace, checkout,
                         )
                         .map(orbit_core::composition::Opening::into_runtime)
                         .expect("open registered checkout"),
                         ActorIdentity::human("human"),
-                    ),
+                    ))
+                    .run(),
                     TaskAddParams {
                         title: title.into(),
                         description: "owned by one workspace".into(),

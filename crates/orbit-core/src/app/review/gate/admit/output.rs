@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 
 use super::holds::SKIP_REVIEW_REASON;
 use super::{admission, holds, reviewer};
-use crate::OrbitRuntime;
 use crate::app::review::REVIEW_AUDIT;
 use crate::app::review::gate::context::{
     GateContext, admitted_run_id, completed_task_ids, not_applicable,
@@ -19,6 +18,7 @@ use crate::app::review::gate::context::{
 use crate::app::review::gate::host_gates::HOST_VALIDATION_STEP_INPUT;
 use crate::app::review::{apply_security_state_review, run_review_admission};
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Admit a reviewer for the committed, base-synchronized candidate.
@@ -28,7 +28,7 @@ use crate::runtime::Stored;
 /// without a review. When it applies, the output pins the candidate, names
 /// the reviewer, and records the attempt the settle step must close.
 pub(crate) fn review_gate_admit(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -106,7 +106,7 @@ fn refuse_unreviewed_mutation_proposals(
 }
 
 fn admission_output(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<ReviewGateAdmissionOutput, DispatchError> {
@@ -164,7 +164,7 @@ fn admission_output(
     };
     let persisted = run_review_admission(runtime.stored(), &run_id)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-    let claimed_leaf = if runtime.role().is_worker() {
+    let claimed_leaf = if runtime.base().role().is_worker() {
         Some(crate::app::run::current_claimed_leaf(runtime).map_err(refused_or_failed)?)
     } else {
         None
@@ -191,7 +191,7 @@ fn admission_output(
                 "review_local_route_refused: `{SECURITY_STATE_REVIEW_TAG}` requires review before landing; ship through the PR route"
             )));
         }
-        if runtime.role().is_worker() && !admission.gates_merge() {
+        if runtime.base().role().is_worker() && !admission.gates_merge() {
             return Err(missing_contract());
         }
         apply_security_state_review(&mut admission);

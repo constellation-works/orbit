@@ -45,8 +45,9 @@ use super::grant::{
 use super::resident_mandate_from_artifact;
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
-use crate::{ActorIdentity, Core, OrbitRuntime};
+use crate::{ActorIdentity, Core};
 
 /// Configuration key this module governs.
 pub(crate) const RESIDENT_DEFAULT_RIGHTS_KEY: &str = "resident.default_rights";
@@ -131,7 +132,7 @@ pub(super) struct AuthorizedDefaultRights {
 }
 
 /// Reads and applies `resident.default_rights` on one runtime.
-pub(super) struct DefaultRightsGrant<'a>(pub(super) &'a OrbitRuntime);
+pub(super) struct DefaultRightsGrant<'a>(pub(super) &'a Run);
 
 impl DefaultRightsGrant<'_> {
     /// Read and verify the effective `resident.default_rights` policy. Returns
@@ -139,8 +140,8 @@ impl DefaultRightsGrant<'_> {
     /// non-empty without a verified human-authored witness record.
     pub(super) fn read_authorized(&self) -> Result<Option<AuthorizedDefaultRights>, OrbitError> {
         let rt = self.0;
-        let roots = ConfigRoots::new(rt.global_root(), rt.shared_root());
-        let effective = load_effective_config(rt.env(), &roots)?;
+        let roots = ConfigRoots::new(rt.base().global_root(), rt.base().shared_root());
+        let effective = load_effective_config(rt.base().env(), &roots)?;
         let configured_rights = effective
             .value_for(RESIDENT_DEFAULT_RIGHTS_KEY)
             .map(serde_json::from_value::<Vec<ResidentRight>>)
@@ -204,10 +205,10 @@ impl DefaultRightsGrant<'_> {
 
     pub(super) fn grant(&self, task_id: &str) -> Result<ResidentGrantOutcome, OrbitError> {
         let rt = self.0;
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         let task_id = task_id.trim().to_string();
         let mut outcome = None;
-        rt.stores()
+        rt.stored().stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
                 let task = task::get_task(rt.stored(), &task_id)?;
@@ -387,13 +388,18 @@ pub(crate) fn save_default_rights_record(commit: &DefaultRightsCommit) -> Result
 /// released, superseding stale open requests.
 pub(crate) fn sync_default_rights_holder_after_commit(core: &Core, commit: &DefaultRightsCommit) {
     let rt = core.runtime();
-    if rt.ensure_coordination_task_write_permitted().is_err() {
+    if rt
+        .stored()
+        .ensure_coordination_task_write_permitted()
+        .is_err()
+    {
         return;
     }
     let Ok(Some(holder)) = default_rights_holder(core, false) else {
         return;
     };
     if let Err(error) = rt
+        .stored()
         .stores()
         .tasks()
         .with_task_write_lock(&holder.id, &mut || {
@@ -414,7 +420,7 @@ pub(crate) fn sync_default_rights_holder_after_commit(core: &Core, commit: &Defa
                 rights: commit.record.rights.clone(),
                 workspaces: Vec::new(),
             };
-            rt.stores().task_records().update(
+            rt.stored().stores().task_records().update(
                 &holder.id,
                 TaskRecordUpdateParams {
                     actor: commit.record.by.clone(),
@@ -455,13 +461,17 @@ pub(crate) fn raise_default_rights_grant_request(
             "raise_default_rights_grant_request called with non-request plan".into(),
         ));
     };
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let init_str = match init_mode {
         WorkspaceInitMode::RequireExisting => None,
         WorkspaceInitMode::SeedFromGlobal => Some("seed-from-global"),
         WorkspaceInitMode::Fresh => Some("fresh"),
     };
-    let lock = rt.paths().orbit_dir.join("resident-default-rights-raise");
+    let lock = rt
+        .base()
+        .paths()
+        .orbit_dir
+        .join("resident-default-rights-raise");
     let mut raised = None;
     orbit_common::fs::io::with_exclusive_file_lock(
         &lock,
@@ -472,7 +482,8 @@ pub(crate) fn raise_default_rights_grant_request(
                     "no holder task for resident.default_rights grant requests".into(),
                 )
             })?;
-            rt.stores()
+            rt.stored()
+                .stores()
                 .tasks()
                 .with_task_write_lock(&holder.id, &mut || {
                     let existing = task::get_task_decision_requests(rt, &holder.id)?
@@ -531,7 +542,7 @@ pub(crate) fn raise_default_rights_grant_request(
                     )
                     .with_summary(summary, None)
                     .with_topic_and_filer(None, writer.clone())
-                    .with_category(&rt.workspace_id()?)
+                    .with_category(&rt.base().workspace_id()?)
                     .with_resident_grant(ResidentGrantRequest {
                         rights: added.clone(),
                         workspaces: Vec::new(),
@@ -544,7 +555,7 @@ pub(crate) fn raise_default_rights_grant_request(
                             init: init_str.map(str::to_string),
                         }),
                     });
-                    rt.stores().task_records().update(
+                    rt.stored().stores().task_records().update(
                         &holder.id,
                         TaskRecordUpdateParams {
                             actor: writer.clone(),

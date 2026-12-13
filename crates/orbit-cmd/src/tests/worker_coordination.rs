@@ -241,7 +241,7 @@ fn setup_registered_host(
 
 fn add_backlog_task(owner: &OrbitRuntime, title: &str, file: &str) -> String {
     let added = orbit_core::adapter::tool_execution::run_tool(
-        owner,
+        owner.run(),
         "orbit.task.add",
         json!({
             "workspace": owner.paths().repo_root,
@@ -255,7 +255,7 @@ fn add_backlog_task(owner: &OrbitRuntime, title: &str, file: &str) -> String {
     .expect("add task");
     let id = added["id"].as_str().expect("task id").to_string();
     orbit_core::adapter::tool_execution::run_tool(
-        owner,
+        owner.run(),
         "orbit.task.update",
         json!({
             "id": id,
@@ -265,7 +265,7 @@ fn add_backlog_task(owner: &OrbitRuntime, title: &str, file: &str) -> String {
     )
     .expect("set task plan");
     orbit_core::adapter::tool_execution::run_tool(
-        owner,
+        owner.run(),
         "orbit.task.update",
         json!({
             "id": id,
@@ -321,8 +321,9 @@ fn seed_stopped_follower_repair_pending(
         labels: Vec::new(),
         admissible: None,
     };
-    let pull = orbit_core::unit::distributed::serve_task_pull(owner, &follower_session, &request)
-        .expect("admit follower claim");
+    let pull =
+        orbit_core::unit::distributed::serve_task_pull(owner.run(), &follower_session, &request)
+            .expect("admit follower claim");
     let claim = pull.receipt.claim.expect("follower claim");
     assert_eq!(claim.task_id, task_id);
 
@@ -380,7 +381,7 @@ fn seed_stopped_follower_repair_pending(
         light_delivery: Vec::new(),
     };
     orbit_core::app::review::accept_task_handoff(
-        owner,
+        owner.run(),
         &worker_context,
         "handoff-follower",
         handoff,

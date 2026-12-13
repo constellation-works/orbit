@@ -9,8 +9,9 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Map, Value};
 
 use super::exec;
+use crate::Core;
+use crate::runtime::Run;
 use crate::runtime::tool_exec::CapabilityEnforcement;
-use crate::{Core, OrbitRuntime};
 
 /// One command's fields, named as its verb's registry spec declares them,
 /// and the caller it is decided for.
@@ -150,7 +151,7 @@ pub(crate) fn run<V: OperationVerb>(
     core: &Core,
     verb: V,
     input: Input,
-    flow: impl FnOnce(&OrbitRuntime, &OperationInput, &Caller) -> Result<Value, OrbitError>,
+    flow: impl FnOnce(&Run, &OperationInput, &Caller) -> Result<Value, OrbitError>,
 ) -> Result<Value, OrbitError> {
     match core.caller() {
         exec::Caller::Tool => {
@@ -168,7 +169,7 @@ pub(crate) fn run<V: OperationVerb>(
 /// against the spec, decides the tool row for the input's session and
 /// reaches the noun's tool handler.
 pub(crate) fn through_tool_entry<V: OperationVerb>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: V,
     input: Input,
 ) -> Result<Value, OrbitError> {
@@ -189,7 +190,7 @@ pub(crate) fn run_unparsed<V: OperationVerb>(
     core: &Core,
     verb: V,
     input: Input,
-    flow: impl FnOnce(&OrbitRuntime, Value, &Caller) -> Result<Value, OrbitError>,
+    flow: impl FnOnce(&Run, Value, &Caller) -> Result<Value, OrbitError>,
 ) -> Result<Value, OrbitError> {
     match core.caller() {
         exec::Caller::Tool => {

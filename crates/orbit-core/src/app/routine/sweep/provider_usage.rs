@@ -14,9 +14,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::OrbitRuntime;
 use crate::app::routine::loader::DiscoveredWorkspaces;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 
 /// Minimum interval between direct sweep-clock usage reads per provider account.
 const DIRECT_USAGE_READ_INTERVAL: Duration = Duration::minutes(5);
@@ -25,7 +25,7 @@ const DIRECT_USAGE_READ_INTERVAL: Duration = Duration::minutes(5);
 /// provider account.
 const USAGE_READ_STATE_FILE: &str = "provider-usage-reads.json";
 
-type DirectUsageTarget<'a> = (Provider, &'a OrbitRuntime, Vec<CrewEnvVar>);
+type DirectUsageTarget<'a> = (Provider, &'a Run, Vec<CrewEnvVar>);
 
 /// Read direct provider usage (Antigravity and Grok) for every provider
 /// account that has an enabled crew on this host, at most once every five
@@ -63,7 +63,7 @@ pub(super) fn refresh_direct_provider_usage(
             provider,
             &crew_env,
             account.as_deref(),
-            Some(&runtime.paths().repo_root),
+            Some(&runtime.base().paths().repo_root),
             now_utc,
         );
     }

@@ -22,12 +22,12 @@ use orbit_types::workflow::{JobRunState, JobRunTrigger};
 use serde_json::{Value, json};
 use std::fmt;
 
-use crate::OrbitRuntime;
 use crate::app::run::PipelineInvokeResult;
 use crate::app::task;
 use crate::app::task::ESCALATION_TRIAGE_JOB;
 use crate::app::task::{PilotWarningCandidacy, pilot_warning_candidacy};
 use crate::app::task::{TaskAutomationPort, TaskRow};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Bound on the live triage runs scanned for one task; non-terminal runs are
@@ -160,7 +160,7 @@ struct BaseEligibility {
 /// it, or `None` when no Triage action is shown: the task is not a
 /// `proposed` task whose latest pilot assessment holds on warnings.
 pub fn escalation_triage_eligibility_json(
-    rt: &OrbitRuntime,
+    rt: &Run,
     row: &TaskRow,
 ) -> Result<Option<Value>, OrbitError> {
     let base = match base_eligibility(rt.stored(), row, true) {
@@ -207,7 +207,7 @@ pub fn escalation_triage_eligibility_json(
             format!("run {run_id} is already triaging this task"),
             Some(run_id),
         )
-    } else if let Some(owner) = rt.replica_owner_machine() {
+    } else if let Some(owner) = rt.base().replica_owner_machine() {
         (
             false,
             "replica_checkout".to_string(),
@@ -232,12 +232,12 @@ pub fn escalation_triage_eligibility_json(
 /// does not currently qualify, a live run is triaging it, or this
 /// checkout is a replica.
 pub fn submit_explicit_escalation_triage(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     actor: Option<&str>,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, EscalationTriageSubmitError> {
-    if let Some(owner) = rt.replica_owner_machine() {
+    if let Some(owner) = rt.base().replica_owner_machine() {
         return Err(EscalationTriageSubmitError::Refused(
             EscalationTriageRefusal::ReplicaCheckout {
                 owner: owner.to_string(),
@@ -331,22 +331,23 @@ fn base_eligibility(
 /// in its input, or whose prepare checkpoint holds it. Reads the job
 /// store directly, like the holders scan, so a detail read neither
 /// reconciles runs nor depends on the job catalog loading.
-fn live_triage_run_for_task(
-    rt: &OrbitRuntime,
-    task_id: &str,
-) -> Result<Option<String>, OrbitError> {
-    let named = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(ESCALATION_TRIAGE_JOB.to_string()),
-        task_id: Some(task_id.to_string()),
-        states: vec![
-            JobRunState::Pending,
-            JobRunState::Running,
-            JobRunState::Retrying,
-        ],
-        limit: Some(TRIAGE_SCAN_LIMIT),
-        include_steps: false,
-        ..JobRunQuery::default()
-    })?;
+fn live_triage_run_for_task(rt: &Run, task_id: &str) -> Result<Option<String>, OrbitError> {
+    let named = rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(ESCALATION_TRIAGE_JOB.to_string()),
+            task_id: Some(task_id.to_string()),
+            states: vec![
+                JobRunState::Pending,
+                JobRunState::Running,
+                JobRunState::Retrying,
+            ],
+            limit: Some(TRIAGE_SCAN_LIMIT),
+            include_steps: false,
+            ..JobRunQuery::default()
+        })?;
     if let Some(run) = named.into_iter().next() {
         return Ok(Some(run.run_id));
     }

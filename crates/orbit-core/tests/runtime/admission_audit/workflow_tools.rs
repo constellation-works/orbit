@@ -165,17 +165,18 @@ fn managed_run_environment_denies_ship_and_resume_end_to_end() {
     ));
     assert!(resume.contains("managed runs cannot dispatch"), "{resume}");
 
-    let managed_show = orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
-        "orbit.workflow.run.show",
-        json!({"id": source_run_id}),
-        ToolContext {
-            session_context: ToolSessionContext {
-                effective_capabilities: BTreeSet::from([McpCapability::Agent]),
-                ..ToolSessionContext::default()
+    let managed_show = orbit_core::test_support::EngineHost::new(runtime.run())
+        .run_tool_with_context(
+            "orbit.workflow.run.show",
+            json!({"id": source_run_id}),
+            ToolContext {
+                session_context: ToolSessionContext {
+                    effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+                    ..ToolSessionContext::default()
+                },
+                ..ToolContext::default()
             },
-            ..ToolContext::default()
-        },
-    );
+        );
     assert!(
         matches!(managed_show, Err(OrbitError::CapabilityDenied(_))),
         "{managed_show:?}"
@@ -190,7 +191,7 @@ fn managed_run_environment_denies_ship_and_resume_end_to_end() {
     // The denial is the guard's, so nothing was dispatched: the seeded source
     // run is still the only run in the workspace.
     let runs = orbit_core::app::run::list_job_runs(
-        &runtime,
+        runtime.run(),
         orbit_core::app::run::JobRunListParams::default(),
     )
     .expect("list runs");
@@ -390,7 +391,7 @@ fn workflow_auto_stop_records_the_calling_surface_as_drain_intent_source() {
             origin_session_id,
             ..ToolSessionContext::default()
         };
-        orbit_core::test_support::EngineHost::new(&runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .run_tool_with_context(
                 "orbit.workflow.auto",
                 json!({"workspace": runtime.workspace_id().unwrap(), "action": "stop"}),

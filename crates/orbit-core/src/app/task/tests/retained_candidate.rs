@@ -34,7 +34,7 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
     }
     let (root, runtime) = test_runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Retained candidate".into(),
             description: "The failed run left a worktree.".into(),
@@ -78,7 +78,7 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
     }
 
     CANDIDATE_STATUS_LIMIT_OVERRIDE.with(|limit| limit.set(Some(48)));
-    let truncated = task::retained_candidate(&runtime, &task, Some(&run.run_id), Some(&run));
+    let truncated = task::retained_candidate(runtime.run(), &task, Some(&run.run_id), Some(&run));
     let value = truncated.to_json();
     assert_eq!(value["changed_paths_truncated"], true, "{value}");
     let listed = value["changed_paths"]
@@ -94,7 +94,7 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
     );
 
     CANDIDATE_STATUS_LIMIT_OVERRIDE.with(|limit| limit.set(None));
-    let complete = task::retained_candidate(&runtime, &task, Some(&run.run_id), Some(&run));
+    let complete = task::retained_candidate(runtime.run(), &task, Some(&run.run_id), Some(&run));
     let value = complete.to_json();
     assert!(value.get("changed_paths_truncated").is_none(), "{value}");
     assert_eq!(value["changed_paths"].as_array().expect("paths").len(), 8);
@@ -132,7 +132,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
     let runtime = crate::test_support::with_runtime_env(runtime, env);
     for (blocked_by_agent, clean) in [(true, false), (false, false), (false, true)] {
         let task = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "Retained work".into(),
                 description: "A stopped delivery has uncommitted work.".into(),
@@ -167,7 +167,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
             .write_run_state(&run.run_id, &state)
             .expect("state");
         crate::app::run::finalize_job_run_with_reservation_cleanup(
-            &runtime,
+            runtime.run(),
             &run.run_id,
             JobRunState::Interrupted,
             Utc::now(),
@@ -176,7 +176,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         )
         .expect("stop");
         RunLifecycle::apply_task_automation_update(
-            &runtime.engine_host(),
+            &runtime.run().engine_host(),
             &task.id,
             TaskAutomationUpdate {
                 status: Some(TaskStatus::Blocked),
@@ -187,7 +187,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         .expect("block");
         if clean {
             let result = task::requeue_task_as_operator(
-                &runtime,
+                runtime.run(),
                 &task.id,
                 "clean checkout",
                 task::OperatorRequeueDisposition::Resume,
@@ -218,7 +218,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
                 "recommended": 1
             });
             task::apply_final_recovery(
-                &runtime,
+                runtime.run(),
                 &FinalRecoveryRequest {
                     task_id: task.id.clone(),
                     run_id: run.run_id.clone(),
@@ -231,7 +231,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
                 Some(&decision),
             )
             .expect("decision");
-            let requests = task::list_decision_requests(&runtime, None, Some(&task.id), false)
+            let requests = task::list_decision_requests(runtime.run(), None, Some(&task.id), false)
                 .expect("requests");
             let request = requests.last().expect("decision request");
             assert!(
@@ -248,7 +248,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         }
         let before = task::get_task(runtime.stored(), &task.id).expect("task");
         let error = task::requeue_task_as_operator(
-            &runtime,
+            runtime.run(),
             &task.id,
             "continue",
             task::OperatorRequeueDisposition::Resume,
@@ -271,7 +271,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         let moved = path.with_extension("unavailable");
         std::fs::rename(&path, &moved).expect("hide checkout");
         let unavailable = task::requeue_task_as_operator(
-            &runtime,
+            runtime.run(),
             &task.id,
             "continue",
             task::OperatorRequeueDisposition::Resume,
@@ -286,7 +286,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         );
         std::fs::rename(&moved, &path).expect("restore checkout");
         task::requeue_task_as_operator(
-            &runtime,
+            runtime.run(),
             &task.id,
             "explicitly start fresh",
             task::OperatorRequeueDisposition::DiscardCandidate,

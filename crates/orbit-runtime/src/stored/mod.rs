@@ -52,6 +52,15 @@ pub struct Stored {
     /// the deterministic first task ID.
     #[cfg(any(test, feature = "test-support"))]
     transition_read_hook: Arc<std::sync::Mutex<Option<(String, orbit_types::task::TaskStatus)>>>,
+    /// Test-only seam for the dashboard archive race: when set to a task id,
+    /// the archive path inserts a non-terminal local run owning that task
+    /// after the outer ownership pre-check, so the under-lock recheck can
+    /// observe the lost race. Instance-scoped like the read hook above.
+    #[cfg(any(test, feature = "test-support"))]
+    transition_run_hook: Arc<std::sync::Mutex<Option<String>>>,
+    /// The friction rates' completed-task snapshot, kept between reads by a
+    /// long-lived server. `None` in a process that answers once and exits.
+    friction_task_cache: Option<friction::TaskSnapshotCache>,
     // Declared last so the stores close before the base's roots are dropped.
     base: Base,
 }
@@ -73,6 +82,9 @@ impl Stored {
             layout_report: Arc::new(layout_report),
             #[cfg(any(test, feature = "test-support"))]
             transition_read_hook: Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(any(test, feature = "test-support"))]
+            transition_run_hook: Arc::new(std::sync::Mutex::new(None)),
+            friction_task_cache: None,
             base,
         }
     }
@@ -114,6 +126,32 @@ impl Stored {
             .clone()
     }
 
+    /// Arm the dashboard-archive race seam for `id` (`None` disarms it).
+    /// While armed, the archive path inserts a non-terminal local run owning
+    /// `id` after its outer ownership pre-check, so the under-lock recheck
+    /// observes the lost race. Production never arms it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_transition_run_hook_task(&self, id: Option<&str>) {
+        *self
+            .transition_run_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = id.map(str::to_string);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn transition_run_hook_task(&self) -> Option<String> {
+        self.transition_run_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The snapshot a long-lived server keeps between friction-rate reads,
+    /// or `None` when this process keeps none.
+    pub fn friction_task_cache(&self) -> Option<&friction::TaskSnapshotCache> {
+        self.friction_task_cache.as_ref()
+    }
+
     /// The opened stores.
     pub fn stores(&self) -> &OrbitStores {
         &self.stores
@@ -127,6 +165,12 @@ impl Stored {
     /// The route to the drain owner, when this process is a claimed worker.
     pub(crate) fn owner_route(&self) -> Option<&OwnerRoute> {
         self.task_route.owner()
+    }
+
+    pub(crate) fn keep_friction_task_cache(&mut self) {
+        if self.friction_task_cache.is_none() {
+            self.friction_task_cache = Some(friction::TaskSnapshotCache::default());
+        }
     }
 
     pub(crate) fn base_mut(&mut self) -> &mut Base {

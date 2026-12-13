@@ -82,11 +82,11 @@ impl ResidentSeats<'_> {
         now: DateTime<Utc>,
         tz: &Tz,
     ) -> Result<Option<ResidentKeeperDecision>, OrbitError> {
-        let settings = self.0.current_resident_seats();
+        let settings = self.0.host().current_resident_seats();
         if !settings.keeper_enabled {
             return Ok(None);
         }
-        if self.0.is_write_free() || self.0.role().is_replica() {
+        if self.0.stored().is_write_free() || self.0.base().role().is_replica() {
             return Ok(None);
         }
         let Some(seat) = self.seat_for_workspace(&settings)? else {
@@ -323,7 +323,7 @@ impl ResidentSeats<'_> {
 
     /// Whether this task already has a successful `resident.keeper.open` audit.
     fn keeper_open_succeeded(&self, task_id: &str) -> Result<bool, OrbitError> {
-        let snapshot = self.0.stores().host_store().read()?;
+        let snapshot = self.0.stored().stores().host_store().read()?;
         let rows = snapshot.audit_event().list(&AuditEventFilter {
             tool_name: Some(RESIDENT_KEEPER_OPEN_AUDIT.to_string()),
             target_id: Some(task_id.to_string()),
@@ -480,19 +480,22 @@ impl ResidentSeats<'_> {
         tz: &Tz,
     ) -> Result<(String, Vec<ResidentRight>, u64), OrbitError> {
         let rt = self.0;
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         if !self.workspace_is_owned(&seat.seat)? {
             return Err(OrbitError::PolicyDenied(format!(
                 "workspace `{}` is not owned by this host",
                 seat.seat
             )));
         }
-        let crew = rt.canonical_crew_name(Some(&seat.crew))?.ok_or_else(|| {
-            OrbitError::InvalidInput(format!(
-                "seat `{}` crew `{}` is not a configured crew",
-                seat.seat, seat.crew
-            ))
-        })?;
+        let crew = rt
+            .host()
+            .canonical_crew_name(Some(&seat.crew))?
+            .ok_or_else(|| {
+                OrbitError::InvalidInput(format!(
+                    "seat `{}` crew `{}` is not a configured crew",
+                    seat.seat, seat.crew
+                ))
+            })?;
         // Preflight default_rights before creating the assignment so an
         // unauthorized hand-edit leaves no orphan task behind.
         DefaultRightsGrant(rt).read_authorized()?;
@@ -541,7 +544,8 @@ impl ResidentSeats<'_> {
                 ..TaskAddParams::default()
             },
         )?;
-        rt.stores()
+        rt.stored()
+            .stores()
             .task_records()
             .update(
                 &task.id,
@@ -592,7 +596,7 @@ impl ResidentSeats<'_> {
         arguments: Value,
         error_message: Option<String>,
     ) -> Result<(), OrbitError> {
-        let workspace_id = self.0.workspace_id().ok();
+        let workspace_id = self.0.base().workspace_id().ok();
         record_system_audit_event(
             self.0.stored(),
             SystemAuditEvent {

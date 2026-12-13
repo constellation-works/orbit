@@ -205,7 +205,7 @@ fn store_pre_family_task_tools(global: &Path, id: &str, required: &[&str], grant
 
 fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.into(),
             ..Default::default()
@@ -447,7 +447,7 @@ fn admission_and_mint_rewrite_pre_family_names_they_meet() {
     let task = add_task(&runtime, "Stored before tool families");
     store_pre_family_task_tools(&fixture.global, &task, &["orbit.task.artifact.put"], &[]);
     let runtime = fixture.open();
-    let admitted = orbit_core::test_support::EngineHost::new(&runtime)
+    let admitted = orbit_core::test_support::EngineHost::new(runtime.run())
         .resolve_activity_tools(std::slice::from_ref(&task), &[])
         .unwrap();
     assert_eq!(admitted.requested_tools, vec!["orbit.task.artifact:put"]);
@@ -466,7 +466,7 @@ fn admission_and_mint_rewrite_pre_family_names_they_meet() {
     // Mint: a definition written with operation names is rewritten, and
     // the task it mints holds family actions.
     std::fs::write(fixture.auto_task("perf-review"), LOCAL_DEFINITION).unwrap();
-    let minted = orbit_core::app::auto_task::auto_task_mint(&runtime, "perf-review").unwrap();
+    let minted = orbit_core::app::auto_task::auto_task_mint(runtime.run(), "perf-review").unwrap();
     assert_eq!(
         minted.required_tools,
         vec!["orbit.task.artifact:put", "orbit.task.show"]
@@ -1366,7 +1366,7 @@ fn interrupted_managed_auto_task_migration_converges_without_converting_forks() 
     // 2b. Scheduler definition load path (also without retained original).
     plant_torn_pair(false);
     orbit_core::app::auto_task::run_auto_task_scheduler_at(
-        &runtime,
+        runtime.run(),
         chrono::Utc::now(),
         orbit_core::app::auto_task::SchedulerOptions::default(),
     )
@@ -1391,7 +1391,7 @@ fn interrupted_managed_auto_task_migration_converges_without_converting_forks() 
     // 2c. Mint path.
     plant_torn_pair(true);
     let runtime = fixture.open();
-    orbit_core::app::auto_task::auto_task_mint(&runtime, "code-review").unwrap();
+    orbit_core::app::auto_task::auto_task_mint(runtime.run(), "code-review").unwrap();
     assert_eq!(
         manifest_digest_for("code-review"),
         sha256(shipped.as_bytes())

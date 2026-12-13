@@ -44,7 +44,7 @@ impl Workspace {
 
     fn filed_task(&self, title: &str, tags: &[&str], context_files: &[&str]) -> Task {
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: format!("Repair {title}."),
@@ -293,7 +293,7 @@ fn review_evidence_survives_narrowing_reassessment_and_replay() {
 
     // An operator can narrow it without a pilot drop record.
     task::update_task_with_identity(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &task.id,
         TaskUpdateParams {
             context_files: Some(owned(&NARROWED)),
@@ -313,7 +313,7 @@ fn verified_read_only_evidence_can_leave_the_lock_while_change_targets_remain() 
     let workspace = Workspace::new();
     workspace.commit_files(&FILED);
     let task = workspace.filed_task("duplicate alert", &["delivery-code-review"], &FILED);
-    let task = task::update_task_with_identity(&workspace.runtime,
+    let task = task::update_task_with_identity(workspace.runtime.run(),
         &task.id,
         TaskUpdateParams {
             description: Some(format!(
@@ -623,7 +623,7 @@ fn verified_no_diff_drop_records_preserve_covering_proof_for_closure() {
             ] {
                 let mut invalid = replay.clone();
                 invalid["prepared"][field] = value;
-                let result = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+                let result = orbit_core::test_support::EngineHost::new(workspace.runtime.run())
                     .run_deterministic(
                         "apply_task_pilot_results",
                         &json!({}),
@@ -634,7 +634,7 @@ fn verified_no_diff_drop_records_preserve_covering_proof_for_closure() {
             }
             let mut wrong_identity = replay.clone();
             wrong_identity["ci_sweep_filing"]["failure_key"] = json!("wrong");
-            let result = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+            let result = orbit_core::test_support::EngineHost::new(workspace.runtime.run())
                 .run_deterministic(
                     "apply_task_pilot_results",
                     &json!({}),
@@ -719,7 +719,7 @@ fn verified_no_diff_drop_records_cannot_revoke_creation_grants() {
         let workspace = Workspace::new();
         let creation = "file:src/created.rs";
         let task = task::add_task_screened(
-            &workspace.runtime,
+            workspace.runtime.run(),
             TaskAddParams {
                 title: "review requires creation".into(),
                 description: "Create the missing module.".into(),

@@ -62,7 +62,7 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
 
 fn qualifying_task(runtime: &OrbitRuntime) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "scoped".to_string(),
             description: "Ship the README change.".to_string(),
@@ -78,7 +78,7 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
 }
 
 fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
@@ -119,7 +119,7 @@ fn pilot_clean_assessment(workspace: &Workspace, task: &Task, drain: &str, pilot
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     };
-    let applied = orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
+    let applied = orbit_core::test_support::EngineHost::new(runtime.run()).run_deterministic(
         "apply_task_pilot_results",
         &json!({}),
         &json!({

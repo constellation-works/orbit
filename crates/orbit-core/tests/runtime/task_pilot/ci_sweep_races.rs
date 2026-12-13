@@ -12,7 +12,7 @@ use super::Workspace;
 
 fn filed_task(workspace: &Workspace, title: &str) -> Task {
     task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "Repair the CI failure in the fixture.".into(),
@@ -83,10 +83,10 @@ fn rejected_or_archived_ci_sweep_task_settles_superseded_without_pilot_writes() 
         let task = filed_task(&workspace, title);
         let prepared = workspace.prepare(&[&task.id]);
         if status == TaskStatus::Archived {
-            task::archive_task_as_operator(&workspace.runtime, &task.id, false).unwrap();
+            task::archive_task_as_operator(workspace.runtime.run(), &task.id, false).unwrap();
         } else {
             task::update_task_as_human(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     status: Some(status),
@@ -244,7 +244,7 @@ fn ci_sweep_task_promoted_elsewhere_settles_superseded_and_the_sweep_succeeds() 
     let task = filed_task(&workspace, "operator approved the CI finding");
     let prepared = workspace.prepare(&[&task.id]);
     task::update_task_as_human(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -290,7 +290,7 @@ fn other_status_changes_and_missing_ci_sweep_tasks_still_fail() {
     let task = filed_task(&workspace, "status change outside the benign race");
     let prepared = workspace.prepare(&[&task.id]);
     task::update_task_as_human(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Someday),

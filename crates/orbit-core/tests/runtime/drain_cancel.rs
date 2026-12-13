@@ -96,7 +96,7 @@ fn couple_pending_run(
         runtime.workspace_id().unwrap(),
     );
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Cancelled run delivery candidate".into(),
             plan: "Resume or settle after cancellation".into(),
@@ -113,7 +113,7 @@ fn couple_pending_run(
     let run = jobs
         .insert_job_run(job_id, 1, Utc::now(), run_input, None)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {
@@ -163,7 +163,7 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
             .insert_job_run("task_auto_pipeline", 1, Utc::now(), None, None)
             .unwrap();
         let task = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "Cancelled local drain candidate".into(),
                 plan: "Resume the existing candidate".into(),
@@ -173,7 +173,7 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
             },
         )
         .unwrap();
-        orbit_core::test_support::EngineHost::new(&runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -199,7 +199,7 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
         let reason = "host maintenance";
         let forced_runs = if stop_admissions {
             let stopped = orbit_core::app::run::stop_workspace_auto_admissions(
-                &runtime,
+                runtime.run(),
                 DrainAdmissionsStopRequest {
                     actor: "operator",
                     source: "fixture",
@@ -217,7 +217,7 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
             change.forced_runs.clone()
         } else {
             let cancelled = orbit_core::app::run::cancel_job_run_with_options_and_policy(
-                &runtime,
+                runtime.run(),
                 &parent.run_id,
                 "operator",
                 "fixture",
@@ -289,7 +289,7 @@ fn cancelling_run_moves_task_with_merged_pr_to_review_and_returns_unlanded_to_ba
     );
 
     let cancelled = orbit_core::app::run::cancel_job_run_with_options_and_policy(
-        &runtime,
+        runtime.run(),
         &merged_run,
         "resident",
         "orbit.pipeline.cancel",
@@ -326,7 +326,7 @@ fn cancelling_run_moves_task_with_merged_pr_to_review_and_returns_unlanded_to_ba
     );
 
     // Normal evidence-bound completion now reaches Done from Review.
-    let settled = task::settle_externally_merged_task(&runtime, &merged_task)
+    let settled = task::settle_externally_merged_task(runtime.run(), &merged_task)
         .expect("review task with merged PR settles to done");
     assert_eq!(settled.pr_number, 1034);
     assert_eq!(
@@ -348,7 +348,7 @@ fn cancelling_run_moves_task_with_merged_pr_to_review_and_returns_unlanded_to_ba
         },
     );
     orbit_core::app::run::cancel_job_run_with_options_and_policy(
-        &runtime,
+        runtime.run(),
         &open_run,
         "resident",
         "orbit.pipeline.cancel",
@@ -365,7 +365,7 @@ fn cancelling_run_moves_task_with_merged_pr_to_review_and_returns_unlanded_to_ba
     // Case 3: task has no PR at all -> still returns to Backlog.
     let (plain_task, plain_run) = couple_pending_run(&runtime, "task_pr_pipeline", None, None);
     orbit_core::app::run::cancel_job_run_with_options_and_policy(
-        &runtime,
+        runtime.run(),
         &plain_run,
         "resident",
         "orbit.pipeline.cancel",
@@ -386,7 +386,7 @@ fn cancelling_run_moves_task_with_merged_pr_to_review_and_returns_unlanded_to_ba
         couple_pending_run(&runtime, "task_pr_pipeline", Some(1036), None);
     *forge.fail_lookup.lock().unwrap() = true;
     orbit_core::app::run::cancel_job_run_with_options_and_policy(
-        &runtime,
+        runtime.run(),
         &error_run,
         "resident",
         "orbit.pipeline.cancel",
@@ -455,7 +455,7 @@ fn cancelling_run_ignores_linked_merged_pr_off_target_branch_or_unrelated_to_tas
 
     for (task_id, run_id) in [(&side_task, &side_run), (&other_task, &other_run)] {
         orbit_core::app::run::cancel_job_run_with_options_and_policy(
-            &runtime,
+            runtime.run(),
             run_id,
             "resident",
             "orbit.pipeline.cancel",
@@ -508,7 +508,7 @@ fn cancelling_run_ignores_linked_merged_pr_from_non_delivery_author() {
         .unwrap()
         .insert(1050, merged_pr(1050, &stranger_task, "someone-else"));
     orbit_core::app::run::cancel_job_run_with_options_and_policy(
-        &runtime,
+        runtime.run(),
         &stranger_run,
         "resident",
         "orbit.pipeline.cancel",
@@ -533,7 +533,7 @@ fn cancelling_run_ignores_linked_merged_pr_from_non_delivery_author() {
         .unwrap()
         .insert(1051, merged_pr(1051, &bot_task, "Orbit-Bot"));
     orbit_core::app::run::cancel_job_run_with_options_and_policy(
-        &runtime,
+        runtime.run(),
         &bot_run,
         "resident",
         "orbit.pipeline.cancel",
@@ -546,7 +546,7 @@ fn cancelling_run_ignores_linked_merged_pr_from_non_delivery_author() {
         task::get_task(runtime.stored(), &bot_task).unwrap().status,
         TaskStatus::Review
     );
-    task::settle_externally_merged_task(&runtime, &bot_task)
+    task::settle_externally_merged_task(runtime.run(), &bot_task)
         .expect("review task with delivery-author merge settles");
 }
 
@@ -592,7 +592,7 @@ fn cancelling_run_with_recorded_local_landing_moves_task_to_review() {
     state.record_pipeline_output("merge", merge_out);
     jobs.write_run_state(&run_id, &state).unwrap();
     for (step_index, target_id) in [(3, "commit"), (5, "merge")] {
-        orbit_core::test_support::EngineHost::new(&runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .complete_job_run_step(
                 &run_id,
                 &JobRunStepParams {
@@ -614,7 +614,7 @@ fn cancelling_run_with_recorded_local_landing_moves_task_to_review() {
     }
 
     orbit_core::app::run::cancel_job_run_with_options_and_policy(
-        &runtime,
+        runtime.run(),
         &run_id,
         "resident",
         "orbit.pipeline.cancel",

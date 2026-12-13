@@ -7,11 +7,11 @@ use orbit_types::task::DecisionApplyProvenance;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::task::TaskPluginApplyPort;
+use crate::runtime::Run;
 
 /// Binds task's decision apply step to the current workspace runtime.
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Run);
 
 impl TaskPluginApplyPort for TaskPort<'_> {
     fn plugin_enabled_in_workspace(&self, plugin: &str) -> Result<bool, OrbitError> {
@@ -29,15 +29,20 @@ impl TaskPluginApplyPort for TaskPort<'_> {
         decision: DecisionApplyProvenance,
     ) -> Result<Value, OrbitError> {
         let runtime = self.0;
-        if runtime.tool_registry().plugin_binding(tool).is_none() {
+        if runtime
+            .host()
+            .tool_registry()
+            .plugin_binding(tool)
+            .is_none()
+        {
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::PluginUnavailable,
                 format!("apply tool '{tool}' is not a plugin tool on this host"),
             ));
         }
-        let root = runtime.paths().repo_root.clone();
+        let root = runtime.base().paths().repo_root.clone();
         let mut session_context = ToolSessionContext {
-            workspace_id: runtime.workspace_id().ok(),
+            workspace_id: runtime.base().workspace_id().ok(),
             ..Default::default()
         };
         session_context
@@ -47,7 +52,7 @@ impl TaskPluginApplyPort for TaskPort<'_> {
             cwd: Some(root.to_string_lossy().into_owned()),
             workspace_root: Some(root),
             session_context: session_context.clone(),
-            proc_spawn_environment: Some(runtime.agent_environment(&[])),
+            proc_spawn_environment: Some(runtime.base().agent_environment(&[])),
             decision_apply: Some(decision.clone()),
             ..Default::default()
         };

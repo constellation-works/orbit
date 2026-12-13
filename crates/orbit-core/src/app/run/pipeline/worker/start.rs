@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// [ORB-11998] A routine-dispatched run declares the `.orbit` directory of
@@ -97,7 +98,7 @@ pub(crate) fn preflight_pipeline_worker_store(rt: &Base) -> Result<(), OrbitErro
 /// Continue a run this process already owns, after its previous image
 /// handed it over at an upgrade. The run keeps its start, owner and
 /// checkpoints; only steps that had not completed run again.
-pub(super) fn adopt_pipeline_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
+pub(super) fn adopt_pipeline_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
     let run = crate::app::run::show_job_run(rt, run_id)?;
     if run.state != JobRunState::Running || run.pid != Some(std::process::id()) {
         return Err(OrbitError::Execution(format!(
@@ -121,14 +122,14 @@ pub(super) fn adopt_pipeline_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), 
 /// Built per call: supervision is a short-lived unit of work, and a fresh
 /// one always reflects the runtime's current handles.
 pub(super) fn pipeline_worker_supervisor(
-    rt: &OrbitRuntime,
+    rt: &Run,
     strict_override: bool,
 ) -> PipelineWorkerSupervisor {
     // Tests substitute the worker program and must not reach the host's
     // service manager; the live containment test opts in on its own
     // supervisor.
-    let settings = rt.settings().worker_containment();
-    let env = rt.execution_env_policy().process_env();
+    let settings = rt.base().settings().worker_containment();
+    let env = rt.base().execution_env_policy().process_env();
     let inherited = env.orbit_worker_containment_strict();
     let strict = effective_strict_containment(settings.is_strict(), strict_override, inherited);
     let limits = if (cfg!(test) || worker_substituted_process_wide()) && !strict {
@@ -137,14 +138,17 @@ pub(super) fn pipeline_worker_supervisor(
         scope::WorkerLimits::from_settings(settings)
     };
     PipelineWorkerSupervisor::new(
-        rt.stores().job_run.clone(),
-        rt.stores().host_store().clone(),
-        rt.paths().clone(),
-        rt.event_log().clone(),
-        WorkerCommandConfig::for_paths(rt.paths(), rt.execution_env_policy().process_env())
-            .environment(rt.execution_env_policy().clone())
-            .contained(limits)
-            .strict_containment(strict),
+        rt.stored().stores().job_run.clone(),
+        rt.stored().stores().host_store().clone(),
+        rt.base().paths().clone(),
+        rt.base().event_log().clone(),
+        WorkerCommandConfig::for_paths(
+            rt.base().paths(),
+            rt.base().execution_env_policy().process_env(),
+        )
+        .environment(rt.base().execution_env_policy().clone())
+        .contained(limits)
+        .strict_containment(strict),
         Arc::new(rt.clone()),
     )
 }
@@ -155,11 +159,8 @@ pub(super) fn pipeline_worker_supervisor(
 /// supervisor records it against the child's PID and sets
 /// `ORBIT_WORKER_CONTEXT_REQUIRED`, so the child refuses to run if it
 /// cannot resolve that binding back out of host authority.
-pub(crate) fn spawn_claimed_leaf_worker(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<(), WorkerLaunchError> {
-    if !rt.role().is_worker() {
+pub(crate) fn spawn_claimed_leaf_worker(rt: &Run, run_id: &str) -> Result<(), WorkerLaunchError> {
+    if !rt.base().role().is_worker() {
         return Err(OrbitError::PolicyDenied(
             "a claimed leaf worker must be launched from a bound runtime".into(),
         )
@@ -169,7 +170,7 @@ pub(crate) fn spawn_claimed_leaf_worker(
 }
 
 pub(in crate::app::run::pipeline) fn spawn_pipeline_worker(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     actor: Option<&str>,
     strict_override: bool,
@@ -180,7 +181,7 @@ pub(in crate::app::run::pipeline) fn spawn_pipeline_worker(
 }
 
 pub(crate) fn finalize_pipeline_worker_startup_failure(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     message: &str,
     error_code: Option<&str>,

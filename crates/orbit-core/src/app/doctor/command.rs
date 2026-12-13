@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Warn when the volume holding `.orbit` has less than this many free bytes.
 pub(super) const DISK_WARN_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB
@@ -91,7 +92,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("pilot-notes", |probe| {
         const CHECK: &str = "pilot-notes";
         let runtime = probe.runtime;
-        let settings = runtime.pilot_note_settings();
+        let settings = runtime.base().pilot_note_settings();
         if settings.is_empty() {
             return check(
                 CHECK,
@@ -99,7 +100,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
                 "no [workflow.pilot_notes] configured".to_string(),
             );
         }
-        let branch = runtime.workspace_base_branch();
+        let branch = runtime.base().workspace_base_branch();
         let revision = match task::workspace_base_revision(runtime.base()) {
             Ok(revision) => revision,
             Err(reason) => {
@@ -123,7 +124,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         let mut findings = Vec::new();
         for (label, path) in settings.entries() {
             if let Err(reason) = crate::app::task::resolve_pilot_note_at(
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
                 &revision,
                 label,
                 path,
@@ -346,7 +347,7 @@ impl DoctorProbe {
     /// probe runs for the operator.
     pub fn run(
         &self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         env: &orbit_common::Env,
         deep: bool,
         host: &dyn Host,
@@ -370,7 +371,7 @@ impl DoctorProbe {
 /// whether the operator ran `orbit doctor`, the only run whose checks may make
 /// GitHub requests.
 pub(crate) struct Probe<'a> {
-    pub(crate) runtime: &'a OrbitRuntime,
+    pub(crate) runtime: &'a Run,
     pub(crate) env: &'a orbit_common::Env,
     pub(crate) deep: bool,
     pub(crate) host: &'a dyn Host,
@@ -484,14 +485,13 @@ pub(super) fn actionable_check(
 /// long-lived host those probes cost most of the read: the store-retention
 /// scan alone outran the federated fan-out budget.
 pub fn attention_workspace_doctor(
-    kernel: &crate::runtime::RuntimeKernel,
+    runtime: &Run,
     env: &Env,
     host: &dyn Host,
 ) -> Result<Vec<WorkspaceDoctorResult>, OrbitError> {
-    let runtime = crate::runtime::from_kernel(kernel.clone());
     Ok(WORKSPACE_PROBES
         .iter()
         .filter(|probe| !probe.is_slow())
-        .flat_map(|probe| probe.run(&runtime, env, false, host))
+        .flat_map(|probe| probe.run(runtime, env, false, host))
         .collect())
 }

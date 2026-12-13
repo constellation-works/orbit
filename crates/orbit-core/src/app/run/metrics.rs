@@ -21,7 +21,7 @@ impl<'a> Command<'a, ManagedExecutionCost> {
     /// Read execution costs in the given window.
     pub fn cost(window: MetricsWindow) -> Self {
         Self::new(Operation::command("run", "cost"), move |core| {
-            core.runtime().managed_execution_cost(window)
+            core.runtime().stored().managed_execution_cost(window)
         })
     }
 }

@@ -6,7 +6,6 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 use super::pipeline_actions::{invoke_and_wait, invoke_detached};
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::runtime_host::activity_tools;
 use crate::app::gc;
 use crate::app::resident;
@@ -14,6 +13,7 @@ use crate::app::run::attach_script_files;
 use crate::app::task;
 use crate::app::task::pilot as task_pilot;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
 use crate::unit::pull_drain;
 use crate::unit::{sweep_filing, workspace_auto};
@@ -40,7 +40,7 @@ fn owner_run_id(tool_context: &ToolContext) -> Option<&str> {
 }
 
 pub(crate) fn run_deterministic(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     config: &Value,
     input: &Value,
@@ -460,7 +460,7 @@ pub(crate) fn run_deterministic(
 /// grant re-read from its witness for this call, which is what bounds the
 /// programs the backend may spawn (§4.3) [ORB-13270].
 fn plugin_tool_call(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     config: &Value,
     input: &Value,
@@ -482,7 +482,7 @@ fn plugin_tool_call(
         .cloned()
         .unwrap_or_else(|| serde_json::json!({}));
 
-    let Some(binding) = runtime.tool_registry().plugin_binding(&tool_name) else {
+    let Some(binding) = runtime.host().tool_registry().plugin_binding(&tool_name) else {
         return Err(DispatchError::action_failed(
             action,
             format!(
@@ -511,6 +511,7 @@ fn plugin_tool_call(
     if let ToolCaller::DeterministicStep(step) = &mut tool_context.caller {
         let plugin = binding.provenance.name.clone();
         let installed = runtime
+            .stored()
             .stores()
             .host_store()
             .read()
@@ -518,7 +519,7 @@ fn plugin_tool_call(
             .map_err(|error| format!("cannot read the plugin record: {error}"));
         let programs = installed.and_then(|installed| {
             crate::runtime::plugin::grants::call_time_program_grants(
-                &runtime.global_root(),
+                &runtime.base().global_root(),
                 &plugin,
                 installed.as_ref(),
             )

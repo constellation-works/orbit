@@ -31,10 +31,10 @@ use std::collections::BTreeSet;
 
 use super::step_observation::{ReuseVerdict, StepContext, observe_with, reuse_verdict};
 use super::{completion, cursor_state_path, scheduler};
-use crate::OrbitRuntime;
 use crate::app::automation::condition::render_placeholders;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// How long a waiting step parks before the owner observes it again.
@@ -127,7 +127,7 @@ pub(crate) fn freeze_auto_task_run(
 
 /// The owner's observation of one step pass. Writes nothing.
 pub(crate) fn observe_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_id: &str,
     auto_task: &str,
@@ -242,21 +242,23 @@ pub(crate) fn park_run(
 /// instance, or one keyed mint after rechecking expiry, the definition and
 /// readiness.
 pub(crate) fn admit_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_id: &str,
 ) -> Result<AutoTaskAdmission, OrbitError> {
-    runtime.ensure_coordination_task_write_permitted()?;
+    runtime
+        .stored()
+        .ensure_coordination_task_write_permitted()?;
     // The sidecar lock the scheduler and manual mints hold. Its cursor is
     // neither read nor written: a job mint consumes no schedule slot.
-    let fence = cursor_state_path(&runtime.paths().state_dir);
+    let fence = cursor_state_path(&runtime.base().paths().state_dir);
     with_exclusive_file_lock(&fence, "auto-task cursor", || {
         admit_step_fenced(runtime, run_id, step_id)
     })
 }
 
 fn admit_step_fenced(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_id: &str,
 ) -> Result<AutoTaskAdmission, OrbitError> {
@@ -388,7 +390,7 @@ fn admit_step_fenced(
 /// restricts it. An unreadable parent holds rather than admits. History is
 /// read only for a task carrying an auto-task tag, as every mint does.
 pub(crate) fn step_bound_admission_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
 ) -> Option<String> {

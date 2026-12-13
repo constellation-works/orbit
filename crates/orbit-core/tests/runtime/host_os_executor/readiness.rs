@@ -13,7 +13,7 @@ fn mixed_host_lock_readiness() {
     );
     let second = add(&owner, "mixed-second-holder", Some("sol"), &[]).unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &owner,
+        owner.run(),
         "orbit.task.update",
         json!({"id": second.id, "status": "in-progress", "model": "codex"}),
     )
@@ -21,7 +21,7 @@ fn mixed_host_lock_readiness() {
     let second = task::get_task(owner.stored(), &second.id).unwrap();
     let holder = add(&owner, "mixed-holder", Some("sol"), &[]).unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &owner,
+        owner.run(),
         "orbit.task.update",
         json!({
             "id": holder.id, "status": "in-progress", "model": "codex",
@@ -30,7 +30,7 @@ fn mixed_host_lock_readiness() {
     .unwrap();
     let holder = task::get_task(owner.stored(), &holder.id).unwrap();
     let waiting = add(&owner, "mixed-waiter", Some("sol"), &["os:macos"]).unwrap();
-    orbit_core::adapter::tool_execution::run_tool(&owner,
+    orbit_core::adapter::tool_execution::run_tool(owner.run(),
             "orbit.task.update",
             json!({
                 "id": waiting.id, "context_files": [holder.context_files[0], second.context_files[0]], "model": "codex",
@@ -76,7 +76,7 @@ fn mixed_host_lock_readiness() {
     };
     let read = || {
         orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            &owner,
+            owner.run(),
             std::slice::from_ref(&waiting.id),
             None,
             50,
@@ -142,13 +142,13 @@ fn mixed_host_lock_readiness() {
     jobs.finalize_job_run(&run.run_id, JobRunState::Success, chrono::Utc::now(), None)
         .unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &owner,
+        owner.run(),
         "orbit.task.update",
         json!({"id": holder.id, "status": "backlog", "model": "codex"}),
     )
     .unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &owner,
+        owner.run(),
         "orbit.task.update",
         json!({"id": second.id, "status": "backlog", "model": "codex"}),
     )

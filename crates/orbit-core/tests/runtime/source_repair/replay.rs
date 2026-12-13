@@ -12,7 +12,7 @@ pub(super) fn lost_spawn_reply_reconciles_the_reserved_run_after_older_retries()
     let f = Fixture::new();
     // Historical retries are real store rows, with no workers or source effects.
     for _ in 0..5 {
-        let mut run = orbit_core::test_support::EngineHost::new(&f.runtime)
+        let mut run = orbit_core::test_support::EngineHost::new(f.runtime.run())
             .insert_job_run(
                 "task_pr_pipeline",
                 2,
@@ -38,7 +38,7 @@ pub(super) fn lost_spawn_reply_reconciles_the_reserved_run_after_older_retries()
         .to_string_lossy()
         .into_owned()]);
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request.clone(),
     )
@@ -58,7 +58,7 @@ pub(super) fn lost_spawn_reply_reconciles_the_reserved_run_after_older_retries()
     assert!(!history.iter().any(|e| e.event == "source_repair_linked"));
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request.clone(),
     )
@@ -70,14 +70,14 @@ pub(super) fn lost_spawn_reply_reconciles_the_reserved_run_after_older_retries()
         "a replay reconciles the stopped attempt without restarting it"
     );
     let again = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request,
     )
     .unwrap();
     assert_eq!(again["run_id"], replay["run_id"]);
     assert_eq!(
-        orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
+        orbit_core::app::run::job_history(f.runtime.run(), "task_pr_pipeline")
             .unwrap()
             .len(),
         7,

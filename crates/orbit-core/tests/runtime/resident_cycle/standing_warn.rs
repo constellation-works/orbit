@@ -545,7 +545,7 @@ fn landing_stop_for_pull(fx: &Fixture, number: u64) -> (String, String) {
         ..Default::default()
     });
     let request = task::raise_agent_decision_request(
-        &fx.runtime,
+        fx.runtime.run(),
         AgentDecisionRaise {
             task_id: holder.clone(),
             question: format!("Pull request #{number} failed its checks. What now?"),

@@ -148,7 +148,7 @@ fn try_file(
     if let Some(severity) = severity {
         input["min_severity"] = json!(severity);
     }
-    EngineHost::new(runtime).run_deterministic(
+    EngineHost::new(runtime.run()).run_deterministic(
         "file_dependabot_alert_tasks",
         &json!({}),
         &input,
@@ -157,7 +157,7 @@ fn try_file(
 }
 
 fn consolidate(runtime: &OrbitRuntime, apply: bool) -> Value {
-    EngineHost::new(runtime)
+    EngineHost::new(runtime.run())
         .run_deterministic(
             "consolidate_code_scanning_tasks",
             &json!({}),
@@ -172,7 +172,7 @@ fn filed_id(report: &Value) -> &str {
 }
 
 fn apply_update(runtime: &OrbitRuntime, task_id: &str, update: TaskAutomationUpdate) {
-    EngineHost::new(runtime)
+    EngineHost::new(runtime.run())
         .apply_task_automation_update(task_id, update)
         .unwrap();
 }
@@ -251,7 +251,7 @@ fn add_code_scanning_task(
     creation_decision: Option<TaskDecision>,
 ) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: description.into(),
@@ -297,7 +297,7 @@ fn item_ids(items: &Value) -> Vec<String> {
 
 fn add_backlog_task(runtime: &OrbitRuntime, title: &str, tags: Vec<String>) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             tags,
@@ -363,7 +363,7 @@ fn consolidation_retires_every_duplicate_alert_owner_once() {
             // Only the earlier duplicate carries this external dependency;
             // dependencies on replaced owners disappear.
             let source = task::add_task(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: format!("Historical alert {number}, owner {index}"),
                     description: default_legacy_desc(*number, "rust"),
@@ -765,7 +765,7 @@ fn rejected_source_uses_supersedes_before_legacy_consolidation_comments() {
         // No copied exact tag or matching prose: only the inbound relation
         // (or the old consolidation comment) can identify this owner.
         let owner = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "Replacement repair".into(),
                 relations: if typed { vec![rel] } else { Vec::new() },
@@ -1018,7 +1018,7 @@ fn held_code_alert(number: u64, rule: &str, path: &str, message: &str) -> Value 
 fn drift_frictions(runtime: &OrbitRuntime) -> Vec<Value> {
     let response =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime,
+            runtime.run(),
             "orbit.attention",
             json!({"kind": "friction_untriaged"}),
             None,
@@ -1519,7 +1519,7 @@ fn install_pr_delivery_run_with_evidence(
     )
     .unwrap();
     let args = Some(json!({"task_ids": [task_id]}));
-    let mut run = EngineHost::new(runtime)
+    let mut run = EngineHost::new(runtime.run())
         .insert_job_run("fixture_delivery", 1, chrono::Utc::now(), args, None)
         .unwrap();
     run.state = JobRunState::Success;
@@ -1993,7 +1993,7 @@ fn group_task_in_shape(runtime: &OrbitRuntime, snapshot: Value, shape: GroupShap
         .then_some(decision)
         .flatten();
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: task.title,
             description: task.description,

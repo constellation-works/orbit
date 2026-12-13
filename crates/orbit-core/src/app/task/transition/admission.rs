@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Lifecycle half of workflow admission: is this task's *status* one a
 /// workflow may start from?
@@ -28,7 +29,7 @@ use crate::app::task;
 /// standing approval. Callers re-ask this question at the dispatch and
 /// start boundaries so a withdrawal that lands during the wait wins.
 pub(crate) fn ensure_task_can_enter_workflow_as_system(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     workflow: &str,
 ) -> Result<Task, OrbitError> {
@@ -40,7 +41,7 @@ pub(crate) fn ensure_task_can_enter_workflow_as_system(
 /// ship's operator override passes false, and it records the override
 /// before its run starts.
 pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     workflow: &str,
     honour_schedule: bool,
@@ -71,7 +72,7 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
                 if let Some(wait) = hold.wait_on(
                     &task,
                     crate::runtime::host_os(rt.base()),
-                    rt.automation_machine_identity(),
+                    rt.stored().automation_machine_identity(),
                 ) {
                     return Err(OrbitError::InvalidInput(wait));
                 }
@@ -117,11 +118,11 @@ pub(crate) fn workflow_admissible_statuses() -> [TaskStatus; 2] {
 /// decided when the task is created (or when an operator clears the field),
 /// so admission reads `task.crew` and never writes it.
 pub(crate) fn admit_task_for_workflow_as_system(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     workflow: &str,
 ) -> Result<Task, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let workflow = workflow.trim();
     let workflow = if workflow.is_empty() {
         "workflow"
@@ -135,11 +136,7 @@ pub(crate) fn admit_task_for_workflow_as_system(
 
 /// Admit under the per-task write lock: start a `backlog` task, or
 /// return an already started one unchanged.
-fn admit_task_for_workflow_locked(
-    rt: &OrbitRuntime,
-    id: &str,
-    workflow: &str,
-) -> Result<Task, OrbitError> {
+fn admit_task_for_workflow_locked(rt: &Run, id: &str, workflow: &str) -> Result<Task, OrbitError> {
     let task = ensure_task_can_enter_workflow_as_system(rt, id, workflow)?;
 
     if task.status == TaskStatus::InProgress {
@@ -151,7 +148,7 @@ fn admit_task_for_workflow_locked(
     // it under the store's per-task lock. Without the compare-and-set a
     // withdrawal landing in that gap would be overwritten by a `backlog`
     // snapshot taken before it — exactly how an archived task was restarted.
-    let updated = rt.stores().task_records().update(
+    let updated = rt.stored().stores().task_records().update(
         id,
         StoreTaskUpdateParams {
             actor: SYSTEM_ACTOR_LABEL.to_string(),

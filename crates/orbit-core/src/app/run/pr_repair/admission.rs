@@ -21,10 +21,10 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
-use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 use crate::runtime::engine::crew::enforce_crew_allowlist;
 use crate::unit::crew_pool::{self, complexity_crews_key, random_crew_ticket};
 
@@ -44,7 +44,7 @@ fn host_for_run<'a, P: EngineHostPort>(port: &'a P, bound_run_id: Option<&str>) 
 /// runs. A pool the run's allowlist, the configured crews or this host
 /// cannot serve refuses the repair; nothing escalates to another pool.
 pub(crate) fn admit_pr_auto_fix(
-    rt: &OrbitRuntime,
+    rt: &Run,
     bound_run_id: Option<&str>,
     request: &PrAutoFixRequest,
 ) -> Result<PrAutoFixAdmission, OrbitError> {
@@ -71,7 +71,7 @@ pub(crate) fn admit_pr_auto_fix(
         &mut random_crew_ticket,
     )
     .and_then(|crew| {
-        let allowlist = rt.crew_allowlist_from_input(&draw_input)?;
+        let allowlist = rt.host().crew_allowlist_from_input(&draw_input)?;
         let origin = format!("`{PR_AUTO_FIX_CREWS_KEY}`");
         enforce_crew_allowlist(allowlist.as_ref(), &crew, &origin)?;
         Ok(crew)
@@ -84,6 +84,7 @@ pub(crate) fn admit_pr_auto_fix(
         }
     };
     let crew_source = rt
+        .stored()
         .stores()
         .jobs()
         .read_run_state(&request.run_id)?
@@ -108,44 +109,49 @@ pub(crate) fn admit_pr_auto_fix(
         run_id: &request.run_id,
     };
     let mut decision = None;
-    rt.stores().tasks().with_task_write_lock(primary, &mut || {
-        let history = task::get_task_history(rt.stored(), primary)?;
-        let attempts = pr_auto_fix_attempts(&history, &request.pr_number);
-        // An earlier run's attempt on this head that ended without
-        // publishing a new head leaves the head repairable.
-        let ended = |attempt: &orbit_types::workflow::PrAutoFixAttempt| {
-            matches!(
-                rt.stores().jobs().get_job_run(&attempt.run_id),
-                Ok(Some(run)) if run.state.is_terminal()
-            )
-        };
-        let source_repairs = source_repairs_reserved(&history, &request.pr_number)?;
-        let decided = decide_pr_auto_fix_settled(
-            &attempts,
-            &claim,
-            PR_AUTO_FIX_BUDGET.saturating_sub(source_repairs),
-            &crew.name,
-            &crew_source,
-            &ended,
-        );
-        if let PrAutoFixDecision::Admit(attempt) = &decided {
-            let note = serde_json::to_string(attempt).map_err(|error| {
-                OrbitError::Execution(format!("auto-fix attempt could not be recorded: {error}"))
-            })?;
-            host_for_run(rt, bound_run_id).apply_task_automation_update(
-                primary,
-                TaskAutomationUpdate {
-                    append_history: vec![
-                        TaskHistoryEntry::new(Utc::now(), "system", PR_AUTO_FIX_ADMITTED_EVENT)
-                            .with_note(Some(note)),
-                    ],
-                    ..TaskAutomationUpdate::default()
-                },
-            )?;
-        }
-        decision = Some((decided, source_repairs));
-        Ok(())
-    })?;
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(primary, &mut || {
+            let history = task::get_task_history(rt.stored(), primary)?;
+            let attempts = pr_auto_fix_attempts(&history, &request.pr_number);
+            // An earlier run's attempt on this head that ended without
+            // publishing a new head leaves the head repairable.
+            let ended = |attempt: &orbit_types::workflow::PrAutoFixAttempt| {
+                matches!(
+                    rt.stored().stores().jobs().get_job_run(&attempt.run_id),
+                    Ok(Some(run)) if run.state.is_terminal()
+                )
+            };
+            let source_repairs = source_repairs_reserved(&history, &request.pr_number)?;
+            let decided = decide_pr_auto_fix_settled(
+                &attempts,
+                &claim,
+                PR_AUTO_FIX_BUDGET.saturating_sub(source_repairs),
+                &crew.name,
+                &crew_source,
+                &ended,
+            );
+            if let PrAutoFixDecision::Admit(attempt) = &decided {
+                let note = serde_json::to_string(attempt).map_err(|error| {
+                    OrbitError::Execution(format!(
+                        "auto-fix attempt could not be recorded: {error}"
+                    ))
+                })?;
+                host_for_run(rt, bound_run_id).apply_task_automation_update(
+                    primary,
+                    TaskAutomationUpdate {
+                        append_history: vec![
+                            TaskHistoryEntry::new(Utc::now(), "system", PR_AUTO_FIX_ADMITTED_EVENT)
+                                .with_note(Some(note)),
+                        ],
+                        ..TaskAutomationUpdate::default()
+                    },
+                )?;
+            }
+            decision = Some((decided, source_repairs));
+            Ok(())
+        })?;
     let (decision, source_repairs) = decision.ok_or_else(|| {
         OrbitError::Execution("auto-fix admission did not run under the task lock".to_string())
     })?;
@@ -157,7 +163,7 @@ pub(crate) fn admit_pr_auto_fix(
 
 /// Reserve infrastructure recovery without drawing or invoking a crew.
 pub(crate) fn admit_pr_infrastructure(
-    rt: &OrbitRuntime,
+    rt: &Run,
     bound_run_id: Option<&str>,
     execution: &str,
     task_ids: &[String],
@@ -177,30 +183,33 @@ pub(crate) fn admit_pr_infrastructure(
         ));
     };
     let mut decision = None;
-    rt.stores().tasks().with_task_write_lock(primary, &mut || {
-        let history = task::get_task_history(rt.stored(), primary)?;
-        let admitted = decide_pr_infrastructure(&history, execution, evidence);
-        if let PrInfrastructureAdmission::Reserved(reservation) = &admitted {
-            let note = serde_json::to_string(reservation)
-                .map_err(|error| OrbitError::Execution(error.to_string()))?;
-            host_for_run(rt, bound_run_id).apply_task_automation_update(
-                primary,
-                TaskAutomationUpdate {
-                    append_history: vec![
-                        TaskHistoryEntry::new(
-                            Utc::now(),
-                            "system",
-                            PR_INFRASTRUCTURE_RESERVED_EVENT,
-                        )
-                        .with_note(Some(note)),
-                    ],
-                    ..TaskAutomationUpdate::default()
-                },
-            )?;
-        }
-        decision = Some(admitted);
-        Ok(())
-    })?;
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(primary, &mut || {
+            let history = task::get_task_history(rt.stored(), primary)?;
+            let admitted = decide_pr_infrastructure(&history, execution, evidence);
+            if let PrInfrastructureAdmission::Reserved(reservation) = &admitted {
+                let note = serde_json::to_string(reservation)
+                    .map_err(|error| OrbitError::Execution(error.to_string()))?;
+                host_for_run(rt, bound_run_id).apply_task_automation_update(
+                    primary,
+                    TaskAutomationUpdate {
+                        append_history: vec![
+                            TaskHistoryEntry::new(
+                                Utc::now(),
+                                "system",
+                                PR_INFRASTRUCTURE_RESERVED_EVENT,
+                            )
+                            .with_note(Some(note)),
+                        ],
+                        ..TaskAutomationUpdate::default()
+                    },
+                )?;
+            }
+            decision = Some(admitted);
+            Ok(())
+        })?;
     decision.ok_or_else(|| {
         OrbitError::Execution("infrastructure admission did not execute under the task lock".into())
     })
@@ -209,7 +218,7 @@ pub(crate) fn admit_pr_infrastructure(
 /// Persist before any base-update mutation, using the same owner task lock
 /// for inherited failures and missing workflow emission.
 pub(crate) fn admit_pr_base_update(
-    rt: &OrbitRuntime,
+    rt: &Run,
     bound_run_id: Option<&str>,
     task_ids: &[String],
     request: &orbit_types::workflow::PrBaseUpdateReservation,
@@ -218,7 +227,7 @@ pub(crate) fn admit_pr_base_update(
 }
 
 pub(crate) fn admit_handoff_base_update(
-    rt: &OrbitRuntime,
+    rt: &Run,
     handoff_id: &str,
     request: &orbit_types::workflow::PrBaseUpdateReservation,
 ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
@@ -244,7 +253,7 @@ pub(crate) fn admit_handoff_base_update(
             &rt.engine_host(),
             "pr.status",
             serde_json::json!({
-                "workspace_path":rt.paths().repo_root,"pr":request.pr_number,
+                "workspace_path":rt.base().paths().repo_root,"pr":request.pr_number,
             }),
         )?;
         let status = orbit_engine::PullRequestStatus::from_status_response(&response);
@@ -254,8 +263,8 @@ pub(crate) fn admit_handoff_base_update(
             ));
         }
         orbit_engine::verify_handoff_pull_request_head(
-            rt.env(),
-            &rt.paths().repo_root,
+            rt.base().env(),
+            &rt.base().paths().repo_root,
             &accepted.handoff.candidate,
             &status,
         )?;
@@ -263,7 +272,7 @@ pub(crate) fn admit_handoff_base_update(
     let observation = orbit_store::contract::HandoffObservation {
         candidate: accepted.handoff.candidate.clone(),
         footprint_widening: accepted.handoff.footprint_widening.clone(),
-        required_commands: rt.workflow_required_validation_commands().to_vec(),
+        required_commands: rt.base().workflow_required_validation_commands().to_vec(),
         owner_completion_authority: crate::app::port::JobDrain(rt).handoff_completion_authority(),
         review: None,
         known_red: vec![],
@@ -289,7 +298,7 @@ pub(crate) fn admit_handoff_base_update(
 }
 
 fn reserve_pr_base_update(
-    rt: &OrbitRuntime,
+    rt: &Run,
     bound_run_id: Option<&str>,
     task_ids: &[String],
     request: &orbit_types::workflow::PrBaseUpdateReservation,
@@ -308,27 +317,34 @@ fn reserve_pr_base_update(
         .min()
         .ok_or_else(|| OrbitError::InvalidInput("no owning task for base update".into()))?;
     let mut decision = None;
-    rt.stores().tasks().with_task_write_lock(primary, &mut || {
-        let admitted =
-            decide_pr_base_update(&task::get_task_history(rt.stored(), primary)?, request);
-        if matches!(admitted, PrBaseUpdateAdmission::Reserved) {
-            host_for_run(rt, bound_run_id).apply_task_automation_update(
-                primary,
-                TaskAutomationUpdate {
-                    append_history: vec![
-                        TaskHistoryEntry::new(Utc::now(), "system", PR_BASE_UPDATE_RESERVED_EVENT)
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(primary, &mut || {
+            let admitted =
+                decide_pr_base_update(&task::get_task_history(rt.stored(), primary)?, request);
+            if matches!(admitted, PrBaseUpdateAdmission::Reserved) {
+                host_for_run(rt, bound_run_id).apply_task_automation_update(
+                    primary,
+                    TaskAutomationUpdate {
+                        append_history: vec![
+                            TaskHistoryEntry::new(
+                                Utc::now(),
+                                "system",
+                                PR_BASE_UPDATE_RESERVED_EVENT,
+                            )
                             .with_note(Some(
                                 serde_json::to_string(request)
                                     .map_err(|e| OrbitError::Execution(e.to_string()))?,
                             )),
-                    ],
-                    ..Default::default()
-                },
-            )?;
-        }
-        decision = Some(admitted);
-        Ok(())
-    })?;
+                        ],
+                        ..Default::default()
+                    },
+                )?;
+            }
+            decision = Some(admitted);
+            Ok(())
+        })?;
     decision.ok_or_else(|| {
         OrbitError::Execution("base update admission did not run under the task lock".into())
     })
@@ -336,7 +352,7 @@ fn reserve_pr_base_update(
 
 /// Reserve the shared retry while holding owner/claim admission.
 pub(crate) fn admit_ci_rerun(
-    rt: &OrbitRuntime,
+    rt: &Run,
     bound_run_id: Option<&str>,
     task_ids: &[String],
     handoff_id: Option<&str>,
@@ -344,7 +360,7 @@ pub(crate) fn admit_ci_rerun(
     now_ms: u64,
 ) -> Result<orbit_types::workflow::CiRerunAdmission, OrbitError> {
     use orbit_types::workflow::{CiRerunAdmission, CiRerunRefusal, decide_ci_rerun_with_policy};
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     if rt.stored().task().held_by_owner() {
         return Ok(CiRerunAdmission::Refused(
             CiRerunRefusal::RequiresOwningHost,
@@ -381,7 +397,10 @@ pub(crate) fn admit_ci_rerun(
             let response = orbit_engine::HostEnvironment::run_private_vcs_operation(
                 &rt.engine_host(),
                 "pr.status",
-                serde_json::json!({"workspace_path":rt.paths().repo_root,"pr":plan.pr_number}),
+                serde_json::json!({
+                    "workspace_path": rt.base().paths().repo_root,
+                    "pr": plan.pr_number,
+                }),
             )?;
             let status = orbit_engine::PullRequestStatus::from_status_response(&response);
             if status.head_sha.as_deref() != Some(&plan.head_sha) {
@@ -390,8 +409,8 @@ pub(crate) fn admit_ci_rerun(
                 ));
             }
             orbit_engine::verify_handoff_pull_request_head(
-                rt.env(),
-                &rt.paths().repo_root,
+                rt.base().env(),
+                &rt.base().paths().repo_root,
                 candidate,
                 &status,
             )?;
@@ -399,7 +418,7 @@ pub(crate) fn admit_ci_rerun(
         let observation = orbit_store::contract::HandoffObservation {
             candidate: candidate.clone(),
             footprint_widening: accepted.handoff.footprint_widening.clone(),
-            required_commands: rt.workflow_required_validation_commands().to_vec(),
+            required_commands: rt.base().workflow_required_validation_commands().to_vec(),
             owner_completion_authority: crate::app::port::JobDrain(rt)
                 .handoff_completion_authority(),
             review: None,
@@ -427,42 +446,45 @@ pub(crate) fn admit_ci_rerun(
         .min()
         .ok_or_else(|| OrbitError::InvalidInput("CI retry has no owning task".into()))?;
     let mut decision = None;
-    rt.stores().tasks().with_task_write_lock(primary, &mut || {
-        if task::get_task(rt.stored(), primary)?.status.is_terminal() {
-            decision = Some(CiRerunAdmission::Refused(
-                CiRerunRefusal::OwningTaskTerminal,
-            ));
-            return Ok(());
-        }
-        let admitted = decide_ci_rerun_with_policy(
-            &task::get_task_history(rt.stored(), primary)?,
-            plan,
-            crate::runtime::pr_config(rt.base()).ci_infrastructure_retry,
-            now_ms,
-        );
-        if matches!(admitted, CiRerunAdmission::Reserved) {
-            host_for_run(rt, bound_run_id).apply_task_automation_update(
-                primary,
-                TaskAutomationUpdate {
-                    append_history: vec![
-                        plan.reservation_entry(
-                            chrono::DateTime::from_timestamp_millis(
-                                i64::try_from(now_ms).map_err(|_| {
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(primary, &mut || {
+            if task::get_task(rt.stored(), primary)?.status.is_terminal() {
+                decision = Some(CiRerunAdmission::Refused(
+                    CiRerunRefusal::OwningTaskTerminal,
+                ));
+                return Ok(());
+            }
+            let admitted = decide_ci_rerun_with_policy(
+                &task::get_task_history(rt.stored(), primary)?,
+                plan,
+                crate::runtime::pr_config(rt.base()).ci_infrastructure_retry,
+                now_ms,
+            );
+            if matches!(admitted, CiRerunAdmission::Reserved) {
+                host_for_run(rt, bound_run_id).apply_task_automation_update(
+                    primary,
+                    TaskAutomationUpdate {
+                        append_history: vec![
+                            plan.reservation_entry(
+                                chrono::DateTime::from_timestamp_millis(
+                                    i64::try_from(now_ms).map_err(|_| {
+                                        OrbitError::InvalidInput("invalid CI retry clock".into())
+                                    })?,
+                                )
+                                .ok_or_else(|| {
                                     OrbitError::InvalidInput("invalid CI retry clock".into())
                                 })?,
-                            )
-                            .ok_or_else(|| {
-                                OrbitError::InvalidInput("invalid CI retry clock".into())
-                            })?,
-                        ),
-                    ],
-                    ..Default::default()
-                },
-            )?;
-        }
-        decision = Some(admitted);
-        Ok(())
-    })?;
+                            ),
+                        ],
+                        ..Default::default()
+                    },
+                )?;
+            }
+            decision = Some(admitted);
+            Ok(())
+        })?;
     decision.ok_or_else(|| {
         OrbitError::Execution("CI retry admission did not run under the task lock".into())
     })

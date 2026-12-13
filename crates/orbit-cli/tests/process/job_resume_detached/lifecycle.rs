@@ -68,7 +68,7 @@ impl Delivery {
             "job_run_id": run, "workspace_path": cli.repo, "pr_number": "42",
             "head": "orbit/candidate", "published_head_sha": "candidate-sha", "base": "agent-main"
         });
-        let run_record = orbit_core::app::run::show_job_run(&runtime, &run).unwrap();
+        let run_record = orbit_core::app::run::show_job_run(runtime.run(), &run).unwrap();
         let worktree_path = orbit_core::test_support::fixture_engine::run_worktree_paths(
             &orbit_common::Env::capture(),
             &cli.repo,
@@ -91,7 +91,7 @@ impl Delivery {
         state.record_step(3, JobRunState::Success, Some(Value::Null), None);
         state.record_pipeline_output("promote_no_diff", Value::Null);
         orbit_core::app::run::write_run_state(runtime.stored(), &run, &state).unwrap();
-        orbit_core::test_support::EngineHost::new(&runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .apply_task_automation_update(&task, TaskAutomationUpdate {
             status: Some(TaskStatus::InProgress), job_run_id: Some(run.clone()),
             execution_summary: Some("Outcome: success\nImplemented the delivery fixture and validated its output.".into()),
@@ -127,7 +127,7 @@ impl Delivery {
 
     fn action(&self, action: &str) -> Result<Value, orbit_common::OrbitError> {
         execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
             action,
             &json!({}),
             &self.input,
@@ -142,7 +142,7 @@ impl Delivery {
         let mut input = self.input.clone();
         input.as_object_mut().unwrap().remove("base");
         let output = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
             "pr_promote",
             &json!({}),
             &input,
@@ -181,7 +181,7 @@ impl Delivery {
 
     /// A system failure-handoff block. `note` must carry the producer's `: run=<id>,` field.
     fn block_handoff(&self, event: &str, note: &str) {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 &self.task,
                 TaskAutomationUpdate {
@@ -197,7 +197,7 @@ impl Delivery {
 
     fn block(&self, run: &str) {
         task::apply_final_recovery(
-            &self.runtime,
+            self.runtime.run(),
             &FinalRecoveryRequest {
                 task_id: self.task.clone(),
                 run_id: run.into(),
@@ -256,7 +256,7 @@ impl Delivery {
             );
             std::thread::sleep(Duration::from_millis(100));
         }
-        let completed = orbit_core::app::run::show_job_run(&self.runtime, &run).unwrap();
+        let completed = orbit_core::app::run::show_job_run(self.runtime.run(), &run).unwrap();
         assert_eq!(completed.retry_source_run_id.as_deref(), Some(source));
         // The terminal run write precedes task cleanup. Wait for the worker
         // to finish that cleanup before asserting task status or history;
@@ -426,7 +426,7 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
     for case in ["failed", "interrupted", "superseded"] {
         let fx = Delivery::new();
         fx.skip_promotion();
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .apply_task_automation_update(
                 &fx.task,
                 orbit_core::test_support::fixture_engine::blocked_workflow_failure_update(
@@ -464,7 +464,7 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
         );
         // An earlier attempt changed this binding. Resume must restore the
         // checkpoint batch and couple this already-in-progress task as well.
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .apply_task_automation_update(
                 &companion,
                 TaskAutomationUpdate {
@@ -521,7 +521,7 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
                     None,
                     &json!({"task_ids": [fx.task]}),
                 );
-                orbit_core::test_support::EngineHost::new(&fx.runtime)
+                orbit_core::test_support::EngineHost::new(fx.runtime.run())
                     .apply_task_automation_update(
                         &fx.task,
                         TaskAutomationUpdate {
@@ -618,7 +618,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
             fx.promote();
         }
         if case == "early" {
-            orbit_core::test_support::EngineHost::new(&fx.runtime)
+            orbit_core::test_support::EngineHost::new(fx.runtime.run())
                 .apply_task_automation_update(
                     &fx.task,
                     orbit_core::test_support::fixture_engine::blocked_workflow_failure_update(
@@ -676,7 +676,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                     (case != "unrelated").then_some(fx.run.as_str()),
                     &json!({"task_ids":[fx.task]}),
                 );
-                orbit_core::test_support::EngineHost::new(&fx.runtime)
+                orbit_core::test_support::EngineHost::new(fx.runtime.run())
                     .apply_task_automation_update(
                         &fx.task,
                         TaskAutomationUpdate {
@@ -687,7 +687,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                     )
                     .unwrap();
                 if case == "superseding_review" {
-                    orbit_core::test_support::EngineHost::new(&fx.runtime)
+                    orbit_core::test_support::EngineHost::new(fx.runtime.run())
                         .apply_task_automation_update(
                             &fx.task,
                             TaskAutomationUpdate {
@@ -701,7 +701,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                 fx.fail(other);
             }
             "manual_block" => {
-                orbit_core::test_support::EngineHost::new(&fx.runtime)
+                orbit_core::test_support::EngineHost::new(fx.runtime.run())
                     .apply_task_automation_update(
                         &fx.task,
                         TaskAutomationUpdate {
@@ -711,7 +711,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                     )
                     .unwrap();
                 orbit_core::adapter::tool_execution::run_tool(
-                    &fx.runtime,
+                    fx.runtime.run(),
                     "orbit.task.update",
                     json!({
                         "id":fx.task,"status":"blocked","model":"codex",
@@ -723,14 +723,14 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
             "proposed" | "archived" | "someday" => {
                 if case != "archived" {
                     orbit_core::adapter::tool_execution::run_tool(
-                        &fx.runtime,
+                        fx.runtime.run(),
                         "orbit.task.update",
                         json!({"id":fx.task,"status":"backlog","model":"codex"}),
                     )
                     .unwrap();
                 }
                 orbit_core::adapter::tool_execution::run_tool(
-                    &fx.runtime,
+                    fx.runtime.run(),
                     "orbit.task.update",
                     json!({"id":fx.task,"status":case,"model":"codex","note":"Withdraw delivery."}),
                 )
@@ -796,7 +796,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
         let retry = fx.resume(&fx.run, if not_promotable { "held" } else { "failed" });
         if not_promotable {
             assert_eq!(
-                orbit_core::app::run::show_job_run(&fx.runtime, &retry)
+                orbit_core::app::run::show_job_run(fx.runtime.run(), &retry)
                     .unwrap()
                     .steps
                     .last()
@@ -892,7 +892,7 @@ fn resume_preserves_promotion_across_non_completion_tails() {
         }
         if case == "manual_block" {
             orbit_core::adapter::tool_execution::run_tool(
-                &fx.runtime,
+                fx.runtime.run(),
                 "orbit.task.update",
                 json!({
                     "id": fx.task, "status": "blocked", "model": "codex",

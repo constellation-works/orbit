@@ -24,11 +24,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::TaskRecordUpdateParams;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::FINDING_VERIFICATION_JOB;
 use crate::app::task::InspectionPool;
 use crate::app::task::{TaskCrewPoolPort, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The actor every verdict write is attributed to.
@@ -325,7 +325,7 @@ pub(crate) struct VerifierAssignment {
 /// draws the same crew. `Ok(None)` when no tier from `tier` upward has an
 /// inspection-capable member with a ticket.
 pub(crate) fn draw_finding_verifier(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     tier: TaskComplexity,
     avoid: &[&str],

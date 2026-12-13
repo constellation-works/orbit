@@ -33,14 +33,14 @@ use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::OrbitRuntime;
 use crate::app::run::WorkerLaunchError;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::unit::pull_drain::{
     PullLauncher, PullPeer, PullTransportPort, leaf_attribution, recorded_base_no_longer_red,
 };
 
-impl PullTransportPort for OrbitRuntime {
+impl PullTransportPort for Run {
     fn follower_pull_peer(
         &self,
         transport: Arc<dyn DrainOwnerTransport>,
@@ -279,12 +279,12 @@ impl PullPeer for RoutedPullPeer<'_> {
 ///
 /// [`bound_runtime`]: LeafPullLauncher::bound_runtime
 struct LeafPullLauncher<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
 }
 
 impl LeafPullLauncher<'_> {
     /// This runtime, bound to the admission's claim and leaf run.
-    fn bound_runtime(&self, admission: &LocalPullAdmission) -> Result<OrbitRuntime, OrbitError> {
+    fn bound_runtime(&self, admission: &LocalPullAdmission) -> Result<Run, OrbitError> {
         let claim = admission
             .receipt
             .as_ref()
@@ -311,7 +311,9 @@ impl LeafPullLauncher<'_> {
             bound_run_id,
         };
         let coordinator = self.coordinator(&admission.destination)?;
-        crate::runtime::with_worker_invocation(self.runtime.clone(), invocation, coordinator)
+        let shell = crate::runtime::from_run(self.runtime.clone());
+        crate::runtime::with_worker_invocation(shell, invocation, coordinator)
+            .map(crate::runtime::into_run)
     }
 
     /// Where the bound worker's coordination goes: this process when it is
@@ -322,10 +324,11 @@ impl LeafPullLauncher<'_> {
         &self,
         destination: &PullDestination,
     ) -> Result<Arc<dyn orbit_tools::OwnerCoordinator>, OrbitError> {
-        if self.runtime.automation_machine_identity() == Some(destination.owner_machine_id.as_str())
+        if self.runtime.stored().automation_machine_identity()
+            == Some(destination.owner_machine_id.as_str())
         {
             return Ok(Arc::new(LocalOwnerCoordinator {
-                runtime: crate::runtime::without_worker_routing(self.runtime),
+                runtime: self.runtime.without_worker_routing(),
             }));
         }
         self.runtime
@@ -342,12 +345,13 @@ impl LeafPullLauncher<'_> {
 
 impl PullLauncher for LeafPullLauncher<'_> {
     fn base_no_longer_red(&self, hold: &orbit_types::workflow::BaselineRedHold) -> Option<String> {
-        recorded_base_no_longer_red(self.runtime, &self.runtime.paths().repo_root, hold)
+        recorded_base_no_longer_red(self.runtime, &self.runtime.base().paths().repo_root, hold)
     }
 
     fn launch(&self, admission: &LocalPullAdmission) -> Result<(), WorkerLaunchError> {
         let bound = self.bound_runtime(admission)?;
         let run_id = bound
+            .base()
             .role()
             .claimed_run()
             .map(str::to_owned)
@@ -366,6 +370,7 @@ impl PullLauncher for LeafPullLauncher<'_> {
             .ok_or_else(|| refused("cancelling a queued leaf requires a created leaf run"))?;
         let state = self
             .runtime
+            .stored()
             .stores()
             .jobs()
             .get_job_run(run_id)?
@@ -397,7 +402,7 @@ impl PullLauncher for LeafPullLauncher<'_> {
 /// the owner is reachable without a network hop, so routed coordination calls
 /// execute against this same workspace under the worker's own capability.
 struct LocalOwnerCoordinator {
-    runtime: OrbitRuntime,
+    runtime: Run,
 }
 
 impl orbit_tools::OwnerCoordinator for LocalOwnerCoordinator {

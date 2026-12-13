@@ -10,8 +10,9 @@ use super::{Command, Operation};
 use crate::app::run::{JOB_FAILURE_STREAK_WARN, JobFailureStreak, JobRunListParams};
 use crate::app::run::{JobCatalogEntry, JobCatalogFilter};
 use crate::app::run::{JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run};
+use crate::runtime::Run;
 use crate::runtime::Stored;
-use crate::{JobRun, OrbitError, OrbitRuntime, PipelineInvokeResult};
+use crate::{JobRun, OrbitError, PipelineInvokeResult};
 
 pub struct JobRunsPage {
     pub items: Vec<Value>,
@@ -99,7 +100,7 @@ impl<'a> Command<'a, JobRunsPage> {
 
 /// Workspace-specific projection of the runs that survive a fleet-wide merge.
 pub struct FleetProjection {
-    runtime: OrbitRuntime,
+    runtime: Run,
     titles: BTreeMap<String, String>,
 }
 

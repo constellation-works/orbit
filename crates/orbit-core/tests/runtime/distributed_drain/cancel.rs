@@ -101,7 +101,7 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
         }
         let claim_before = pair.owner_claim_for_leaf(&leaf);
         let locks_before = orbit_core::adapter::tool_execution::run_tool(
-            &pair.wire.owner,
+            pair.wire.owner.run(),
             "orbit.task.locks",
             json!({}),
         )
@@ -117,7 +117,7 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
         );
 
         let error = orbit_core::app::run::cancel_job_run_with_reason(
-            &pair.follower,
+            pair.follower.run(),
             &leaf,
             "operator",
             "fixture",
@@ -144,7 +144,7 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
         }
         assert_eq!(
             orbit_core::adapter::tool_execution::run_tool(
-                &pair.wire.owner,
+                pair.wire.owner.run(),
                 "orbit.task.locks",
                 json!({})
             )
@@ -170,14 +170,14 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
             "UPDATE v2_audit_events SET schema_version = 1, payload_json = ?1 WHERE event_id = ?2 AND run_id = ?3",
             rusqlite::params![restored.to_string(), event_id, leaf],
         ).unwrap(), 1);
-        let cancelled = orbit_core::app::run::cancel_job_run(&pair.follower, &leaf).unwrap();
+        let cancelled = orbit_core::app::run::cancel_job_run(pair.follower.run(), &leaf).unwrap();
         assert_eq!(cancelled.outcome, JobRunCancelOutcome::Cancelled);
         assert_eq!(cancelled.signal_outcome.as_deref(), Some("already_exited"));
         assert_eq!(pair.run_state(&leaf), JobRunState::Cancelled);
         assert_eq!(pair.admission(&leaf).phase, LocalPullPhase::Settled);
         assert!(!pair.wire.calls("orbit.drain.claim.settle").is_empty());
         let locks_after = orbit_core::adapter::tool_execution::run_tool(
-            &pair.wire.owner,
+            pair.wire.owner.run(),
             "orbit.task.locks",
             json!({}),
         )
@@ -280,7 +280,7 @@ fn cancelling_a_shared_group_owner_stops_only_the_owner() {
         let run = pair.run_drain_with_worker(owner.pid);
 
         let cancel = orbit_core::app::run::cancel_job_run_with_options(
-            &pair.follower,
+            pair.follower.run(),
             &run,
             "operator",
             "cli",
@@ -469,7 +469,7 @@ fn a_graceful_drain_cancel_releases_unlaunched_claims_and_waits_for_running_leav
     let (running_task, queued_task) = (pair.claimed_task(&running), pair.claimed_task(&queued));
 
     let cancel = orbit_core::app::run::cancel_job_run_with_options(
-        &pair.follower,
+        pair.follower.run(),
         &drain,
         "operator",
         "cli",
@@ -559,7 +559,7 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
         orbit_core::app::run::read_run_state(pair.follower.stored(), &drain).unwrap();
 
     let error = orbit_core::app::run::cancel_job_run_with_options(
-        &pair.follower,
+        pair.follower.run(),
         &drain,
         "operator",
         "cli",
@@ -615,7 +615,7 @@ fn a_forced_drain_cancel_accepts_an_already_exited_drain_owner() {
     );
 
     let cancel = orbit_core::app::run::cancel_job_run_with_options(
-        &pair.follower,
+        pair.follower.run(),
         &drain,
         "operator",
         "cli",
@@ -661,7 +661,7 @@ fn a_forced_drain_cancel_stops_running_leaves_and_returns_their_tasks_to_backlog
     let queued = pair.queued_leaf(&drain, 2);
 
     let cancel = orbit_core::app::run::cancel_job_run_with_options(
-        &pair.follower,
+        pair.follower.run(),
         &drain,
         "operator",
         "cli",
@@ -728,7 +728,7 @@ fn a_forced_drain_cancel_leaves_another_live_drains_leaves_alone() {
     let (theirs, their_worker) = pair.running_leaf_with_worker(&other, 2);
 
     let cancel = orbit_core::app::run::cancel_job_run_with_options(
-        &pair.follower,
+        pair.follower.run(),
         &cancelled,
         "operator",
         "cli",
@@ -765,7 +765,7 @@ fn a_forced_drain_cancel_keeps_the_claim_of_a_leaf_it_cannot_confirm_stopped() {
     let task = pair.claimed_task(&leaf);
 
     let cancel = orbit_core::app::run::cancel_job_run_with_options(
-        &pair.follower,
+        pair.follower.run(),
         &drain,
         "operator",
         "cli",
@@ -791,7 +791,7 @@ fn a_forced_drain_cancel_keeps_the_claim_of_a_leaf_it_cannot_confirm_stopped() {
     assert!(pair.wire.calls("orbit.drain.claim.settle").is_empty());
 
     pair.leaf_hands_off(&leaf);
-    deliver_recorded_pull_settlements(&pair.follower);
+    deliver_recorded_pull_settlements(pair.follower.run());
     let settles = pair.wire.calls("orbit.drain.claim.settle");
     assert_eq!(settles.len(), 1, "{settles:?}");
     assert!(
@@ -810,7 +810,7 @@ fn the_mcp_stop_control_with_force_stops_claimed_leaves() {
     let (leaf, worker) = pair.running_leaf_with_worker(&drain, 1);
     let task = pair.claimed_task(&leaf);
 
-    let stopped = orbit_core::test_support::EngineHost::new(&pair.follower)
+    let stopped = orbit_core::test_support::EngineHost::new(pair.follower.run())
         .run_tool_with_context(
             "orbit.workflow.auto",
             json!({
@@ -863,7 +863,7 @@ fn a_forced_local_drain_cancel_reports_mixed_child_outcomes() {
     let terminal = jobs
         .insert_job_run("task_auto_pipeline", 1, Utc::now(), None, None)
         .unwrap();
-    orbit_core::app::run::cancel_job_run(&pair.follower, &terminal.run_id).unwrap();
+    orbit_core::app::run::cancel_job_run(pair.follower.run(), &terminal.run_id).unwrap();
     let missing = "jrun-missing-child";
     let mut state = PipelineState::new(drain.run_id.clone(), drain.job_id, json!({}));
     for child in [
@@ -883,7 +883,7 @@ fn a_forced_local_drain_cancel_reports_mixed_child_outcomes() {
     }
     orbit_core::app::run::write_run_state(pair.follower.stored(), &drain.run_id, &state).unwrap();
     let cancel = orbit_core::app::run::cancel_job_run_with_options(
-        &pair.follower,
+        pair.follower.run(),
         &drain.run_id,
         "operator",
         "cli",
@@ -924,7 +924,8 @@ fn a_forced_local_drain_cancel_reports_mixed_child_outcomes() {
         Utc::now(),
     ));
     orbit_core::app::run::write_run_state(pair.follower.stored(), &another.run_id, &state).unwrap();
-    let error = orbit_core::test_support::EngineHost::new(&pair.follower).run_tool_with_context(
+    let error = orbit_core::test_support::EngineHost::new(pair.follower.run())
+        .run_tool_with_context(
         "orbit.workflow.auto",
         json!({"workspace": pair.follower.workspace_id().unwrap(), "action": "stop", "force": true}),
         ToolContext {

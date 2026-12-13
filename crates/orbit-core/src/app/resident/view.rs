@@ -12,8 +12,8 @@ use super::{
     ResidentControlState, ResidentEffectiveAuthority, ResidentMandateState, control,
     resident_mandate_ended,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// One mandate as the reads assemble it.
 pub(crate) struct ResidentView {
@@ -92,7 +92,7 @@ impl ResidentView {
 
 /// Read a task's mandate artifact, or why it is not usable.
 pub(crate) fn resident_mandate_from_artifact(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
 ) -> Result<Result<ResidentMandate, String>, OrbitError> {
     let Some(artifact) =

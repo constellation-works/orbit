@@ -65,7 +65,10 @@ fn seed(fixture: &Fixture, other: &OrbitRuntime) -> Vec<(String, Task)> {
                 params.status = Some(TaskStatus::Proposed);
                 params.title = format!("Pagination NEEDLE match {index}");
             }
-            matches.push((workspace.into(), task::add_task(runtime, params).unwrap()));
+            matches.push((
+                workspace.into(),
+                task::add_task(runtime.run(), params).unwrap(),
+            ));
         }
     }
     // Newer rows matching all but one predicate must not consume the page limit.
@@ -79,7 +82,7 @@ fn seed(fixture: &Fixture, other: &OrbitRuntime) -> Vec<(String, Task)> {
                 3 => params.task_type = Some(TaskType::Chore),
                 _ => params.title = "Unrelated search text".into(),
             }
-            task::add_task(runtime, params).unwrap();
+            task::add_task(runtime.run(), params).unwrap();
         }
     }
     matches.sort_by(|(_, a), (_, b)| {
@@ -453,7 +456,7 @@ fn grouped_task_sections_share_one_index_freshness_validation() {
                 let mut params = matching_task();
                 params.title = title.into();
                 params.status = Some(status);
-                task::add_task(runtime, params).unwrap()
+                task::add_task(runtime.run(), params).unwrap()
             };
             let mut backlog = Vec::new();
             for index in 0..5 {
@@ -543,7 +546,7 @@ fn grouped_task_sections_share_one_index_freshness_validation() {
 
             // A status move between requests shows on the next request.
             task::update_task_as_human(
-                runtime,
+                runtime.run(),
                 &mover.id,
                 orbit_core::app::task::TaskUpdateParams {
                     status: Some(TaskStatus::Backlog),
@@ -611,16 +614,16 @@ fn slow_aggregate_row_keeps_its_place_and_other_rows_finish() {
             let fixture = Fixture::new();
             let other = add_workspace(&fixture);
             let slow = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     status: Some(TaskStatus::Blocked),
                     ..matching_task()
                 },
             )
             .unwrap();
-            let other_section = task::add_task(&fixture.runtime, matching_task()).unwrap();
+            let other_section = task::add_task(fixture.runtime.run(), matching_task()).unwrap();
             let other_workspace = task::add_task(
-                &other,
+                other.run(),
                 TaskAddParams {
                     status: Some(TaskStatus::Blocked),
                     ..matching_task()

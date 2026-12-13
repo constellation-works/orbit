@@ -77,7 +77,7 @@ fn stored_task_spread(id: &str, complexity: &str) -> Value {
 /// three metrics.
 fn failed_attempt(fixture: &Fixture, at: DateTime<Utc>) {
     let id = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: "Failed attempt".into(),
             complexity: TaskComplexity::Medium,
@@ -230,7 +230,7 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
                 &[],
             );
             let pending_hard = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Open hard".into(),
                     complexity: TaskComplexity::Hard,
@@ -391,7 +391,7 @@ fn repeated_snapshots_count_one_residual_per_task() {
                 &[],
             );
             let pending_hard = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Open hard".into(),
                     complexity: TaskComplexity::Hard,

@@ -121,7 +121,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
     for provider in ["claude", "codex"] {
         seed_executor(&runtime, provider, sandbox);
         for fs_profile in [None, Some("reviewer")] {
-            let resolved = EngineHost::new(&runtime)
+            let resolved = EngineHost::new(runtime.run())
                 .resolve_executor_sandbox(provider, fs_profile, Some(&worktree))
                 .unwrap_or_else(|error| panic!("{provider} sandbox must resolve: {error}"))
                 .unwrap_or_else(|| panic!("{provider} must resolve a sandbox"));

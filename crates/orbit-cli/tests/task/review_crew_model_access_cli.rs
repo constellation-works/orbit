@@ -80,7 +80,7 @@ fn seed_access(
 ) {
     let at = Utc::now() - ago;
     let input = json!({"task_id": "ORB-1"});
-    let run = orbit_core::test_support::EngineHost::new(runtime)
+    let run = orbit_core::test_support::EngineHost::new(runtime.run())
         .insert_job_run(job, 1, at, Some(input.clone()), None)
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), input);
@@ -97,10 +97,10 @@ fn seed_access(
         },
     });
     orbit_core::app::run::write_run_state(runtime.stored(), &run.run_id, &state).unwrap();
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .finalize_job_run(&run.run_id, JobRunState::Failed, at, None)
         .unwrap();
 }
@@ -306,7 +306,7 @@ fn a_pool_whose_every_model_is_refused_holds_the_batch_until_the_refusal_clears(
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())
+    let held = evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
         .expect("a held batch does not fail the tick");
     assert_eq!(held.reason, "stalled: crew_os_ineligible");
     let after = held_state(&runtime);
@@ -496,7 +496,7 @@ fn a_linux_tagged_model_refusal_resumes_for_a_crew_that_passes_both_filters() {
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
         .unwrap()
         .unwrap();
-    let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())
+    let held = evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
         .expect("an OS-ineligible replacement does not fail the tick");
     assert_eq!(held.reason, "stalled: crew_os_ineligible");
     let still = fixture.json(&["auto-task", "show", CONSUMER, "--json"]);

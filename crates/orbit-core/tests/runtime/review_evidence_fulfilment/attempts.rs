@@ -16,7 +16,7 @@ fn hold_key(hold: &ReviewEvidenceHold) -> String {
 
 /// Seed a persisted run and optional outcome, without starting a worker.
 fn seed_run(fixture: &Fixture, input: Value, at: DateTime<Utc>, output: Option<Value>) {
-    let mut run = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let mut run = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .insert_job_run(
             REVIEW_EVIDENCE_FULFILMENT_JOB,
             1,
@@ -156,9 +156,11 @@ fn a_final_fulfilment_outcome_stays_closed_after_aging_out() {
     );
     age_out(&fixture, &key);
     let before = recent_runs(&fixture);
-    let tick =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
-            .unwrap();
+    let tick = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+        fixture.runtime.run(),
+        Utc::now(),
+    )
+    .unwrap();
     assert!(tick.skipped.is_none(), "{tick:?}");
     assert!(
         tick.dispatched.is_empty(),
@@ -195,7 +197,7 @@ fn retryable_and_missing_outcomes_keep_their_budget_after_aging_out() {
         for attempt in 2..=3 {
             age_out(&fixture, &key);
             let (run_id, result) = fulfil_once(&fixture);
-            let run = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+            let run = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
                 .get_job_run(&run_id)
                 .unwrap()
                 .unwrap();
@@ -209,7 +211,7 @@ fn retryable_and_missing_outcomes_keep_their_budget_after_aging_out() {
         }
         age_out(&fixture, &key);
         let tick = orbit_core::app::review::run_review_evidence_fulfilment_tick(
-            &fixture.runtime,
+            fixture.runtime.run(),
             Utc::now(),
         )
         .unwrap();

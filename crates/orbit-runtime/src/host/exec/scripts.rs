@@ -205,20 +205,8 @@ impl RuntimeKernel {
         self.stored().grant_script(name, options)
     }
 
-    /// Revoke one script's grant: drop the row and its witness. Returns
-    /// whether a row existed.
     pub fn revoke_script(&self, name: &str) -> Result<bool, OrbitError> {
-        if !is_valid_script_name(name) {
-            return Err(OrbitError::InvalidInput(format!(
-                "invalid script name `{name}`"
-            )));
-        }
-        let workspace_id = self.workspace_id()?;
-        let deleted = self
-            .sqlite_store()?
-            .write(|tx| tx.script_grant().delete(&workspace_id, name))?;
-        forget_script_grant_witness(&self.global_root(), &workspace_id, name);
-        Ok(deleted)
+        self.stored().revoke_script(name)
     }
 }
 
@@ -498,6 +486,22 @@ impl Stored {
             &entry_bytes,
         )?;
         Ok(grant)
+    }
+
+    /// Revoke one script's grant: drop the row and its witness. Returns
+    /// whether a row existed.
+    pub fn revoke_script(&self, name: &str) -> Result<bool, OrbitError> {
+        if !is_valid_script_name(name) {
+            return Err(OrbitError::InvalidInput(format!(
+                "invalid script name `{name}`"
+            )));
+        }
+        let workspace_id = self.base().workspace_id()?;
+        let deleted = self
+            .sqlite_store()?
+            .write(|tx| tx.script_grant().delete(&workspace_id, name))?;
+        forget_script_grant_witness(&self.base().global_root(), &workspace_id, name);
+        Ok(deleted)
     }
 
     /// The verified grant together with the witness snapshot that matched

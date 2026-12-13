@@ -299,7 +299,7 @@ exit 99
 
     fn seed_task(&self, title: &str, tags: &[&str]) -> String {
         orbit_core::app::task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: title.to_string(),
                 description: format!("Sync task: {title}"),
@@ -325,7 +325,7 @@ exit 99
 
     fn deterministic_context(&self, run_id: &str) -> ToolContext {
         let mut ctx = Recovery::tool_context_for_activity(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
             Some(run_id),
             None,
             None,
@@ -351,7 +351,7 @@ exit 99
             "base_branch": "main",
             "base_sync": "remote",
         });
-        let run = orbit_core::test_support::EngineHost::new(&self.runtime)
+        let run = orbit_core::test_support::EngineHost::new(self.runtime.run())
             .insert_job_run(job_name, 1, Utc::now(), Some(run_input.clone()), None)
             .unwrap();
         orbit_core::app::run::write_run_state(
@@ -374,7 +374,7 @@ exit 99
         .unwrap();
 
         let setup_output = orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
             "worktree_setup",
             &json!({}),
             &json!({
@@ -864,7 +864,7 @@ fn pr_mode_plugin_delivery_binds_worktree_and_completes_pr_ci_route_without_agen
     );
 
     // Route resolution selects the plugin delivery job in PR mode.
-    let route = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let route = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .run_deterministic(
             "resolve_delivery_job",
             &json!({}),
@@ -876,7 +876,7 @@ fn pr_mode_plugin_delivery_binds_worktree_and_completes_pr_ci_route_without_agen
     assert_eq!(route["plugin"], "syncproof", "{route}");
 
     let result = orbit_core::app::run::run_job_v2_from_yaml(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.plugin_job_path("syncproof_pr_delivery"),
         json!({
             "task_ids": [&task_id],
@@ -1018,7 +1018,7 @@ fn missing_mismatched_unowned_invalid_and_multi_task_bindings_fail_closed_before
     let config = json!({"tool": "syncproof.sync", "input": {}});
     let mut_call = |run_id: &str, step_input: Value| {
         let ctx = fixture.deterministic_context(run_id);
-        orbit_core::test_support::EngineHost::new(&fixture.runtime).run_deterministic(
+        orbit_core::test_support::EngineHost::new(fixture.runtime.run()).run_deterministic(
             "plugin.tool_call",
             &config,
             &step_input,
@@ -1119,7 +1119,7 @@ fn missing_mismatched_unowned_invalid_and_multi_task_bindings_fail_closed_before
         &["delivery:syncproof_no_worktree_mutating"],
     );
     let no_wt_error = orbit_core::app::run::run_job_v2_from_yaml(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.plugin_job_path("syncproof_no_worktree_mutating"),
         json!({"task_ids": [&no_wt_task]}),
     )
@@ -1135,7 +1135,7 @@ fn missing_mismatched_unowned_invalid_and_multi_task_bindings_fail_closed_before
     let batch_a = fixture.seed_task("Batch A", &["delivery:syncproof_batch_delivery"]);
     let batch_b = fixture.seed_task("Batch B", &["delivery:syncproof_batch_delivery"]);
     let batch_error = orbit_core::app::run::run_job_v2_from_yaml(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.plugin_job_path("syncproof_batch_delivery"),
         json!({"task_ids": [&batch_a, &batch_b]}),
     )
@@ -1148,7 +1148,7 @@ fn missing_mismatched_unowned_invalid_and_multi_task_bindings_fail_closed_before
     );
 
     // Explicit workspace_path outside a task-delivery job fails closed.
-    let no_run_error = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let no_run_error = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .run_deterministic(
             "plugin.tool_call",
             &config,
@@ -1207,7 +1207,7 @@ fn non_delivery_and_unbound_read_only_plugin_calls_keep_existing_routing() {
 
     // Non-delivery job calling a mutating plugin tool keeps primary-checkout routing.
     let maintenance = orbit_core::app::run::run_job_v2_from_yaml(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.plugin_job_path("syncproof_maintenance"),
         json!({}),
     )
@@ -1226,7 +1226,7 @@ fn non_delivery_and_unbound_read_only_plugin_calls_keep_existing_routing() {
 
     // Read-only delivery job omitting workspace_path keeps existing routing.
     let ro = orbit_core::app::run::run_job_v2_from_yaml(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.plugin_job_path("syncproof_read_only_delivery"),
         json!({}),
     )
@@ -1256,7 +1256,7 @@ fn setup_prefix_defaults_and_step_overrides_bind_plugin_worktree() {
             input["branch_prefix"] = json!(prefix);
         }
         let result = orbit_core::app::run::run_job_v2_from_yaml(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &fixture.plugin_job_path(job),
             input,
         )
@@ -1287,7 +1287,7 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
             &["delivery:syncproof_step_prefix_delivery"],
         );
         let result = orbit_core::app::run::run_job_v2_from_yaml(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &fixture.plugin_job_path("syncproof_step_prefix_delivery"),
             json!({
                 "task_ids": [&task],
@@ -1342,7 +1342,7 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
         "base_branch": "main",
         "base_sync": "remote",
     });
-    let run_step = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let run_step = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .insert_job_run(
             "syncproof_step_prefix_delivery",
             1,
@@ -1372,7 +1372,7 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
 
     let prepare_output = json!({"prefix": "step-out-prefix"});
     let setup_output = orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         "worktree_setup",
         &json!({}),
         &json!({
@@ -1408,7 +1408,7 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
         .filter(|line| *line == "syncproof.sync")
         .count();
 
-    let mismatch_err = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let mismatch_err = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .run_deterministic(
             "plugin.tool_call",
             &sync_config,
@@ -1437,7 +1437,7 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
     forged_wt.record_pipeline_output("worktree", forged_setup);
     orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_step.run_id, &forged_wt)
         .unwrap();
-    let unowned_err = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let unowned_err = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .run_deterministic(
             "plugin.tool_call",
             &sync_config,
@@ -1466,7 +1466,7 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
         &tampered_prepare,
     )
     .unwrap();
-    let inconsistent_err = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let inconsistent_err = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .run_deterministic(
             "plugin.tool_call",
             &sync_config,
@@ -1499,7 +1499,7 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
     // Restoring consistent state accepts the matching setup worktree.
     orbit_core::app::run::write_run_state(fixture.runtime.stored(), &run_step.run_id, &state)
         .unwrap();
-    let ok = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let ok = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .run_deterministic(
             "plugin.tool_call",
             &sync_config,

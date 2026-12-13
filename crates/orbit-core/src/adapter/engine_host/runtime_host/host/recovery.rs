@@ -26,7 +26,7 @@ impl Recovery for EngineHost<'_> {
         evidence: &Value,
     ) -> Result<(), OrbitError> {
         self.ensure_bound_run_not_terminal()?;
-        crate::app::run::ensure_run_not_terminal(self.runtime.stores().jobs(), run_id)?;
+        crate::app::run::ensure_run_not_terminal(self.runtime.stored().stores().jobs(), run_id)?;
         recovery_evidence::persist_final_recovery_evidence(
             self.runtime,
             run_id,

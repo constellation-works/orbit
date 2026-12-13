@@ -13,12 +13,12 @@ use super::plan::{ARCHIVED_EVENT, Plan, REJECTED_EVENT};
 use super::planning::{plan, refusal};
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
 use super::revision::FinalRecoveryTaskRevision;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
     TaskPublicationPort, authoritative_recovery_outcome, ensure_completion_gates,
     ensure_completion_run_stopped,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(crate) use super::plan::FINAL_RECOVERY_COMPLETED_EVENT;
@@ -47,7 +47,7 @@ thread_local! {
 /// - `decide` and ordinary `escalate` publish a request for the block episode
 ///   with the outcome and comment in the same history commit.
 pub fn apply_final_recovery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: &FinalRecoveryRequest,
     output: Option<&Value>,
 ) -> Result<FinalRecoveryOutcome, OrbitError> {
@@ -62,7 +62,7 @@ pub fn apply_final_recovery(
 /// was a read-only completion observation, whose park ends the run
 /// `held` ([`Plan::held_on_completion_observation`]).
 pub(crate) fn apply_classified_final_recovery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: &FinalRecoveryRequest,
     output: Option<&Value>,
     infra: Option<TransientInfraBlock>,
@@ -77,7 +77,7 @@ pub(crate) fn apply_classified_final_recovery(
             step_id: step_id.trim().to_string(),
         });
     }
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     // The status and note this run wrote, for the after-lock PR closure.
     let (outcome, replayed, transition) =
         task::with_task_write_locked(rt.stored(), &request.task_id, || {
@@ -98,6 +98,7 @@ pub(crate) fn apply_classified_final_recovery(
             let task = task::get_task(rt.stored(), &request.task_id)?;
             let current = final_recovery_revision_after(rt.stored(), &request.observed, &task)?;
             let interrupted = rt
+                .stored()
                 .stores()
                 .jobs()
                 .get_job_run(&request.run_id)?

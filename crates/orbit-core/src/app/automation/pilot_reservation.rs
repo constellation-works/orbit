@@ -17,10 +17,10 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use super::preparation::active_task_pilot_preparations;
-use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
 use crate::app::task::PilotTaskReservation;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 const RESERVATIONS_FILE: &str = "task-pilot-reservations.json";
 
@@ -37,7 +37,7 @@ struct Reservations {
 
 /// Tasks a live pilot run has reserved, with the reserving run IDs.
 pub(super) fn live_reservations(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
     let mut by_task = BTreeMap::<String, BTreeSet<String>>::new();
     for (run_id, task_ids) in read(runtime.base())?.runs {
@@ -57,7 +57,7 @@ pub(super) fn live_reservations(
 /// run reserved before, so a retried prepare keeps its own tasks. Without a
 /// run ID nothing is reserved, but holders are still reported.
 pub(crate) fn reserve(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: Option<&str>,
     task_ids: &[String],
 ) -> Result<PilotTaskReservation, OrbitError> {
@@ -114,7 +114,7 @@ pub(crate) fn reserve(
     }
 }
 
-fn run_is_live(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
+fn run_is_live(runtime: &Run, run_id: &str) -> Result<bool, OrbitError> {
     match crate::app::run::show_job_run(runtime, run_id) {
         Ok(run) => Ok(run.job_id == TASK_PILOT_PIPELINE_JOB && !run.state.is_terminal()),
         Err(OrbitError::NotFound { .. }) => Ok(false),

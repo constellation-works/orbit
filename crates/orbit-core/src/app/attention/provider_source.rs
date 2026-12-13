@@ -17,10 +17,10 @@ use super::source::{
     workspace_degraded,
 };
 use super::stranded_repair::{StrandedRepair, stranded_repair};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::host_label::fleet_label_hosts;
 
@@ -133,7 +133,7 @@ fn base_head_sha(runtime: &Base, base_branch: &str) -> String {
 }
 
 fn call_provider(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     base_branch: &str,
     head_sha: &str,
@@ -448,7 +448,7 @@ pub(super) fn read_ci_attention(
     if workspace_remote(runtime.base()).is_none() {
         return;
     }
-    let base_branch = runtime.workspace_base_branch().to_string();
+    let base_branch = runtime.base().workspace_base_branch().to_string();
     let head_sha = base_head_sha(runtime.base(), &base_branch);
     if head_sha.is_empty() {
         // No fetched remote-tracking head: freshness is unknown, so no

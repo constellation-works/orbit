@@ -16,7 +16,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
     let fx = crate::isolated_cli_fixture::Fixture::new();
     let runtime = orbit_core::composition::from_roots(&fx.root, &fx.repo.join(".orbit")).unwrap();
     let watched = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Watched work".into(),
             ..Default::default()
@@ -26,7 +26,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
     .id
     .to_string();
     let mandate = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Resident assignment".into(),
             tags: vec!["resident".into()],
@@ -38,7 +38,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
     .to_string();
     let body = json!({"schema":"resident.mandate/v1", "goal":"Watch work", "exit_criteria":["Done"], "workspaces":[runtime.workspace_id().unwrap()], "watch":{"tasks":[watched],"tags":[]}, "crew":"sol", "cadence":{"floor_minutes":10,"heartbeat_minutes":120}});
     task::update_task_as_human(
-        &runtime,
+        runtime.run(),
         &mandate,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -59,7 +59,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
     .unwrap();
     let runs = jobs.list_job_runs("resident_cycle_pipeline").unwrap();
     let run = &runs[0].run_id;
-    let brief = resident::begin_resident_cycle(&runtime, run, Utc::now()).unwrap();
+    let brief = resident::begin_resident_cycle(runtime.run(), run, Utc::now()).unwrap();
     assert_eq!(brief["cycle_count"], 1, "{brief}");
     let input =
         json!({"id":mandate, "comment":json!({"kind":"resident.request", "schema":1}).to_string()})

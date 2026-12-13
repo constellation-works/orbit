@@ -15,7 +15,7 @@ use orbit_types::tool::{
 use serde_json::json;
 
 use super::source::attention_reason;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Checks kept in `detail.checks`; the fingerprint still covers every row.
 const DETAIL_CHECK_CAP: usize = 32;
@@ -28,16 +28,18 @@ const DETAIL_CHECK_CAP: usize = 32;
 /// owns the workspace and a check errors, else `high`: warnings alone never
 /// rank critical.
 pub(super) fn read_doctor_host_item(
-    catalog_runtime: &OrbitRuntime,
-    selected: &OrbitRuntime,
+    catalog_runtime: &Run,
+    selected: &Run,
     workspace: &AttentionWorkspace,
     host: &AttentionHost,
     owner: bool,
 ) -> Result<Option<AttentionItem>, OrbitError> {
-    let Some(catalog) = catalog_runtime.workspace_catalog() else {
+    let Some(catalog) = catalog_runtime.stored().workspace_catalog() else {
         return Ok(None);
     };
-    let Some(checks) = catalog.attention_doctor_checks(selected)? else {
+    // The catalog is declared below `Run`, so its doctor hook takes the kernel shell.
+    let kernel = crate::runtime::RuntimeKernel::from(selected.clone());
+    let Some(checks) = catalog.attention_doctor_checks(&kernel)? else {
         return Ok(None);
     };
     let mut failing = checks

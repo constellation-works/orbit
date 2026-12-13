@@ -17,7 +17,7 @@ fn session(capability: McpCapability) -> ToolSessionContext {
 
 fn call(runtime: &OrbitRuntime, input: Value, session: &ToolSessionContext) -> Value {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime,
+        runtime.run(),
         "orbit.attention",
         input,
         None,
@@ -169,7 +169,7 @@ fn replica_notice_candidates_merge_with_owner_as_all_clear() {
     // merge carries the owner's single item with no stale duplicate.
     let friction =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            &owner,
+            owner.run(),
             "orbit.friction",
             json!({"action": "add", "body": "Retained friction body", "model": "codex"}),
             None,
@@ -494,7 +494,7 @@ fn federated_read_with_stale_selector_via_registry_preserves_available_workspace
         orbit_core::composition::from_roots(&global, &alpha_repo.join(".orbit")).unwrap();
     let beta_rt = orbit_core::composition::from_roots(&global, &beta_repo.join(".orbit")).unwrap();
     let proposal = task::add_task(
-        &alpha_rt,
+        alpha_rt.run(),
         TaskAddParams {
             title: "Alpha warning".into(),
             status: Some(TaskStatus::Proposed),
@@ -503,7 +503,7 @@ fn federated_read_with_stale_selector_via_registry_preserves_available_workspace
     )
     .unwrap();
     task::update_task_as_human(
-        &alpha_rt,
+        alpha_rt.run(),
         &proposal.id,
         TaskUpdateParams {
             comment: Some(format!(

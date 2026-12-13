@@ -4,10 +4,10 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 
-use crate::OrbitRuntime;
 use crate::app::run::JobAutoTaskPort;
+use crate::runtime::Run;
 
-pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobPort<'a>(pub(crate) &'a Run);
 
 impl JobAutoTaskPort for JobPort<'_> {
     fn freeze_job_auto_task_run(

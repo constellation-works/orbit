@@ -13,9 +13,10 @@ use crate::app::run::resume::source_repair::admission::hold_operator_source_repa
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 pub(crate) fn owner_published_candidate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     source_id: Option<&str>,
 ) -> Result<Option<SourceRepairBinding>, OrbitError> {
@@ -141,12 +142,12 @@ pub(crate) fn read_owner_publication_binding_with(
 }
 
 fn resolve_owner_published_candidate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     source_id: Option<&str>,
 ) -> Result<Option<SourceRepairBinding>, OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
-    if !rt.task_run_is_local(&task) {
+    if !rt.stored().task_run_is_local(&task) {
         return Ok(None);
     }
     let current = match &task.job_run_id {
@@ -176,13 +177,19 @@ fn resolve_owner_published_candidate(
         let current = current
             .as_ref()
             .ok_or_else(|| refuse("current execution missing"))?;
-        let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-            job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
-            task_id: Some(task_id.into()),
-            limit: Some(crate::app::run::resume::source_repair::successor::SUCCESSOR_CHAIN_WINDOW),
-            include_steps: false,
-            ..Default::default()
-        })?;
+        let runs = rt
+            .stored()
+            .stores()
+            .jobs()
+            .list_job_runs_filtered(&JobRunQuery {
+                job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
+                task_id: Some(task_id.into()),
+                limit: Some(
+                    crate::app::run::resume::source_repair::successor::SUCCESSOR_CHAIN_WINDOW,
+                ),
+                include_steps: false,
+                ..Default::default()
+            })?;
         if runs.first().is_none_or(|run| run.run_id != current.run_id) {
             return Err(refuse(
                 "newer execution makes publication association ambiguous",
@@ -392,7 +399,7 @@ fn resolve_owner_published_candidate(
 /// candidate at all. Anything else is unproven, and the caller keeps its
 /// refusal.
 fn discard_survives_unpublished_successors(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     current: &JobRun,
     source_id: &str,
@@ -400,6 +407,7 @@ fn discard_survives_unpublished_successors(
     records: &[(chrono::DateTime<Utc>, PreservedPublication)],
 ) -> Result<bool, OrbitError> {
     let runs = rt
+        .stored()
         .stores()
         .jobs()
         .list_job_runs_filtered(&JobRunQuery {
@@ -465,7 +473,7 @@ fn discard_survives_unpublished_successors(
 /// that published nothing and left no commit checkpoint or uncommitted
 /// work; `None` otherwise.
 fn unpublished_fresh_attempt(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     member: &JobRun,
     older_id: &str,

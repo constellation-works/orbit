@@ -9,13 +9,13 @@ use serde_json::Value;
 use super::{
     CodebaseQuery, RegressionFilter, RelatedQuery, scan_analytics, scan_path_detail, scan_related,
 };
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Run one codebase verb. The tool entry checked `input` against the verb's
 /// spec.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: CodebaseVerb,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {

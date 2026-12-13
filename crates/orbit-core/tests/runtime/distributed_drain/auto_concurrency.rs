@@ -316,7 +316,7 @@ fn an_enforcing_follower_requests_only_work_its_forecast_has_room_for() {
 /// Tag the owner's copy of `task` with `tags`.
 fn tag_owner_task(pair: &Pair, task: &str, tags: &[&str]) {
     task::update_task_as_human(
-        &pair.wire.owner,
+        pair.wire.owner.run(),
         task,
         orbit_core::app::task::TaskUpdateParams {
             tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
@@ -735,7 +735,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                     !counters.held_by_reason.contains_key("admissions_stopped"),
                     "{counters:?}"
                 );
-                let shown = orbit_core::test_support::EngineHost::new(&pair.follower)
+                let shown = orbit_core::test_support::EngineHost::new(pair.follower.run())
                     .run_tool_with_context(
                         "orbit.workflow.run.show",
                         json!({"id": drain}),
@@ -1023,7 +1023,7 @@ fn pending_pull_capacity_is_released_when_no_claim_will_execute() {
                 }
                 Ok(())
             }));
-            let result = orbit_core::test_support::EngineHost::new(&pair.follower)
+            let result = orbit_core::test_support::EngineHost::new(pair.follower.run())
                 .run_deterministic("pull_refill", &json!({}), &json!({
             "run_id": drain, "destination": pair.destination, "window_expired": false, "max_active_leaf_runs": 1,
         }), ToolContext::default());
@@ -1040,7 +1040,7 @@ fn pending_pull_capacity_is_released_when_no_claim_will_execute() {
                 *pair.wire.unreachable.lock().unwrap() = false;
                 // Exercise the drain's own graceful cancellation path.
                 orbit_core::app::run::cancel_job_run_with_options(
-                    &pair.follower,
+                    pair.follower.run(),
                     &drain,
                     "fixture",
                     "fixture",
@@ -1114,7 +1114,7 @@ fn an_operator_stop_during_pull_reconciliation_is_counted_as_stopped() {
         *pair.wire.before_settle.lock().unwrap() = Some(Box::new(move || {
             if cancel {
                 orbit_core::app::run::cancel_job_run_with_options(
-                    &operator,
+                    operator.run(),
                     &operator_drain,
                     "operator",
                     "cli",
@@ -1124,7 +1124,7 @@ fn an_operator_stop_during_pull_reconciliation_is_counted_as_stopped() {
                 .unwrap();
             } else {
                 orbit_core::app::run::stop_workspace_auto_admissions(
-                    &operator,
+                    operator.run(),
                     orbit_core::app::run::DrainAdmissionsStopRequest {
                         actor: "operator",
                         source: "run_auto_stop",

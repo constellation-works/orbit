@@ -22,10 +22,10 @@ use super::script_grant::script_grant_rows;
 use super::standing_drain::standing_drain_row;
 use super::worker_containment::worker_containment_row;
 use super::{DoctorProbe, Host, WORKSPACE_PROBES, WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::OrbitRuntime;
 use crate::app::port::DoctorWorkspaceConvergence;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The checks after the workspace ones, in report order.
@@ -53,7 +53,7 @@ const REPORT_PROBES: &[DoctorProbe] = &[
     DoctorProbe::many("provider-auth", |probe| provider_auth_rows(probe.runtime)),
     DoctorProbe::one("github-auth", |probe| {
         super::github_auth::github_auth_row(
-            &probe.runtime.paths().repo_root,
+            &probe.runtime.base().paths().repo_root,
             probe.env,
             probe.operator_run,
         )
@@ -70,10 +70,12 @@ const REPORT_PROBES: &[DoctorProbe] = &[
     }),
     // Machine-global checks: they read the operator's home, not the workspace.
     DoctorProbe::one("clock-unit", |probe| {
-        clock_unit_row(&probe.runtime.global_root())
+        clock_unit_row(&probe.runtime.base().global_root())
     }),
     DoctorProbe::one("hosts", |probe| {
-        probe.host.hosts_row(&probe.runtime.global_root(), None)
+        probe
+            .host
+            .hosts_row(&probe.runtime.base().global_root(), None)
     }),
     DoctorProbe::many("browser-kit", browser_kit_rows).slow(),
     DoctorProbe::one("workspace-convergence", |probe| {
@@ -271,7 +273,7 @@ pub fn doctor_report_probes() -> impl Iterator<Item = &'static DoctorProbe> {
 /// long as its slowest probe rather than the sum of all of them. Each row
 /// still carries its own probe's time.
 pub fn run_doctor_report(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     env: &Env,
     deep: bool,
     host: &dyn Host,
@@ -524,7 +526,7 @@ fn unsupported_on_this_os(def: &ExecutorDef) -> bool {
 /// One warning per provider account an active drain excludes for failed
 /// authentication: `provider-auth:claude`, or `provider-auth:claude/<crew>`
 /// for a crew that sets `env` and so is its own account.
-fn provider_auth_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
+fn provider_auth_rows(runtime: &Run) -> Vec<WorkspaceDoctorResult> {
     match crate::unit::distributed::active_pull_auth_exclusions(runtime) {
         Ok(exclusions) => exclusions
             .into_iter()
@@ -715,11 +717,12 @@ fn mcp_registration_row(
 ) -> WorkspaceDoctorResult {
     let runtime = probe.runtime;
     let workspace_id = runtime
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.clone())
-        .or_else(|| runtime.workspace_id().ok());
+        .or_else(|| runtime.base().workspace_id().ok());
     let clients = probe.host.registered_mcp_clients(
-        &runtime.paths().repo_root,
+        &runtime.base().paths().repo_root,
         workspace_id.as_deref(),
         home_dir,
         probe.env,

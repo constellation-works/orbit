@@ -28,7 +28,7 @@ fn runtime_at(root: &Path) -> OrbitRuntime {
 
 fn mandate(runtime: &OrbitRuntime, heartbeat_minutes: u32) -> String {
     let watched = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "watched task".into(),
             ..Default::default()
@@ -38,7 +38,7 @@ fn mandate(runtime: &OrbitRuntime, heartbeat_minutes: u32) -> String {
     .id
     .to_string();
     let id = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "resident mandate".into(),
             tags: vec!["resident".into()],
@@ -58,7 +58,7 @@ fn mandate(runtime: &OrbitRuntime, heartbeat_minutes: u32) -> String {
         "cadence": {"floor_minutes": 5, "heartbeat_minutes": heartbeat_minutes}
     });
     task::update_task_as_human(
-        runtime,
+        runtime.run(),
         &id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -82,7 +82,7 @@ fn operator() -> ToolSessionContext {
 
 fn call(runtime: &OrbitRuntime, tool: &str, input: Value) -> Value {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime,
+        runtime.run(),
         tool,
         input,
         None,
@@ -237,9 +237,9 @@ fn digest_and_list_agree_for_a_single_incomplete_checkpoint_and_long_silence() {
         run_id: "jrun-incomplete".into(),
         expires_at: Utc::now() + Duration::hours(1),
     };
-    resident::set_resident_live_cycle(&runtime, &incomplete, None, Some(&live)).unwrap();
+    resident::set_resident_live_cycle(runtime.run(), &incomplete, None, Some(&live)).unwrap();
     resident::append_resident_checkpoint(
-        &runtime,
+        runtime.run(),
         &incomplete,
         json!({
             "kind": "resident.checkpoint", "schema": 1,
@@ -256,7 +256,8 @@ fn digest_and_list_agree_for_a_single_incomplete_checkpoint_and_long_silence() {
         None,
     )
     .unwrap();
-    resident::set_resident_live_cycle(&runtime, &incomplete, Some("rcy-incomplete"), None).unwrap();
+    resident::set_resident_live_cycle(runtime.run(), &incomplete, Some("rcy-incomplete"), None)
+        .unwrap();
 
     let silent = mandate(&runtime, 5);
     set_task_creation_time(
@@ -290,9 +291,9 @@ fn checkpoint_with_one_veto(runtime: &OrbitRuntime, mandate: &str, decision: &st
         run_id: run_id.clone(),
         expires_at: Utc::now() + Duration::hours(1),
     };
-    resident::set_resident_live_cycle(runtime, mandate, None, Some(&live)).unwrap();
+    resident::set_resident_live_cycle(runtime.run(), mandate, None, Some(&live)).unwrap();
     resident::append_resident_checkpoint(
-        runtime,
+        runtime.run(),
         mandate,
         json!({
             "kind": "resident.checkpoint", "schema": 1,
@@ -313,7 +314,7 @@ fn checkpoint_with_one_veto(runtime: &OrbitRuntime, mandate: &str, decision: &st
         None,
     )
     .unwrap();
-    resident::set_resident_live_cycle(runtime, mandate, Some(&cycle), None).unwrap();
+    resident::set_resident_live_cycle(runtime.run(), mandate, Some(&cycle), None).unwrap();
 }
 
 fn digest_omits_an_ended_mandate_and_its_vetoes_but_keeps_handed_off_and_active_ones() {
@@ -335,7 +336,7 @@ fn digest_omits_an_ended_mandate_and_its_vetoes_but_keeps_handed_off_and_active_
     // A task starts with a plan, and proposed must pass in-progress before review.
     for id in [&active, &handed_off] {
         task::update_task_as_human(
-            &runtime,
+            runtime.run(),
             id,
             TaskUpdateParams {
                 plan: Some("Run cycles until stopped.".into()),
@@ -347,7 +348,7 @@ fn digest_omits_an_ended_mandate_and_its_vetoes_but_keeps_handed_off_and_active_
         .unwrap();
     }
     task::update_task_as_human(
-        &runtime,
+        runtime.run(),
         &handed_off,
         TaskUpdateParams {
             status: Some(TaskStatus::Review),
@@ -361,11 +362,11 @@ fn digest_omits_an_ended_mandate_and_its_vetoes_but_keeps_handed_off_and_active_
         TaskStatus::Review
     );
     assert_eq!(
-        resident::show_resident_mandate(&runtime, &stopped).unwrap()["state"],
+        resident::show_resident_mandate(runtime.run(), &stopped).unwrap()["state"],
         "ended"
     );
     assert_eq!(
-        resident::show_resident_mandate(&runtime, &handed_off).unwrap()["state"],
+        resident::show_resident_mandate(runtime.run(), &handed_off).unwrap()["state"],
         "handed_off"
     );
 

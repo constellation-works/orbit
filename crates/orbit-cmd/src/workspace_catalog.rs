@@ -168,7 +168,7 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
     ) -> Result<Option<Vec<orbit_types::tool::AttentionHealthCheck>>, OrbitError> {
         use orbit_core::app::doctor::{WorkspaceDoctorStatus, attention_workspace_doctor};
         Ok(Some(
-            attention_workspace_doctor(runtime, &self.env, &crate::doctor_host::DoctorHost)?
+            attention_workspace_doctor(runtime.run(), &self.env, &crate::doctor_host::DoctorHost)?
                 .into_iter()
                 .filter_map(|row| {
                     let status = match row.status {

@@ -22,11 +22,11 @@ use serde_json::Value;
 
 use super::capture::validate_experiment_capture;
 use super::definition::{ExperimentOverlay, InstructionOverlay, OverlayRole};
-use crate::OrbitRuntime;
 use crate::app::run::granted_tool_refusal;
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::run_input::singular_task_id_from_input;
 use crate::unit::tag_instruction::{LazyRevision, TagInstructionFailure, read_blob_at};
 
@@ -52,7 +52,7 @@ struct ArmTreatment {
 /// receipt's capture and refuses without one; every other run reads the
 /// admitted capture and reads arm files at the run's base.
 pub(crate) fn experiment_overlays_for_activity(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     activity_name: &str,
     input: &Value,
@@ -63,7 +63,7 @@ pub(crate) fn experiment_overlays_for_activity(
     let Some(task_id) = singular_task_id_from_input(input) else {
         return Ok(Vec::new());
     };
-    if rt.role().is_worker() {
+    if rt.base().role().is_worker() {
         return claimed_experiment_overlays(rt, task_id, role);
     }
     // A run's admitted capture remains authoritative after lifecycle or
@@ -133,7 +133,7 @@ pub(crate) fn experiment_overlays_for_activity(
 
 /// The live arms a claimed leaf applies, from the owner's capture alone.
 fn claimed_experiment_overlays(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     role: TagInstructionRole,
 ) -> Result<Vec<ExperimentActivityOverlay>, TagInstructionFailure> {

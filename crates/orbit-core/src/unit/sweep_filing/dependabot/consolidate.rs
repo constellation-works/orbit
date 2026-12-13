@@ -29,9 +29,9 @@ use super::code_groups::{
     group_alert_numbers, group_bounds, group_code_alerts, group_paths,
 };
 use super::filing::{CODE_KEY_PREFIX, field};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
+use crate::runtime::Run;
 use crate::unit::crew_pool::CODE_SCANNING_TAG;
 use crate::unit::sweep_filing::bounded_u64;
 
@@ -58,7 +58,7 @@ struct Consolidation {
 }
 
 pub(crate) fn consolidate_code_scanning_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let apply = input
@@ -87,7 +87,7 @@ pub(crate) fn consolidate_code_scanning_tasks(
 
     let mut groups = Vec::new();
     for consolidation in consolidations.iter().take(max_groups) {
-        let params = replacement_params(consolidation, &runtime.paths().repo_root);
+        let params = replacement_params(consolidation, &runtime.base().paths().repo_root);
         let mut entry = describe(consolidation, &params);
         if apply {
             apply_one(runtime, consolidation, params, &mut entry)?;
@@ -272,7 +272,7 @@ fn describe(consolidation: &Consolidation, params: &TaskAddParams) -> Value {
 /// the replacement is already correct, and the next pass sees the leftover as
 /// the sole task for its cause and leaves it alone.
 fn apply_one(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     consolidation: &Consolidation,
     params: TaskAddParams,
     entry: &mut Value,

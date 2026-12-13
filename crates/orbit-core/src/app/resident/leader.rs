@@ -104,7 +104,7 @@ use orbit_types::workflow::ResidentMandate;
 
 use super::seat::{ConfiguredSeat, SeatMandateEntry};
 use super::{ResidentMandateState, ResidentSeats};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 #[cfg(feature = "test-support")]
 pub(in crate::app::resident) use test_support::notify_election_open_arrival;
@@ -116,7 +116,7 @@ pub use test_support::{
 
 const LEASE_GRACE_MINUTES: i64 = 5;
 
-pub(crate) struct ConsensusLeader<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct ConsensusLeader<'a>(pub(crate) &'a Run);
 
 impl ConsensusLeader<'_> {
     /// Serialize term changes with verdict commits, which update a different
@@ -126,7 +126,7 @@ impl ConsensusLeader<'_> {
         op: impl FnOnce() -> Result<T, OrbitError>,
     ) -> Result<T, OrbitError> {
         with_exclusive_file_lock(
-            &self.0.global_root().join("consensus-leader"),
+            &self.0.base().global_root().join("consensus-leader"),
             "consensus leader",
             op,
         )
@@ -140,7 +140,7 @@ impl ConsensusLeader<'_> {
         op: impl FnOnce() -> Result<T, OrbitError>,
     ) -> Result<T, OrbitError> {
         with_exclusive_file_lock(
-            &self.0.global_root().join("consensus-naming"),
+            &self.0.base().global_root().join("consensus-naming"),
             "consensus naming",
             op,
         )
@@ -150,6 +150,7 @@ impl ConsensusLeader<'_> {
     pub(super) fn term(&self) -> Result<u64, OrbitError> {
         Ok(self
             .0
+            .stored()
             .sqlite_store()?
             .consensus_lease()?
             .map_or(0, |lease| lease.term))
@@ -158,6 +159,7 @@ impl ConsensusLeader<'_> {
     pub(super) fn live(&self, now: DateTime<Utc>) -> Result<Option<ConsensusLease>, OrbitError> {
         Ok(self
             .0
+            .stored()
             .sqlite_store()?
             .consensus_lease()?
             .filter(|lease| lease.expires_at_ms > now.timestamp_millis()))
@@ -282,7 +284,7 @@ impl ConsensusLeader<'_> {
                 .deadline
                 .map_or(expiry, |deadline| deadline.min(expiry));
             self.with_term(|| {
-                let store = rt.sqlite_store()?;
+                let store = rt.stored().sqlite_store()?;
                 // An elected leader keeps its lease to the end of its shift.
                 if let Some(before) = store.consensus_lease()?.filter(|lease| {
                     lease.mandate == task_id
@@ -302,7 +304,7 @@ impl ConsensusLeader<'_> {
 
     pub(super) fn release(&self, task_id: &str) -> Result<(), OrbitError> {
         self.with_term(|| {
-            let store = self.0.sqlite_store()?;
+            let store = self.0.stored().sqlite_store()?;
             if let Some(before) = store
                 .consensus_lease()?
                 .filter(|lease| lease.mandate == task_id && lease.expires_at_ms != 0)
@@ -322,14 +324,14 @@ impl ConsensusLeader<'_> {
         &self,
         seat: &str,
         now: DateTime<Utc>,
-    ) -> Result<(OrbitRuntime, ConfiguredSeat, SeatMandateEntry), OrbitError> {
-        self.0.ensure_coordination_task_write_permitted()?;
+    ) -> Result<(Run, ConfiguredSeat, SeatMandateEntry), OrbitError> {
+        self.0.stored().ensure_coordination_task_write_permitted()?;
         let (rt, seat, _) = ResidentSeats(self.0)
             .resolve_seat_target(seat)?
             .ok_or_else(|| {
                 OrbitError::InvalidInput(format!("unknown local resident seat `{seat}`"))
             })?;
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         let live = ResidentSeats(&rt)
             .scan_seat_mandates(&seat.seat, None)?
             .live
@@ -360,14 +362,14 @@ impl ConsensusLeader<'_> {
             return Ok(None);
         }
         self.with_term(|| {
-            let store = self.0.sqlite_store()?;
+            let store = self.0.stored().sqlite_store()?;
             let before = store.consensus_lease()?;
             let active = before
                 .as_ref()
                 .filter(|lease| lease.expires_at_ms > now.timestamp_millis());
             let renew = !operator
                 && active.is_some_and(|lease| lease.mandate == task_id && lease.seat == seat);
-            let preferences = self.0.consensus_settings().leader();
+            let preferences = self.0.base().consensus_settings().leader();
             let rank = |seat: &str| {
                 preferences
                     .iter()
@@ -429,7 +431,7 @@ impl ConsensusLeader<'_> {
         if expiry <= now {
             return Ok(None);
         }
-        let store = self.0.sqlite_store()?;
+        let store = self.0.stored().sqlite_store()?;
         let before = store.consensus_lease()?;
         let term = next_term(before.as_ref().map_or(0, |lease| lease.term))?;
         let after = ConsensusLease {
@@ -446,7 +448,7 @@ impl ConsensusLeader<'_> {
 
 /// Task write locks taken together: in ascending task-id order, the order a
 /// ballot takes its two task locks in, and before the term lock.
-struct TaskLocks<'a>(Vec<(&'a OrbitRuntime, &'a str)>);
+struct TaskLocks<'a>(Vec<(&'a Run, &'a str)>);
 
 impl TaskLocks<'_> {
     /// Run `op` holding every lock from index `from` on, outermost first.
@@ -470,9 +472,11 @@ impl TaskLocks<'_> {
         let mut locks = self.0;
         locks.sort_by(|a, b| {
             a.1.cmp(b.1)
-                .then_with(|| a.0.data_root_path().cmp(b.0.data_root_path()))
+                .then_with(|| a.0.base().data_root_path().cmp(b.0.base().data_root_path()))
         });
-        locks.dedup_by(|a, b| a.1 == b.1 && a.0.data_root_path() == b.0.data_root_path());
+        locks.dedup_by(|a, b| {
+            a.1 == b.1 && a.0.base().data_root_path() == b.0.base().data_root_path()
+        });
         Self(locks)
     }
 }

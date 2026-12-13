@@ -54,7 +54,10 @@ impl OwnerCoordinator for ToOwner {
         session.transport = Some(McpTransport::SshMcp);
         session.effective_capabilities = BTreeSet::from([McpCapability::Agent]);
         orbit_core::adapter::tool_execution::execute_owner_coordination(
-            &self.0, name, input, session,
+            self.0.run(),
+            name,
+            input,
+            session,
         )
     }
 }
@@ -195,7 +198,7 @@ impl ReviewedLeaf {
     }
 
     pub(super) fn admit_review(&mut self) -> Value {
-        let admission = orbit_core::test_support::EngineHost::new(&self.bound)
+        let admission = orbit_core::test_support::EngineHost::new(self.bound.run())
             .run_deterministic(
                 "review_gate_admit",
                 &json!({}),
@@ -268,7 +271,7 @@ impl ReviewedLeaf {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, serde_json::to_vec(report).unwrap()).unwrap();
         orbit_core::adapter::tool_execution::run_tool(
-            &self.bound,
+            self.bound.run(),
             "orbit.task.artifact.put",
             json!({
                 "id": self.task,
@@ -333,7 +336,7 @@ impl ReviewedLeaf {
             light_delivery,
         };
         orbit_core::app::review::accept_task_handoff(
-            &self.pair.wire.owner,
+            self.pair.wire.owner.run(),
             &worker,
             "handoff",
             handoff,
@@ -429,7 +432,7 @@ impl ReviewedLeaf {
     }
 
     pub(super) fn settle(&self) -> Result<Value, String> {
-        orbit_core::test_support::EngineHost::new(&self.bound)
+        orbit_core::test_support::EngineHost::new(self.bound.run())
             .run_deterministic(
                 "review_gate_settle",
                 &json!({}),
@@ -464,7 +467,7 @@ impl ReviewedLeaf {
     /// call is.
     pub(super) fn read_manifest(&self) -> Result<Value, String> {
         orbit_core::adapter::tool_execution::run_tool(
-            &self.bound,
+            self.bound.run(),
             "orbit.task.artifact.get",
             json!({"id": self.task, "path": REVIEW_MANIFEST_ARTIFACT}),
         )
@@ -501,7 +504,7 @@ impl ReviewedLeaf {
         let owner = &self.pair.wire.owner;
         let (claim_id, _) = self.claim();
         let console = |owner: &OrbitRuntime| {
-            orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"]
+            orbit_core::app::review::distributed_claim_console(owner.run()).unwrap()["claims"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -1084,7 +1087,8 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     let released = root.join("released");
     crate::worker_fixture::install(&released, "created");
     let tick =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(owner, Utc::now()).unwrap();
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(owner.run(), Utc::now())
+            .unwrap();
     let probe = orbit_exec::probe_bwrap();
     if !probe.available {
         orbit_exec::report_bwrap_deferral(
@@ -1113,7 +1117,8 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
         return;
     }
     assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
-    let executed = orbit_core::app::run::execute_pipeline_run_worker(owner, &tick.dispatched[0].1);
+    let executed =
+        orbit_core::app::run::execute_pipeline_run_worker(owner.run(), &tick.dispatched[0].1);
     std::fs::write(&released, "").unwrap();
     executed.unwrap();
 
@@ -1213,7 +1218,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
     let revoke: Settle = |leaf| {
         let (claim_id, _) = leaf.claim();
         orbit_core::app::review::recover_claim_as_operator(
-            &leaf.pair.wire.owner,
+            leaf.pair.wire.owner.run(),
             &claim_id,
             "running",
             TaskStatus::Backlog,
@@ -1226,7 +1231,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
     let recover_expired: Settle = |leaf| {
         let (claim_id, _) = leaf.claim();
         orbit_core::app::review::recover_claim_as_operator(
-            &leaf.pair.wire.owner,
+            leaf.pair.wire.owner.run(),
             &claim_id,
             "running",
             TaskStatus::Backlog,
@@ -1271,13 +1276,13 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
             "id": leaf.task, "path": REVIEW_REPORT_ARTIFACT, "source_path": source,
         });
         orbit_core::adapter::tool_execution::run_tool(
-            &leaf.bound,
+            leaf.bound.run(),
             "orbit.task.artifact.put",
             put.clone(),
         )
         .expect("the active claim writes its report");
         orbit_core::adapter::tool_execution::run_tool(
-            &leaf.bound,
+            leaf.bound.run(),
             "orbit.task.artifact.put",
             put.clone(),
         )
@@ -1300,7 +1305,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
                 "{read}"
             );
             orbit_core::adapter::tool_execution::run_tool(
-                &leaf.bound,
+                leaf.bound.run(),
                 "orbit.task.artifact.put",
                 put.clone(),
             )
@@ -1314,7 +1319,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
             .expect_err("a settled claim reads nothing");
         assert!(refused.contains("stale_claim"), "{case}: {refused}");
         let put = orbit_core::adapter::tool_execution::run_tool(
-            &leaf.bound,
+            leaf.bound.run(),
             "orbit.task.artifact.put",
             put,
         )
@@ -1369,7 +1374,7 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
             )
             .unwrap();
             orbit_core::adapter::tool_execution::run_tool(
-                &current,
+                current.run(),
                 "orbit.task.artifact.get",
                 json!({"id": leaf.task, "path": REVIEW_MANIFEST_ARTIFACT}),
             )
@@ -1397,7 +1402,7 @@ fn a_recovered_claim_replays_the_same_recovery_request() {
                    request_id: &str|
      -> Result<Value, OrbitError> {
         orbit_core::app::review::recover_claim_as_operator(
-            owner,
+            owner.run(),
             &claim_id,
             expected_phase,
             status,

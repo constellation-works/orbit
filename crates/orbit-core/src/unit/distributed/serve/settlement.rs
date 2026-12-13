@@ -8,9 +8,9 @@ use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{ClaimFailureClass, ProviderFailureClass, ProviderFailureHold};
 
 use super::refusal;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::unit::crew_pool;
 use crate::unit::distributed::contract::is_remote;
 use crate::unit::distributed::ensure_distributed_mutation_available;
@@ -22,7 +22,7 @@ use crate::unit::distributed::ensure_distributed_mutation_available;
 /// A failure may carry the leaf's final-recovery decision [ORB-13907]; the
 /// owner applies it to its own task once the claim has failed.
 pub fn serve_claim_settle(
-    rt: &OrbitRuntime,
+    rt: &Run,
     session: &ToolSessionContext,
     claim_id: &str,
     run_id: Option<&str>,
@@ -138,6 +138,7 @@ pub fn serve_claim_settle(
             // still reaches the journal, which replays its recorded outcome.
             if !claim.phase.is_unsettled()
                 && rt
+                    .stored()
                     .stores()
                     .tasks()
                     .find_accepted_handoff(&claim.claim_id)?
@@ -147,7 +148,7 @@ pub fn serve_claim_settle(
                     "stale_claim: the owner already ended this claim; its pending handoff is obsolete",
                 ));
             }
-            let deadline = std::time::Instant::now() + rt.claim_known_red_budget();
+            let deadline = std::time::Instant::now() + rt.host().claim_known_red_budget();
             let mut observation =
                 super::handoff::observe_claim_handoff(rt, &handoff, is_remote(session))?;
             let known_red =

@@ -203,7 +203,7 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             assert_eq!(
                 refused,
                 orbit_core::app::run::request_lease(
-                    &runtime,
+                    runtime.run(),
                     json!({
                         "principal": "bob",
                         "selectors": ["file:held.txt"],

@@ -7,8 +7,8 @@ use orbit_types::task::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::row::TaskListFilter;
-use crate::OrbitRuntime;
 use crate::app::task::TaskCrewPoolPort;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(crate) type TaskHistoryResult = Result<Vec<TaskHistoryEntry>, OrbitError>;
@@ -280,8 +280,8 @@ pub(crate) fn task_lifecycle_stamps_matching(
 /// The requirement includes the assigned crew's executor `host_os`, or
 /// the default when no supported pool can run it. A drain reports these,
 /// so one that starts nothing does not read as an empty backlog.
-pub fn host_os_backlog_waits(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
-    let limits = rt.executor_host_os_limits()?;
+pub fn host_os_backlog_waits(rt: &Run) -> Result<Vec<String>, OrbitError> {
+    let limits = rt.host().executor_host_os_limits()?;
     let pools = crate::app::port::TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?;
     let mut waits = Vec::new();
     for task in list_task_metadata(rt.stored())? {
@@ -299,7 +299,7 @@ pub fn host_os_backlog_waits(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitErro
 /// [`host_os_backlog_waits`] as one drain-start warning, or `None`
 /// when this host can start every backlog task (or the backlog cannot be
 /// read, which the drain itself reports).
-pub fn host_os_backlog_warning(rt: &OrbitRuntime) -> Option<String> {
+pub fn host_os_backlog_warning(rt: &Run) -> Option<String> {
     let waits = host_os_backlog_waits(rt).ok()?;
     (!waits.is_empty()).then(|| {
         format!(
@@ -318,8 +318,8 @@ pub fn host_os_backlog_warning(rt: &OrbitRuntime) -> Option<String> {
 /// verified. Empty once the kit is verified. `orbit doctor` warns with
 /// these, so a host without a kit never leaves its UI work waiting
 /// unexplained.
-pub fn browser_kit_backlog_waits(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
-    if rt.browser_kit_verified() {
+pub fn browser_kit_backlog_waits(rt: &Run) -> Result<Vec<String>, OrbitError> {
+    if rt.host().browser_kit_verified() {
         return Ok(Vec::new());
     }
     // The local index narrows to this filter; an owner answers whole
@@ -342,7 +342,7 @@ pub fn browser_kit_backlog_waits(rt: &OrbitRuntime) -> Result<Vec<String>, Orbit
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let limits = rt.executor_host_os_limits()?;
+    let limits = rt.host().executor_host_os_limits()?;
     let pools = crate::app::port::TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?;
     Ok(candidates
         .into_iter()

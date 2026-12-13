@@ -42,7 +42,7 @@ impl Fixture {
     }
 
     pub(super) fn step(&self, run: &JobRun, index: u32, id: &str) {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .complete_job_run_step(
                 &run.run_id,
                 &JobRunStepParams {
@@ -156,14 +156,14 @@ impl Fixture {
     fn resume(&self, source: &JobRun) -> JobRun {
         orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
         let result = orbit_core::app::run::submit_resume_run(
-            &self.runtime,
+            self.runtime.run(),
             &source.run_id,
             Some("test"),
             None,
         )
         .unwrap();
         orbit_core::app::run::wait_pipeline_runs(
-            &self.runtime,
+            self.runtime.run(),
             std::slice::from_ref(&result.run_id),
             10,
             1,
@@ -201,7 +201,7 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
     let (source, original_state) = fixture.committed_source();
     fixture.use_audit_records(&source, "commit");
     let original = orbit_core::app::run::observe_task_delivery(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.task,
         Some(&source.run_id),
     )
@@ -256,7 +256,7 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
         orbit_core::app::run::write_run_state(fixture.runtime.stored(), &source.run_id, &replayed)
             .unwrap();
         let observed = orbit_core::app::run::observe_task_delivery(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &fixture.task,
             Some(&source.run_id),
         )
@@ -286,7 +286,7 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
     fixture.land(&mut resumed);
     fixture.use_audit_records(&resumed, "complete_pr");
     let explicit = orbit_core::app::run::observe_task_delivery(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.task,
         Some(&resumed.run_id),
     )
@@ -298,7 +298,8 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
     );
     assert_eq!(
         explicit,
-        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, None).unwrap()
+        orbit_core::app::run::observe_task_delivery(fixture.runtime.run(), &fixture.task, None)
+            .unwrap()
     );
     assert_eq!(explicit.commit.head_sha, Some("b".repeat(40)));
     assert_eq!(
@@ -325,7 +326,7 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
     );
     assert_eq!(
         orbit_core::app::run::observe_task_delivery(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &fixture.task,
             Some(&source.run_id)
         )
@@ -552,7 +553,7 @@ pub(super) fn inherited_commit_refuses_invalid_parent_evidence() {
             .unwrap();
         fixture.save_run(&resumed);
         let observed = orbit_core::app::run::observe_task_delivery(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &fixture.task,
             Some(&resumed.run_id),
         )
@@ -586,9 +587,12 @@ pub(super) fn repeated_resume_authenticates_each_parent_and_requires_current_lan
     fixture.save_run(&first);
     let mut second = fixture.resume(&first);
     fixture.land(&mut second);
-    let observed =
-        orbit_core::app::run::observe_run_delivery(&fixture.runtime, &second.run_id, &fixture.task)
-            .unwrap();
+    let observed = orbit_core::app::run::observe_run_delivery(
+        fixture.runtime.run(),
+        &second.run_id,
+        &fixture.task,
+    )
+    .unwrap();
     assert_eq!(
         observed.delivery_status,
         orbit_types::workflow::RunDeliveryStatus::Landed
@@ -604,9 +608,12 @@ pub(super) fn repeated_resume_authenticates_each_parent_and_requires_current_lan
     // A landing checkpoint alone, even with a successful run, cannot stand in
     // for a current successful deterministic execution record.
     fixture.step(&second, 0, "unrelated");
-    let observed =
-        orbit_core::app::run::observe_run_delivery(&fixture.runtime, &second.run_id, &fixture.task)
-            .unwrap();
+    let observed = orbit_core::app::run::observe_run_delivery(
+        fixture.runtime.run(),
+        &second.run_id,
+        &fixture.task,
+    )
+    .unwrap();
     assert_eq!(observed.commit.status, CommitObservationStatus::Committed);
     assert_eq!(
         observed.landing.status,
@@ -632,7 +639,7 @@ pub(super) fn legacy_checkpoint_and_wire_shape_remain_readable_after_resume() {
     let mut resumed = fixture.resume(&source);
     fixture.land(&mut resumed);
     let observed = orbit_core::app::run::observe_run_delivery(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &resumed.run_id,
         &fixture.task,
     )
@@ -714,7 +721,7 @@ pub(super) fn already_resolved_checkpoint_is_observed_as_no_change() {
             .unwrap();
 
         let observed = orbit_core::app::run::observe_task_delivery(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &fixture.task,
             Some(&run.run_id),
         )

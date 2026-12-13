@@ -24,9 +24,9 @@ use std::collections::BTreeMap;
 
 use super::CrewPoolDrainPort;
 use super::pool::{POLICY_PIPELINES, SELECTION_KEY};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::{non_empty, singular_task_id_from_input};
 
@@ -133,7 +133,7 @@ pub(crate) fn write_back_admitted_task_crew(
 /// write cannot overwrite a crew a newer claim, delivery or operator
 /// update recorded after that snapshot.
 pub(crate) fn write_back_claimed_leaf_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     claim_id: &str,
     crew: Option<&str>,

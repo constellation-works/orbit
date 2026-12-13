@@ -20,5 +20,5 @@ pub(super) fn run_private_vcs_operation(
     if operation == orbit_engine::PRIVATE_VCS_PR_MERGE {
         return crate::app::task::audited_private_vcs_merge(runtime.stored(), &input);
     }
-    orbit_engine::run_private_vcs_operation(runtime.env(), operation, &input)
+    orbit_engine::run_private_vcs_operation(runtime.base().env(), operation, &input)
 }

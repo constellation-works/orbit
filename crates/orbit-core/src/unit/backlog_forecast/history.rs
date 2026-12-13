@@ -12,9 +12,9 @@ use super::options::{DEFAULT_LOOKBACK_DAYS, MIN_HISTORY_TASKS, Options};
 use super::outcomes::TaskEpisodes;
 use super::persistence::{SCORED_FORECASTS, SCORED_WINDOW_FORECASTS};
 use super::{model, outcomes, rework, scoring};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, latest_status_entry_at};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(super) struct LoadedForecastHistory {
@@ -132,7 +132,7 @@ fn cached_history<'a>(
 }
 
 pub(super) fn load_forecast_history(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     options: &Options,
     now: DateTime<Utc>,
 ) -> Result<LoadedForecastHistory, OrbitError> {
@@ -148,8 +148,8 @@ pub(super) fn load_forecast_history(
         .collect();
     let window_start = now - Duration::days(WINDOW_DAYS as i64);
     let (recent, mature, window) = {
-        let workspace_id = runtime.workspace_id()?;
-        let store = runtime.sqlite_store()?;
+        let workspace_id = runtime.base().workspace_id()?;
+        let store = runtime.stored().sqlite_store()?;
         let snapshot = store.read()?;
         let repo = snapshot.backlog_forecast();
         let recent = repo.list(&workspace_id, SCORED_FORECASTS)?;
@@ -197,7 +197,7 @@ pub(super) fn load_forecast_history(
     // event log once, using the latest entry into done (including creation
     // in done) for both history membership and calibration. Never substitute
     // mutable metadata when an older task has no recorded done event.
-    let completed_at = |runtime: &OrbitRuntime,
+    let completed_at = |runtime: &Run,
                         histories: &mut HashMap<String, Option<Vec<TaskHistoryEntry>>>,
                         task_id: &str| {
         cached_history(runtime.stored(), histories, task_id)

@@ -41,7 +41,7 @@ fn task(
         std::fs::write(runtime.paths().repo_root.join(file), "fixture\n").unwrap();
     }
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -62,7 +62,7 @@ fn task(
 }
 
 fn deterministic(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
@@ -90,7 +90,7 @@ fn ship(runtime: &OrbitRuntime, task: &str, operator_override: bool) -> Result<(
     // The fixture's worker cannot start, so an admitted submission persists
     // its run and then reports the failed spawn.
     match orbit_core::app::run::submit_ship_run(
-        runtime,
+        runtime.run(),
         orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
@@ -113,7 +113,7 @@ fn ship(runtime: &OrbitRuntime, task: &str, operator_override: bool) -> Result<(
 
 /// `orbit.workflow.ship` as an operator session calls it.
 fn ship_tool(runtime: &OrbitRuntime, task: &str) -> Result<Value, OrbitError> {
-    orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
+    orbit_core::test_support::EngineHost::new(runtime.run()).run_tool_with_context(
         "orbit.workflow.ship",
         json!({"task_ids": [task], "mode": "local"}),
         ToolContext {
@@ -174,7 +174,8 @@ fn an_operator_ship_overrides_the_drains_readiness_gates() {
     );
 
     ship(&runtime, &bare.id, true).expect("the operator's ship admits the task");
-    let runs = orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default()).unwrap();
+    let runs =
+        orbit_core::app::run::list_job_runs(runtime.run(), JobRunListParams::default()).unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(
         runs[0].input.as_ref().unwrap()["operator_readiness_override"],
@@ -266,7 +267,7 @@ fn an_operator_ship_overrides_a_context_lock_conflict() {
     );
 
     task::update_task_as_human(
-        &runtime,
+        runtime.run(),
         &shipped.id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::InProgress),

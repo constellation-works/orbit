@@ -24,8 +24,8 @@ use super::adoption::{PassReads, RepairAuthority, RepairObservation, Verdict};
 use super::{
     newest_own_delivery_leaf, plan_repair, repair_verdict, skip_detail_with_budget, start_repair,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 /// Why one task's out-of-run auto-fix was refused, or is unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +106,7 @@ enum Mode {
 /// a start would answer, and `hold_code` names the delivery hold of a
 /// held leaf it hands back.
 pub fn task_pr_auto_fix_readiness(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     completion_done: bool,
 ) -> Result<Value, OrbitError> {
@@ -147,7 +147,7 @@ pub fn task_pr_auto_fix_readiness(
 /// started with `--complete` is resumed only under it. Returns the
 /// started repair as the drain pass reports one.
 pub fn start_task_pr_auto_fix(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     completion_done: bool,
     actor: Option<&str>,
@@ -164,7 +164,7 @@ pub fn start_task_pr_auto_fix(
 }
 
 fn task_pr_auto_fix(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     completion_done: bool,
     actor: Option<&str>,
@@ -176,19 +176,19 @@ fn task_pr_auto_fix(
             reason, detail,
         )))
     };
-    if let Some(owner) = rt.replica_owner_machine() {
+    if let Some(owner) = rt.base().replica_owner_machine() {
         return refuse(
             "replica_checkout",
             format!("this checkout is a replica of {owner}; repair the pull request there"),
         );
     }
-    if rt.is_write_free() {
+    if rt.stored().is_write_free() {
         return refuse(
             "write_free",
             "this dashboard is read-only (write-free mode)".to_string(),
         );
     }
-    if rt.resource_admission().throttle.is_some() {
+    if rt.host().resource_admission().throttle.is_some() {
         return refuse(
             "resource_throttled",
             "host resource pressure holds new runs; try again when it clears".to_string(),

@@ -143,18 +143,6 @@ pub struct BoundedRunDetail {
 }
 
 impl RuntimeKernel {
-    pub(crate) fn collect_bounded_run_progress_with<P>(
-        &self,
-        run_id: &str,
-        probe: P,
-    ) -> Result<BoundedRunProgress, OrbitError>
-    where
-        P: Fn(u32, Option<&str>) -> ProcessLiveness,
-    {
-        self.stored()
-            .collect_bounded_run_progress_with(run_id, probe)
-    }
-
     pub fn live_agent_activity_names(&self, run_id: &str) -> Result<Vec<String>, OrbitError> {
         self.stored().live_agent_activity_names(run_id)
     }

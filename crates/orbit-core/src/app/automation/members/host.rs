@@ -12,14 +12,14 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::Host;
-use crate::OrbitRuntime;
 use crate::app::automation::preparation::InstructionSnapshot;
 use crate::app::automation::source::Source;
 use crate::app::automation::{PinOwner, consumer_key, preparation};
+use crate::runtime::Run;
 
 impl<'a> Host<'a> {
     pub(crate) fn new(
-        runtime: &'a OrbitRuntime,
+        runtime: &'a Run,
         routine: &'a str,
         trigger: &'a StateTrigger,
         dry_run: bool,
@@ -45,18 +45,24 @@ impl<'a> Host<'a> {
     }
 
     pub(super) fn source(&self) -> Source<'_> {
-        let root = &self.runtime.paths().repo_root;
+        let root = &self.runtime.base().paths().repo_root;
         if self.dry_run {
             match self.inspection_cache {
                 Some(cache) => Source::read_only_with_cache(
                     root,
                     cache,
-                    self.runtime.execution_env_policy().process_env(),
+                    self.runtime.base().execution_env_policy().process_env(),
                 ),
-                None => Source::read_only(root, self.runtime.execution_env_policy().process_env()),
+                None => Source::read_only(
+                    root,
+                    self.runtime.base().execution_env_policy().process_env(),
+                ),
             }
         } else {
-            Source::new(root, self.runtime.execution_env_policy().process_env())
+            Source::new(
+                root,
+                self.runtime.base().execution_env_policy().process_env(),
+            )
         }
     }
 
@@ -101,7 +107,7 @@ impl<'a> Host<'a> {
 }
 
 pub(crate) fn evaluate(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -110,7 +116,7 @@ pub(crate) fn evaluate(
 }
 
 pub(crate) fn evaluate_with_cache(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
@@ -133,7 +139,8 @@ pub(crate) fn evaluate_with_cache(
     ))
     .map_err(automation_error_to_orbit)?;
 
-    let owned = Some(trigger.owner_machine.as_str()) == runtime.automation_machine_identity();
+    let owned =
+        Some(trigger.owner_machine.as_str()) == runtime.stored().automation_machine_identity();
 
     let mut effective = trigger.clone();
     effective.retries = effective.retries.min(definition.policy.retries.max);
@@ -143,7 +150,7 @@ pub(crate) fn evaluate_with_cache(
     host.inspection_cache = cache;
     host.guard = definition.trigger.when.clone();
     members::evaluate(
-        &runtime.sqlite_store()?,
+        &runtime.stored().sqlite_store()?,
         &host,
         MemberEvaluation {
             consumer: &consumer,

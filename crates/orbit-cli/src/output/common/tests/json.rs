@@ -98,7 +98,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
     let runtime = orbit_core::test_support::runtime_from_roots(&global, &repo.join(".orbit"))
         .expect("runtime");
     let watched = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Watched work".into(),
             ..Default::default()
@@ -108,7 +108,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
     .id
     .to_string();
     let mandate = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Resident assignment".into(),
             tags: vec!["resident".into()],
@@ -128,7 +128,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120},
     });
     task::update_task_as_human(
-        &runtime,
+        runtime.run(),
         &mandate,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -152,7 +152,8 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         .list_job_runs("resident_cycle_pipeline")
         .expect("list job runs");
     let run = runs[0].run_id.clone();
-    let brief = resident::begin_resident_cycle(&runtime, &run, Utc::now()).expect("begin cycle");
+    let brief =
+        resident::begin_resident_cycle(runtime.run(), &run, Utc::now()).expect("begin cycle");
     assert_eq!(brief["cycle_count"], 1, "{brief}");
 
     let _env = test_env::scoped([

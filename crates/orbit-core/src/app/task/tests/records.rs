@@ -19,7 +19,7 @@ fn cas_failure_leaves_no_companion_edits_behind() {
     }
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Original title".into(),
             description: "A task whose status moved first.".into(),
@@ -97,7 +97,7 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
 
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Original title".into(),
             description: "A task whose status a concurrent writer moves.".into(),
@@ -134,7 +134,7 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
         let racer = scope.spawn(move || {
             go_rx.recv().expect("racer signal");
             let moved = task::update_task_from_activity(
-                runtime,
+                runtime.run(),
                 task_id,
                 orbit_engine::TaskActivityUpdate {
                     status: TaskStatus::Blocked,
@@ -151,7 +151,7 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
             moved
         });
         let result = task::update_task_from_activity(
-            runtime,
+            runtime.run(),
             &task.id,
             orbit_engine::TaskActivityUpdate {
                 status: TaskStatus::Review,

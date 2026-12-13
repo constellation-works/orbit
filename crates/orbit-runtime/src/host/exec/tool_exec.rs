@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::RuntimeKernel;
 use crate::base::Base;
+use crate::host::Host;
+use crate::stored::Stored;
 
 static ACTIVE_CHECKOUT_ROOT_CACHE: OnceLock<Mutex<ActiveCheckoutRootCache>> = OnceLock::new();
 
@@ -30,6 +32,78 @@ pub enum CapabilityEnforcement {
 }
 
 impl RuntimeKernel {
+    pub fn admit_registered_tool(
+        &self,
+        name: &str,
+        input: &Value,
+        tool_context: &ToolContext,
+    ) -> Result<Option<String>, OrbitError> {
+        self.host().admit_registered_tool(name, input, tool_context)
+    }
+
+    pub fn authorize_admitted_tool(
+        &self,
+        name: &str,
+        input: &Value,
+        tool_context: &ToolContext,
+        capability_enforcement: CapabilityEnforcement,
+        resident_drain_status: bool,
+    ) -> Result<(), OrbitError> {
+        self.host().authorize_admitted_tool(
+            name,
+            input,
+            tool_context,
+            capability_enforcement,
+            resident_drain_status,
+        )
+    }
+
+    pub fn authorize_input_floors(
+        &self,
+        name: &str,
+        input: &Value,
+        session_context: &ToolSessionContext,
+        capability_enforcement: CapabilityEnforcement,
+    ) -> Result<(), OrbitError> {
+        self.host()
+            .authorize_input_floors(name, input, session_context, capability_enforcement)
+    }
+
+    pub fn check_tool_enabled(&self, name: &str) -> Result<(), OrbitError> {
+        self.stored().check_tool_enabled(name)
+    }
+}
+
+impl Stored {
+    /// A registered-but-inactive entry is refused before it runs.
+    ///
+    /// The plugin host keeps a refused plugin's tool *names* on the registry
+    /// so a caller that names one is told why rather than told the tool does
+    /// not exist (design `docs/design/plugins/2_design.md` §4.1, §4.8). That
+    /// only holds if inactive also means uncallable, which is here: the
+    /// registry is the one place every workspace caller passes through.
+    /// Enforce a persisted tool disable before built-in application dispatch.
+    /// A family operation is disabled with its family, the tool an operator
+    /// names.
+    pub fn check_tool_enabled(&self, name: &str) -> Result<(), OrbitError> {
+        let tool = orbit_types::tool::tool_family_of_operation(name)
+            .map_or(name, |(family, _)| family.name);
+        if let Some(stored) = self
+            .stores()
+            .host_store()
+            .read()
+            .and_then(|snapshot| snapshot.tool().get(tool))?
+            && !stored.enabled
+        {
+            return Err(OrbitError::Execution(format!(
+                "tool '{tool}' is disabled; enable it with: orbit tool enable {tool}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Host {
     /// The first half of the admission dispatch and dry-run share: the tool
     /// is enabled and active. This never invokes a tool implementation.
     ///
@@ -44,7 +118,7 @@ impl RuntimeKernel {
         input: &Value,
         tool_context: &ToolContext,
     ) -> Result<Option<String>, OrbitError> {
-        self.check_tool_enabled(name)?;
+        self.stored().check_tool_enabled(name)?;
         check_tool_active(self.tool_registry(), name)?;
         Ok(
             if crate::base::policy::is_resident_drain_observation_call(name, input) {
@@ -141,33 +215,6 @@ impl RuntimeKernel {
                 }
                 (other, _) => other,
             })?;
-        }
-        Ok(())
-    }
-
-    /// A registered-but-inactive entry is refused before it runs.
-    ///
-    /// The plugin host keeps a refused plugin's tool *names* on the registry
-    /// so a caller that names one is told why rather than told the tool does
-    /// not exist (design `docs/design/plugins/2_design.md` §4.1, §4.8). That
-    /// only holds if inactive also means uncallable, which is here: the
-    /// registry is the one place every workspace caller passes through.
-    /// Enforce a persisted tool disable before built-in application dispatch.
-    /// A family operation is disabled with its family, the tool an operator
-    /// names.
-    pub fn check_tool_enabled(&self, name: &str) -> Result<(), OrbitError> {
-        let tool = orbit_types::tool::tool_family_of_operation(name)
-            .map_or(name, |(family, _)| family.name);
-        if let Some(stored) = self
-            .stores()
-            .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.tool().get(tool))?
-            && !stored.enabled
-        {
-            return Err(OrbitError::Execution(format!(
-                "tool '{tool}' is disabled; enable it with: orbit tool enable {tool}"
-            )));
         }
         Ok(())
     }

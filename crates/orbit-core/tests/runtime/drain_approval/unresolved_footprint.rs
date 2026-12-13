@@ -40,7 +40,7 @@ fn stored(ws: &Workspace, task: &Task) -> Task {
 /// A predecessor task that is already `done`, as a ledger task would be.
 fn done_predecessor(ws: &Workspace) -> Task {
     task::add_task(
-        &ws.runtime,
+        ws.runtime.run(),
         TaskAddParams {
             title: "predecessor ledger".into(),
             description: "Already landed.".into(),
@@ -239,7 +239,7 @@ fn an_unread_warning_whose_predecessor_finishes_after_assessment_still_holds() {
     // Unfinished at apply: in `review`, so it can later move to `done`, and
     // not a dependency of the assessed task.
     let predecessor = task::add_task(
-        &ws.runtime,
+        ws.runtime.run(),
         TaskAddParams {
             title: "predecessor ledger in review".into(),
             description: "Not yet landed.".into(),

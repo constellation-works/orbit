@@ -56,7 +56,7 @@ fn owner_drain(owner: &OrbitRuntime) -> String {
 }
 
 fn local_order(owner: &OrbitRuntime) -> Value {
-    orbit_core::test_support::EngineHost::new(owner)
+    orbit_core::test_support::EngineHost::new(owner.run())
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -91,7 +91,7 @@ fn census_orders_the_mac_dk_server_and_owner_mix() {
         (&mac, "medium", json!(["os:macos"])),
     ] {
         orbit_core::adapter::tool_execution::run_tool(
-            &owner,
+            owner.run(),
             "orbit.task.update",
             json!({"id": task, "priority": priority, "tags": tags, "model": "codex"}),
         )
@@ -100,7 +100,7 @@ fn census_orders_the_mac_dk_server_and_owner_mix() {
     // A pass with no free slot declares the owner's row and admits nothing,
     // so no owner-wave footprint holds the tasks back from the followers.
     let drain = owner_drain(&owner);
-    orbit_core::test_support::EngineHost::new(&owner)
+    orbit_core::test_support::EngineHost::new(owner.run())
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -151,14 +151,14 @@ fn pull_matches_local_dispatch_for_an_expiring_frozen_batch() {
     let (older, expiring, distant) = (&pair.tasks[0], &pair.tasks[1], &pair.tasks[2]);
     let owner = &pair.wire.owner;
     orbit_core::adapter::tool_execution::run_tool(
-        owner,
+        owner.run(),
         "orbit.task.update",
         json!({"id": older, "type": "bug", "model": "codex"}),
     )
     .unwrap();
     for task in [expiring, distant] {
         orbit_core::adapter::tool_execution::run_tool(
-            owner,
+            owner.run(),
             "orbit.task.update",
             json!({"id": task, "tags": ["no-diff-expected"], "model": "codex"}),
         )
@@ -176,7 +176,7 @@ fn pull_matches_local_dispatch_for_an_expiring_frozen_batch() {
         distant,
         chrono::Duration::hours(5),
     );
-    let local = orbit_core::test_support::EngineHost::new(owner)
+    let local = orbit_core::test_support::EngineHost::new(owner.run())
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),

@@ -11,10 +11,10 @@ use super::dkim::{
 use super::model::{DecisionSubmitCaller, DecisionSubmitParams, MAX_DECISION_RAW_MESSAGE_BYTES};
 use super::registration::ChannelRegistration;
 use super::token;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Submit a human's answer through a registered channel, applying it
@@ -38,7 +38,7 @@ use crate::runtime::Stored;
 /// a submission without a raw message as
 /// `dkim_verification_required`. None of these consumes the token.
 pub fn submit_decision_via_channel(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: DecisionSubmitParams,
 ) -> Result<DecisionRequest, OrbitError> {
     submit_decision_via_channel_with_resolver(rt, params, &SystemDkimTxtResolver::default())
@@ -48,7 +48,7 @@ pub fn submit_decision_via_channel(
 /// resolver supplied by the caller, so tests verify against a fixture
 /// key and never touch live DNS.
 pub fn submit_decision_via_channel_with_resolver(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: DecisionSubmitParams,
     dkim_resolver: &dyn DkimTxtResolver,
 ) -> Result<DecisionRequest, OrbitError> {
@@ -61,7 +61,7 @@ pub fn submit_decision_via_channel_with_resolver(
             ));
         }
     }
-    if !rt.decision_channel_enabled() {
+    if !rt.base().decision_channel_enabled() {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::DecisionChannelDisabled,
             "the decision channel is not enabled in this workspace; nothing was applied",

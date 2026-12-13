@@ -15,9 +15,9 @@ use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use std::collections::HashSet;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskRunReadPort, TaskUpdateParams};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::context::ActorKind;
 use crate::runtime::run_input::recorded_task_ids;
@@ -239,7 +239,7 @@ pub fn task_status_transition_allowed(from: TaskStatus, to: TaskStatus) -> bool 
 /// projections use it to collect evidence before submitting a mutation while
 /// the guarded update path remains the authority that accepts or refuses it.
 pub fn task_status_transition_required_field(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     target: TaskStatus,
 ) -> Result<Option<&'static str>, OrbitError> {
@@ -273,7 +273,7 @@ pub fn task_status_transition_required_field(
 /// precondition is read from the task the write would produce, not from the
 /// one it started with.
 pub(crate) fn ensure_status_change_allowed(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     params: &TaskUpdateParams,
     target: TaskStatus,
@@ -317,7 +317,7 @@ pub(crate) fn ensure_status_change_allowed(
 /// the lifecycle table allows from the task's status, with `done` only when
 /// it would pass the ordinary completion gates now. Advisory for a picker:
 /// the guarded recovery stays the authority that accepts or refuses.
-pub(crate) fn claim_recovery_targets(runtime: &OrbitRuntime, task: &Task) -> Vec<TaskStatus> {
+pub(crate) fn claim_recovery_targets(runtime: &Run, task: &Task) -> Vec<TaskStatus> {
     CLAIM_RECOVERY_STATUSES
         .into_iter()
         .filter(|target| task_status_transition_allowed(task.status, *target))
@@ -334,7 +334,7 @@ pub(crate) fn claim_recovery_targets(runtime: &OrbitRuntime, task: &Task) -> Vec
 /// completion evidence, owed post-deploy criteria, a stopped run and applied
 /// mutation proposals. Recovery never bypasses them.
 pub(crate) fn ensure_claim_recovery_target(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     target: TaskStatus,
 ) -> Result<(), OrbitError> {
@@ -390,18 +390,20 @@ pub(crate) fn ensure_post_deploy_criteria_met(
 /// its own run: that run necessarily remains Running until its last step exits.
 /// A simultaneous replacement of `job_run_id` cannot hide the original link.
 pub(crate) fn ensure_completion_run_stopped(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     replacement_run_id: Option<&str>,
     calling_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
     let mut pending = Vec::new();
-    if runtime.task_run_is_local(task) {
+    if runtime.stored().task_run_is_local(task) {
         pending.extend(task.job_run_id.clone());
     }
     pending.extend(
         replacement_run_id
-            .filter(|id| runtime.task_run_is_local(task) || task.job_run_id.as_deref() != Some(*id))
+            .filter(|id| {
+                runtime.stored().task_run_is_local(task) || task.job_run_id.as_deref() != Some(*id)
+            })
             .map(str::to_string),
     );
     let mut visited = HashSet::new();
@@ -469,7 +471,7 @@ fn refused(id: &str, from: TaskStatus, to: TaskStatus, reason: &str) -> OrbitErr
 /// actually performed: an execution summary someone wrote, or a job run that
 /// finished successfully.
 fn completion_evidence_present(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     params: &TaskUpdateParams,
 ) -> Result<bool, OrbitError> {
@@ -483,12 +485,12 @@ fn completion_evidence_present(
 
     let job_run_id = match &params.job_run_id {
         Some(replacement) => replacement.as_deref().filter(|id| {
-            runtime.task_run_is_local(task) || task.job_run_id.as_deref() != Some(*id)
+            runtime.stored().task_run_is_local(task) || task.job_run_id.as_deref() != Some(*id)
         }),
         None => task
             .job_run_id
             .as_deref()
-            .filter(|_| runtime.task_run_is_local(task)),
+            .filter(|_| runtime.stored().task_run_is_local(task)),
     };
     let Some(job_run_id) = job_run_id.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(false);

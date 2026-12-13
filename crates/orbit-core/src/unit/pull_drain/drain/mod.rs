@@ -93,7 +93,7 @@ pub(crate) trait PullLauncher {
 }
 
 /// The owner transport and leaf launcher a pull drain runs over, built by the
-/// adapter on `OrbitRuntime` [ORB-22004]. A drain asks for them here, so it
+/// adapter on `Run` [ORB-22004]. A drain asks for them here, so it
 /// never names the adapter's types; the composition-supplied owner route stays
 /// the adapter's to construct.
 pub(crate) trait PullTransportPort {

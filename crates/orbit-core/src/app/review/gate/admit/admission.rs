@@ -13,7 +13,6 @@ use std::collections::BTreeMap;
 
 use super::holds::CompletionRebase;
 use super::reviewer;
-use crate::OrbitRuntime;
 use crate::app::review::evidence::{
     EvidenceCarry, carried_external_evidence, evidence_carry,
     satisfied_external_evidence as satisfied_external_evidence_on,
@@ -26,9 +25,10 @@ use crate::app::review::gate::owed::{
 };
 use crate::app::review::gate::release::release_abandoned;
 use crate::app::task;
+use crate::runtime::Run;
 
 pub(super) fn admit(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     admission: &ReviewAdmission,
     rebase: Option<&CompletionRebase>,
@@ -42,8 +42,11 @@ pub(super) fn admit(
                 "review_validation_contract_missing: this admitted run predates the captured host required-check list; dispatch a fresh delivery run after upgrading the workspace".into(),
             )
         })?;
-    let candidate =
-        candidate_identity(runtime.env(), &context.workspace_path, &context.base_sha()?)?;
+    let candidate = candidate_identity(
+        runtime.base().env(),
+        &context.workspace_path,
+        &context.base_sha()?,
+    )?;
     if let Some(rebase) = rebase
         && candidate.head.commit != rebase.head_sha
     {
@@ -112,7 +115,7 @@ pub(super) fn admit(
         _ => EvidenceCarry::None,
     };
 
-    let store = runtime.sqlite_store()?;
+    let store = runtime.stored().sqlite_store()?;
     let lineage_key = context.lineage_key();
     release_abandoned(
         runtime.stored(),

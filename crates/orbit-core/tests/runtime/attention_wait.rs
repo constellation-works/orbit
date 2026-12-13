@@ -26,7 +26,7 @@ fn attention(
     session: ToolSessionContext,
 ) -> Result<Value, OrbitError> {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime,
+        runtime.run(),
         "orbit.attention",
         input,
         None,

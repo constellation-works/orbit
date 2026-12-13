@@ -311,7 +311,7 @@ impl Fixture {
 
     pub(super) fn serve(&self, activity: &str) -> PluginBroker {
         let run = self.run(activity);
-        let dispatch = Arc::new(RunDispatch::new(self.runtime.clone(), run.clone()));
+        let dispatch = Arc::new(RunDispatch::new(self.runtime.run().clone(), run.clone()));
         let broker = PluginBroker::start(&self.global_root, &run.run_id, dispatch).unwrap();
         broker.bind_anchor(PeerAnchor::Ancestor(
             process_start_key(std::process::id()).unwrap(),
@@ -363,7 +363,7 @@ impl Fixture {
             ..Default::default()
         };
         crate::adapter::command::dispatch::claimed::review::execute_brokered(
-            &self.runtime,
+            self.runtime.run(),
             &self.run("agent_review_repair"),
             &self.binding,
             GET,
@@ -561,7 +561,7 @@ fn the_broker_refuses_what_its_records_do_not_admit_without_reaching_the_owner()
     // What no nested `orbit` sends: fields that would widen the scope, a
     // certificate, and a tool outside the two.
     let serving = crate::adapter::command::dispatch::brokered::RunDispatch::new(
-        fixture.runtime.clone(),
+        fixture.runtime.run().clone(),
         fixture.run("agent_review_repair"),
     );
     for (case, tool, input) in [

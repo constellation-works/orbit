@@ -43,13 +43,13 @@ fn audit(fx: &Fixture, run: &str) -> std::sync::Arc<V2AuditWriter> {
 }
 
 fn auth_card(fx: &Fixture) -> Value {
-    orbit_core::unit::workspace_auto::workspace_auto_readiness(&fx.runtime, &[], None, 50, &[])
+    orbit_core::unit::workspace_auto::workspace_auto_readiness(fx.runtime.run(), &[], None, 50, &[])
         .unwrap()["provider_auth_failures"]
         .clone()
 }
 
 fn purpose_draw(fx: &Fixture, only_credits: bool) -> String {
-    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let run = orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .insert_job_run("fixture_draw", 1, Utc::now(), Some(json!({})), None)
         .unwrap();
     orbit_core::app::run::write_run_state(
@@ -58,7 +58,7 @@ fn purpose_draw(fx: &Fixture, only_credits: bool) -> String {
         &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .agent_crew_config_for_input(&json!({
             "job_run_id":run.run_id, "crew_config_key":"workflow.purpose_crews.failure_recovery",
             "allowed_crews": if only_credits { vec!["credits"] } else { vec!["credits", "sol"] },
@@ -78,10 +78,10 @@ fn success(
     host: Option<&str>,
     started: DateTime<Utc>,
 ) {
-    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let run = orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .insert_job_run("fixture_success", 1, Utc::now(), None, None)
         .unwrap();
-    let mut stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
+    let mut stored = orbit_core::app::run::show_job_run(fx.runtime.run(), &run.run_id).unwrap();
     // Execution location is immutable on upsert; insert a distinct evidence row.
     stored.run_id.push_str("-evidence");
     stored.executed_on = host.map(|name| ExecutionLocation {
@@ -119,7 +119,7 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
     let run = fx.admit(&task, "sol");
     let before_recovery = Utc::now() - Duration::minutes(1);
     let primary_at = Utc::now();
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .complete_job_run_step(
             &run,
             &JobRunStepParams {
@@ -162,7 +162,7 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
         )
     };
     let outcome = orbit_engine::activity_job::cli_runner::run_cli_backend(
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
         &spec,
         "final_recovery",
         &run,
@@ -172,10 +172,10 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
     )
     .unwrap();
     assert!(!outcome.success);
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .finalize_job_run(&run, JobRunState::Failed, Utc::now(), Some(1))
         .unwrap();
-    let primary = orbit_core::app::run::show_job_run(&fx.runtime, &run).unwrap();
+    let primary = orbit_core::app::run::show_job_run(fx.runtime.run(), &run).unwrap();
     assert_eq!(primary.state, JobRunState::Failed);
     assert_eq!(primary.steps[0].error_code.as_deref(), Some("STEP_FAILED"));
     assert_eq!(
@@ -229,12 +229,12 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
 cat > /dev/null
 printf '%s\n' '{"type":"result","is_error":false,"result":"{\"schemaVersion\":1,\"status\":\"success\",\"result\":{},\"error\":null}"}'
 "#).unwrap();
-    let next = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let next = orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .insert_job_run("recovery_probe_fixture", 1, Utc::now(), None, None)
         .unwrap();
     assert!(
         orbit_engine::activity_job::cli_runner::run_cli_backend(
-            &orbit_core::test_support::EngineHost::new(&fx.runtime),
+            &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
             &spec,
             "final_recovery",
             &next.run_id,

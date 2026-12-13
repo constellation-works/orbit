@@ -869,7 +869,7 @@ fn inactive_tool_calls_are_denied_by_registry_and_audit_classifier() {
         || {
             let fixture = Fixture::new();
             let error = orbit_core::adapter::command::execute_tool_command(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.friction.list",
                 json!({"model":"codex"}),
                 None,

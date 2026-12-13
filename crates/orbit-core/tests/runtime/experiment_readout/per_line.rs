@@ -48,7 +48,7 @@ fn arms() -> serde_json::Value {
 
 fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: bool) -> String {
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: format!("per-line {arm_name}"),
             complexity: TaskComplexity::Low,
@@ -279,8 +279,13 @@ fn ratio_of_sums_excludes_zero_and_unavailable_lines() {
         actor(),
     )
     .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
-        .unwrap();
+    experiment::change_experiment(
+        runtime.run(),
+        &experiment.id,
+        ExperimentChange::Start,
+        actor(),
+    )
+    .unwrap();
 
     // Control: 10/100 and 30/50. Ratio of sums is 40/150, mean of ratios is 0.35.
     measured(
@@ -459,8 +464,13 @@ fn lead_time_per_line_primary_observations_carry_the_pair() {
         actor(),
     )
     .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
-        .unwrap();
+    experiment::change_experiment(
+        runtime.run(),
+        &experiment.id,
+        ExperimentChange::Start,
+        actor(),
+    )
+    .unwrap();
     // Control leads 10h/100 and 20h/50 (ratio of sums 0.2); treatment
     // 4h/10 and 6h/30 (ratio of sums 0.25, mean of ratios 0.3).
     measured(
@@ -583,8 +593,13 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
         actor(),
     )
     .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
-        .unwrap();
+    experiment::change_experiment(
+        runtime.run(),
+        &experiment.id,
+        ExperimentChange::Start,
+        actor(),
+    )
+    .unwrap();
     // Identical pairs so the ratio interval is the point estimate and excludes zero.
     // Control cost ratio 1, mean lines 10. Treatment cost ratio 0.2, mean lines 100.
     for seq in [1_u64, 2] {
@@ -655,7 +670,7 @@ fn enroll_with_complexity(
     done: bool,
 ) -> String {
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: format!("per-line {arm_name} {complexity:?}"),
             complexity,
@@ -764,8 +779,13 @@ fn ratio_overall_interval_does_not_need_a_shared_complexity_cell() {
         actor(),
     )
     .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
-        .unwrap();
+    experiment::change_experiment(
+        runtime.run(),
+        &experiment.id,
+        ExperimentChange::Start,
+        actor(),
+    )
+    .unwrap();
 
     for seq in [1_u64, 2] {
         measured_with_complexity(

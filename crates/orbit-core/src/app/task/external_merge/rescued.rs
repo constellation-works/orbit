@@ -13,9 +13,9 @@ use orbit_types::workflow::handoff::{HandoffDelivery, LandingAttemptState};
 use super::candidate::settlement_authors;
 use super::persistence::write_external_merge_settlement_as;
 use super::{ExternalMergeSettlement, SETTLEABLE_STATUSES, names_delivery, refused};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::MergedPullRequest;
 
@@ -48,13 +48,13 @@ impl RecoveredMerge {
 /// original head as operator-reported and records both heads. The original
 /// admission, task identity, delivery author and landing branch must match.
 pub fn settle_recovered_claim_merge(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     claim_id: &str,
     pull_request: u64,
     published_head: &str,
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     if claim_id.trim().is_empty() || pull_request == 0 || !is_sha1_commit_id(published_head) {
         return Err(refused(
             id,
@@ -72,15 +72,16 @@ pub fn settle_recovered_claim_merge(
         return Err(refused(id, &live));
     }
     let landing = rt
+        .host()
         .task_pr_forge()
-        .merged_pull_request(&rt.paths().repo_root, pull_request)?
+        .merged_pull_request(&rt.base().paths().repo_root, pull_request)?
         .ok_or_else(|| refused(id, "the specified pull request is not merged"))?;
     let rescue = RecoveredMerge {
         claim_id: claim_id.to_string(),
         published_head: published_head.to_ascii_lowercase(),
     };
     check_recovered_merge(rt.stored(), &task, &rescue, &landing)?;
-    let authors = settlement_authors(rt.host(), &rt.paths().repo_root);
+    let authors = settlement_authors(rt.host(), &rt.base().paths().repo_root);
     if !authors.contains(&landing.pull.author.to_ascii_lowercase()) {
         return Err(refused(
             id,

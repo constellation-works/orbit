@@ -172,7 +172,7 @@ fn reconcile_during_lifecycle_change(create_only: bool, restoring: bool) {
         ..Default::default()
     };
     if restoring {
-        orbit_core::app::auto_task::auto_task_delete(&runtime, delete_params())
+        orbit_core::app::auto_task::auto_task_delete(runtime.run(), delete_params())
             .expect("initial opt-out");
     }
     // Force a later manifest replacement; an otherwise unchanged catalog
@@ -247,7 +247,7 @@ fn reconcile_during_lifecycle_change(create_only: bool, restoring: bool) {
                 orbit_core::app::auto_task::auto_task_restore(runtime.stored(), name)
                     .map(|definition| assert!(!definition.enabled))
             } else {
-                orbit_core::app::auto_task::auto_task_delete(&runtime, delete_params())
+                orbit_core::app::auto_task::auto_task_delete(runtime.run(), delete_params())
                     .map(|report| assert!(report.opted_out))
             };
             done_tx.send(outcome).expect("lifecycle writer result");
@@ -649,7 +649,7 @@ fn settings_only_migration_waits_for_crud_and_preserves_concurrent_settings() {
     fork.enabled = true;
     let fork_body = serde_yaml::to_string(&fork).expect("settings-only fork");
     std::fs::write(&body_path, &fork_body).expect("persist legacy settings-only fork");
-    orbit_core::app::auto_task::auto_task_toggle(&runtime, edited_name, true)
+    orbit_core::app::auto_task::auto_task_toggle(runtime.run(), edited_name, true)
         .expect("existing settings entry for another managed default");
 
     // Sync can reach the same workspace through an aliased ancestor; the lock
@@ -707,8 +707,9 @@ fn settings_only_migration_waits_for_crud_and_preserves_concurrent_settings() {
             // The public edit re-enters this thread's lock while sync is
             // waiting. Migration must load this committed table after release,
             // preventing an edit between its table load and replacement.
-            let edited = orbit_core::app::auto_task::auto_task_toggle(&runtime, edited_name, false)
-                .expect("concurrent CRUD edit commits");
+            let edited =
+                orbit_core::app::auto_task::auto_task_toggle(runtime.run(), edited_name, false)
+                    .expect("concurrent CRUD edit commits");
             assert!(!edited.enabled);
             let settings = load_settings_table(&auto_tasks).expect("committed settings");
             assert!(!settings.contains_key(migrated_name));
@@ -1174,7 +1175,7 @@ fn sync_moves_unconfigured_host_health_to_weekly_and_keeps_operator_schedule() {
     );
 
     // Once toggled, the operator's schedule and flag survive another sync.
-    orbit_core::app::auto_task::auto_task_toggle(&runtime, "host-health", false)
+    orbit_core::app::auto_task::auto_task_toggle(runtime.run(), "host-health", false)
         .expect("toggle host-health off");
     reconcile_workspace_managed_artifacts(&global, &workspace, Some(&identity()), "main", false)
         .expect("full sync");
@@ -1222,7 +1223,7 @@ fn sync_disables_an_unconfigured_earlier_host_health_copy_and_a_toggle_decides_a
     assert!(!listed_enabled(&runtime, "host-health"));
 
     // Once an operator sets the flag, that flag decides across sync and re-init.
-    orbit_core::app::auto_task::auto_task_toggle(&runtime, "host-health", true)
+    orbit_core::app::auto_task::auto_task_toggle(runtime.run(), "host-health", true)
         .expect("toggle host-health on");
     reconcile_workspace_managed_artifacts(&global, &workspace, Some(&identity()), "main", false)
         .expect("full sync");

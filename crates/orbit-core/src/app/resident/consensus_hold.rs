@@ -28,9 +28,9 @@ use super::guard::{
     append_resident_action_row, input_digest, refuse_scalar_field_projection, refused, subject_of,
 };
 use super::resident_mandate_ended;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::workspace::catalog::WorkspaceScope;
 
 /// The `raised_by` mechanism recorded on a `consensus_call` decision request.
@@ -48,7 +48,7 @@ struct ParsedConsensusInput {
 }
 
 /// Runtime-bound consensus-hold operations on a mandate's home workspace.
-pub(super) struct ConsensusHold<'a>(pub(super) &'a OrbitRuntime);
+pub(super) struct ConsensusHold<'a>(pub(super) &'a Run);
 
 impl ConsensusHold<'_> {
     /// Admit, replay, refuse or hold a resident write classified into
@@ -70,7 +70,7 @@ impl ConsensusHold<'_> {
         } = call;
         let digest = input_digest(tool, input);
         let mut outcome: Option<ResidentCallAdmission> = None;
-        rt.stores().tasks().with_task_write_lock(task_id, &mut || {
+        rt.stored().stores().tasks().with_task_write_lock(task_id, &mut || {
             let task = task::get_task(rt.stored(), task_id)?;
             let history = task::get_task_history(rt.stored(), task_id)?;
             let now = Utc::now();
@@ -294,10 +294,10 @@ impl ConsensusHold<'_> {
             )
             .with_summary(summary, None)
             .with_topic_and_filer(None, filer.clone())
-            .with_category(&rt.workspace_id()?)
+            .with_category(&rt.base().workspace_id()?)
             .with_consensus_call(call_request);
 
-            rt.stores().task_records().update(
+            rt.stored().stores().task_records().update(
                 task_id,
                 TaskRecordUpdateParams {
                     actor: filer.clone(),
@@ -484,16 +484,16 @@ impl ConsensusHold<'_> {
             return Ok(None);
         };
         let target = target.0;
-        let roots = ConfigRoots::new(target.global_root(), target.shared_root());
-        let effective = load_effective_config(target.env(), &roots)?;
+        let roots = ConfigRoots::new(target.base().global_root(), target.base().shared_root());
+        let effective = load_effective_config(target.base().env(), &roots)?;
         let old_value = effective.value_for(key).filter(|value| !value.is_null());
         Ok(Some(ConsensusSettingBinding {
             key: key.to_string(),
             old_value,
             workspace: if cross_workspace {
-                Some(match target.workspace_runtime_binding() {
+                Some(match target.base().workspace_runtime_binding() {
                     Some(binding) => binding.logical_workspace_id.clone(),
-                    None => target.workspace_id()?,
+                    None => target.base().workspace_id()?,
                 })
             } else {
                 None
@@ -528,8 +528,8 @@ impl ConsensusHold<'_> {
                 }
             },
         };
-        let roots = ConfigRoots::new(runtime.global_root(), runtime.shared_root());
-        let effective = match load_effective_config(runtime.env(), &roots) {
+        let roots = ConfigRoots::new(runtime.base().global_root(), runtime.base().shared_root());
+        let effective = match load_effective_config(runtime.base().env(), &roots) {
             Ok(effective) => effective,
             // The home workspace's own config is this runtime's to read, so
             // its error propagates. A bound workspace that opened but whose
@@ -555,8 +555,8 @@ impl ConsensusHold<'_> {
 
     /// Open the workspace that `workspace` selects, as the runtime that holds
     /// its live configuration.
-    fn bound_workspace(&self, workspace: &str) -> Result<OrbitRuntime, OrbitError> {
-        let catalog = self.0.workspace_catalog().ok_or_else(|| {
+    fn bound_workspace(&self, workspace: &str) -> Result<Run, OrbitError> {
+        let catalog = self.0.stored().workspace_catalog().ok_or_else(|| {
             OrbitError::Execution("missing workspace catalog for setting binding".into())
         })?;
         let targets =
@@ -566,7 +566,7 @@ impl ConsensusHold<'_> {
                 "setting binding workspace `{workspace}` could not be resolved uniquely"
             )));
         };
-        Ok(crate::runtime::from_kernel(catalog.open(target)?))
+        Ok(catalog.open(target)?.into_run())
     }
 }
 

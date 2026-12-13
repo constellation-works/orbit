@@ -49,12 +49,12 @@ impl Gated {
     /// by `retry_source_run_id`, started now and owning the bundle.
     pub(super) fn resume(&self, source: &str) -> String {
         let runtime = &self.fixture.runtime;
-        let input = orbit_core::test_support::EngineHost::new(runtime)
+        let input = orbit_core::test_support::EngineHost::new(runtime.run())
             .get_job_run(source)
             .expect("read source run")
             .and_then(|run| run.input);
         let run = RunLifecycle::insert_job_run(
-            &orbit_core::test_support::EngineHost::new(runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             "task_pr_pipeline",
             2,
             Utc::now(),
@@ -77,7 +77,7 @@ impl Gated {
     /// Record `run_id` as running since `started_at`.
     pub(super) fn start(&self, run_id: &str, started_at: chrono::DateTime<Utc>) {
         RunLifecycle::mark_job_run_running(
-            &orbit_core::test_support::EngineHost::new(&self.fixture.runtime),
+            &orbit_core::test_support::EngineHost::new(self.fixture.runtime.run()),
             run_id,
             started_at,
             std::process::id(),
@@ -299,7 +299,7 @@ pub(super) fn git(current_dir: &Path, args: &[&str]) -> String {
 /// A task in progress whose scope is the seeded source file.
 fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -350,7 +350,7 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
     })
     .unwrap();
     let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         job,
         1,
         Utc::now(),
@@ -366,7 +366,7 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
 fn bind_tasks(runtime: &OrbitRuntime, task_ids: &[String], run_id: &str) {
     for task_id in task_ids {
         task::force_update_task_with_identity(
-            runtime,
+            runtime.run(),
             task_id,
             TaskUpdateParams {
                 job_run_id: Some(Some(run_id.to_string())),
@@ -469,7 +469,7 @@ pub(super) fn write_report(runtime: &OrbitRuntime, task_id: &str, report: &Revie
 /// Persist report bytes exactly as given, drifted or malformed.
 pub(super) fn write_report_bytes(runtime: &OrbitRuntime, task_id: &str, content: Vec<u8>) {
     task::force_update_task_with_identity(
-        runtime,
+        runtime.run(),
         task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact {
@@ -512,7 +512,7 @@ pub(super) fn review_gate_admit(
     action: &str,
     input: &Value,
 ) -> Result<Value, orbit_engine::DispatchError> {
-    orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
+    orbit_core::test_support::EngineHost::new(runtime.run()).run_deterministic(
         action,
         &serde_json::json!({}),
         input,
@@ -525,7 +525,7 @@ fn review_gate_settle(
     action: &str,
     input: &Value,
 ) -> Result<Value, orbit_engine::DispatchError> {
-    orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
+    orbit_core::test_support::EngineHost::new(runtime.run()).run_deterministic(
         action,
         &serde_json::json!({}),
         input,
@@ -538,7 +538,7 @@ pub(super) fn record_reviewer_invocation(
     request: &ReviewerInvocationRequest,
 ) -> Result<Option<u64>, orbit_common::OrbitError> {
     ReviewGate::record_reviewer_invocation(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         request,
     )
 }
@@ -547,7 +547,10 @@ fn release_review_attempt(
     runtime: &OrbitRuntime,
     request: &ReviewReleaseRequest,
 ) -> Result<(), orbit_common::OrbitError> {
-    ReviewGate::release_review_attempt(&orbit_core::test_support::EngineHost::new(runtime), request)
+    ReviewGate::release_review_attempt(
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
+        request,
+    )
 }
 
 pub(super) fn review_report_correction(
@@ -555,7 +558,7 @@ pub(super) fn review_report_correction(
     request: &orbit_engine::ReviewReportCorrectionRequest,
 ) -> Result<Option<String>, orbit_common::OrbitError> {
     ReviewGate::review_report_correction(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         request,
     )
 }

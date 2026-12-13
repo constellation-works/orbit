@@ -23,6 +23,7 @@ use super::*;
 use crate::app::task;
 use crate::app::task::FinalRecoveryOutcome;
 use crate::runtime::Host;
+use crate::runtime::Stored;
 
 /// Host actions that mutate, validate, review or publish a candidate and must
 /// never have executed in a `blocked_adoption_conflict` run admitted as a
@@ -175,7 +176,7 @@ fn collect_protected_step_ids<'a>(step: &'a JobV2Step, out: &mut BTreeSet<&'a st
 /// that adopted a conflicting published candidate, never started implementation
 /// or publication, and left no edits beyond the recorded adoption conflict.
 pub(super) fn authenticate_blocked_adoption_conflict(
-    rt: &Host,
+    rt: &Stored,
     run: &JobRun,
     task: &Task,
     state: &PipelineState,
@@ -450,7 +451,7 @@ fn verify_no_post_adoption_steps(
 }
 
 fn verify_no_implementation_audit(
-    rt: &Host,
+    rt: &Stored,
     run: &JobRun,
     definition: &JobV2,
     adoption: usize,
@@ -484,7 +485,7 @@ fn verify_no_implementation_audit(
         .unwrap_or("final_recovery");
 
     let rows = crate::runtime::list_v2_audit_events(
-        rt.stored(),
+        rt,
         orbit_store::contract::V2AuditEventFilter {
             workspace_id: rt.base().workspace_id()?,
             run_id: Some(run.run_id.clone()),
@@ -613,7 +614,7 @@ fn verify_no_implementation_audit(
 }
 
 fn verify_worktree_matches_adoption_conflict(
-    rt: &Host,
+    rt: &Stored,
     check: &WorktreeConflictCheck<'_>,
 ) -> Result<(), OrbitError> {
     let WorktreeConflictCheck {
@@ -626,7 +627,7 @@ fn verify_worktree_matches_adoption_conflict(
         handoff_conflicts,
     } = *check;
     let artifact_name = format!("adoption-conflict-{}.patch", run.run_id);
-    let recorded_artifact = task::get_task_artifact(rt.stored(), &task.id, &artifact_name)?;
+    let recorded_artifact = task::get_task_artifact(rt, &task.id, &artifact_name)?;
     let expected_artifact_ref = format!("task artifact `{artifact_name}`");
     if handoff_output
         .get("retained_patch")
@@ -762,7 +763,7 @@ fn run_explains_conflict_tip(
         return Ok(false);
     };
     let Ok(verified) =
-        authenticate_blocked_adoption_conflict(rt, run, task, &state, &definition, false)
+        authenticate_blocked_adoption_conflict(rt.stored(), run, task, &state, &definition, false)
     else {
         return Ok(false);
     };
@@ -808,7 +809,7 @@ pub(super) fn reservation_ended_in_blocked_adoption_conflict(
         return Ok(false);
     };
     let Ok(verified) =
-        authenticate_blocked_adoption_conflict(rt, &run, task, &state, &definition, false)
+        authenticate_blocked_adoption_conflict(rt.stored(), &run, task, &state, &definition, false)
     else {
         return Ok(false);
     };

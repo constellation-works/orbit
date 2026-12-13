@@ -6,15 +6,15 @@ use serde_json::Value;
 
 use super::pilot_presence::task_pilot_warning;
 use super::preparation::{FootprintPilots, active_task_pilot_preparations};
-use crate::OrbitRuntime;
 use crate::app::automation::members::bundle_crews;
 use crate::app::automation::source::Source;
 use crate::app::run::JobAutomationPort;
+use crate::runtime::Run;
 use crate::runtime::engine::crew::BundleCrews;
 
 /// State automation's implementation of the job-owned
 /// [`JobAutomationPort`], bound in `app::port`.
-pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobPort<'a>(pub(crate) &'a Run);
 
 impl JobAutomationPort for JobPort<'_> {
     fn run_bundle_crews(&self, run: &JobRun, input: &Value) -> BundleCrews {
@@ -23,15 +23,15 @@ impl JobAutomationPort for JobPort<'_> {
 
     fn source_repository(&self) -> Result<String, OrbitError> {
         Source::new(
-            &self.0.paths().repo_root,
-            self.0.execution_env_policy().process_env(),
+            &self.0.base().paths().repo_root,
+            self.0.base().execution_env_policy().process_env(),
         )
         .repository()
         .map_err(orbit_automation::automation_error_to_orbit)
     }
 
     fn pilot_routine_warning(&self) -> Option<String> {
-        self.0.automation_machine_identity()?;
+        self.0.stored().automation_machine_identity()?;
         task_pilot_warning(self.0.stored(), &FootprintPilots::load(self.0.stored()))
     }
 

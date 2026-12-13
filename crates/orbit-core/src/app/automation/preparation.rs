@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::OrbitRuntime;
 use crate::app::automation::source::{
     BudgetClock, LISTING_LIMIT, OUTPUT_LIMIT, SOURCE_DEADLINE, Source,
 };
@@ -26,6 +25,7 @@ use crate::app::task;
 use crate::app::task::PilotFingerprints;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Repository instructions captured from one immutable source revision.
@@ -734,7 +734,7 @@ fn assignment_evidence(runtime: &Host, task: &Task) -> Result<Value, AutomationE
 /// their checkpoints as holds; a terminal run no longer prevents another pilot
 /// from preparing its tasks.
 pub(crate) fn active_task_pilot_preparations(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
     let mut prepared_by_task = active_preparations(runtime, "task_pilot_pipeline")?;
     // A run holds its tasks from its reservation in prepare, before its
@@ -746,7 +746,7 @@ pub(crate) fn active_task_pilot_preparations(
 }
 
 pub(crate) fn active_escalation_triages(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
     active_preparations(runtime, crate::app::task::ESCALATION_TRIAGE_JOB)
 }
@@ -754,7 +754,7 @@ pub(crate) fn active_escalation_triages(
 /// The prepared checkpoint of each live escalation triage run that holds
 /// `task_id`, by run id.
 pub(crate) fn escalation_triage_checkpoints_holding(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
 ) -> Result<BTreeMap<String, Value>, OrbitError> {
     let mut holding = BTreeMap::new();
@@ -773,7 +773,7 @@ pub(crate) fn escalation_triage_checkpoints_holding(
 /// The tasks each live run of `job_id` holds by a successful preparation
 /// checkpoint, keyed by task.
 fn active_preparations(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     job_id: &str,
 ) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
     let mut prepared_by_task = BTreeMap::<String, BTreeSet<String>>::new();
@@ -791,17 +791,18 @@ fn active_preparations(
 /// Visit each live run of `job_id` that holds tasks by a successful
 /// preparation checkpoint, with that checkpoint and the tasks it holds.
 fn for_each_active_preparation(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     job_id: &str,
     mut visit: impl FnMut(&str, &Value, Vec<String>),
 ) -> Result<(), OrbitError> {
-    let workspace_root = runtime.paths().repo_root.canonicalize()?;
+    let workspace_root = runtime.base().paths().repo_root.canonicalize()?;
     for state in [
         JobRunState::Pending,
         JobRunState::Running,
         JobRunState::Retrying,
     ] {
         let runs = runtime
+            .stored()
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {

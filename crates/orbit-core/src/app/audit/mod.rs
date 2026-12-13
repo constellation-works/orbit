@@ -303,7 +303,7 @@ fn resolve_log_path(core: &Core, override_path: Option<&Path>) -> Result<PathBuf
     if let Some(path) = override_path {
         return Ok(path.to_path_buf());
     }
-    let env = core.runtime().env();
+    let env = core.runtime().base().env();
     if let Some(path) = env.orbit_log_path().and_then(OsStr::to_str)
         && !path.is_empty()
     {

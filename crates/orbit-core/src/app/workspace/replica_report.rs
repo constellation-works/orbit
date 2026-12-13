@@ -147,7 +147,7 @@ pub(super) fn report(
         return Err(refusal);
     }
     let runtime = core.runtime();
-    let workspace_id = runtime.workspace_runtime_binding().map_or_else(
+    let workspace_id = runtime.base().workspace_runtime_binding().map_or_else(
         || workspace.id.clone(),
         |binding| binding.logical_workspace_id.clone(),
     );
@@ -166,7 +166,9 @@ pub(super) fn report(
         // `hosts` is judged for the selected owner alone: another owner's
         // skew does not stop this replica pulling.
         if let (HOSTS_CHECK, Some(owner)) = (check, owner.as_deref()) {
-            return Some(vec![host.hosts_row(&runtime.global_root(), Some(owner))]);
+            return Some(vec![
+                host.hosts_row(&runtime.base().global_root(), Some(owner)),
+            ]);
         }
         doctor_report_probes()
             .find(|probe| probe.name == check)
@@ -205,6 +207,7 @@ pub(super) fn report(
         let drain = scope.spawn(|| {
             let read = || -> Result<PullWindow, OrbitError> {
                 let runs = runtime
+                    .stored()
                     .stores()
                     .jobs()
                     .list_pending_or_running_job_runs(PULL_DRAIN_JOB)?;
@@ -240,7 +243,11 @@ pub(super) fn report(
                         unknown = true;
                         continue;
                     }
-                    let state = runtime.stores().jobs().read_run_state(&run.run_id)?;
+                    let state = runtime
+                        .stored()
+                        .stores()
+                        .jobs()
+                        .read_run_state(&run.run_id)?;
                     return Ok(PullWindow::Live(
                         run.run_id,
                         state.is_some_and(|state| state.pull_drain.drain_admissions_stop.is_some()),

@@ -24,7 +24,7 @@ fn omitted_window_answers_over_thirty_days() {
     let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("runtime");
 
     let related = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.codebase.related",
         json!({
             "path": "src/a.rs",
@@ -43,7 +43,7 @@ fn omitted_window_answers_over_thirty_days() {
     assert_window_age(&related["since"], 30);
 
     let wide = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.codebase.related",
         json!({"path": "src/a.rs", "window": "90d"}),
     )
@@ -52,7 +52,7 @@ fn omitted_window_answers_over_thirty_days() {
     assert_window_age(&wide["since"], 90);
 
     let analytics = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.codebase.analytics",
         json!({}),
     )
@@ -63,7 +63,7 @@ fn omitted_window_answers_over_thirty_days() {
     );
 
     let refused = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.codebase.show",
         json!({"path": "src/a.rs", "nature": "nope"}),
     )
@@ -117,7 +117,7 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
     let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("runtime");
     let add = |title: &str, status, relations| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 status: Some(status),
@@ -155,7 +155,7 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
         }],
     );
     let coupled = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "coupled".into(),
             status: Some(TaskStatus::Backlog),
@@ -165,7 +165,7 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
     )
     .expect("coupled task");
     let reserved = orbit_core::app::run::reserve_task_locks(
-        &runtime,
+        runtime.run(),
         json!({"task_ids": [coupled.id.to_string()], "ttl_seconds": 600}),
         None,
         None,
@@ -175,7 +175,7 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
     assert_eq!(reserved["reserved"], true, "{reserved}");
     let query = |rollup: &str| {
         orbit_core::adapter::tool_execution::run_tool(
-            &runtime,
+            runtime.run(),
             "orbit.codebase.analytics",
             json!({"window":"all", "min_support":1, "rollup":rollup}),
         )
@@ -271,21 +271,21 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
         "{pair}"
     );
     let detail = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.codebase.show",
         json!({"path":"src/gone.rs", "window":"all", "min_support":1}),
     )
     .expect("detail");
     assert_eq!(detail["absent_at_head"], true);
     let replaced_detail = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.codebase.show",
         json!({"path":"src/replaced.rs", "window":"all", "min_support":1}),
     )
     .expect("replaced file detail");
     assert_eq!(replaced_detail["absent_at_head"], true);
     let nested_detail = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.codebase.show",
         json!({"path":"src/nested/child.rs", "window":"all", "min_support":1}),
     )

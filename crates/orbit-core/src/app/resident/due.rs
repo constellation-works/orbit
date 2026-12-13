@@ -41,10 +41,10 @@ use super::cycle::live_cycle_from_history;
 use super::wake::{
     ResidentTaskWakeItem, ResidentWakeItemKey, ResidentWakeObservation, settled_decisions,
 };
-use crate::OrbitRuntime;
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter};
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Most watched tasks one digest reads.
 const MAX_WATCHED_TASKS: usize = 200;
@@ -268,7 +268,7 @@ pub(super) fn resident_watch_tag_tasks(
 /// settled decision requests, plus `updated_at` when the mandate watches
 /// it explicitly (every change to an explicitly watched task wakes).
 fn resident_task_wake_item(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     updated_at: Option<DateTime<Utc>>,
 ) -> Result<ResidentTaskWakeItem, OrbitError> {
@@ -308,7 +308,7 @@ fn resident_wake_baseline(
 /// Record, for `cycle`'s finished checkpoint, the state of the tasks it
 /// acted on, so the resident's own actions never wake its next cycle.
 pub(crate) fn record_resident_wake_settled(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     cycle: &str,
 ) -> Result<(), OrbitError> {
@@ -358,7 +358,7 @@ pub(crate) fn record_resident_wake_settled(
 /// other lookup failure is an error, so the cycle stays live for this
 /// tick instead of being taken over beside a run that may still act.
 pub(crate) fn resident_cycle_dead(
-    rt: &OrbitRuntime,
+    rt: &Run,
     live: &ResidentLiveCycle,
     now: DateTime<Utc>,
 ) -> Result<bool, OrbitError> {
@@ -379,7 +379,7 @@ pub(crate) fn resident_cycle_dead(
 
 /// The due state of an active mandate at `now`.
 pub(crate) fn resident_due(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     mandate: ResidentMandate,
     history: &[TaskHistoryEntry],

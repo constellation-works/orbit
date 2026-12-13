@@ -58,7 +58,8 @@ fn admissions_stop_initialization_preserves_worker_checkpoint_and_merges_control
             }
         });
 
-        let result = crate::app::run::stop_workspace_auto_admissions(&runtime, request()).unwrap();
+        let result =
+            crate::app::run::stop_workspace_auto_admissions(runtime.run(), request()).unwrap();
         assert!(reached.get(), "force the NoState initialization window");
         assert_eq!(result.outcome, DrainAdmissionsStopOutcome::Stopped);
         assert_eq!(result.coordinators.len(), 1);
@@ -77,7 +78,7 @@ fn admissions_stop_initialization_preserves_worker_checkpoint_and_merges_control
             );
         }
         let repeated =
-            crate::app::run::stop_workspace_auto_admissions(&runtime, request()).unwrap();
+            crate::app::run::stop_workspace_auto_admissions(runtime.run(), request()).unwrap();
         assert_eq!(
             repeated.coordinators[0].outcome,
             DrainAdmissionsStopOutcome::Unchanged
@@ -130,8 +131,8 @@ fn admissions_stop_initialization_refuses_concurrent_terminalization() {
                 );
             });
 
-            let error =
-                crate::app::run::stop_workspace_auto_admissions(&runtime, request()).unwrap_err();
+            let error = crate::app::run::stop_workspace_auto_admissions(runtime.run(), request())
+                .unwrap_err();
             assert!(
                 matches!(error, OrbitError::JobValidation(ref message) if message.contains("terminal run admits no further work")),
                 "fresh terminal state must refuse admissions stop: {error}"

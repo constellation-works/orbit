@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::task::pilot::apply::admission::PreparedTaskSnapshot;
 use crate::app::task::{TaskAutomationPort, legacy_decision};
+use crate::runtime::Run;
 
 pub(super) const MATERIAL_CHANGED_DETAIL: &str =
     "task meaning or dependency evidence changed after preparation";
@@ -89,7 +89,7 @@ pub(super) fn assessment_history_summary(assessment: &Value) -> String {
 }
 
 pub(super) fn status_only_fingerprint(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     current: &Task,
     snapshot: &PreparedTaskSnapshot,
     policy: &PreparationPolicy,
@@ -110,7 +110,7 @@ pub(super) fn status_only_fingerprint(
 /// component moving, and that is not a status change either. A missing
 /// component map is an older prepared payload and keeps the same sentence.
 pub(super) fn material_change_detail(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     current: &Task,
     snapshot: &PreparedTaskSnapshot,
     policy: &PreparationPolicy,

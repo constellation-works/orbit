@@ -28,10 +28,10 @@ use orbit_types::task::{
 use orbit_types::workflow::ReviewCertificate;
 use orbit_types::workflow::automation::{AutomationState, Delivery, DeliveryExclusion, SourcePage};
 
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::app::task::{carries, record_light_delivery, review_skip_decisions};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Certificates considered per landing; one candidate tree rarely has more.
@@ -41,13 +41,13 @@ const CERTIFICATES_PER_LANDING: usize = 5;
 const LIGHT_DELIVERY_ASSURANCE: &str = "light_delivery";
 
 pub(crate) fn exclusions(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &Source<'_>,
     state: &AutomationState,
     page: &mut SourcePage,
     dry_run: bool,
 ) -> Result<(), AutomationError> {
-    let store = runtime.sqlite_store()?;
+    let store = runtime.stored().sqlite_store()?;
     for delivery in &page.deliveries {
         if page.exclusions.contains_key(&delivery.key) {
             continue;
@@ -116,7 +116,7 @@ pub(crate) fn exclusions(
 /// `skip-review` and whose changed paths all match this host's
 /// `workflow.light_delivery_paths` [ORB-16855].
 fn light_delivery_exclusion(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &Source<'_>,
     delivery: &Delivery,
     dry_run: bool,
@@ -147,7 +147,7 @@ fn light_delivery_exclusion(
     if tasks.iter().all(|task| carries(task, SKIP_REVIEW_TAG)) {
         let filter = PathFilter::new(
             LIGHT_DELIVERY_PATHS_KEY,
-            runtime.workflow_light_delivery_paths(),
+            runtime.base().workflow_light_delivery_paths(),
         )?;
         let changed = source.git_matching_paths(
             &[
@@ -176,7 +176,7 @@ fn light_delivery_exclusion(
     // its own paths and guard (read at the landing's base).
     let decisions = review_skip_decisions(
         runtime,
-        &runtime.paths().repo_root,
+        &runtime.base().paths().repo_root,
         &delivery.before.commit,
         &delivery.after.commit,
         &tasks,

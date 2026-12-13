@@ -41,10 +41,6 @@ static CAPTURED_ENV: OnceLock<Env> = OnceLock::new();
 #[derive(Clone)]
 pub struct OrbitRuntime {
     kernel: RuntimeKernel,
-    pub(crate) cache_friction_tasks: bool,
-    pub(crate) friction_tasks:
-        std::sync::Arc<std::sync::Mutex<Option<crate::app::friction::TaskSnapshot>>>,
-    pub(crate) delivery_repository: std::sync::Arc<OnceLock<Result<String, String>>>,
 }
 
 impl Deref for OrbitRuntime {
@@ -67,12 +63,13 @@ impl DerefMut for OrbitRuntime {
 /// returned, or a clone of the one a
 /// [`WorkspaceCatalog`](workspace::catalog::WorkspaceCatalog) hook was lent.
 pub fn from_kernel(kernel: RuntimeKernel) -> OrbitRuntime {
-    OrbitRuntime {
-        kernel,
-        cache_friction_tasks: false,
-        friction_tasks: Default::default(),
-        delivery_repository: Default::default(),
-    }
+    OrbitRuntime { kernel }
+}
+
+/// The runtime `run` is the top layer of, for a flow that holds `&Run` and
+/// hands an owned runtime to a builder or a surface.
+pub fn from_run(run: Run) -> OrbitRuntime {
+    from_kernel(RuntimeKernel::from(run))
 }
 
 /// Run the sandbox's Git protection scan on the registered checkout.
@@ -197,6 +194,11 @@ fn resolve_run_workspace_id(rt: &Base, workspace_override: Option<&str>) -> Opti
 /// that returns one.
 pub fn into_kernel(rt: OrbitRuntime) -> RuntimeKernel {
     rt.kernel
+}
+
+/// The top layer this runtime owns, for the `Core` that holds it.
+pub(crate) fn into_run(rt: OrbitRuntime) -> Run {
+    rt.kernel.into_run()
 }
 
 /// Keep the environment `main` captured with [`Env::capture`] for

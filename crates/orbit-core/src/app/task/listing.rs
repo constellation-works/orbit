@@ -8,7 +8,6 @@ use orbit_types::task::{
 use serde_json::{Map, Value, json};
 
 use super::input::{parse_optional_task_origin, parse_task_type};
-use crate::OrbitRuntime;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::TaskFieldProjection;
 use crate::app::task::{self, parse_task_status};
@@ -17,6 +16,7 @@ use crate::app::task::{
     task_listing_field_json,
 };
 use crate::app::tool_fields::parse_task_priority;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(super) fn statuses(input: &OperationInput) -> Result<Vec<TaskStatus>, OrbitError> {
@@ -31,7 +31,7 @@ pub(super) fn statuses(input: &OperationInput) -> Result<Vec<TaskStatus>, OrbitE
 /// `orbit.task.list`. An empty page also reports how many on-disk task
 /// bundles the index is missing, so a caller can tell "no tasks" from "an
 /// index that needs `orbit task reindex`".
-pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+pub(super) fn list(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let statuses = Some(statuses(input)?).filter(|values| !values.is_empty());
     let priority = input
         .optional_string("priority")?
@@ -216,7 +216,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
 /// field name, so the list's element shape never depends on how many fields
 /// were asked for.
 fn project_listed_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     fields: &[String],
     os_readout: &TaskOsReadout,

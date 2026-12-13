@@ -109,7 +109,7 @@ impl Fixture {
     fn execute(&self, run_id: &str) -> JobRun {
         // The worker reports an unsuccessful run as an error; the stored run
         // is what callers read.
-        let _ = orbit_core::app::run::execute_pipeline_run_worker(&self.runtime, run_id);
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(self.runtime.run(), run_id);
         self.stored(run_id)
     }
 
@@ -166,7 +166,7 @@ impl Fixture {
     fn task(&self) -> String {
         std::fs::write(self.repo.join("feature.txt"), "feature\n").unwrap();
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: "Deliver the feature".to_string(),
                 description: "Make the feature work.".to_string(),
@@ -183,7 +183,7 @@ impl Fixture {
 
     /// Move `task` in progress under `run_id`, as admission does.
     fn couple(&self, task: &str, run_id: &str) {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 task,
                 TaskAutomationUpdate {
@@ -203,7 +203,7 @@ fn mcp_views(runtime: &OrbitRuntime, run_id: &str) -> [(&'static str, Value); 2]
         // MCP names a family action through its family.
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
         orbit_core::adapter::command::execute_tool_command_with_session_context(
-            runtime,
+            runtime.run(),
             &tool,
             input,
             None,
@@ -312,7 +312,7 @@ fn a_leaf_held_on_a_red_base_still_holds_its_task_in_the_backlog() {
 fn a_cancelled_leaf_cancels_the_gate_and_auto_parents_that_wait_on_it() {
     let fixture = Fixture::new();
     let leaf = fixture.queued(json!({}));
-    orbit_core::app::run::cancel_job_run(&fixture.runtime, &leaf).unwrap();
+    orbit_core::app::run::cancel_job_run(fixture.runtime.run(), &leaf).unwrap();
     assert_eq!(fixture.stored(&leaf).state, JobRunState::Cancelled);
 
     let gate = fixture.guard(None, json!([{ "status": "cancelled", "run_id": leaf }]));
@@ -606,7 +606,7 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
             .unwrap();
         },
         || {
-            orbit_core::test_support::EngineHost::new(&fixture.runtime).run_deterministic(
+            orbit_core::test_support::EngineHost::new(fixture.runtime.run()).run_deterministic(
             "pipeline_success_guard", &json!({}),
             &json!({"run_id": parent, "results": [{"status": "failed", "run_id": leaf.run_id}]}),
             ToolContext::default(),
@@ -621,7 +621,7 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
     assert!(!state.task_cancellation_policy.as_ref().unwrap().block);
 
     orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &parent,
         JobRunState::Cancelled,
         Utc::now(),
@@ -638,7 +638,7 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
 
     // Missing parent state must not replace the child's failure with a
     // persistence error: root-cause propagation is deliberately best effort.
-    let result = orbit_core::test_support::EngineHost::new(&fixture.runtime).run_deterministic(
+    let result = orbit_core::test_support::EngineHost::new(fixture.runtime.run()).run_deterministic(
         "pipeline_success_guard", &json!({}),
         &json!({"run_id": "missing-parent", "results": [{"status": "failed", "run_id": leaf.run_id}]}),
         ToolContext::default(),
@@ -651,12 +651,13 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
         "UPDATE job_run_states SET pipeline_state_json = 'invalid-json' WHERE workspace_id = ?1 AND run_id = ?2",
         rusqlite::params![fixture.runtime.workspace_id().unwrap(), corrupt],
     ).unwrap();
-    let result = orbit_core::test_support::EngineHost::new(&fixture.runtime).run_deterministic(
-        "pipeline_success_guard",
-        &json!({}),
-        &json!({"run_id": corrupt, "results": [{"status": "failed", "run_id": leaf.run_id}]}),
-        ToolContext::default(),
-    );
+    let result = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
+        .run_deterministic(
+            "pipeline_success_guard",
+            &json!({}),
+            &json!({"run_id": corrupt, "results": [{"status": "failed", "run_id": leaf.run_id}]}),
+            ToolContext::default(),
+        );
     assert!(
         result.unwrap_err().to_string().contains(&leaf.run_id),
         "a refused root-cause write must not replace the child failure"
@@ -705,7 +706,7 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
         )
         .unwrap();
     orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &held_run,
         JobRunState::Held,
         Utc::now(),
@@ -731,7 +732,7 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
     assert!(note.contains("error_code=owner_signoff_required"), "{note}");
 
     let failed_task = fixture.task();
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .apply_task_automation_update(
             &failed_task,
             blocked_workflow_failure_update(

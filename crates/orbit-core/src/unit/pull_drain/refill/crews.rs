@@ -4,18 +4,15 @@ use orbit_common::OrbitError;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, PullCrewPreflight};
 
-use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 use crate::unit::distributed::PullCrewWindow;
 
 /// The drain's crew window, taking and persisting its preflight on the first
 /// pass of the window. A preflight that cannot be persisted is still used for
 /// this pass, and taken again on the next. The owner's local drain takes its
 /// window the same way, for the census row it declares [ORB-17304].
-pub(crate) fn crew_window(
-    runtime: &OrbitRuntime,
-    run_id: &str,
-) -> Result<PullCrewWindow, OrbitError> {
+pub(crate) fn crew_window(runtime: &Run, run_id: &str) -> Result<PullCrewWindow, OrbitError> {
     let stored = crate::app::run::read_run_state(runtime.stored(), run_id)?
         .and_then(|state| state.pull_drain.pull_crew_preflight);
     let preflight = match stored {
@@ -25,6 +22,7 @@ pub(crate) fn crew_window(
             let mut pending = Some(preflight.clone());
             if let Err(failure) =
                 runtime
+                    .stored()
                     .stores()
                     .jobs()
                     .update_run_state(run_id, &mut |_, state| {
@@ -54,8 +52,8 @@ pub(crate) fn crew_window(
 /// provider process is started. An unauthenticated CLI passes here and is
 /// caught by its first claimed leaf. Only auth-excluded providers with a
 /// declared probe may recover later.
-fn crew_preflight(runtime: &OrbitRuntime) -> PullCrewPreflight {
-    let registry = runtime.configured_crew_registry_projection();
+fn crew_preflight(runtime: &Run) -> PullCrewPreflight {
+    let registry = runtime.base().configured_crew_registry_projection();
     let unset_env = crate::app::run::unset_crew_env(runtime);
     let mut runnable = Vec::new();
     let mut excluded = Vec::new();
@@ -71,6 +69,7 @@ fn crew_preflight(runtime: &OrbitRuntime) -> PullCrewPreflight {
         } else if crew.enabled {
             match Dispatch::resolve_cli_executor(&runtime.engine_host(), &crew.provider) {
                 Ok(executor) => runtime
+                    .base()
                     .locate_provider_launcher(&executor.command)
                     .is_none()
                     .then(|| {

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 pub(super) struct PublicationIdentity<'a> {
     pub(super) branch: &'a str,
@@ -24,7 +25,7 @@ pub(super) struct PublicationIdentity<'a> {
 }
 
 pub(super) fn bind_source_publication_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     state: PipelineState,
@@ -44,7 +45,7 @@ pub(super) fn bind_source_publication_with(
         completion_repair_tip,
         preserved_review_tip,
     } = identity;
-    let repo = &rt.paths().repo_root;
+    let repo = &rt.base().paths().repo_root;
     for sha in [head, base_sha] {
         if !observation::is_exact_sha(sha) || !observation::resolves_to_commit(repo, sha)? {
             return Err(refuse("candidate/base object unavailable or inexact"));
@@ -258,10 +259,11 @@ pub(super) fn bind_source_publication_with(
     };
     let binding = SourceRepairBinding {
         schema_version: 1,
-        workspace_id: rt.workspace_id()?,
+        workspace_id: rt.base().workspace_id()?,
         task_id: task.id.clone(),
         source_run_id: source.run_id.clone(),
         machine_id: rt
+            .stored()
             .automation_machine_identity()
             .ok_or_else(|| refuse("local identity missing"))?
             .into(),

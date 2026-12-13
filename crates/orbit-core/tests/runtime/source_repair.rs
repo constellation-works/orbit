@@ -186,7 +186,7 @@ use unresumable_requeue::{
 fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
     let f = Fixture::new();
     let error = orbit_core::app::run::submit_resume_run(
-        &f.runtime,
+        f.runtime.run(),
         &f.source.run_id,
         Some("operator"),
         None,
@@ -201,7 +201,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
         .crew_source;
     let input = f.submit(f.inspect());
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -237,7 +237,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
         "no review/validation/commit checkpoint is inherited"
     );
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -248,7 +248,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
     changed["source_repair"]["diagnosis"] = json!("different authority");
     assert!(
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             changed
         )
@@ -257,7 +257,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
         .contains("different input")
     );
     assert!(
-        orbit_core::app::run::submit_resume_run(&f.runtime, id, Some("operator"), None)
+        orbit_core::app::run::submit_resume_run(f.runtime.run(), id, Some("operator"), None)
             .unwrap_err()
             .to_string()
             .contains("one attempt")
@@ -365,7 +365,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
         match case {
             "scope" | "footprint" => {
                 task::update_task_with_identity(
-                    &f.runtime,
+                    f.runtime.run(),
                     &f.task,
                     orbit_core::app::task::TaskUpdateParams {
                         description: (case == "scope").then(|| "new work".into()),
@@ -438,7 +438,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                 .unwrap();
                 // Re-inspection also refuses a self-consistent but foreign chain.
                 let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-                    &f.runtime,
+                    f.runtime.run(),
                     "orbit.workflow.run.resume",
                     f.request("inspect"),
                 )
@@ -458,7 +458,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                 };
                 input["source_repair"]["binding"][field] = json!(value);
                 let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-                    &f.runtime,
+                    f.runtime.run(),
                     "orbit.workflow.run.resume",
                     input,
                 )
@@ -533,7 +533,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                     .unwrap();
             }
             "rebound" => {
-                orbit_core::test_support::EngineHost::new(&f.runtime)
+                orbit_core::test_support::EngineHost::new(f.runtime.run())
                     .apply_task_automation_update(
                         &f.task,
                         TaskAutomationUpdate {
@@ -564,7 +564,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
             }
         }
         let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             input,
         )
@@ -589,7 +589,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         // Explicitly revised canonical remaining work is admitted, rather than
         // replaying the original submitted task or implementation instructions.
         task::update_task_with_identity(
-            &f.runtime,
+            f.runtime.run(),
             &f.task,
             orbit_core::app::task::TaskUpdateParams {
                 description: Some("New authorized remaining repair specification".into()),
@@ -601,7 +601,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         )
         .unwrap();
         let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             f.request("inspect"),
         )
@@ -612,7 +612,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             json!(["true"])
         );
         let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             f.submit(inspection["binding"].clone()),
         )
@@ -643,7 +643,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         std::fs::write(&f.answer, answer.to_string()).unwrap();
         let push_input = json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"base":"main","base_ref":setup["base_ref"]});
         let refused = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
             "git_push",
             &json!({}),
             &push_input,
@@ -672,7 +672,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         std::fs::write(&f.answer, answer.to_string()).unwrap();
         let open_input = json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"head":f.branch,"base":"main","base_ref":setup["base_ref"],"base_sha":setup["base_sha"]});
         let refused = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
             "pr_open",
             &json!({}),
             &open_input,
@@ -696,7 +696,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             git(&checkout, &["commit", "-qm", "reviewer correction"]);
             let followup = json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"lease_remote_sha":repaired_head,"pr_number":"17"});
             let refused = execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(&f.runtime),
+                &orbit_core::test_support::EngineHost::new(f.runtime.run()),
                 "git_push",
                 &json!({}),
                 &followup,
@@ -735,7 +735,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         let mut gate = json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"base":"main","base_sha":setup["base_sha"],"base_sync":"remote","mode":"pr"});
         let pre_push = f.action("review_gate_admit", gate.clone());
         assert_eq!(pre_push["applies"], false, "{pre_push}");
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -758,12 +758,12 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, report.to_string()).unwrap();
             orbit_core::adapter::tool_execution::run_tool(
-                &f.runtime,
+                f.runtime.run(),
                 "orbit.task.artifact.put",
                 json!({"id":f.task,"model":"codex","path":"review-report.json","source_path":path}),
             )
             .unwrap();
-            let error = orbit_core::test_support::EngineHost::new(&f.runtime)
+            let error = orbit_core::test_support::EngineHost::new(f.runtime.run())
                 .run_deterministic("review_gate_settle", &json!({}), &gate, Default::default())
                 .unwrap_err();
             assert!(error.to_string().contains("review_gate_blocked"), "{error}");
@@ -788,7 +788,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
         let submit = || {
             barrier.wait();
             orbit_core::adapter::tool_execution::run_tool_as_human(
-                &f.runtime,
+                f.runtime.run(),
                 "orbit.workflow.run.resume",
                 input.clone(),
             )
@@ -813,7 +813,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
         })
         .unwrap();
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -828,7 +828,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
             .count(),
         1
     );
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -841,7 +841,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
     let mut another = input;
     another["source_repair"]["request_key"] = json!("new-key-after-cancel");
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         another,
     )
@@ -876,7 +876,7 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
                 json!({"pr_number":"17","head_sha":format!("{i:040x}"),"blocker":"failed_checks","attempt":i+1,"budget":3,"run_id":format!("old-{i}"),"crew":"fixture","crew_source":"fixture"}).to_string()
             )).collect()
         };
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -901,7 +901,7 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
             )
             .unwrap();
         let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             input,
         )
@@ -926,7 +926,7 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
     for case in ["scope", "cancelled", "association"] {
         let f = Fixture::new();
         let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             f.submit(f.inspect()),
         )
@@ -957,7 +957,7 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
             f.replace_refs(Vec::new());
         } else {
             task::update_task_with_identity(
-                &f.runtime,
+                f.runtime.run(),
                 &f.task,
                 orbit_core::app::task::TaskUpdateParams {
                     context_files: Some(vec!["file:base-advance.txt".into()]),
@@ -969,7 +969,7 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
             .unwrap();
         }
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
             "candidate_resume",
             &json!({}),
         &json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"]}),
@@ -994,7 +994,7 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
 fn model_context_and_forged_run_inputs_cannot_grant_repair_authority() {
     let f = Fixture::as_agent();
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -1008,7 +1008,7 @@ fn model_context_and_forged_run_inputs_cannot_grant_repair_authority() {
     );
     let forged = json!({"task_ids":[f.task],"__source_repair":{"request_key":"forged"}});
     let error = orbit_core::app::run::submit_job_run(
-        &f.runtime,
+        f.runtime.run(),
         "task_pr_pipeline",
         forged.clone(),
         Some("operator"),
@@ -1024,7 +1024,8 @@ fn model_context_and_forged_run_inputs_cannot_grant_repair_authority() {
         ._root
         .path()
         .join("global/resources/jobs/task_pr_pipeline.yaml");
-    let error = orbit_core::app::run::run_job_v2_from_yaml(&f.runtime, &path, forged).unwrap_err();
+    let error =
+        orbit_core::app::run::run_job_v2_from_yaml(f.runtime.run(), &path, forged).unwrap_err();
     assert!(
         error
             .to_string()

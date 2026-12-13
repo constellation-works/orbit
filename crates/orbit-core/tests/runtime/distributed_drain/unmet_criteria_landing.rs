@@ -112,7 +112,7 @@ fn an_all_met_claimed_handoff_clears_an_earlier_report_and_lands_done() {
     let task = owner.pair.tasks[0].clone();
     // An earlier delivery's report, written before this claim binds: a bound
     // claim refuses the owner's own history writes.
-    orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner)
+    orbit_core::test_support::EngineHost::new(owner.pair.wire.owner.run())
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -177,7 +177,7 @@ fn a_legacy_handoff_omitting_unmet_criteria_preserves_active_and_unreadable_repo
     ] {
         let owner = OwnerLocal::new();
         let task = owner.pair.tasks[0].clone();
-        orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner)
+        orbit_core::test_support::EngineHost::new(owner.pair.wire.owner.run())
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -299,7 +299,7 @@ fn a_legacy_handoff_omitting_unmet_criteria_preserves_active_and_unreadable_repo
 fn claim_handoff_distinguishes_missing_implementation_from_explicit_all_met() {
     let owner = OwnerLocal::new();
     let task = owner.pair.tasks[0].clone();
-    orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner)
+    orbit_core::test_support::EngineHost::new(owner.pair.wire.owner.run())
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -331,7 +331,7 @@ fn claim_handoff_distinguishes_missing_implementation_from_explicit_all_met() {
     // directly with `implementation: null` (resumed candidate without implementer).
     let owner = OwnerLocal::new();
     let task = owner.pair.tasks[0].clone();
-    orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner)
+    orbit_core::test_support::EngineHost::new(owner.pair.wire.owner.run())
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -557,7 +557,7 @@ fn pending_handoffs_against_older_owner_settle_or_hold_for_recovery() {
         assert_eq!(held["settlement_refused"], 1, "{held}");
 
         orbit_core::app::review::recover_claim_as_operator(
-            &pair.wire.owner,
+            pair.wire.owner.run(),
             &claim_id,
             "running",
             orbit_types::task::TaskStatus::Blocked,

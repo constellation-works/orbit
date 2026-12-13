@@ -21,7 +21,7 @@ fn unreadable_job_runs_leave_dashboard_task_detail_without_triage() {
     }
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Dashboard task".into(),
             description: "Shown without triage badges.".into(),
@@ -42,7 +42,7 @@ fn unreadable_job_runs_leave_dashboard_task_detail_without_triage() {
 
     let row = task::task_row_with_sidecars(runtime.stored(), task.clone()).expect("task row");
     let detail = task_detail_with_dashboard_extras(
-        &runtime,
+        runtime.run(),
         &row,
         &Default::default(),
         &DashboardPageReads::default(),
@@ -55,7 +55,7 @@ fn unreadable_job_runs_leave_dashboard_task_detail_without_triage() {
     assert_eq!(detail["id"].as_str(), Some(task.id.as_str()));
 
     let response = task_write_response_json(
-        &runtime,
+        runtime.run(),
         &task,
         &TaskWriteResponsePolicy::DashboardFullRecord,
         &TaskWriteMetadata::default(),

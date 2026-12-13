@@ -65,7 +65,7 @@ impl_test_host! {
             script_outputs: &BTreeMap<String, ScriptOutputSet>,
         ) -> Result<(), DispatchError> {
             orbit_engine::Recovery::checkpoint_step(
-                &orbit_core::test_support::EngineHost::new(&self.runtime),
+                &orbit_core::test_support::EngineHost::new(self.runtime.run()),
                 run_id,
                 step_index,
                 step_id,
@@ -262,7 +262,7 @@ fn session(cap: McpCapability) -> ToolSessionContext {
 
 fn call(rt: &OrbitRuntime, input: Value, sess: &ToolSessionContext) -> Value {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        rt,
+        rt.run(),
         "orbit.attention",
         input,
         None,
@@ -413,7 +413,7 @@ fn add_task_with(
         dependencies: deps.iter().map(|&s| s.into()).collect(),
         ..Default::default()
     };
-    task::add_task(rt, params).unwrap().id
+    task::add_task(rt.run(), params).unwrap().id
 }
 
 fn add_proposed_warning(
@@ -430,7 +430,7 @@ fn add_proposed_warning(
         json!({"assessment": a})
     );
     task::update_task_as_human(
-        rt,
+        rt.run(),
         &id,
         TaskUpdateParams {
             comment: Some(comment),
@@ -448,7 +448,7 @@ fn settle_task(rt: &OrbitRuntime, id: &str) {
         execution_summary: Some("Landed through a later run.".into()),
         ..Default::default()
     };
-    task::update_task_with_identity(rt, id, params, Some("codex".into()), None).unwrap();
+    task::update_task_with_identity(rt.run(), id, params, Some("codex".into()), None).unwrap();
 }
 
 fn seed_job_run(
@@ -728,7 +728,7 @@ fn pilot_warning_attention_disappears_after_reassignment_to_human_crew() {
         crew: Some(Some("dk".into())),
         ..Default::default()
     };
-    task::update_task_as_human(&runtime, &id, params, "human:daniel".into()).unwrap();
+    task::update_task_as_human(runtime.run(), &id, params, "human:daniel".into()).unwrap();
 
     let after = op_kind(&runtime, "pilot_warning");
     assert!(
@@ -1302,7 +1302,7 @@ fn watcher_supersession_requires_a_newer_verified_delivery() {
             job_run_id: Some(Some(owner.run_id)),
             ..Default::default()
         };
-        task::update_task_with_identity(&rt, &task, p, Some("codex".into()), None).unwrap();
+        task::update_task_with_identity(rt.run(), &task, p, Some("codex".into()), None).unwrap();
         let r = op_kind(&rt, "run_failed");
         let item = run_item(&r, &wid);
         if newer && delivery && matches_task {

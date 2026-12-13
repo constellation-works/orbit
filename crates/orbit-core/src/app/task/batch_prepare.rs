@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskListFilter;
 use crate::app::task::pilot::{bounded_usize, string_array};
+use crate::runtime::Run;
 
 const DEFAULT_MAX_PARTITION_SIZE: usize = 5;
 
@@ -119,7 +119,7 @@ fn admit_loaded_candidate<T>(
 /// Run the shared batch-selection skeleton; [`BatchHooks`] carry the steps'
 /// behavioural differences.
 pub(crate) fn prepare_batch<T, H, K, Q, D, S, P>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     run_id: Option<&str>,
@@ -127,7 +127,7 @@ pub(crate) fn prepare_batch<T, H, K, Q, D, S, P>(
     hooks: BatchHooks<H, K, Q, D, S, P>,
 ) -> Result<Value, DispatchError>
 where
-    H: FnOnce(&OrbitRuntime) -> Result<HeldRuns, OrbitError>,
+    H: FnOnce(&Run) -> Result<HeldRuns, OrbitError>,
     K: Fn(&Task) -> bool,
     Q: FnMut(&Task, &HeldRuns, bool) -> Result<Qualification<T>, OrbitError>,
     D: FnMut(&Task, T) -> Result<(Value, String), OrbitError>,
@@ -300,7 +300,7 @@ where
         "state_automation": spec.claim,
         "mode": if explicit { "explicit" } else { "automatic" },
         "workspace_path": spec.workspace_path,
-        "owner_machine": runtime.automation_execution_location(),
+        "owner_machine": runtime.stored().automation_execution_location(),
         // Results of this run must carry the observed-revision proof.
         crate::app::task::pilot::INSPECTION_PROOF_KEY: true,
         "source": spec.source,

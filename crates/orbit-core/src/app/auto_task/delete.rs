@@ -26,10 +26,10 @@ use super::scheduler::open_auto_task_instances;
 use super::setting::AUTO_TASK_ASSET_KIND as ASSET_KIND;
 use super::state::cursor_state_path;
 use super::{DEFAULT_AUTO_TASK_FILES, render_default_auto_task};
-use crate::OrbitRuntime;
 use crate::app::automation::{
     ConsumerTeardown, consumer_teardown_refusals, tear_down_auto_task_consumer,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
@@ -190,7 +190,7 @@ struct RemovedState {
 /// undone: if releasing a pinned ref fails after it, the reset stays
 /// applied under its own audit record and the next evaluation re-baselines.
 pub fn auto_task_delete(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: AutoTaskDeleteParams,
 ) -> Result<AutoTaskDeleteReport, OrbitError> {
     Ok(auto_task_delete_command(rt, params)?)
@@ -201,19 +201,19 @@ pub fn auto_task_delete(
 /// [`AutoTaskDeleteError::Other`], carrying the error
 /// [`auto_task_delete`] reports for it.
 pub fn auto_task_delete_command(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: AutoTaskDeleteParams,
 ) -> Result<AutoTaskDeleteReport, AutoTaskDeleteError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let name = params.name.as_str();
-    let path = definition_path(&rt.paths().local_dir, name);
+    let path = definition_path(&rt.base().paths().local_dir, name);
     let reason = params
         .reason
         .as_deref()
         .map(str::trim)
         .filter(|reason| !reason.is_empty())
         .map(ToOwned::to_owned);
-    let actor = rt.actor().resolve_write_label(None, None)?;
+    let actor = rt.base().actor().resolve_write_label(None, None)?;
     let now = Utc::now();
 
     // Scheduler admission, including delivery evaluation, and manual mint
@@ -221,7 +221,10 @@ pub fn auto_task_delete_command(
     // Check refusals here so a task minted by a preceding pass or an
     // overlapping manual mint is visible, and finish the delete under it
     // so no pass observes a definition that is half removed.
-    let locked = super::state::cursor_store(&cursor_state_path(&rt.paths().state_dir)).write(|tx| {
+    let locked = super::state::cursor_store(&cursor_state_path(
+        &rt.base().paths().state_dir,
+    ))
+    .write(|tx| {
         let mut session = tx.auto_task()?;
         let Some(definition) = super::crud::find_validated_auto_task(rt.base(), name)? else {
             return Ok(LockedDelete::Refused(AutoTaskDeleteRefusal::NotFound {
@@ -460,7 +463,7 @@ fn is_shipped_default(name: &str) -> bool {
 /// later failure puts both back. The audited consumer reset cannot, so it
 /// runs last; only a ref release failing after it leaves that reset applied.
 fn remove_definition_state(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &mut AutoTaskWriteRepository<'_>,
     definition: &AutoTaskDefinition,
     reason: &str,
@@ -470,7 +473,7 @@ fn remove_definition_state(
     let name = definition.name.as_str();
     let opt_out = if is_shipped_default(name) {
         Some(record_managed_asset_opt_out(
-            &auto_tasks_dir(&runtime.paths().local_dir),
+            &auto_tasks_dir(&runtime.base().paths().local_dir),
             ASSET_KIND,
             ManagedAssetLayout::YamlStem,
             name,

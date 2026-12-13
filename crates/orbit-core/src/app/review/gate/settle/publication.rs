@@ -4,17 +4,17 @@ use orbit_types::task::{self, RecordedReviewSettlement, ReviewSettlementGate};
 use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 use serde_json::json;
 
-use crate::OrbitRuntime;
 use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::{Delivery, verdict_comment, write_artifact};
 use crate::app::task::TaskUpdateParams;
+use crate::runtime::Run;
 
 /// Give every task the certificate artifact and verdict comment, writing
 /// only what is missing so a replay after a partial publish neither loses
 /// nor duplicates evidence. A task already carrying a later attempt's
 /// certificate keeps it.
 pub(super) fn publish_certificate(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     certificate: &ReviewCertificate,
 ) -> Result<(), OrbitError> {
@@ -87,7 +87,7 @@ pub(super) fn publish_certificate(
 /// Post the verdict comment. A claimed leaf's comment crosses its binding to
 /// the owner as claim evidence [ORB-13908].
 fn post_comment(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &GateContext,
     task_id: &str,
     comment: &str,

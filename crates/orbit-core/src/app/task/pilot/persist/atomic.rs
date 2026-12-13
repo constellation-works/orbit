@@ -6,13 +6,13 @@ use orbit_store::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams}
 use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::pilot::apply::admission::{
     Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
 };
 use crate::app::task::pilot::auto_effort::PILOT_CREW_FIELD;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const STORAGE_APPLY_ATTEMPTS: usize = 3;
@@ -45,7 +45,7 @@ pub(super) fn apply_atomic_with_retries(
 }
 
 pub(super) fn resulting_fingerprint(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     snapshot: &PreparedTaskSnapshot,
     policy: &PreparationPolicy,

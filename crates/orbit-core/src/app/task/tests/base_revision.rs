@@ -36,7 +36,7 @@ fn unreadable_run_state_does_not_pin_the_base_to_head() {
     git(&repo, &["add", "README"]);
     git(&repo, &["commit", "-m", "base"]);
 
-    let head = task::run_base_revision(&runtime, "run-with-no-state")
+    let head = task::run_base_revision(runtime.run(), "run-with-no-state")
         .expect("a run with no recorded state still resolves checkout HEAD");
     assert_eq!(head.len(), 40, "{head}");
 
@@ -68,7 +68,7 @@ fn unreadable_run_state_does_not_pin_the_base_to_head() {
         .expect("corrupt state");
     assert_eq!(updated, 1, "the run's state row is the one made unreadable");
 
-    let error = task::run_base_revision(&runtime, &run.run_id)
+    let error = task::run_base_revision(runtime.run(), &run.run_id)
         .expect_err("an unreadable run state is not this checkout");
     assert!(
         error.contains("unreadable"),

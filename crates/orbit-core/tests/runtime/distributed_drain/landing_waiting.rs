@@ -111,7 +111,7 @@ impl WaitingOwner {
                 },
             )
             .unwrap();
-            landing::dispatch_landing_requests(runtime).unwrap();
+            landing::dispatch_landing_requests(runtime.run()).unwrap();
         }
         pair.follower_jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
@@ -146,7 +146,7 @@ impl WaitingOwner {
             |_| {},
             || {
                 orbit_engine::execute_deterministic_action(
-                    &orbit_core::test_support::EngineHost::new(&self.owner.pair.wire.owner),
+                    &orbit_core::test_support::EngineHost::new(self.owner.pair.wire.owner.run()),
                     "handoff_land",
                     &json!({}),
                     &json!({"handoff_id":self.handoff, "max_wait_seconds":0}),
@@ -182,7 +182,7 @@ impl WaitingOwner {
         &self,
         now: chrono::DateTime<Utc>,
     ) -> Vec<orbit_core::unit::landing::LandingDispatch> {
-        landing::dispatch_landing_requests_at(&self.owner.pair.wire.owner, now).unwrap()
+        landing::dispatch_landing_requests_at(self.owner.pair.wire.owner.run(), now).unwrap()
     }
 }
 
@@ -225,7 +225,8 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
                     && !reason.contains("resuming the held run"),
                 "held stop reason must describe waiting-gate/handoff retry: {reason}"
             );
-            let host = orbit_core::test_support::EngineHost::new(&fixture.owner.pair.wire.owner);
+            let host =
+                orbit_core::test_support::EngineHost::new(fixture.owner.pair.wire.owner.run());
             let context =
                 orbit_engine::ReviewGate::handoff_landing_context(&host, &fixture.handoff).unwrap();
             assert!(
@@ -246,7 +247,8 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
         }
         fixture.phase(recovered_phase);
         if gate == LandingWaitGate::ForgeObservationUnavailable {
-            let host = orbit_core::test_support::EngineHost::new(&fixture.owner.pair.wire.owner);
+            let host =
+                orbit_core::test_support::EngineHost::new(fixture.owner.pair.wire.owner.run());
             let context =
                 orbit_engine::ReviewGate::handoff_landing_context(&host, &fixture.handoff).unwrap();
             assert!(
@@ -418,7 +420,7 @@ impl RoutineWorkspaceProvider for WaitingOwnerProvider {
                     created_at: now,
                     updated_at: now,
                 },
-                self.0.clone(),
+                self.0.run().clone(),
             )],
             ..Default::default()
         })
@@ -610,7 +612,7 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
         approved.push((delivered.claim_id.clone(), accepted.handoff_id.clone()));
     }
     // Dispatch as the authorized-handoff path does, opening each landing job.
-    landing::dispatch_landing_requests(&pair.wire.owner).unwrap();
+    landing::dispatch_landing_requests(pair.wire.owner.run()).unwrap();
     pair.follower_jobs = orbit_core::runtime::JobRuns::shared(
         pair.wire.owner.sqlite_store().unwrap(),
         pair.wire.owner.workspace_id().unwrap(),
@@ -680,7 +682,7 @@ fn an_invalidated_pending_landing_does_not_starve_later_landings() {
     let (failing_claim, _) = &approved[0];
     let (_, valid) = &approved[1];
     invalidate_landing_context(runtime, failing_claim);
-    let dispatched = landing::dispatch_landing_requests_at(runtime, Utc::now())
+    let dispatched = landing::dispatch_landing_requests_at(runtime.run(), Utc::now())
         .expect("one failing landing request does not fail the owner pass");
     let handoffs: Vec<&str> = dispatched.iter().map(|d| d.handoff_id.as_str()).collect();
     assert_eq!(handoffs, vec![valid.as_str()], "{dispatched:?}");

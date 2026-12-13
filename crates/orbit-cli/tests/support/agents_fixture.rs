@@ -61,7 +61,7 @@ impl AgentsFixture {
 
     pub(crate) fn add_task(&self, seed: &SeedRun<'_>) -> String {
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: seed.title.clone(),
                 description: seed.description.into(),
@@ -79,7 +79,7 @@ impl AgentsFixture {
     /// An agent's move into in-progress starts the attempt the run worked.
     pub(crate) fn start_task(&self, id: &str, model: &str) {
         task::update_task_with_identity(
-            &self.runtime,
+            self.runtime.run(),
             id,
             TaskUpdateParams {
                 status: Some(TaskStatus::InProgress),
@@ -93,7 +93,7 @@ impl AgentsFixture {
 
     pub(crate) fn finish_task(&self, id: &str, status: TaskStatus) {
         task::force_update_task_with_identity(
-            &self.runtime,
+            self.runtime.run(),
             id,
             TaskUpdateParams {
                 status: Some(status),

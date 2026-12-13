@@ -33,7 +33,7 @@ fn historical_refs_preserve_identity(action: &str) {
         f.submit(binding)
     };
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input,
     )
@@ -119,7 +119,7 @@ fn missing_or_conflicting_associations_refuse_before_reservation() {
         f.replace_refs(refs.clone());
         for input in [f.request("inspect"), f.submit(binding.clone())] {
             let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-                &f.runtime,
+                f.runtime.run(),
                 "orbit.workflow.run.resume",
                 input,
             )

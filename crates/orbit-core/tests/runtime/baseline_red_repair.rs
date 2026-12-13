@@ -34,7 +34,7 @@ const REPAIR_REF_SYSTEM: &str = "baseline-red";
 const PASSING: &str = "#!/bin/sh\nexit 0\n";
 
 fn tick(runtime: &OrbitRuntime) -> orbit_core::app::task::BaselineHoldRefresh {
-    task::run_baseline_hold_tick(runtime, Instant::now() + Duration::from_secs(60))
+    task::run_baseline_hold_tick(runtime.run(), Instant::now() + Duration::from_secs(60))
         .expect("the tick runs")
 }
 
@@ -58,7 +58,7 @@ fn held_task_with(
     update: orbit_engine::TaskAutomationUpdate,
 ) -> String {
     let task = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "A task whose delivery found the base red.".into(),
@@ -68,7 +68,7 @@ fn held_task_with(
     )
     .unwrap();
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &task.id,
         update,
     )
@@ -217,7 +217,7 @@ fn the_first_hold_files_one_repair_task_and_later_holds_link_to_it_across_tasks_
     // The base moves and stays red the same way: a task held on the new tip
     // links to the same repair task, which still names the first red base.
     let moved = move_base_still_red(&fixture);
-    task::refresh_baseline_holds(&fixture.runtime, None).unwrap();
+    task::refresh_baseline_holds(fixture.runtime.run(), None).unwrap();
     assert!(
         latest_verdict(&fixture, &first).contains(&format!(
             "moved to {moved}, where required validation `{CHECK}` still fails; failing: \
@@ -311,7 +311,7 @@ fn diagnostic_fingerprints_file_one_repair_and_link_later_holds() {
     let base_sha = git(&fixture.repo, &["rev-parse", "main"]);
     let make_hold = |command: &str| {
         let check = verify_base_failure(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+            &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
             &fixture.repo,
             &base_sha,
             command,
@@ -374,7 +374,7 @@ fn diagnostic_fingerprints_file_one_repair_and_link_later_holds() {
 /// Attach `path` to `task_id` as the base run's log would be.
 fn attach(fixture: &Fixture, task_id: &str, path: &str, content: &str) {
     task::update_task_with_identity(
-        &fixture.runtime,
+        fixture.runtime.run(),
         task_id,
         task::TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(path, content)],
@@ -660,7 +660,7 @@ fn complete_failure_sets_key_repairs_before_display_truncation() {
     assert_eq!(refresh.repairs_linked, vec![second.clone()], "{refresh:?}");
 
     let moved = move_base_still_red(&fixture);
-    task::refresh_baseline_holds(&fixture.runtime, None).unwrap();
+    task::refresh_baseline_holds(fixture.runtime.run(), None).unwrap();
     let third = held_task(
         &fixture,
         "Same complete set on a new base",
@@ -697,7 +697,7 @@ fn persisted_holds_without_a_digest_find_their_existing_repair() {
     assert!(hold.failures.identity_digest.is_none());
     // Frozen pre-digest key for (sh check.sh, test suite::legacy, 0, empty tail).
     let repair = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: "Existing legacy repair".into(),
             description: "An open repair filed before failure digests.".into(),
@@ -762,7 +762,7 @@ fn a_cached_green_base_lifts_a_hold_without_filing_its_repair() {
     assert!(
         matches!(
             orbit_engine::baseline_hold_status(
-                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+                &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
                 &fixture.repo,
                 &hold
             ),
@@ -827,7 +827,7 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
     assert_eq!(hold_entry(&note_held).decision, None);
     let note_lifted = held_task_with(&fixture, "Note-only lifted hold", note_only("jrun-lifted"));
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &note_lifted,
         orbit_engine::TaskAutomationUpdate {
             append_history: vec![TaskHistoryEntry {
@@ -848,7 +848,7 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
     )
     .unwrap();
 
-    let refresh = task::refresh_baseline_holds(&fixture.runtime, None).unwrap();
+    let refresh = task::refresh_baseline_holds(fixture.runtime.run(), None).unwrap();
     for task_id in [&typed, &note_held] {
         assert!(
             refresh.held.contains(task_id),

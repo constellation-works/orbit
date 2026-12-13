@@ -14,8 +14,8 @@ use std::path::Path;
 use super::command::Probe;
 use super::host::BrowserKit;
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 
 pub(super) fn browser_kit_rows(probe: &Probe<'_>) -> Vec<WorkspaceDoctorResult> {
     let mut rows = kit_rows(probe);
@@ -26,7 +26,7 @@ pub(super) fn browser_kit_rows(probe: &Probe<'_>) -> Vec<WorkspaceDoctorResult> 
 /// A warning when backlog tasks tagged `ui` wait only for this host's kit:
 /// its OS satisfies them and its kit is not verified. `None` when nothing
 /// waits for it.
-fn backlog_row(runtime: &OrbitRuntime) -> Option<WorkspaceDoctorResult> {
+fn backlog_row(runtime: &Run) -> Option<WorkspaceDoctorResult> {
     let waiting = match task::browser_kit_backlog_waits(runtime) {
         Ok(waiting) => waiting,
         Err(error) => {
@@ -148,7 +148,7 @@ fn kit_row(status: &BrowserKit) -> WorkspaceDoctorResult {
 /// reported beside it.
 fn node_row(probe: &Probe<'_>, node_fix: &str) -> WorkspaceDoctorResult {
     let env = probe.env;
-    let environment = probe.runtime.validation_environment();
+    let environment = probe.runtime.base().validation_environment();
     let login = environment.program_paths("node").into_iter().next();
     let service = clock_service_path(env);
     let service_node = service

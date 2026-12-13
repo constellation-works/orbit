@@ -27,7 +27,7 @@ fn no_diff_promotion_records_attribution_and_review_in_one_commit() {
     let runtime =
         orbit_core::composition::from_roots(&global, &repo.join(".orbit")).expect("runtime");
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "No diff".into(),
             description: "d".into(),
@@ -40,7 +40,7 @@ fn no_diff_promotion_records_attribution_and_review_in_one_commit() {
     )
     .expect("task");
     let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "task_pr_pipeline",
         1,
         Utc::now(),
@@ -49,7 +49,7 @@ fn no_diff_promotion_records_attribution_and_review_in_one_commit() {
     )
     .expect("run");
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         &task.id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::InProgress),
@@ -61,7 +61,7 @@ fn no_diff_promotion_records_attribution_and_review_in_one_commit() {
     .expect("start");
 
     let output = orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "pr_promote",
         &json!({}),
         &json!({

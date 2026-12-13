@@ -17,7 +17,6 @@ use std::time::Duration;
 
 use super::model::Settled;
 use super::{candidate, output, publication};
-use crate::OrbitRuntime;
 use crate::app::review::REVIEW_AUDIT;
 use crate::app::review::gate::admit::reviewer_identity;
 use crate::app::review::gate::baseline;
@@ -31,6 +30,7 @@ use crate::app::review::gate::owed::{
 };
 use crate::app::review::gate::release::release_review_attempt;
 use crate::app::review::gate::required_check::required_check_deferrals;
+use crate::runtime::Run;
 
 /// Close the admitted attempt with an honest verdict.
 ///
@@ -47,7 +47,7 @@ use crate::app::review::gate::required_check::required_check_deferrals;
 /// never goes back to the implementer — so the pipeline's failure handoff
 /// preserves the candidate and blocks the task with the escalation.
 pub(crate) fn review_gate_settle(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -191,13 +191,13 @@ pub(crate) fn review_gate_settle(
 }
 
 fn settle(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     context: &mut GateContext,
     attempt_id: &str,
     reviewer: ReviewerIdentity,
     admitted: &ReviewGateAdmitted,
 ) -> Result<Settled, OrbitError> {
-    let store = runtime.sqlite_store()?;
+    let store = runtime.stored().sqlite_store()?;
     // The admission names the lineage it reserved in; a resumed run reuses
     // that admission, so settlement never re-derives a different key.
     let lineage_key = Some(admitted.lineage_key.as_str())
@@ -260,13 +260,14 @@ fn settle(
         return candidate::reconcile_settled(runtime, context, certificate);
     }
 
-    let head = orbit_engine::review_gate::revision(runtime.env(), &context.workspace_path, "HEAD")?;
+    let head =
+        orbit_engine::review_gate::revision(runtime.base().env(), &context.workspace_path, "HEAD")?;
     let committed_repair = if head.commit == attempt.candidate.commit {
         None
     } else {
         // Only this attempt's own repair commit may sit on the candidate.
         let repair = orbit_engine::review_gate::review_repair_at_head(
-            runtime.env(),
+            runtime.base().env(),
             &context.workspace_path,
             &attempt.candidate.commit,
             attempt_id,
@@ -283,7 +284,7 @@ fn settle(
     };
     let resumed = committed_repair.is_some() || recorded.is_some();
     if resumed {
-        let dirty = uncommitted_paths(runtime.env(), &context.workspace_path)?;
+        let dirty = uncommitted_paths(runtime.base().env(), &context.workspace_path)?;
         if !dirty.is_empty() {
             return Err(OrbitError::Execution(format!(
                 "review_gate_stale: candidate_changed: attempt {attempt_id} already committed \
@@ -293,7 +294,7 @@ fn settle(
         }
     }
     let reviewed = candidate_identity_at(
-        runtime.env(),
+        runtime.base().env(),
         &context.workspace_path,
         &context.base_sha()?,
         &attempt.candidate.commit,
@@ -303,7 +304,7 @@ fn settle(
     // on exactly the clean candidate its admission pinned.
     let held = if admitted.decision == ReviewGateDecision::EvidenceReceived {
         if head.commit != attempt.candidate.commit
-            || !uncommitted_paths(runtime.env(), &context.workspace_path)?.is_empty()
+            || !uncommitted_paths(runtime.base().env(), &context.workspace_path)?.is_empty()
         {
             return Err(OrbitError::Execution(format!(
                 "review_gate_stale: candidate_changed: attempt {attempt_id} settles a held \
@@ -343,7 +344,7 @@ fn settle(
         && recorded.is_none()
         && committed_repair.is_none()
         && judgement.abandoned_placeholder()
-        && uncommitted_paths(runtime.env(), &context.workspace_path)?.is_empty()
+        && uncommitted_paths(runtime.base().env(), &context.workspace_path)?.is_empty()
     {
         release_review_attempt(
             runtime.stored(),
@@ -357,7 +358,11 @@ fn settle(
     }
     let repair = match committed_repair {
         Some(commit) => {
-            let paths = committed_paths(runtime.env(), &context.workspace_path, &commit.commit)?;
+            let paths = committed_paths(
+                runtime.base().env(),
+                &context.workspace_path,
+                &commit.commit,
+            )?;
             judgement.adopt_repairs(runtime.stored(), context, &paths, admitted_selectors)?;
             Some(commit)
         }

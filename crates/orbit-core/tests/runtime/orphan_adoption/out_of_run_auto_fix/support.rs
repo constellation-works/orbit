@@ -167,7 +167,7 @@ impl Fixture {
     ) -> Leaf {
         let tags = matches!(shelf, Shelf::OptedOut).then(|| "no-auto-approve".to_string());
         let task = task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: "Stopped delivery".into(),
                 description: "A delivery whose completion step gave up on its PR.".into(),
@@ -621,7 +621,7 @@ impl Fixture {
     /// The workspace's out-of-run auto-fix readiness, with every task's entry.
     pub(in crate::orphan_adoption) fn readiness(&self) -> Value {
         orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            &self.runtime,
+            self.runtime.run(),
             &[],
             None,
             10,
@@ -636,7 +636,7 @@ impl Fixture {
         task: &str,
         completion_done: bool,
     ) -> Value {
-        orbit_core::app::run::task_pr_auto_fix_readiness(&self.runtime, task, completion_done)
+        orbit_core::app::run::task_pr_auto_fix_readiness(self.runtime.run(), task, completion_done)
             .unwrap()
     }
 
@@ -647,7 +647,7 @@ impl Fixture {
         completion_done: bool,
     ) -> Result<Value, TaskAutoFixError> {
         orbit_core::app::run::start_task_pr_auto_fix(
-            &self.runtime,
+            self.runtime.run(),
             task,
             completion_done,
             Some("dashboard"),
@@ -706,7 +706,7 @@ pub(in crate::orphan_adoption) fn apply_update(
     task: &str,
     update: TaskAutomationUpdate,
 ) {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .apply_task_automation_update(task, update)
         .unwrap();
 }

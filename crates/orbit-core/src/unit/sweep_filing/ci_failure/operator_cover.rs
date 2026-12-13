@@ -11,10 +11,10 @@ use std::collections::BTreeMap;
 use super::cluster::FailureCluster;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use super::identity::CiTaskIdentities;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::app::task::ci_sweep_resolution::RESOLVED_ELSEWHERE_EVENT;
+use crate::runtime::Run;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::{full_revision, landed_task_commit};
@@ -45,7 +45,7 @@ enum CoverState {
 }
 
 pub(super) struct OperatorCovers<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     source: Source<'a>,
     now: DateTime<Utc>,
     suppression: Duration,
@@ -56,14 +56,14 @@ pub(super) struct OperatorCovers<'a> {
 }
 
 impl<'a> OperatorCovers<'a> {
-    pub(super) fn new(runtime: &'a OrbitRuntime) -> Result<Self, OrbitError> {
+    pub(super) fn new(runtime: &'a Run) -> Result<Self, OrbitError> {
         Ok(Self {
             runtime,
             source: Source::new(
-                &runtime.paths().repo_root,
-                runtime.execution_env_policy().process_env(),
+                &runtime.base().paths().repo_root,
+                runtime.base().execution_env_policy().process_env(),
             ),
-            now: runtime.ci_failure_time().unwrap_or_else(Utc::now),
+            now: runtime.base().ci_failure_time().unwrap_or_else(Utc::now),
             suppression: Duration::hours(OPERATOR_SUPPRESSION_HOURS),
             covers: BTreeMap::new(),
             decisions: BTreeMap::new(),

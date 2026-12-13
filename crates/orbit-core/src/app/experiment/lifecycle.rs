@@ -22,8 +22,8 @@ use super::definition::{
 use super::experiment_horizon_at;
 use super::record::{delete_experiment as delete_experiment_record, write_experiment};
 use super::view::ExperimentView;
-use crate::OrbitRuntime;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const DRAFT: &str = "draft";
@@ -207,7 +207,7 @@ pub(crate) fn clone_experiment(
 
 /// Apply one lifecycle event to an experiment.
 pub fn change_experiment(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id_or_name: &str,
     change: ExperimentChange,
     by: ExperimentActor,
@@ -222,13 +222,13 @@ pub fn change_experiment(
             require_status(current, &[DRAFT], "start")?;
             // Read the live config, as admission does, so a runtime opened
             // before `experiments.enabled` changed agrees with new assignments.
-            if !rt.current_experiments_enabled() {
+            if !rt.host().current_experiments_enabled() {
                 return Err(OrbitError::PolicyDenied(format!(
                     "experiment `{}` cannot start: experiments are disabled in this workspace (`experiments.enabled` is false)",
                     current.name
                 )));
             }
-            let settings = rt.experiment_settings();
+            let settings = rt.base().experiment_settings();
             let overlays = validate_startable(&record, &settings.config_keys)?;
             super::overlay::validate_experiment_overlays(rt.host(), &current.name, &overlays)?;
             super::run_policy::validate_experiment_crews(rt.host(), &current.name, &overlays)?;

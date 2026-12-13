@@ -40,9 +40,9 @@ impl Pair {
     /// `orbit run history`: the reconciling list, then the settlement of
     /// what it left orphaned.
     fn run_history(&self) -> Vec<orbit_core::app::run::PullSettlementEntry> {
-        orbit_core::app::run::list_job_runs(&self.follower, JobRunListParams::default())
+        orbit_core::app::run::list_job_runs(self.follower.run(), JobRunListParams::default())
             .expect("reconciling history");
-        settle_orphaned_pulls(&self.follower)
+        settle_orphaned_pulls(self.follower.run())
     }
 }
 

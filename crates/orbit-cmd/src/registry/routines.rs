@@ -218,7 +218,7 @@ fn discover_registered_name_collision_peers(
         .iter()
         .chain(&discovered.replicas)
         .map(|(_, runtime)| {
-            let root = runtime.shared_root();
+            let root = runtime.base().shared_root();
             std::fs::canonicalize(&root).unwrap_or(root)
         })
         .collect();

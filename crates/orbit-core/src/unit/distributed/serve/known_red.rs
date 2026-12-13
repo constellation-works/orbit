@@ -9,10 +9,10 @@ use orbit_types::workflow::ClaimFailureClass;
 use orbit_types::workflow::handoff::{HandoffValidationLog, TaskHandoff};
 
 use super::{refusal, settlement};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// The code leading the reason a claim ends with when the owner's own base
 /// run contradicts its leaf's known-red report [ORB-15566].
@@ -110,7 +110,7 @@ pub(super) fn release_contradicted_known_red(
 /// the follower's reported failures for that OS and keeps the handoff,
 /// including a pull request the leaf opened.
 pub(super) fn observe_known_red(
-    rt: &OrbitRuntime,
+    rt: &Run,
     handoff: &TaskHandoff,
     observation: &HandoffObservation,
     deadline: std::time::Instant,
@@ -165,8 +165,8 @@ pub(super) fn observe_known_red(
             )))
         } else if across_os.is_some() {
             orbit_engine::verify_claimed_known_red_base(
-                rt.env(),
-                &rt.paths().repo_root,
+                rt.base().env(),
+                &rt.base().paths().repo_root,
                 &ship.base_branch,
                 base_sync,
                 base_sha,
@@ -175,7 +175,7 @@ pub(super) fn observe_known_red(
         } else {
             orbit_engine::verify_claimed_known_red(
                 &rt.engine_host(),
-                &rt.paths().repo_root,
+                &rt.base().paths().repo_root,
                 &orbit_engine::ClaimedKnownRed {
                     base_branch: &ship.base_branch,
                     base_sync,

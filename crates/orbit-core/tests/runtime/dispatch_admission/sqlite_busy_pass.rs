@@ -134,7 +134,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
             .create_scalar_function("julianday", 1, FunctionFlags::SQLITE_UTF8, move |_| {
                 if !called_on_connection.swap(true, Ordering::SeqCst) {
                     let attempt = attempted.fetch_add(1, Ordering::SeqCst) + 1;
-                    let update = orbit_core::test_support::EngineHost::new(&writer)
+                    let update = orbit_core::test_support::EngineHost::new(writer.run())
                         .run_tool_with_context(
                             "orbit.task.update",
                             json!({"id": task_id, "title": format!("updated during GC {attempt}")}),
@@ -226,13 +226,13 @@ fn a_drain_retries_after_its_adoption_checkpoint_hits_a_sqlite_writer() {
     let holder = rusqlite::Connection::open(database).unwrap();
     holder.execute_batch("BEGIN IMMEDIATE").unwrap();
     let input = json!({"run_id": drain, "max_active_leaf_runs": 2, "poll_sleep_seconds": 0});
-    let adoption = orbit_core::test_support::EngineHost::new(&runtime).run_deterministic(
+    let adoption = orbit_core::test_support::EngineHost::new(runtime.run()).run_deterministic(
         "adopt_orphaned_deliveries",
         &json!({}),
         &input,
         ToolContext::default(),
     );
-    let admission = orbit_core::test_support::EngineHost::new(&runtime).run_deterministic(
+    let admission = orbit_core::test_support::EngineHost::new(runtime.run()).run_deterministic(
         "classify_workspace_auto_tasks",
         &json!({}),
         &input,
@@ -243,13 +243,13 @@ fn a_drain_retries_after_its_adoption_checkpoint_hits_a_sqlite_writer() {
     let deferred = admission.expect("a busy deferral checkpoint must leave the loop alive");
     assert_eq!(deferred["pass_deferred"]["code"], "lock_busy", "{deferred}");
     assert_eq!(
-        orbit_core::app::run::show_job_run(&runtime, &drain)
+        orbit_core::app::run::show_job_run(runtime.run(), &drain)
             .unwrap()
             .state
             .to_string(),
         "running"
     );
-    let next = orbit_core::test_support::EngineHost::new(&runtime)
+    let next = orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -299,7 +299,7 @@ fn a_drain_defers_an_admission_pass_held_out_by_a_sqlite_writer() {
         });
         held_rx.recv().expect("the holder takes the lock");
 
-        let deferred = orbit_core::test_support::EngineHost::new(&runtime)
+        let deferred = orbit_core::test_support::EngineHost::new(runtime.run())
             .run_deterministic(
                 "classify_workspace_auto_tasks",
                 &json!({}),

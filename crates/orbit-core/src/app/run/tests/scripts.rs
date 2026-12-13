@@ -138,7 +138,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let runtime = crate::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
     let task = |title: &str| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.to_string(),
                 ..TaskAddParams::default()
@@ -231,7 +231,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     };
     let attach = |input: serde_json::Value| {
         Dispatch::run_deterministic(
-            &runtime.engine_host(),
+            &runtime.run().engine_host(),
             "attach_script_files",
             &json!({}),
             &input,

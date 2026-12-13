@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::{host, provider_source, runtime_source, source};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
@@ -70,7 +70,7 @@ const ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS: u64 = 12;
 /// sources for covered workspaces and reads forge-backed kinds (`ci_red`,
 /// `review_delivery_stalled`) only from cached observations, without calling
 /// any provider.
-pub struct ResidentDueAttention<'a>(pub &'a OrbitRuntime);
+pub struct ResidentDueAttention<'a>(pub &'a Run);
 
 impl ResidentDueAttention<'_> {
     /// Execute a cache-only resident due attention read scoped to
@@ -94,7 +94,7 @@ impl ResidentDueAttention<'_> {
     }
 }
 
-struct AttentionQueryExec<'a>(&'a OrbitRuntime);
+struct AttentionQueryExec<'a>(&'a Run);
 
 impl AttentionQueryExec<'_> {
     fn query_json(
@@ -126,16 +126,18 @@ impl AttentionQueryExec<'_> {
     ) -> Result<AttentionEnvelope, OrbitError> {
         let runtime = self.0;
         let filter = AttentionFilter::parse(input)?;
-        let operator = resolved_caller_capabilities(runtime.env(), session_context)
+        let operator = resolved_caller_capabilities(runtime.base().env(), session_context)
             .contains(&McpCapability::Operator);
-        let machine = orbit_config::load_machine_settings(&runtime.global_root())?;
+        let machine = orbit_config::load_machine_settings(&runtime.base().global_root())?;
         let host = AttentionHost {
             machine_id: runtime
+                .stored()
                 .automation_machine_identity()
                 .map(str::to_owned)
                 .or(machine.id)
                 .unwrap_or_else(|| "local".into()),
             name: runtime
+                .stored()
                 .automation_execution_location()
                 .and_then(|location| location.machine_name.clone())
                 .or(machine.name)
@@ -143,6 +145,7 @@ impl AttentionQueryExec<'_> {
         };
         let hosts = attention_strings(&filter.input, "host");
         let known_hosts = runtime
+            .stored()
             .workspace_catalog()
             .map(|catalog| catalog.attention_registered_hosts())
             .transpose()?
@@ -165,13 +168,13 @@ impl AttentionQueryExec<'_> {
         let selectors = attention_strings(&filter.input, "workspace");
         let all = filter.input["all"] == true
             || (selectors.is_empty()
-                && runtime.workspace_runtime_binding().is_none()
-                && runtime.workspace_catalog().is_some());
+                && runtime.base().workspace_runtime_binding().is_none()
+                && runtime.stored().workspace_catalog().is_some());
         let scope = WorkspaceScope::from_inputs(selectors.clone(), all);
         // An unbound host runtime lends the registry, but has no task partition.
-        let current = if runtime.workspace_runtime_binding().is_some()
+        let current = if runtime.base().workspace_runtime_binding().is_some()
             || !scope.is_federated()
-            || runtime.workspace_catalog().is_none()
+            || runtime.stored().workspace_catalog().is_none()
         {
             Some(attention_local_workspace(runtime.stored())?)
         } else {
@@ -183,7 +186,7 @@ impl AttentionQueryExec<'_> {
                 .map(|current| FederatedWorkspaceTarget {
                     workspace_id: current.id.clone(),
                     name: current.name.clone(),
-                    repo_root: runtime.paths().repo_root.clone(),
+                    repo_root: runtime.base().paths().repo_root.clone(),
                 })
                 .ok_or_else(|| {
                     OrbitError::InvalidInput(
@@ -219,7 +222,7 @@ impl AttentionQueryExec<'_> {
         let mut stale_selectors = Vec::new();
         let targets = if matches!(scope, WorkspaceScope::Current) {
             vec![current_target()?]
-        } else if let Some(catalog) = runtime.workspace_catalog() {
+        } else if let Some(catalog) = runtime.stored().workspace_catalog() {
             match &scope {
                 WorkspaceScope::Selectors(selectors) if filter.candidate_read => {
                     let partial = catalog.resolve_selectors_partial(selectors)?;
@@ -457,7 +460,7 @@ enum WorkspaceCandidates {
 /// What one workspace's read needs, shared by every worker of a read.
 struct WorkspaceRead {
     /// The runtime that answers the call and lends the catalog.
-    runtime: OrbitRuntime,
+    runtime: Run,
     /// The call's own checkout, read through `runtime` without reopening it.
     current: Option<AttentionWorkspace>,
     session_context: ToolSessionContext,
@@ -490,12 +493,12 @@ impl WorkspaceRead {
         {
             runtime
         } else {
-            let Some(catalog) = runtime.workspace_catalog() else {
+            let Some(catalog) = runtime.stored().workspace_catalog() else {
                 return WorkspaceCandidates::Unopened(Vec::new());
             };
             match catalog.open_observational(target) {
                 Ok(kernel) => {
-                    opened = crate::runtime::from_kernel(kernel);
+                    opened = kernel.into_run();
                     &opened
                 }
                 Err(error) => {
@@ -631,7 +634,7 @@ fn attention_local_workspace(runtime: &Stored) -> Result<AttentionWorkspace, Orb
 /// `resident_scope` (canonical workspace IDs its mandate covers). The session
 /// gains no capability: every write stays operator-only.
 pub(crate) fn attention_query(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     session_context: &ToolSessionContext,
     resident_scope: Option<&BTreeSet<String>>,
@@ -647,7 +650,7 @@ pub(crate) fn attention_query(
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn query_with_workspace_timeout_for_test(
-    runtime: OrbitRuntime,
+    runtime: Run,
     input: Value,
     session_context: &ToolSessionContext,
     workspace_read_timeout: Duration,

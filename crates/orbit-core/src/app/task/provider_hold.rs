@@ -29,12 +29,12 @@ use orbit_types::workflow::{ProviderCrewOutage, ProviderFailureClass, ProviderFa
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::CrewCandidate;
 use crate::app::task::provider_limit::{reading_covers, reading_lifetime};
 use crate::app::task::{CrewPools, TaskCrewPoolPort};
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run::task_coupling::provider_hold::{
     same_provider, standing_provider_hold_with_at_from_history,
@@ -188,7 +188,7 @@ pub(crate) fn remember_admission_provider_holds<'a>(
 /// are the task's purpose pool, then its complexity pool, then the
 /// workspace default.
 pub(crate) fn provider_held_candidates(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
     hold: &ProviderFailureHold,
@@ -218,7 +218,7 @@ pub(crate) fn provider_held_candidates(
         return Ok(Some((own, held(source))));
     }
     if hold.class == ProviderFailureClass::Limit
-        && rt.provider_limit_policy().explicit_crews == ProviderLimitExplicitCrews::Wait
+        && rt.host().provider_limit_policy().explicit_crews == ProviderLimitExplicitCrews::Wait
         && task::explicit_task_crew(rt, task)?
     {
         return Ok(None);
@@ -245,7 +245,7 @@ pub(crate) fn provider_held_candidates(
             return Ok(Some((pool, held(&pool_source))));
         }
     }
-    if let Ok(default) = rt.resolve_crew_for_task(None, None)
+    if let Ok(default) = rt.host().resolve_crew_for_task(None, None)
         && !hold.excludes(&default.name)
     {
         return Ok(Some((
@@ -264,7 +264,7 @@ pub(crate) fn provider_held_candidates(
 /// `Some` when the hold excludes every crew it could run as, `None` when
 /// no hold stands or another crew may take it.
 pub(crate) fn provider_backoff_deferral(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
 ) -> Result<Option<String>, OrbitError> {
@@ -300,7 +300,7 @@ pub(crate) fn provider_backoff_deferral(
 /// its unheld draw, narrowed by a standing provider hold when the hold
 /// leaves any crew, and that hold.
 pub(crate) fn held_crew_candidates(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
 ) -> Result<HeldCandidates, OrbitError> {
@@ -311,7 +311,7 @@ pub(crate) fn held_crew_candidates(
 /// authoritative for assignment provenance, while follower-local holds
 /// still narrow the normal current pool.
 pub(crate) fn held_claimed_leaf_crew_candidates(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
 ) -> Result<HeldCandidates, OrbitError> {
@@ -319,7 +319,7 @@ pub(crate) fn held_claimed_leaf_crew_candidates(
 }
 
 fn held_crew_candidates_for(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pools: &CrewPools,
     claimed_leaf: bool,

@@ -135,7 +135,7 @@ pub(super) fn add_task(
     status: TaskStatus,
 ) -> String {
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: format!("{complexity:?} {status:?} metrics fixture"),
             description: "metrics trend fixture".into(),
@@ -675,7 +675,7 @@ fn add_typed(
     regression_from: Option<&str>,
 ) -> String {
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: format!("{task_type:?} defect fixture"),
             description: "defect trend fixture".into(),
@@ -748,7 +748,7 @@ fn defect_trend_refreshes_types_preserved_by_older_writers() {
                     add_typed(&fixture, TaskType::Bug, &[], Some(&task));
                 }
                 task::update_task_as_human(
-                    &fixture.runtime,
+                    fixture.runtime.run(),
                     &task,
                     TaskUpdateParams {
                         task_type: Some(to),
@@ -1021,7 +1021,7 @@ fn trend_endpoints_refuse_oversized_windows_and_bound_all_history() {
 
 fn add_crewed_task(fixture: &Fixture, crew: &str) -> String {
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: format!("{crew} delivery friction fixture"),
             description: "delivery friction fixture".into(),
@@ -1248,7 +1248,7 @@ fn add_closed(
     tags: &[&str],
 ) -> String {
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: format!("{complexity:?} {status:?} turns fixture"),
             description: "turns to first edit fixture".into(),

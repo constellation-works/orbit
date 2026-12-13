@@ -131,7 +131,7 @@ fn open(root: &Path, seeded: bool) -> OrbitRuntime {
 
 fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.into(),
             ..Default::default()

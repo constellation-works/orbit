@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 use super::correction::CorrectionInputs;
 use super::options::Options;
 use super::{assembly, cohorts, correction, history, persistence, projection, rework, simulation};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 pub(super) fn calculate_backlog_forecast(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     options: &Options,
     now: DateTime<Utc>,
 ) -> Result<Value, OrbitError> {
@@ -27,7 +27,7 @@ pub(super) fn calculate_backlog_forecast(
         items: &prepared.items,
         now,
     });
-    let env = runtime.execution_env_policy().process_env();
+    let env = runtime.base().execution_env_policy().process_env();
     let compute_budget = simulation::arrivals_compute_budget(env);
     let bounds = simulation::SimulationBounds {
         max_generated: rework::max_generated(env),

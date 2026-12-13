@@ -551,7 +551,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                 let fixture = Fixture::new();
                 let runtime = &fixture.runtime;
                 let task = task::add_task(
-                    runtime,
+                    runtime.run(),
                     TaskAddParams {
                         title: "Review handoff".into(),
                         status: Some(TaskStatus::Backlog),
@@ -561,7 +561,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                 .unwrap();
                 for status in [TaskStatus::InProgress, TaskStatus::Review] {
                     task::update_task_as_human(
-                        runtime,
+                        runtime.run(),
                         &task.id,
                         TaskUpdateParams {
                             status: Some(status),
@@ -575,7 +575,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                 super::support::bind_task_run_to_host(&fixture, &task.id, "run-fixture");
                 let mut pulled = TaskHistoryEntry::new(Utc::now(), "fixture", "pulled_by");
                 pulled.note = Some(json!({"claim_id":"claim-fixture"}).to_string());
-                orbit_core::test_support::EngineHost::new(runtime)
+                orbit_core::test_support::EngineHost::new(runtime.run())
                     .apply_task_automation_update(
                         &task.id,
                         TaskAutomationUpdate {
@@ -601,7 +601,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                     Utc::now(),
                 );
                 if has_decision {
-                    orbit_core::test_support::EngineHost::new(runtime)
+                    orbit_core::test_support::EngineHost::new(runtime.run())
                         .apply_task_automation_update(
                             &task.id,
                             TaskAutomationUpdate {
@@ -849,7 +849,7 @@ fn owner_tool_and_console_project_the_same_claim_inspection() {
             let rows_before = coordination_row_count(&fixture.runtime);
 
             let raw = orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.drain.claims",
                 serde_json::json!({}),
             )
@@ -945,7 +945,7 @@ fn owner_tool_and_console_project_the_same_claim_inspection() {
 
             let replica = Fixture::replica_of("hm_fixture_remote");
             let refused = orbit_core::adapter::tool_execution::run_tool(
-                &replica.runtime,
+                replica.runtime.run(),
                 "orbit.drain.claims",
                 serde_json::json!({}),
             )

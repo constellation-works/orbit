@@ -11,12 +11,12 @@ use orbit_types::workflow::{
 use serde_json::{Map, Value, json};
 
 use super::trust::{self, TrustedIdentity};
-use crate::OrbitRuntime;
 use crate::app::auto_task::step_observation::StepContext;
 use crate::app::run::run_script_step;
+use crate::runtime::Run;
 
 pub(super) fn run_adapter(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     checked: &CheckedAutoTaskStep,
     contract: &AutoTaskCompletionContract,
@@ -103,7 +103,7 @@ pub(super) fn run_adapter(
     Ok((verdict, ran.record.digest))
 }
 
-fn run_completion_adapter(runtime: &OrbitRuntime, request: &ScriptStepRequest) -> ScriptStepRun {
+fn run_completion_adapter(runtime: &Run, request: &ScriptStepRequest) -> ScriptStepRun {
     #[cfg(feature = "test-support")]
     if let Some(ran) = super::test_support::completion_adapter_run(request) {
         return ran;

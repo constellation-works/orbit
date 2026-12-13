@@ -57,8 +57,8 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{JobRunState, JobTargetType};
 use serde_json::json;
 
-use crate::OrbitRuntime;
 use crate::app::run::{JobPullSettlementPort, ReviewAdmissionHook};
+use crate::runtime::Run;
 
 /// `error_code` stamped on the diagnostic step recording a conflicting terminal
 /// outcome. Also the step's dedupe key: the conflict is recorded once per run,
@@ -69,7 +69,7 @@ pub(crate) const TERMINAL_OUTCOME_CONFLICT_CODE: &str = "terminal_outcome_confli
 const TERMINAL_OUTCOME_CONFLICT_AUDIT: &str = "pipeline.run.terminal_conflict";
 
 pub fn finalize_job_run_with_reservation_cleanup(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     state: JobRunState,
     finished_at: DateTime<Utc>,
@@ -93,7 +93,7 @@ pub fn finalize_job_run_with_reservation_cleanup(
 /// a run a live worker completed first. The diagnostic goes straight into
 /// the coupled tasks' block note instead of being read back from steps.
 pub fn finalize_job_run_with_reservation_cleanup_and_diagnostic(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     state: JobRunState,
     finished_at: DateTime<Utc>,
@@ -101,7 +101,7 @@ pub fn finalize_job_run_with_reservation_cleanup_and_diagnostic(
     release_reason: TaskReservationReleaseReason,
     diagnostic: Option<(&str, &str)>,
 ) -> Result<bool, OrbitError> {
-    let outcome = rt.stores().jobs().finalize_job_run_with_outcome(
+    let outcome = rt.stored().stores().jobs().finalize_job_run_with_outcome(
         run_id,
         state,
         finished_at,
@@ -144,7 +144,7 @@ pub fn finalize_job_run_with_reservation_cleanup_and_diagnostic(
 /// steps [`finalize_job_run_with_reservation_cleanup`] runs after a
 /// `Finalized` outcome.
 pub(crate) fn cleanup_after_job_run_finalized(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     state: JobRunState,
     finished_at: DateTime<Utc>,
@@ -163,7 +163,7 @@ pub(crate) fn cleanup_after_job_run_finalized(
 }
 
 fn cleanup_after_terminal_write(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     state: JobRunState,
     outcome: JobRunFinalization,
@@ -171,7 +171,8 @@ fn cleanup_after_terminal_write(
     release_reason: TaskReservationReleaseReason,
     diagnostic: Option<(&str, &str)>,
 ) {
-    rt.best_effort_release_task_reservations_for_owner_run_id(run_id, release_reason);
+    rt.stored()
+        .best_effort_release_task_reservations_for_owner_run_id(run_id, release_reason);
     // Coupling-out: clean up the run's coupled tasks only on the first
     // terminalization into a failure, cancellation, or interrupted state. Gating on
     // the atomic `Finalized` outcome keeps this idempotent — a replayed
@@ -210,7 +211,7 @@ fn cleanup_after_terminal_write(
 /// Only conflicting states reach here — an identical re-finalization is an
 /// ordinary idempotent replay and is not a conflict.
 pub(crate) fn record_terminal_outcome_conflict(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     recorded: JobRunState,
     reported: JobRunState,
@@ -239,7 +240,7 @@ pub(crate) fn record_terminal_outcome_conflict(
 }
 
 fn persist_terminal_outcome_conflict(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     recorded: JobRunState,
     reported: JobRunState,
@@ -269,7 +270,7 @@ fn persist_terminal_outcome_conflict(
         .max()
         .map(|index| index.saturating_add(1) as usize)
         .unwrap_or(0);
-    rt.stores().jobs().complete_job_run_step(
+    rt.stored().stores().jobs().complete_job_run_step(
         run_id,
         &JobRunStepParams {
             lock_wait_ms: None,

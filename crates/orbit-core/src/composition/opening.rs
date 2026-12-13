@@ -285,7 +285,7 @@ impl Opening {
         session: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
         crate::adapter::tool_execution::execute_owner_coordination(
-            &self.runtime,
+            self.runtime.run(),
             name,
             input,
             session,
@@ -294,7 +294,7 @@ impl Opening {
 
     /// Clear any worker-process binding when opening an in-process owner route.
     pub fn without_worker_routing(self) -> Self {
-        self.map(|runtime| crate::runtime::without_worker_routing(&runtime))
+        self.map(|runtime| crate::runtime::without_worker_routing(runtime.run()))
     }
 
     /// The `Core` of a process that runs one command and exits.
@@ -332,11 +332,13 @@ impl Opening {
 impl crate::app::routine::DiscoveredWorkspaces {
     /// Add an owner checkout composition opened for a routine sweep.
     pub fn push_entry(&mut self, workspace: orbit_types::workspace::Workspace, opened: Opening) {
-        self.entries.push((workspace, opened.runtime));
+        self.entries
+            .push((workspace, crate::runtime::into_run(opened.runtime)));
     }
 
     /// Add a replica checkout composition opened for a routine sweep.
     pub fn push_replica(&mut self, workspace: orbit_types::workspace::Workspace, opened: Opening) {
-        self.replicas.push((workspace, opened.runtime));
+        self.replicas
+            .push((workspace, crate::runtime::into_run(opened.runtime)));
     }
 }

@@ -39,7 +39,7 @@ fn raised_act_request(fixture: &Fixture) -> (String, String, String) {
         );
         let add = |title: &str, crew: Option<&str>| {
             task::add_task(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: title.into(),
                     crew: crew.map(str::to_string),
@@ -141,7 +141,7 @@ fn record_council(fixture: &Fixture, holder: &str, request_id: &str, shadow: boo
             .with_note(Some(ballot.to_string())),
         );
     }
-    EngineHost::new(&runtime)
+    EngineHost::new(runtime.run())
         .apply_task_automation_update(
             holder,
             TaskAutomationUpdate {

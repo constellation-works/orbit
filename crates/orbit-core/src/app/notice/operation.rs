@@ -12,8 +12,8 @@ use super::{
     NoticeCaller, NoticeListFilter, NoticePostRawFields, NoticePostRequest, NoticeSelector,
     NoticeStatusFilter, close, post, read,
 };
-use crate::OrbitRuntime;
 use crate::app::tool_call::Caller;
+use crate::runtime::Run;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 fn invalid(message: impl Into<String>) -> OrbitError {
@@ -28,7 +28,7 @@ fn to_json<T: serde::Serialize>(value: &T) -> Result<Value, OrbitError> {
 /// Run one notice verb. The tool entry checked `input` against the verb's
 /// spec; `caller` is the session and task scope it resolved.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     verb: NoticeVerb,
     input: &OperationInput,
     caller: &Caller,
@@ -73,7 +73,7 @@ pub(super) fn dispatch(
             let operator = session_context.worker_invocation.is_none()
                 && caller.run_id.is_none()
                 && caller.task_id.is_none()
-                && resolved_caller_capabilities(runtime.env(), session_context)
+                && resolved_caller_capabilities(runtime.base().env(), session_context)
                     .contains(&McpCapability::Operator);
             to_json(&read::show_notice(
                 runtime.stored(),

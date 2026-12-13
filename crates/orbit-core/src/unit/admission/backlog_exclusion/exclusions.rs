@@ -6,12 +6,12 @@ use orbit_types::task::{
 use std::collections::BTreeMap;
 
 use super::{BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::schedule_hold_in;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::admission::auto_admission::{DeferralReason, DeferredAdmission};
 use crate::unit::admission::pass_error::PassError;
@@ -55,7 +55,7 @@ pub(super) fn footprint_exclusion(deferred: DeferredAdmission) -> BacklogTaskExc
 /// name the same wait. `limits` is empty when no executor declares `host_os`,
 /// which leaves the tag requirement unchanged.
 pub(super) fn host_os_exclusion(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     limits: &BTreeMap<String, ExecutorOsLimit>,
     pools: &CapturedCrewPools,

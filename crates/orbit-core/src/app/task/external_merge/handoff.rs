@@ -6,12 +6,12 @@ use orbit_store::contract::{ClaimInvocation, HandoffObservation};
 use serde_json::json;
 
 use super::{MergedPullRequest, RevokedHandoff};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskDistributedPort;
+use crate::runtime::Run;
 
 pub(super) fn external_handoff_settlement_context(
-    rt: &OrbitRuntime,
+    rt: &Run,
     handoff: &RevokedHandoff,
     landing: &MergedPullRequest,
     context: ClaimInvocation,
@@ -27,8 +27,8 @@ pub(super) fn external_handoff_settlement_context(
         "mergeCommit":{"oid":landing.merge_commit},
     }}));
     orbit_engine::verify_handoff_pull_request_head(
-        rt.env(),
-        &rt.paths().repo_root,
+        rt.base().env(),
+        &rt.base().paths().repo_root,
         candidate,
         &status,
     )

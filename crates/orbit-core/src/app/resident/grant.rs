@@ -38,9 +38,9 @@ use orbit_types::workflow::{
 
 use super::control::{ResidentControlState, resident_control_from_history};
 use super::{ResidentEffectiveAuthority, resident_mandate_ended, resident_mandate_from_artifact};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
 use crate::runtime::workspace::catalog::WorkspaceScope;
@@ -223,11 +223,11 @@ struct ResidentGrantAsk<'a> {
 /// `orbit.resident.grant`: widen (as the operator, or as a grant request
 /// for anyone else) or narrow a mandate's authority.
 pub fn grant_resident_authority(
-    rt: &OrbitRuntime,
+    rt: &Run,
     caller: &ResidentGrantCaller,
     params: ResidentGrantParams,
 ) -> Result<ResidentGrantOutcome, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let add = canonical_rights(&params.add);
     let workspaces = dedup_workspaces(&params.workspaces);
     let remove = canonical_rights(&params.remove);
@@ -246,11 +246,12 @@ pub fn grant_resident_authority(
     }
     let task_id = params.task_id.trim().to_string();
     let writer = rt
+        .base()
         .actor()
         .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
-    let operator = caller.is_native_operator(rt.env());
+    let operator = caller.is_native_operator(rt.base().env());
     let mut outcome = None;
-    rt.stores()
+    rt.stored().stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
                 let task = task::get_task(rt.stored(), &task_id)?;
@@ -351,7 +352,7 @@ pub fn grant_resident_authority(
 /// the whole call. `orbit.resident.grant` itself still refuses one call
 /// that both widens and narrows.
 pub fn grant_resident_authority_as_dashboard_operator(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: ResidentDashboardGrantParams,
 ) -> Result<ResidentDashboardGrant, OrbitError> {
     use ResidentDashboardGrantOutcome as Outcome;
@@ -474,7 +475,7 @@ pub(super) fn ensure_grantable_workspaces(
 
 /// Raise, or return the open, grant request for exactly this addition.
 fn raise_resident_grant_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &orbit_types::task::Task,
     authority: ResidentAuthority,
     ask: ResidentGrantAsk<'_>,
@@ -554,7 +555,7 @@ fn raise_resident_grant_request(
     )
     .with_summary(question, None)
     .with_topic_and_filer(None, writer.to_string())
-    .with_category(&rt.workspace_id()?)
+    .with_category(&rt.base().workspace_id()?)
     .with_resident_grant(ResidentGrantRequest {
         rights: add,
         workspaces,
@@ -562,7 +563,7 @@ fn raise_resident_grant_request(
         relay,
         default_rights: None,
     });
-    rt.stores().task_records().update(
+    rt.stored().stores().task_records().update(
         &task.id,
         TaskRecordUpdateParams {
             actor: writer.to_string(),
@@ -583,7 +584,7 @@ fn raise_resident_grant_request(
 }
 
 fn narrow_resident_authority(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     authority: ResidentAuthority,
     remove: &[ResidentRight],
@@ -691,7 +692,7 @@ pub(super) fn append_resident_authority_change(
 /// lock and has refused stale and disallowed answers. `reject` changes
 /// nothing; `grant` adds exactly the requested rights and workspaces.
 pub(crate) fn apply_resident_grant_answer(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: &DecisionRequest,
     answer_id: &str,
     actor_label: &str,

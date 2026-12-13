@@ -20,9 +20,9 @@ use serde_json::{Value, json};
 
 use super::helpers::SYSTEM_ACTOR_LABEL;
 use super::{TaskRecordUpdateParams, TaskUpdateParams};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Why an operator's post-deploy record was refused before any task was
@@ -195,7 +195,7 @@ pub(crate) fn outstanding_owed_criteria(
 /// `actor_label`: the canonical comment and its history entry land
 /// together, or nothing is written.
 pub fn record_post_deploy_as_human(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     record: &PostDeployOperatorRecord,
     actor_label: String,

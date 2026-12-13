@@ -40,7 +40,7 @@ impl orbit_core::app::routine::RoutineWorkspaceProvider for ForecastWorkspace<'_
         // Deliberately include even a replica in entries: the write boundary
         // must defend ownership as well as production discovery's partition.
         Ok(orbit_core::app::routine::DiscoveredWorkspaces {
-            entries: vec![(registry.workspaces[0].clone(), self.0.runtime.clone())],
+            entries: vec![(registry.workspaces[0].clone(), self.0.runtime.run().clone())],
             ..Default::default()
         })
     }
@@ -99,7 +99,7 @@ fn clock_records_canonical_forecasts_without_endpoint_reads() {
             );
 
             task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Unattended backlog".into(),
                     status: Some(TaskStatus::Backlog),
@@ -199,7 +199,7 @@ fn clock_forecast_skips_replica_and_missing_history_and_contains_write_failure()
             let fixture = Fixture::new();
             let now = Utc::now();
             task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Unattended backlog".into(),
                     status: Some(TaskStatus::Backlog),
@@ -302,7 +302,7 @@ fn clock_records_blocked_only_cohort_without_endpoint_reads() {
             );
 
             task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Blocked only".into(),
                     status: Some(TaskStatus::Blocked),
@@ -365,7 +365,7 @@ fn clock_records_blocked_only_cohort_without_endpoint_reads() {
 fn forecastable(fixture: &Fixture) {
     completed(fixture, Utc::now() - Duration::days(1));
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: "Forecast backlog".into(),
             status: Some(TaskStatus::Backlog),
@@ -580,7 +580,7 @@ fn dated_done_task(
     transitions: &[(&str, TaskStatus, TaskStatus)],
 ) -> String {
     let id = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: "Historical delivery".into(),
             complexity,
@@ -986,7 +986,7 @@ fn arrivals_preserve_missing_metrics_without_losing_duration() {
                 });
                 for status in [TaskStatus::Backlog, TaskStatus::Proposed] {
                     task::add_task(
-                        &fixture.runtime,
+                        fixture.runtime.run(),
                         TaskAddParams {
                             title: "Covered initial work".into(),
                             complexity: TaskComplexity::Medium,
@@ -1153,7 +1153,7 @@ fn busy_arrivals_fixture(fixture: &Fixture, filings: usize) {
     });
     for _ in 0..filings {
         task::add_task(
-            &fixture.runtime,
+            fixture.runtime.run(),
             TaskAddParams {
                 title: "Recent filing".into(),
                 status: Some(TaskStatus::Done),
@@ -1163,7 +1163,7 @@ fn busy_arrivals_fixture(fixture: &Fixture, filings: usize) {
         .unwrap();
     }
     let queued = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: "Initial work".into(),
             complexity: TaskComplexity::Medium,
@@ -1189,7 +1189,7 @@ fn arrivals_past_the_generation_bound_report_the_cut_and_withhold_totals() {
             // the bound on a lucky early gap between filings.
             for _ in 0..32 {
                 task::add_task(
-                    &fixture.runtime,
+                    fixture.runtime.run(),
                     TaskAddParams {
                         title: "Initial work".into(),
                         complexity: TaskComplexity::Medium,
@@ -1531,7 +1531,7 @@ fn arrivals_on_with_no_recorded_arrivals_keeps_the_no_arrivals_forecast() {
             let at = Utc::now() - Duration::days(20);
             completed_work(&fixture, at, TaskComplexity::Medium, 2);
             let queued = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Initial work".into(),
                     complexity: TaskComplexity::Medium,
@@ -1580,7 +1580,7 @@ fn arrivals_without_regression_followups_preserve_timestamps_in_both_critical_pa
             }
             for _ in 0..42 {
                 task::add_task(
-                    &fixture.runtime,
+                    fixture.runtime.run(),
                     TaskAddParams {
                         title: "Recent filing".into(),
                         status: Some(TaskStatus::Done),
@@ -1701,7 +1701,7 @@ pub(super) fn backlog_task(
     dependencies: &[&str],
 ) -> String {
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: title.into(),
             complexity: TaskComplexity::Medium,
@@ -1867,7 +1867,7 @@ fn queue_follows_the_drains_dispatch_order() {
             ] {
                 ids.push(
                     task::add_task(
-                        &fixture.runtime,
+                        fixture.runtime.run(),
                         TaskAddParams {
                             title: title.into(),
                             complexity: TaskComplexity::Medium,
@@ -1912,7 +1912,7 @@ fn unschedulable_dependency_withholds_full_totals_and_reports_a_subset() {
             let fixture = Fixture::new();
             one_hour_history(&fixture);
             let in_review = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Waiting for review".into(),
                     complexity: TaskComplexity::Medium,
@@ -1967,7 +1967,7 @@ fn unsupported_regression_withholds_adjusted_subset_quantiles() {
             let fixture = Fixture::new();
             one_hour_history(&fixture);
             let in_review = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Waiting for review".into(),
                     complexity: TaskComplexity::Medium,
@@ -1983,7 +1983,7 @@ fn unsupported_regression_withholds_adjusted_subset_quantiles() {
             backlog_task(&fixture, "Downstream", &["file:b.rs"], &[], &[&blocked]);
             backlog_task(&fixture, "Free", &["file:c.rs"], &[], &[]);
             task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Proposed free work".into(),
                     complexity: TaskComplexity::Medium,
@@ -2049,7 +2049,7 @@ fn lock_blocked_critical_work_reserves_its_surface() {
             let fixture = Fixture::new();
             one_hour_history(&fixture);
             task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Running holder".into(),
                     complexity: TaskComplexity::Medium,
@@ -2060,7 +2060,7 @@ fn lock_blocked_critical_work_reserves_its_surface() {
             )
             .unwrap();
             let critical = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Critical on x and y".into(),
                     complexity: TaskComplexity::Medium,

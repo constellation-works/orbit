@@ -21,6 +21,7 @@ use super::{
     Archive, Command, DashboardAction, DashboardOperation, DashboardWrite, Outcome, Publication,
     Read, Rechecked, SettleMerged, Shown, TaskRunReadPort, Written,
 };
+use crate::Core;
 use crate::app::exec::Caller;
 use crate::app::exec::Operation;
 use crate::app::task;
@@ -30,7 +31,7 @@ use crate::app::task::{
     task_write_response_json, with_task_write_provenance,
 };
 use crate::app::tool_call::ToolInvocationPort;
-use crate::{Core, OrbitRuntime};
+use crate::runtime::Run;
 
 /// The operation `command` performs: the names its governance rows and its
 /// audit row are keyed on. The audit names are the ones the command line
@@ -219,7 +220,10 @@ pub(super) fn operation_fields(
     if command_line && acts_on_this_checkout(verb) {
         // The command line names no workspace: these act on its checkout.
         if let Some(object) = fields.as_object_mut() {
-            object.insert("workspace".to_string(), json!(runtime.paths().repo_root));
+            object.insert(
+                "workspace".to_string(),
+                json!(runtime.base().paths().repo_root),
+            );
         }
     }
     let full_record = fields.get("fields").is_none();
@@ -297,15 +301,15 @@ fn acts_on_this_checkout(verb: TaskVerb) -> bool {
 /// A task's full record with what the command line shows beside it: the
 /// registered workspace it was read from, each relation target's status and
 /// the run that owns the task.
-fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
-    let workspace = match runtime.opened_registered_workspace() {
+fn shown(runtime: &Run, answer: Value) -> Result<Outcome, OrbitError> {
+    let workspace = match runtime.base().opened_registered_workspace() {
         Some(opened) => opened.map(|(id, name)| (id.to_owned(), name.to_owned())),
         None => workspace_registry::load_registry_from(&workspace_registry::registry_path_for(
-            &runtime.global_root(),
+            &runtime.base().global_root(),
         ))
         .ok()
         .and_then(|registry| {
-            workspace_registry::find_workspace_by_path(&registry, &runtime.paths().repo_root)
+            workspace_registry::find_workspace_by_path(&registry, &runtime.base().paths().repo_root)
                 .map(|workspace| (workspace.id.clone(), workspace.name.clone()))
         }),
     };
@@ -351,7 +355,7 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
     })))
 }
 
-pub(super) fn archive(runtime: &OrbitRuntime, archive: Archive) -> Result<Outcome, OrbitError> {
+pub(super) fn archive(runtime: &Run, archive: Archive) -> Result<Outcome, OrbitError> {
     as_command_line_write(|| task::archive_task_as_operator(runtime, &archive.id, archive.force))?;
     let task = task::get_task(runtime.stored(), &archive.id)?;
     task_write_response_json(
@@ -363,10 +367,7 @@ pub(super) fn archive(runtime: &OrbitRuntime, archive: Archive) -> Result<Outcom
     .map(Outcome::Answer)
 }
 
-pub(super) fn recheck_blocked(
-    runtime: &OrbitRuntime,
-    confirm: bool,
-) -> Result<Outcome, OrbitError> {
+pub(super) fn recheck_blocked(runtime: &Run, confirm: bool) -> Result<Outcome, OrbitError> {
     let found = task::infra_blocked_tasks(runtime.stored())?;
     let transient = task::transient_infra_blocked_tasks(runtime)?;
     let (requeued, transient_requeued) = if confirm {
@@ -387,10 +388,7 @@ pub(super) fn recheck_blocked(
     }))
 }
 
-pub(super) fn settle_merged(
-    runtime: &OrbitRuntime,
-    settle: SettleMerged,
-) -> Result<Outcome, OrbitError> {
+pub(super) fn settle_merged(runtime: &Run, settle: SettleMerged) -> Result<Outcome, OrbitError> {
     as_command_line_write(|| match &settle {
         SettleMerged::RecoveredClaim {
             id,
@@ -427,7 +425,7 @@ pub(super) fn decision_fields(
             .ok_or_else(|| OrbitError::InvalidInput(format!("`{name}` is required")))
     };
     let operator = || {
-        let label = runtime.actor_label().trim();
+        let label = runtime.base().actor_label().trim();
         if label.is_empty() {
             "human".to_string()
         } else {
@@ -491,7 +489,7 @@ pub(super) fn decision_fields(
             super::list_decision_channels(runtime.base()).map(Outcome::Channels)
         }
         DecisionVerb::CouncilReport => {
-            if agent_context_declared(runtime.env()) {
+            if agent_context_declared(runtime.base().env()) {
                 return Err(OrbitError::PolicyDenied(
                     "the act council report is the operator's: it shows ballots a council \
                      member must not read while a request is open"
@@ -503,7 +501,7 @@ pub(super) fn decision_fields(
         DecisionVerb::ChannelRegister
         | DecisionVerb::ChannelRevoke
         | DecisionVerb::ChannelRotateKey => {
-            if agent_context_declared(runtime.env()) {
+            if agent_context_declared(runtime.base().env()) {
                 return Err(OrbitError::PolicyDenied(
                     "registering, revoking or rotating a decision channel is the operator's: it is refused from an agent envelope, so no running code can mint itself a human".into(),
                 ));
@@ -551,7 +549,7 @@ pub(super) fn decision_fields(
             // Consent to run a plugin's effect at operator ceiling is the
             // operator's alone (§12.5). A plugin callback never reaches a
             // plain command: the CLI's pre-dispatch gate refuses it.
-            if agent_context_declared(runtime.env()) {
+            if agent_context_declared(runtime.base().env()) {
                 return Err(OrbitError::PolicyDenied(
                     concat!(
                         "allowing, revoking or listing decision apply tools is the operator's: ",
@@ -560,8 +558,10 @@ pub(super) fn decision_fields(
                     .into(),
                 ));
             }
-            let allowlist =
-                ApplyToolAllowlist::new(&runtime.global_root(), runtime.stores().host_store());
+            let allowlist = ApplyToolAllowlist::new(
+                &runtime.base().global_root(),
+                runtime.stored().stores().host_store(),
+            );
             match verb {
                 DecisionVerb::ApplyToolList => allowlist.list().map(Outcome::ApplyTools),
                 DecisionVerb::ApplyToolRevoke => allowlist

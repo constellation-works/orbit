@@ -1,9 +1,9 @@
 //! Selected-checkout status behind the resident-owned port.
 
 use super::status;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
-pub(crate) struct ResidentRoutineStatus<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct ResidentRoutineStatus<'a>(pub(crate) &'a Run);
 
 impl ResidentRoutineStatus<'_> {
     /// The checkout's disabled resident-cycle definition, from routine

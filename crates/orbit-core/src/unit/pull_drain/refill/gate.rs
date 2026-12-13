@@ -105,12 +105,12 @@ impl Pass<'_, '_> {
         // anything started now would be killed by it [ORB-12968]. A schedule
         // further away is named below and does not hold requests. Settlement
         // still runs either way.
-        let host_shutdown = self.runtime.scheduled_host_shutdown();
-        let host_shutdown_hold = self.runtime.host_shutdown_admission_hold();
+        let host_shutdown = self.runtime.host().scheduled_host_shutdown();
+        let host_shutdown_hold = self.runtime.host().host_shutdown_admission_hold();
         // Sustained host pressure holds new requests too [ORB-13901]; unknown
         // telemetry admits.
         gc::reclaim_worktrees_on_admission(self.runtime);
-        let resource = self.runtime.resource_admission();
+        let resource = self.runtime.host().resource_admission();
         // An open breaker skips the probe, as does a half-open one still waiting
         // for this drain's claims to settle; the refill asks it again before each
         // request, since settling a newly failed leaf can open it mid-pass. A
@@ -205,7 +205,7 @@ impl Pass<'_, '_> {
 
     fn settled_before_pass(&self) -> Vec<String> {
         self.runtime
-            .stores()
+            .stored().stores()
             .jobs()
             .settled_leaf_run_ids_pending_build_reclaim()
             .unwrap_or_else(|error| {

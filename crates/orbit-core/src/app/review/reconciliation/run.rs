@@ -25,10 +25,10 @@ use serde_json::{Value, json};
 use super::observe::observe;
 use super::submit::bind_attempt_run;
 use super::{Change, RECONCILIATION_AUDIT, update_reconciliation};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::{TaskAddParams, TaskListFilter, TaskUpdateParams};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::crew_pool::RECONCILIATION_FOLLOW_UP_TAG_PREFIX;
 
@@ -101,7 +101,7 @@ fn authenticate(
 /// `review_reconciliation_prepare`: re-observe the binding and hand the
 /// reviewer its exact head.
 pub(crate) fn prepare(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     run_id: Option<&str>,
 ) -> Result<Value, OrbitError> {
@@ -132,7 +132,7 @@ pub(crate) fn prepare(
     // The reviewer runs on the crew frozen at submission, never on whatever
     // the owner's configuration names by now.
     let crew = record.contract.review_crew.clone();
-    if let Err(error) = runtime.resolve_crew_for_task(Some(&crew), None) {
+    if let Err(error) = runtime.host().resolve_crew_for_task(Some(&crew), None) {
         return Err(refused(format!(
             "reconciliation {} reviews on crew '{crew}', frozen when it was submitted, which \
              cannot be resolved on this host: {error}",
@@ -146,7 +146,7 @@ pub(crate) fn prepare(
         "head": pull_request.merged_head.commit,
         "base": pull_request.base.commit,
         "pull_request_url": pull_request.url,
-        "workspace_path": runtime.paths().repo_root.to_string_lossy(),
+        "workspace_path": runtime.base().paths().repo_root.to_string_lossy(),
         "crew": crew,
     }))
 }
@@ -155,7 +155,7 @@ pub(crate) fn prepare(
 /// merged head and reproduce each failure at the base. Every outcome is
 /// recorded; a failure never stops the others.
 pub(crate) fn validate(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     run_id: Option<&str>,
 ) -> Result<Value, OrbitError> {
@@ -255,7 +255,7 @@ pub(crate) fn validate(
 }
 
 fn run_commands(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     side: &str,
     commit: &str,
@@ -265,23 +265,27 @@ fn run_commands(
     let checkout = task::create_recovery_checkout(runtime.base(), &checkout_id, commit)?;
     // The lease records what built the checkout's host validation target, so
     // worktree GC can reclaim it once the checkout is gone, never while held.
-    let runs = (!runtime.validation_env_policy().build_output_env.is_empty())
-        .then(|| {
-            review_gate::lease_scratch_host_target(
-                runtime.env(),
-                &checkout,
-                ScratchHostTarget::Recovery,
-            )
-        })
-        .transpose()
-        .and_then(|_lease| {
-            commands
-                .iter()
-                .map(|command| {
-                    review_gate::run_required_validation(&runtime.engine_host(), &checkout, command)
-                })
-                .collect::<Result<Vec<_>, _>>()
-        });
+    let runs = (!runtime
+        .base()
+        .validation_env_policy()
+        .build_output_env
+        .is_empty())
+    .then(|| {
+        review_gate::lease_scratch_host_target(
+            runtime.base().env(),
+            &checkout,
+            ScratchHostTarget::Recovery,
+        )
+    })
+    .transpose()
+    .and_then(|_lease| {
+        commands
+            .iter()
+            .map(|command| {
+                review_gate::run_required_validation(&runtime.engine_host(), &checkout, command)
+            })
+            .collect::<Result<Vec<_>, _>>()
+    });
     // The checkout is this run's own scratch; remove it whatever happened.
     let cleanup = task::remove_recovery_checkout(runtime.base(), &checkout_id);
     let runs = runs?;
@@ -290,7 +294,7 @@ fn run_commands(
 }
 
 fn persist_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     admitted: &Admitted,
     path: &str,
     commit: &str,
@@ -321,7 +325,7 @@ fn persist_run(
 }
 
 fn write_artifact(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     admitted: &Admitted,
     path: &str,
     value: &Value,
@@ -352,7 +356,7 @@ fn write_artifact(
 /// `review_reconciliation_settle`: record the reviewer's report, re-observe
 /// the binding, decide the outcome, and file one follow-up for findings.
 pub(crate) fn settle(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     run_id: Option<&str>,
 ) -> Result<Value, OrbitError> {
@@ -608,7 +612,7 @@ fn decide(validation: &ReconciledValidation, review: &ReconciledReview) -> Decis
 
 /// File (or find) the one follow-up task for this reconciliation.
 fn file_follow_up(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     record: &ReviewReconciliation,
     items: &[String],
 ) -> Result<String, OrbitError> {
@@ -669,7 +673,7 @@ fn file_follow_up(
 }
 
 fn refuse(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     admitted: Admitted,
     reason: &str,
     next_step: &str,
@@ -693,11 +697,7 @@ fn refuse(
 }
 
 /// Comment the settled outcome on the task and audit it.
-fn conclude(
-    runtime: &OrbitRuntime,
-    record: &ReviewReconciliation,
-    run_id: &str,
-) -> Result<(), OrbitError> {
+fn conclude(runtime: &Run, record: &ReviewReconciliation, run_id: &str) -> Result<(), OrbitError> {
     let pull_request = &record.binding.pull_request;
     let outcome = record
         .outcome

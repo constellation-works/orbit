@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::api::FleetReadinessFacts;
 use super::drain_progress::{self, DrainProgress};
 use super::{hosts, projection};
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::unit::admission::{
     BacklogSnapshot, ClaimHolders, PassError, ResourceGate, backlog_snapshot_observed,
@@ -104,7 +104,7 @@ fn readiness_selected_ids(
 }
 
 pub(super) fn readiness_snapshot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_ids: &[String],
     max_active_leaf_runs: Option<u32>,
     limit: usize,
@@ -131,7 +131,7 @@ pub(super) fn readiness_snapshot(
 /// workspace does not have — therefore cannot change that listing, its totals
 /// or its forecast titles.
 pub(super) fn readiness_snapshot_with_detail(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_ids: &[String],
     detail_task_ids: &[String],
     max_active_leaf_runs: Option<u32>,
@@ -139,7 +139,7 @@ pub(super) fn readiness_snapshot_with_detail(
     allowed_crews: &[String],
     depth: ReadinessDepth<'_>,
 ) -> Result<ReadinessSnapshotDetail, OrbitError> {
-    let snapshot = crate::runtime::admission_policy_snapshot(runtime);
+    let snapshot = runtime.admission_policy_snapshot();
     let runtime = &snapshot;
     if !(1..=MAX_READINESS_LIMIT).contains(&limit) {
         return Err(OrbitError::InvalidInput(format!(
@@ -198,11 +198,11 @@ pub(super) fn readiness_snapshot_with_detail(
             .map(|drain| &drain.input)
             .or_else(|| pull_drain.as_ref().map(|drain| &drain.input))
         {
-            Some(input) => runtime.crew_allowlist_from_input(input)?,
+            Some(input) => runtime.host().crew_allowlist_from_input(input)?,
             None => None,
         }
     } else {
-        runtime.crew_allowlist(allowed_crews)?
+        runtime.host().crew_allowlist(allowed_crews)?
     };
     // The live local drain's captured review, so a local-route task its
     // `--review` holds reads as held here too.
@@ -257,8 +257,8 @@ pub(super) fn readiness_snapshot_with_detail(
     let admissions_stopped = active_drain
         .as_ref()
         .is_some_and(|drain| drain.admissions_stopped());
-    let host_shutdown = runtime.scheduled_host_shutdown();
-    let host_shutdown_holding = runtime.host_shutdown_admission_hold();
+    let host_shutdown = runtime.host().scheduled_host_shutdown();
+    let host_shutdown_holding = runtime.host().host_shutdown_admission_hold();
     // [ORB-13901] The live drain's own throttle when this process has not
     // sampled long enough to judge sustained pressure itself.
     let resource = crate::unit::distributed::admission_resource_throttle(runtime.host());
@@ -306,7 +306,7 @@ pub(super) fn readiness_snapshot_with_detail(
             .map_err(|error| OrbitError::InvalidInput(error.to_string()))?,
         None => usize::try_from(DEFAULT_CANDIDATE_POOL).unwrap_or(usize::MAX),
     };
-    let workspace_root = runtime.paths().repo_root.as_path();
+    let workspace_root = runtime.base().paths().repo_root.as_path();
     let wave = AdmissionWave::build(AdmissionWaveInput {
         snapshot: &snapshot,
         claimed: &claimed,
@@ -317,8 +317,8 @@ pub(super) fn readiness_snapshot_with_detail(
         max_active_leaf_runs,
         occupied: shared_occupancy.occupied,
         workspace_root,
-        unlocked: runtime.unlocked_context_paths(),
-        lock_modes: runtime.footprint_lock_modes(),
+        unlocked: runtime.base().unlocked_context_paths(),
+        lock_modes: runtime.base().footprint_lock_modes(),
     });
     let selection = wave.select(None);
     let candidate_pool_truncated = wave.candidate_pool_truncated(selection.selected.len());
@@ -348,7 +348,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // change. Rebuilding it per id was the `also_task` request's second snapshot.
     // The follower census and the recorded forecast views are the same for both
     // projections; reading them again made `also_task` about twice the plain read.
-    let host_os_limits = runtime.executor_host_os_limits().unwrap_or_default();
+    let host_os_limits = runtime.host().executor_host_os_limits().unwrap_or_default();
     let follower_evidence = hosts::FollowerEvidence::read(runtime.host());
     // A wait no host's drain can take until a provider limit resets, read
     // once from the census and this host's readings.
@@ -551,7 +551,7 @@ pub(super) fn readiness_snapshot_with_detail(
             "host_shutdown_holding": host_shutdown_holding.is_some(),
             // [ORB-13901] Sustained host resource pressure holding every new
             // admission, and readings that could not be used (which admit).
-            "resource_cpu_source": runtime.settings().resource_throttle().cpu_source,
+            "resource_cpu_source": runtime.base().settings().resource_throttle().cpu_source,
             "resource_throttle": resource.throttle,
             "resource_telemetry_unknown": resource.unknown,
             // [ORB-14624] Light slots a CPU-only throttle still admits into;

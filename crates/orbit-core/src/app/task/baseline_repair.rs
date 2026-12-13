@@ -39,9 +39,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use super::{TaskAddParams, TaskRecordUpdateParams};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// External ref system that keys a repair task by its command and failures.
@@ -73,7 +73,7 @@ pub(super) struct RepairIndex(HashMap<String, Option<String>>);
 /// that names `held`: file it when none is open, link `held` to it
 /// otherwise.
 pub(super) fn link_baseline_red_repair(
-    rt: &OrbitRuntime,
+    rt: &Run,
     held: &Task,
     hold: &BaselineRedHold,
     index: &mut RepairIndex,

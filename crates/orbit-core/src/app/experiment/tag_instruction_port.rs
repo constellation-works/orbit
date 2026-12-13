@@ -3,10 +3,10 @@
 use orbit_types::workflow::ExperimentActivityOverlay;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::unit::tag_instruction::{TagInstructionExperimentPort, TagInstructionFailure};
 
-pub(crate) struct TagInstructionPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TagInstructionPort<'a>(pub(crate) &'a Run);
 
 impl TagInstructionExperimentPort for TagInstructionPort<'_> {
     fn tag_instruction_experiment_overlays(

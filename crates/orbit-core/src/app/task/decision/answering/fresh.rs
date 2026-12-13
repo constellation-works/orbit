@@ -10,11 +10,11 @@
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{DecisionAnswer, DecisionRequest, DecisionRequestState};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::decision::query::{
     DecisionInputs, LocalDecisions, local_task_decision_requests,
 };
+use crate::runtime::Run;
 
 /// A derived answer judged eligible from fresh owner evidence, with the
 /// local inputs that judgement read.
@@ -30,7 +30,7 @@ pub(in crate::app::task) struct DerivedAnswer {
 /// a closed request or an ineligible answer returns `None`; the admission
 /// under the lock then judges it on local records.
 pub(super) fn evaluate_derived_answer(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     request_id: &str,
     answer_id: &str,

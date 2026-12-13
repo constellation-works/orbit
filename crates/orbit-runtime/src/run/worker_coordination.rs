@@ -7,7 +7,9 @@ use orbit_tools::OwnerCoordinator;
 use orbit_types::tool::WorkerInvocation;
 use std::sync::Arc;
 
+use super::Run;
 use crate::RuntimeKernel;
+use crate::base::Base;
 
 #[cfg(feature = "test-support")]
 thread_local! {
@@ -61,19 +63,33 @@ impl RuntimeKernel {
     }
 
     pub fn without_worker_routing(&self) -> Self {
-        let mut owner = self.clone();
-        let role =
-            crate::base::role::Role::resolve(owner.base().workspace_binding.as_deref(), None);
-        owner.stored_mut().set_role(role);
-        owner
+        Self::from(self.run().without_worker_routing())
     }
 
+    pub fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
+        self.base().register_worker_process(pid)
+    }
+}
+
+impl Base {
     pub fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
         if let Some(binding) = self.role().invocation() {
             crate::stored::recovery_authority::RecoveryAuthority::open(&self.global_root())?
                 .bind_worker_process(pid, binding)?;
         }
         Ok(())
+    }
+}
+
+impl Run {
+    /// This run as its drain owner would hold it: the same layers with the
+    /// worker's claim dropped, so task reads and writes are local.
+    pub fn without_worker_routing(&self) -> Self {
+        let mut owner = self.clone();
+        let role =
+            crate::base::role::Role::resolve(owner.base().workspace_binding.as_deref(), None);
+        owner.host_mut().stored_mut().set_role(role);
+        owner
     }
 }
 

@@ -194,7 +194,7 @@ impl Fixture {
                 child
             });
             let observe = || {
-                orbit_core::test_support::EngineHost::new(&self.runtime)
+                orbit_core::test_support::EngineHost::new(self.runtime.run())
                     .run_deterministic(
                         "invoke_and_wait",
                         &json!({}),
@@ -561,7 +561,7 @@ fn reaped(pid: u32) -> bool {
 fn execute(runtime: &OrbitRuntime, child: &str) {
     // The worker reports an unsuccessful run as an error; the parent's wait
     // reads the stored outcome.
-    let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime, child);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), child);
 }
 
 fn payload(row: &AuditEvent) -> Value {
@@ -630,7 +630,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
                 );
             });
             let (_, row, _) = fixture.observe(json!([]), 60, |runtime, child| {
-                orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
+                orbit_core::app::run::cancel_job_run(runtime.run(), child).unwrap();
             });
             assert_eq!(payload(&row)["status"], "cancelled");
             assert_eq!(row.status, AuditEventStatus::Success);
@@ -693,7 +693,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
 
     // An operator cancel ends the parent cancelled, not failed.
     let (child, row, _) = fixture.observe(json!([]), 60, |runtime, child| {
-        orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
+        orbit_core::app::run::cancel_job_run(runtime.run(), child).unwrap();
     });
     let recorded = payload(&row);
     assert_eq!(recorded["status"], "cancelled", "{recorded}");
@@ -767,7 +767,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
                 );
             }
             let _ = fixture.observe(json!([]), 60, |runtime, child| {
-                orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
+                orbit_core::app::run::cancel_job_run(runtime.run(), child).unwrap();
             });
             let root = fixture.root.path().to_path_buf();
             let pids = fixture.worker_pids();

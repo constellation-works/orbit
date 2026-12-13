@@ -17,7 +17,6 @@ use super::audit_store::{
 #[cfg(unix)]
 use super::entry::broker_entry_point;
 use super::entry::{ToolEntryPoint, mark_tool_audit_recorded, tool_suggestion_context};
-use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::audit::{
     managed_run_context, reservation_owner_from_env, resolve_agent_identity_for_entry_point,
 };
@@ -30,6 +29,7 @@ use crate::adapter::command::dispatch::is_notice_mutation;
 #[cfg(unix)]
 use crate::app::resident;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::tool_exec::{CapabilityEnforcement, populate_filesystem_policy_context};
 
 /// One tool command as its caller makes it: the tool, its input, the
@@ -53,7 +53,7 @@ pub struct ToolCommandCall<'a> {
 /// Execute a tool by name and return its JSON value. CLI-callers use this
 /// path; the runtime tags the audit row with [`ToolEntryPoint::Cli`].
 pub fn execute_tool_command(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     input: Value,
     agent_override: Option<String>,
@@ -74,7 +74,7 @@ pub fn execute_tool_command(
 /// envelope. The CLI owns machine identity discovery; Core owns dispatch
 /// and persists the resulting audit context.
 pub fn execute_tool_command_with_session_context(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     input: Value,
     agent_override: Option<String>,
@@ -98,7 +98,7 @@ pub fn execute_tool_command_with_session_context(
 /// duplicate higher-level audit emission read `audit_recorded` (also
 /// available out-of-band via [`super::take_tool_audit_recorded`]).
 pub fn execute_tool_command_dispatch(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     input: Value,
     agent_override: Option<String>,
@@ -117,7 +117,7 @@ pub fn execute_tool_command_dispatch(
 }
 
 pub fn execute_tool_command_dispatch_with_session_context(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     input: Value,
     agent_override: Option<String>,
@@ -125,7 +125,7 @@ pub fn execute_tool_command_dispatch_with_session_context(
     entry_point: ToolEntryPoint,
     session_context: ToolSessionContext,
 ) -> Result<ToolDispatchOutcome, OrbitError> {
-    let env = rt.execution_env_policy().process_env();
+    let env = rt.base().execution_env_policy().process_env();
     execute_tool_command_dispatch_with_session_context_and_env(
         rt,
         env,
@@ -147,7 +147,7 @@ pub fn execute_tool_command_dispatch_with_session_context(
 /// [`Self::execute_tool_command_dispatch_with_session_context`], which uses
 /// the environment captured when the runtime was composed.
 pub fn execute_tool_command_dispatch_with_session_context_and_env(
-    rt: &OrbitRuntime,
+    rt: &Run,
     env: &Env,
     call: ToolCommandCall<'_>,
 ) -> Result<ToolDispatchOutcome, OrbitError> {
@@ -180,7 +180,11 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
         || is_tool_family_operation(name)
         || tool_family_action(name).is_some()
     {
-        match rt.tool_registry().resolve_tool_call(name, input.clone()) {
+        match rt
+            .host()
+            .tool_registry()
+            .resolve_tool_call(name, input.clone())
+        {
             Ok((resolved, resolved_input)) => {
                 operation = resolved;
                 resolved_input
@@ -212,9 +216,12 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     // sandbox denies, so its descendants hand them to the host that
     // spawned it, which audits what it dispatches. A route that did not
     // answer is this caller's to audit; never answered locally instead.
-    if let Some(outcome) =
-        orbit_tools::plugin::forward_host_routed_callback(env, &rt.global_root(), name, &input)
-    {
+    if let Some(outcome) = orbit_tools::plugin::forward_host_routed_callback(
+        env,
+        &rt.base().global_root(),
+        name,
+        &input,
+    ) {
         let error = match outcome {
             orbit_tools::plugin::HostRouteOutcome::Answered(result) => {
                 mark_tool_audit_recorded();
@@ -248,7 +255,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     let host_read = crate::runtime::plugin::broker::is_host_credentialed_read(name);
     #[cfg(unix)]
     let notice_write = is_notice_mutation(name)
-        && rt.run().claim_owner().is_none()
+        && rt.claim_owner().is_none()
         && session_context.worker_invocation.is_none();
     // A resident cycle's ship is brokered for the same reason: the leaf's
     // worker must start beside the cycle's sandbox, not inside it. Its
@@ -280,9 +287,9 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                                 .rights
                                 .contains(&orbit_types::workflow::ResidentRight::Jobs)
                     })
-                    .unwrap_or_else(|| rt.env_names_resident_cycle(env))
+                    .unwrap_or_else(|| rt.stored().env_names_resident_cycle(env))
             } else {
-                rt.env_names_resident_cycle(env)
+                rt.stored().env_names_resident_cycle(env)
                     || (resident_workspace_right.is_some()
                         && run_id.is_some_and(|run_id| {
                             resident::is_live_resident_cycle_run(rt.stored(), &run_id)
@@ -293,14 +300,14 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     // broker, which authenticates the run; the nested client just routes.
     #[cfg(unix)]
     let council_ballot = name == crate::runtime::plugin::broker::BROKERED_RESIDENT_ANSWER_TOOL
-        && rt.env_names_act_council(env);
+        && rt.stored().env_names_act_council(env);
     #[cfg(unix)]
     if let Some(socket) = env.orbit_plugin_broker()
         && (host_read
             || notice_write
             || resident_call
             || council_ballot
-            || rt.tool_registry().plugin_binding(name).is_some())
+            || rt.host().tool_registry().plugin_binding(name).is_some())
     {
         let forwarded = input.clone();
         let cwd = std::env::current_dir()?;
@@ -311,7 +318,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
         let workspace = input
             .get("workspace")
             .and_then(Value::as_str)
-            .map(|_| rt.workspace_id())
+            .map(|_| rt.base().workspace_id())
             .transpose()?;
         let result = crate::runtime::plugin::broker::forward_call_with_status(
             Path::new(socket),
@@ -362,14 +369,14 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     #[cfg(unix)]
     match crate::adapter::command::dispatch::claimed::bridge_claimed_owner_call_with_env(
         env,
-        &rt.global_root(),
+        &rt.base().global_root(),
         crate::adapter::command::dispatch::claimed::ClaimedOwnerCall {
-            binding: rt.run().claim_owner().map(|owner| owner.binding()),
-            process_machine_id: rt.automation_machine_identity(),
+            binding: rt.claim_owner().map(|owner| owner.binding()),
+            process_machine_id: rt.stored().automation_machine_identity(),
             name,
             input: &input,
             cwd: &std::env::current_dir()?,
-            workspace_root: &rt.paths().repo_root,
+            workspace_root: &rt.base().paths().repo_root,
             entry_point,
         },
     ) {
@@ -401,8 +408,11 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
         },
         |input| {
             #[cfg(unix)]
-            if rt.tool_registry().plugin_binding(name).is_some() {
-                crate::runtime::plugin::broker::refuse_unbrokered_call(&rt.global_root(), name)?;
+            if rt.host().tool_registry().plugin_binding(name).is_some() {
+                crate::runtime::plugin::broker::refuse_unbrokered_call(
+                    &rt.base().global_root(),
+                    name,
+                )?;
             }
             crate::adapter::command::ensure_tool_agent_facing_with_context(
                 rt.host(),
@@ -417,7 +427,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                 && (env.orbit_managed_run_context().is_some()
                     || env.orbit_plugin_broker().is_some())
             {
-                rt.bind_worker_session(&mut session_context)?;
+                rt.stored().bind_worker_session(&mut session_context)?;
                 if session_context.worker_invocation.is_none() {
                     return Err(OrbitError::notice_refused(
                         NoticeRefusalCode::PosterUnidentified,
@@ -428,7 +438,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
             #[cfg(unix)]
             if host_read {
                 crate::runtime::plugin::broker::refuse_unbrokered_host_read(
-                    &rt.global_root(),
+                    &rt.base().global_root(),
                     name,
                 )?;
             }
@@ -462,7 +472,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
             } else {
                 None
             };
-            let proc_spawn_environment = Some(rt.agent_environment(&[]));
+            let proc_spawn_environment = Some(rt.base().agent_environment(&[]));
             let cwd = std::env::current_dir()
                 .ok()
                 .map(|path| path.to_string_lossy().into_owned());
@@ -489,7 +499,7 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
                 ToolEntryPoint::Cli => CapabilityEnforcement::Enforce,
                 ToolEntryPoint::Mcp => CapabilityEnforcement::McpSessionOnly,
             };
-            if rt.tool_registry().plugin_binding(name).is_some() {
+            if rt.host().tool_registry().plugin_binding(name).is_some() {
                 use crate::app::plugin::{Command, Outcome, ToolCall, exec};
 
                 let core = crate::Core::within_tool_entry(rt.clone());

@@ -102,7 +102,7 @@ impl Host<'_> {
         let act_council = self.trigger.kind == StateTriggerKind::ActRequested;
         if self.trigger.kind == StateTriggerKind::DecisionRequested || act_council {
             use orbit_types::task::DecisionRequestState;
-            if !act_council && !self.runtime.decision_channel_enabled() {
+            if !act_council && !self.runtime.base().decision_channel_enabled() {
                 return Ok(MemberAdmission::Retire("decision_channel_disabled".into()));
             }
             for id in &member.task_ids {

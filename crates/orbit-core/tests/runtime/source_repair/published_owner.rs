@@ -29,7 +29,7 @@ pub(super) fn checkpoint(f: &Fixture, run: &str, index: u32, id: &str, output: V
     state.record_step(index, JobRunState::Success, Some(output.clone()), None);
     state.record_pipeline_output(id, output);
     orbit_core::app::run::write_run_state(f.runtime.stored(), run, &state).unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .complete_job_run_step(
             run,
             &orbit_store::contract::JobRunStepParams {
@@ -133,11 +133,11 @@ esac
 "#, calls=f._root.path().join("gh-calls").display(), created=created.display(), answer=f.answer.display(), denied=denied.display(), historical=historical.display(), body=f._root.path().join("pr-body").display())).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     if discarded {
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .run_private_vcs_operation("pr.close", json!({"pr":"17", "workspace_path":f.repo, "comment":"Discarded before the fresh delivery."}))
             .unwrap();
         assert_eq!(
-            orbit_core::test_support::EngineHost::new(&f.runtime)
+            orbit_core::test_support::EngineHost::new(f.runtime.run())
                 .run_private_vcs_operation("pr.status", json!({"pr":"17", "workspace_path":f.repo}))
                 .unwrap()["pull_request"]["state"],
             "CLOSED"
@@ -146,8 +146,8 @@ esac
 
     // Replace the fixture's illustrative historical run with one whose host
     // actions actually produce every candidate/publication checkpoint.
-    let mut run = orbit_core::test_support::EngineHost::new(&f
-        .runtime)
+    let mut run = orbit_core::test_support::EngineHost::new((f
+        .runtime).run())
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -170,7 +170,7 @@ esac
         ),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -202,7 +202,7 @@ esac
         format!("complete published candidate {number}\n"),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -313,7 +313,7 @@ esac
         |_| {},
         || {
             execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(&f.runtime),
+                &orbit_core::test_support::EngineHost::new(f.runtime.run()),
                 "pr_complete",
                 &json!({}),
             &json!({"job_run_id":run.run_id,"completed_task_ids":[f.task],"workspace_path":checkout,
@@ -328,7 +328,7 @@ esac
     );
     std::fs::rename(&denied, denied.with_extension("recovered")).unwrap();
     assert_eq!(
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .run_private_vcs_operation("pr.status", json!({"pr":"17","workspace_path":f.repo}))
             .unwrap()["pull_request"]["headRefOid"],
         json!(f.head),
@@ -364,7 +364,7 @@ pub(super) fn requeue(f: &mut Fixture) {
     std::thread::scope(|scope| {
         let apply = || {
             barrier.wait();
-            task::apply_final_recovery(runtime, &request, Some(&output)).unwrap()
+            task::apply_final_recovery(runtime.run(), &request, Some(&output)).unwrap()
         };
         let first = scope.spawn(apply);
         let second = scope.spawn(apply);
@@ -372,7 +372,7 @@ pub(super) fn requeue(f: &mut Fixture) {
         assert_eq!(second.join().unwrap(), FinalRecoveryOutcome::Requeued);
     });
     assert_eq!(
-        task::apply_final_recovery(&f.runtime, &request, Some(&output)).unwrap(),
+        task::apply_final_recovery(f.runtime.run(), &request, Some(&output)).unwrap(),
         FinalRecoveryOutcome::Requeued,
         "lost reply replays the same durable decision"
     );
@@ -391,7 +391,7 @@ pub(super) fn next(f: &Fixture) -> (JobRun, Value) {
 }
 
 fn next_with(f: &Fixture, input: Value) -> (JobRun, Value) {
-    let mut run = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let mut run = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input), None)
         .unwrap();
     run.state = JobRunState::Running;
@@ -418,7 +418,7 @@ fn next_with(f: &Fixture, input: Value) -> (JobRun, Value) {
 
 pub(super) fn rework_request(f: &Fixture) -> Value {
     let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -452,14 +452,14 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
     let original_branch = f.branch.clone();
     // A current specification is necessary input, but does not itself admit
     // another worker. Only the explicit operator request below grants that.
-    task::update_task_with_identity(&f.runtime, &f.task,
+    task::update_task_with_identity(f.runtime.run(), &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("Bounded current specification: reduce redundant fixture work while preserving critical behavioral coverage.".into()),
             ..Default::default()
         }, None, Some("codex".into())).unwrap();
     assert!(
         orbit_core::app::run::submit_resume_run(
-            &f.runtime,
+            f.runtime.run(),
             &f.source.run_id,
             Some("operator"),
             None
@@ -467,7 +467,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
         .is_err()
     );
     assert!(
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .owner_published_candidate(&f.task, Some(&f.source.run_id))
             .is_err(),
         "automatic reuse cannot authorize rework of a successful publication"
@@ -480,7 +480,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
         .remove("unmet_acceptance");
     assert!(
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             implicit
         )
@@ -492,7 +492,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
         let submit = || {
             barrier.wait();
             orbit_core::adapter::tool_execution::run_tool_as_human(
-                &f.runtime,
+                f.runtime.run(),
                 "orbit.workflow.run.resume",
                 request.clone(),
             )
@@ -537,7 +537,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
         divergent["source_repair"][field] = json!("divergent");
         assert!(
             orbit_core::adapter::tool_execution::run_tool_as_human(
-                &f.runtime,
+                f.runtime.run(),
                 "orbit.workflow.run.resume",
                 divergent
             )
@@ -590,7 +590,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
         "the rework reuses the original PR and never creates a replacement"
     );
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request,
     )
@@ -625,7 +625,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
     f.state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
         .unwrap()
         .unwrap();
-    task::update_task_with_identity(&f.runtime, &f.task,
+    task::update_task_with_identity(f.runtime.run(), &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("Second bounded specification after a successful same-PR publication; preserve the original provenance.".into()),
             ..Default::default()
@@ -633,7 +633,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
     let mut next_request = rework_request(&f);
     next_request["source_repair"]["request_key"] = json!("successful-generation-2");
     let next = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         next_request,
     )
@@ -674,7 +674,7 @@ fn successful_publication_with_no_local_commands_stays_review_only() {
     let original_head = f.head.clone();
     let request = rework_request(&f);
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request.clone(),
     )
@@ -734,7 +734,7 @@ fn successful_publication_with_no_local_commands_stays_review_only() {
     );
     assert!(!calls.lines().any(|line| line.starts_with("pr merge ")));
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request,
     )
@@ -804,7 +804,7 @@ fn successful_rework_refuses_changed_authority_scope_and_publication() {
             "source" => request["source_repair"]["binding"]["source_digest"] = json!("forged"),
             "scope" => {
                 task::update_task_with_identity(
-                    &f.runtime,
+                    f.runtime.run(),
                     &f.task,
                     orbit_core::app::task::TaskUpdateParams {
                         description: Some("unapproved change since inspection".into()),
@@ -877,7 +877,7 @@ fn successful_rework_refuses_changed_authority_scope_and_publication() {
                 .unwrap();
             }
             "superseded" => {
-                let mut newer = orbit_core::test_support::EngineHost::new(&f.runtime)
+                let mut newer = orbit_core::test_support::EngineHost::new(f.runtime.run())
                     .insert_job_run(
                         "task_pr_pipeline",
                         2,
@@ -889,7 +889,7 @@ fn successful_rework_refuses_changed_authority_scope_and_publication() {
                 newer.state = JobRunState::Cancelled;
                 newer.finished_at = Some(Utc::now());
                 save_run(&f, &newer);
-                orbit_core::test_support::EngineHost::new(&f.runtime)
+                orbit_core::test_support::EngineHost::new(f.runtime.run())
                     .apply_task_automation_update(
                         &f.task,
                         TaskAutomationUpdate {
@@ -900,7 +900,7 @@ fn successful_rework_refuses_changed_authority_scope_and_publication() {
                     .unwrap();
             }
             "terminal" => {
-                orbit_core::test_support::EngineHost::new(&f.runtime)
+                orbit_core::test_support::EngineHost::new(f.runtime.run())
                     .apply_task_automation_update(
                         &f.task,
                         TaskAutomationUpdate {
@@ -913,7 +913,7 @@ fn successful_rework_refuses_changed_authority_scope_and_publication() {
             _ => unreachable!(),
         }
         let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             request,
         )
@@ -940,7 +940,7 @@ fn successful_rework_reconciles_unknown_spawn_reply() {
         .to_string_lossy()
         .into_owned()]);
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request.clone(),
     )
@@ -951,13 +951,13 @@ fn successful_rework_reconciles_unknown_spawn_reply() {
     );
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
     let first = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request.clone(),
     )
     .unwrap();
     let second = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request,
     )
@@ -1000,7 +1000,7 @@ fn successful_rework_binds_current_policy_before_submission_and_source_effects()
     };
     reload(&mut f);
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         old_request,
     )
@@ -1014,7 +1014,7 @@ fn successful_rework_binds_current_policy_before_submission_and_source_effects()
     );
     let request = rework_request(&f);
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request,
     )
@@ -1040,7 +1040,7 @@ fn successful_rework_binds_current_policy_before_submission_and_source_effects()
     std::fs::write(&config, changed).unwrap();
     reload(&mut f);
     let error = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         "candidate_resume",
         &json!({}),
         &json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":setup["workspace_path"],"base_sha":setup["base_sha"]}),
@@ -1132,7 +1132,7 @@ pub(super) fn failed_requeued_publisher_is_inspected_and_submitted_without_a_suc
     assert_eq!(task.job_run_id.as_deref(), Some(f.source.run_id.as_str()));
 
     let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )
@@ -1149,7 +1149,7 @@ pub(super) fn failed_requeued_publisher_is_inspected_and_submitted_without_a_suc
     );
 
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.submit(binding),
     )
@@ -1183,7 +1183,7 @@ pub(super) fn failed_requeued_direct_publisher_retains_authority_and_drift_refus
             f.source.pid = None;
             f.source.finished_at = Some(Utc::now());
             save_run(&f, &f.source);
-            orbit_core::test_support::EngineHost::new(&f.runtime)
+            orbit_core::test_support::EngineHost::new(f.runtime.run())
                 .apply_task_automation_update(
                     &f.task,
                     TaskAutomationUpdate {
@@ -1226,7 +1226,7 @@ pub(super) fn failed_requeued_direct_publisher_retains_authority_and_drift_refus
         if case == "changed" {
             let binding = f.inspect();
             task::update_task_with_identity(
-                &f.runtime,
+                f.runtime.run(),
                 &f.task,
                 orbit_core::app::task::TaskUpdateParams {
                     description: Some("changed after source inspection".into()),
@@ -1237,7 +1237,7 @@ pub(super) fn failed_requeued_direct_publisher_retains_authority_and_drift_refus
             )
             .unwrap();
             let refused = orbit_core::adapter::tool_execution::run_tool_as_human(
-                &f.runtime,
+                f.runtime.run(),
                 "orbit.workflow.run.resume",
                 f.submit(binding),
             )
@@ -1248,7 +1248,7 @@ pub(super) fn failed_requeued_direct_publisher_retains_authority_and_drift_refus
             );
         } else {
             let refused = orbit_core::adapter::tool_execution::run_tool_as_human(
-                &f.runtime,
+                f.runtime.run(),
                 "orbit.workflow.run.resume",
                 f.request("inspect"),
             )
@@ -1272,7 +1272,7 @@ pub(super) fn published_requeue_refuses_changed_scope_head_and_incomplete_source
         match case {
             "scope" => {
                 task::update_task_with_identity(
-                    &f.runtime,
+                    f.runtime.run(),
                     &f.task,
                     orbit_core::app::task::TaskUpdateParams {
                         description: Some("changed mandate".into()),
@@ -1313,7 +1313,7 @@ pub(super) fn published_requeue_refuses_changed_scope_head_and_incomplete_source
         }
         let (run, setup) = next(&f);
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &orbit_core::test_support::EngineHost::new(f.runtime.run()),
             "candidate_resume",
             &json!({}),
             &json!({
@@ -1359,7 +1359,7 @@ pub(super) fn stopped_successor_is_explicitly_bound_when_repairing_older_publica
     assert_eq!(binding["superseded"]["run_id"], successor.run_id);
     let input = f.submit(binding);
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -1367,7 +1367,7 @@ pub(super) fn stopped_successor_is_explicitly_bound_when_repairing_older_publica
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input,
     )
@@ -1394,7 +1394,7 @@ pub(super) fn stopped_successor_is_explicitly_bound_when_repairing_older_publica
     changed.step_states.insert(1, JobRunState::Running);
     orbit_core::app::run::write_run_state(f.runtime.stored(), &successor.run_id, &changed).unwrap();
     let refused = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         "candidate_resume",
         &json!({}),
         &resume_input,
@@ -1424,7 +1424,7 @@ pub(super) fn legacy_publication_behind_a_stopped_successor_cannot_start_fresh()
     // A pre-preservation publication has host evidence and a task PR reference,
     // but no new preservation event. A stopped fresh successor must not hide it.
     let f = Fixture::new();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -1445,7 +1445,7 @@ pub(super) fn legacy_publication_behind_a_stopped_successor_cannot_start_fresh()
     unpublished["id"] = json!(successor.run_id);
     assert!(
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            &f.runtime,
+            f.runtime.run(),
             "orbit.workflow.run.resume",
             unpublished
         )
@@ -1461,7 +1461,7 @@ pub(super) fn legacy_publication_behind_a_stopped_successor_cannot_start_fresh()
     assert!(successor_state.pipeline.get("worktree").is_some());
     assert!(successor_state.pipeline.get("push").is_none());
     let error = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         "candidate_resume",
         &json!({}),
         &json!({
@@ -1502,7 +1502,7 @@ pub(super) fn legacy_publication_behind_a_stopped_successor_cannot_start_fresh()
     incoming.finished_at = Some(Utc::now());
     save_run(&f, &incoming);
     let listed = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.list",
         json!({"job_id":"task_pr_pipeline"}),
     )
@@ -1516,7 +1516,7 @@ pub(super) fn legacy_publication_behind_a_stopped_successor_cannot_start_fresh()
     let mut request = f.request("inspect");
     request["id"] = publisher["run_id"].clone();
     let inspection = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request,
     )
@@ -1546,7 +1546,7 @@ pub(super) fn move_published_branch(f: &Fixture, checkout: &Path, content: &str)
 
 /// Record a repaired head published on the PR, as the completion watcher does.
 pub(super) fn record_auto_fix_push(f: &Fixture, by: &str, from: &str, to: &str, run_id: &str) {
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -1582,7 +1582,7 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
     publication(&mut f);
     requeue(&mut f);
     let holder = task::add_task(
-        &f.runtime,
+        f.runtime.run(),
         orbit_core::app::task::TaskAddParams {
             title: "Overlapping work in review".into(),
             description: "Changes the same file".into(),
@@ -1597,7 +1597,7 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
     .unwrap()
     .id;
     let set_status = |id: &str, status| {
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .apply_task_automation_update(
                 id,
                 TaskAutomationUpdate {
@@ -1609,9 +1609,14 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
     };
     set_status(&holder, TaskStatus::Review);
 
-    let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&f.runtime, &[], None, 50, &[])
-            .unwrap();
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        f.runtime.run(),
+        &[],
+        None,
+        50,
+        &[],
+    )
+    .unwrap();
     let entry = readiness["tasks"]
         .as_array()
         .unwrap()
@@ -1630,7 +1635,7 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
     assert_eq!(entry["published_delivery"]["pull_request"], "17");
 
     let reserve = |input: Value| {
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .run_deterministic("reserve_locks", &json!({}), &input, Default::default())
             .unwrap()
     };
@@ -1663,7 +1668,7 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
         }),
         "deferred grants preserve publication metadata and gate defaults"
     );
-    let open = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let open = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .run_deterministic(
             "gate_starvation_defer",
             &json!({}),
@@ -1683,7 +1688,7 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
     assert_eq!(resumed["prior_pull_request"], "17");
     checkpoint(&f, &run.run_id, 6, "resume_candidate", resumed);
 
-    let refused = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let refused = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .acquire_deferred_footprint(&run.run_id, "agent_implement")
         .unwrap_err();
     assert!(
@@ -1691,11 +1696,11 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
             && refused.to_string().contains(&holder),
         "an agent that may edit waits for the holder, and names it: {refused}"
     );
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .acquire_deferred_footprint(&run.run_id, "final_recovery")
         .expect("a decision-only recovery edits nothing and takes no lock");
     set_status(&holder, TaskStatus::Done);
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .acquire_deferred_footprint(&run.run_id, "agent_implement")
         .expect("the footprint is taken once the holder releases it");
     set_status(&holder, TaskStatus::Backlog);
@@ -1709,7 +1714,7 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
             .any(|conflict| conflict["held_by"] == "reservation"),
         "the run's reservation holds the file against another writer: {blocked}"
     );
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .acquire_deferred_footprint(&run.run_id, "agent_review_repair")
         .expect("a run already holding its footprint reserves nothing again");
 
@@ -1735,7 +1740,7 @@ pub(super) fn operator_shipped_published_requeue_overrides_held_local_lock() {
     publication(&mut f);
     requeue(&mut f);
     let holder = task::add_task(
-        &f.runtime,
+        f.runtime.run(),
         orbit_core::app::task::TaskAddParams {
             title: "Overlapping work in review".into(),
             description: "Changes the same file".into(),
@@ -1749,7 +1754,7 @@ pub(super) fn operator_shipped_published_requeue_overrides_held_local_lock() {
     )
     .unwrap()
     .id;
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &holder,
             TaskAutomationUpdate {
@@ -1759,7 +1764,7 @@ pub(super) fn operator_shipped_published_requeue_overrides_held_local_lock() {
         )
         .unwrap();
     let reserve = |input: Value| {
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .run_deterministic("reserve_locks", &json!({}), &input, Default::default())
             .unwrap()
     };
@@ -1816,7 +1821,7 @@ pub(super) fn operator_shipped_published_requeue_overrides_held_local_lock() {
     assert_eq!(resumed["outcome"], "resumed_carried");
     assert_eq!(resumed["prior_pull_request"], "17");
     checkpoint(&f, &run.run_id, 6, "resume_candidate", resumed);
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .acquire_deferred_footprint(&run.run_id, "agent_implement")
         .expect("the editing activity does not wait for the overridden local holder");
 }
@@ -1832,7 +1837,7 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
     requeue(&mut f);
     super::crew_redraw::write_provider_limit_crew(&f);
     let holder = task::add_task(
-        &f.runtime,
+        f.runtime.run(),
         orbit_core::app::task::TaskAddParams {
             title: "Overlapping work in review".into(),
             description: "Changes the same file".into(),
@@ -1847,7 +1852,7 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
     .unwrap()
     .id;
     let set_status = |id: &str, status| {
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .apply_task_automation_update(
                 id,
                 TaskAutomationUpdate {
@@ -1859,13 +1864,13 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
     };
     set_status(&holder, TaskStatus::Review);
     let reserve = |input: Value| {
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .run_deterministic("reserve_locks", &json!({}), &input, Default::default())
             .unwrap()
     };
     let published_delivery = |f: &Fixture| {
         let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            &f.runtime,
+            f.runtime.run(),
             &[],
             None,
             50,
@@ -1896,13 +1901,13 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
     let commit = f.action("git_commit", json!({"job_run_id":held.run_id,"scope":"all","workspace_path":checkout,"base_sha":setup["base_sha"],"base_ref":setup["base_ref"]}));
     assert_eq!(commit["committed"], true);
     checkpoint(&f, &held.run_id, 1, "commit", commit);
-    let refused = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let refused = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .acquire_deferred_footprint(&held.run_id, "agent_review_repair")
         .unwrap_err();
     assert!(refused.to_string().contains(&holder), "{refused}");
     // The worker records the typed hold, then the terminal write runs the
     // real task cleanup.
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .complete_job_run_step(
             &held.run_id,
             &orbit_store::contract::JobRunStepParams {
@@ -1922,7 +1927,7 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
         )
         .unwrap();
     RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         &held.run_id,
         JobRunState::Held,
         Utc::now(),
@@ -2007,7 +2012,7 @@ pub(super) fn deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn
     let f = Fixture::drained();
     let add = |title: &str| {
         task::add_task(
-            &f.runtime,
+            f.runtime.run(),
             orbit_core::app::task::TaskAddParams {
                 title: title.into(),
                 description: "Changes the same file".into(),
@@ -2023,7 +2028,7 @@ pub(super) fn deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn
         .id
     };
     let set_status = |id: &str, status| {
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .apply_task_automation_update(
                 id,
                 TaskAutomationUpdate {
@@ -2039,7 +2044,7 @@ pub(super) fn deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn
     set_status(&first, TaskStatus::InProgress);
     set_status(&second, TaskStatus::InProgress);
     let deferred_run = |task: &str| {
-        let mut run = orbit_core::test_support::EngineHost::new(&f.runtime)
+        let mut run = orbit_core::test_support::EngineHost::new(f.runtime.run())
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
@@ -2058,7 +2063,7 @@ pub(super) fn deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn
     };
     let (first_run, second_run) = (deferred_run(&first), deferred_run(&second));
     let acquire = |run: &str| {
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .acquire_deferred_footprint(run, "agent_implement")
     };
 
@@ -2086,7 +2091,7 @@ pub(super) fn deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn
     );
 
     let locks = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.locks",
         json!({}),
     )
@@ -2099,7 +2104,7 @@ pub(super) fn deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn
         .expect("the first run holds a reservation with files");
     assert_eq!(reservation["files"], json!(["file:source.txt"]));
     let released = orbit_core::adapter::tool_execution::run_tool(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.locks.release",
         json!({"reservation_id": reservation["reservation_id"], "model": "codex"}),
     )
@@ -2149,7 +2154,7 @@ pub(super) fn unrecorded_publication_move_is_refused() {
     requeue(&mut f);
     let (run, setup) = next(&f);
     let refused = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &orbit_core::test_support::EngineHost::new(f.runtime.run()),
         "candidate_resume",
         &json!({}),
         &json!({

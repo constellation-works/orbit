@@ -8,8 +8,9 @@ use super::{
     enable_plugin_from_dashboard, enable_plugin_in_workspace, list_plugins,
     plugin_panel_refresh_ms, read_plugin_panel,
 };
+use crate::Core;
 use crate::app::exec::{DashboardOrigin, DashboardRow, Operation};
-use crate::{Core, OrbitRuntime};
+use crate::runtime::Run;
 
 /// The enablement record a dashboard write changes.
 pub enum DashboardScope {
@@ -51,7 +52,7 @@ impl DashboardToggle {
 /// A panel read bound to the loaded plugin and its cache window. The dashboard
 /// executes this read on a cache miss, so a cache hit never invokes the tool.
 pub struct PanelRead {
-    runtime: OrbitRuntime,
+    runtime: Run,
     namespace: String,
     panel: String,
     ttl: Duration,

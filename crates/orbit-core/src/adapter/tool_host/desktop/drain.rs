@@ -8,11 +8,11 @@ use orbit_common::protocol::tool_input::{
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::tool_fields::optional_u32;
+use crate::runtime::Run;
 
 pub(super) fn readiness(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &ToolSessionContext,
     input: &Value,
     limit: usize,
@@ -30,7 +30,7 @@ pub(super) fn readiness(
         &allowed_crews,
     )?;
     value["controls_authorized"] = json!(
-        crate::runtime::authorization::resolved_caller_capabilities(runtime.env(), session)
+        crate::runtime::authorization::resolved_caller_capabilities(runtime.base().env(), session)
             .contains(&McpCapability::Operator)
     );
     Ok(value)

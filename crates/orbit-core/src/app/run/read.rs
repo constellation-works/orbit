@@ -1,9 +1,10 @@
 use orbit_types::workflow::JobTargetType;
 
 use crate::app::run::{JobPullSettlementPort, JobRunListParams, RunDisplayStep as RunStepRecord};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::RunAuditStep;
-use crate::{JobRun, JobRunStep, OrbitError, OrbitRuntime};
+use crate::{JobRun, JobRunStep, OrbitError};
 
 /// Whether a run read may reconcile stale runs before reporting them.
 ///
@@ -28,7 +29,7 @@ impl RunRead {
         }
     }
 
-    pub(super) fn show(self, runtime: &OrbitRuntime, run_id: &str) -> Result<JobRun, OrbitError> {
+    pub(super) fn show(self, runtime: &Run, run_id: &str) -> Result<JobRun, OrbitError> {
         match self {
             Self::Reconcile => {
                 let run = crate::app::run::show_job_run(runtime, run_id)?;
@@ -41,7 +42,7 @@ impl RunRead {
 
     pub(super) fn list(
         self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         params: JobRunListParams,
     ) -> Result<Vec<JobRun>, OrbitError> {
         match self {
@@ -56,7 +57,7 @@ impl RunRead {
 }
 
 pub(super) fn resolve_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: Option<&str>,
     read: RunRead,
 ) -> Result<JobRun, OrbitError> {

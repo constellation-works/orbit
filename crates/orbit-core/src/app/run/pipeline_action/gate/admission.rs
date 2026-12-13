@@ -8,9 +8,9 @@ use orbit_types::workflow::JobRunState;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::run::PipelineWaitStatus;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
@@ -47,7 +47,7 @@ use crate::runtime::stored::locks::parse_task_ids;
 /// A task that cannot be read at all stays a hard activity failure: that is a
 /// malformed bundle, not a lifecycle decision.
 pub(crate) fn gate_admission_stop(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Option<Value>, DispatchError> {

@@ -100,7 +100,7 @@ fn attention(runtime: &OrbitRuntime, input: Value) -> Value {
         ..Default::default()
     };
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime,
+        runtime.run(),
         "orbit.attention",
         input,
         None,
@@ -138,7 +138,7 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
     let home = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     // A proposal the pilot flagged: one task-level item per workspace read.
     let proposal = task::add_task(
-        &home,
+        home.run(),
         TaskAddParams {
             title: "Proposed warning".into(),
             status: Some(TaskStatus::Proposed),
@@ -147,7 +147,7 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
     )
     .unwrap();
     task::update_task_as_human(
-        &home,
+        home.run(),
         &proposal.id,
         TaskUpdateParams {
             comment: Some(format!(
@@ -219,7 +219,7 @@ fn setup_flagged_home() -> (tempfile::TempDir, OrbitRuntime) {
     std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
     let home = orbit_core::composition::from_roots(&global, &orbit).unwrap();
     let proposal = task::add_task(
-        &home,
+        home.run(),
         TaskAddParams {
             title: "Proposed warning".into(),
             status: Some(TaskStatus::Proposed),
@@ -228,7 +228,7 @@ fn setup_flagged_home() -> (tempfile::TempDir, OrbitRuntime) {
     )
     .unwrap();
     task::update_task_as_human(
-        &home,
+        home.run(),
         &proposal.id,
         TaskUpdateParams {
             comment: Some(format!(
@@ -279,7 +279,7 @@ fn a_stalled_workspace_in_a_batch_preserves_completed_items_and_degrades() {
 
     let started = Instant::now();
     let response = orbit_core::app::attention::query_with_workspace_timeout_for_test(
-        runtime.clone(),
+        runtime.run().clone(),
         json!({"workspace": ["ws_fast", "ws_stalled"], "candidate_read": true}),
         &session,
         Duration::from_millis(150),
@@ -339,7 +339,7 @@ fn a_stale_selector_in_a_candidate_batch_preserves_available_workspace() {
     };
     let candidate =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            &runtime,
+            runtime.run(),
             "orbit.attention",
             json!({"workspace": ["ws_fast", "ws_stale"], "candidate_read": true}),
             None,
@@ -374,7 +374,7 @@ fn a_stale_selector_in_a_candidate_batch_preserves_available_workspace() {
         ..Default::default()
     };
     let error = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        &runtime,
+        runtime.run(),
         "orbit.attention",
         json!({"workspace": ["ws_fast", "ws_stale"]}),
         None,
@@ -441,7 +441,7 @@ fn a_stalled_singleton_workspace_times_out_at_the_deadline_before_open_releases(
 
     let started = Instant::now();
     let response = orbit_core::app::attention::query_with_workspace_timeout_for_test(
-        runtime,
+        runtime.run().clone(),
         json!({"workspace": ["ws_stalled"], "candidate_read": true}),
         &session,
         Duration::from_millis(150),
@@ -511,7 +511,7 @@ fn a_completed_singleton_workspace_within_deadline_returns_items_and_degradation
     };
 
     let response = orbit_core::app::attention::query_with_workspace_timeout_for_test(
-        runtime,
+        runtime.run().clone(),
         json!({"workspace": ["ws_fast"], "candidate_read": true}),
         &session,
         Duration::from_secs(2),

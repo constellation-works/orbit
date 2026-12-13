@@ -111,7 +111,7 @@ fn doctor_returns_the_cli_report_rows_with_remediation() {
             let body = json_ok(server.get(DOCTOR));
             let checks = body["checks"].as_array().expect("doctor rows");
             let expected = orbit_core::app::doctor::run_doctor_report(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 &orbit_common::Env::capture(),
                 false,
                 orbit_cmd::doctor_host().as_ref(),
@@ -208,7 +208,7 @@ fn doctor_report_is_complete_and_ordered_when_workers_cannot_start() {
         || {
             let fixture = Fixture::new();
             let expected = orbit_core::app::doctor::run_doctor_report(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 &orbit_common::Env::capture(),
                 false,
                 orbit_cmd::doctor_host().as_ref(),
@@ -219,7 +219,7 @@ fn doctor_report_is_complete_and_ordered_when_workers_cannot_start() {
 
             let refusal = orbit_core::app::doctor::DoctorWorkerSpawnRefusal::install();
             let degraded = orbit_core::app::doctor::run_doctor_report(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 &orbit_common::Env::capture(),
                 false,
                 orbit_cmd::doctor_host().as_ref(),
@@ -271,7 +271,7 @@ fn permission_repair_visits_the_same_directories_when_workers_cannot_start() {
 
             let ordinary = Fixture::new();
             let (ordinary_eligible, ordinary_excluded) = prepare(&ordinary);
-            let ordinary_repaired = repair_state_directory_permissions(&ordinary.runtime)
+            let ordinary_repaired = repair_state_directory_permissions(ordinary.runtime.run())
                 .expect("ordinary permission repair");
             assert_eq!(ordinary_eligible.len(), 20);
             assert!(ordinary_repaired >= ordinary_eligible.len());
@@ -298,7 +298,7 @@ fn permission_repair_visits_the_same_directories_when_workers_cannot_start() {
             let refused = Fixture::new();
             let (refused_eligible, refused_excluded) = prepare(&refused);
             let refusal = orbit_core::app::doctor::DoctorWorkerSpawnRefusal::install();
-            let repaired = repair_state_directory_permissions(&refused.runtime)
+            let repaired = repair_state_directory_permissions(refused.runtime.run())
                 .expect("repair falls back to the calling thread");
             assert!(refusal.refused() > 0, "the spawn failure must be exercised");
             assert_eq!(repaired, ordinary_repaired);

@@ -15,9 +15,9 @@ use orbit_types::task::{
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::stored::locks::{
     EmptyTaskSurfacePolicy, ReservationOutcome, TaskLockIndex, emit_expired_reservation_events,
@@ -64,7 +64,7 @@ impl BundleDependencyAdmission {
 /// after reconciling stale owned reservations, plus live store reservations.
 /// Expired reservations met on the way are audited.
 pub(crate) fn context_conflict_check(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -72,7 +72,7 @@ pub(crate) fn context_conflict_check(
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let index = TaskLockIndex::load(runtime.stored(), &task_ids)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-    let repo_root = runtime.paths().repo_root.as_path();
+    let repo_root = runtime.base().paths().repo_root.as_path();
     let requested_files = requested_task_files_indexed(&index, &task_ids, repo_root)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let task_conflicts =
@@ -80,6 +80,7 @@ pub(crate) fn context_conflict_check(
     crate::app::run::reconcile_stale_owned_reservations_for_files(runtime, &requested_files, 32)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let reservation_check = runtime
+        .stored()
         .stores()
         .task_reservations()
         .check_task_reservation_conflicts(orbit_store::contract::TaskReservationCheckParams {
@@ -102,7 +103,7 @@ pub(crate) fn context_conflict_check(
 /// and otherwise try to reserve the bundle's footprint. Each outcome records
 /// the run's waiting reasons.
 pub(crate) fn reserve_locks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     tool_context: &ToolContext,
@@ -212,7 +213,7 @@ pub(crate) fn reserve_locks(
 /// adoption authentication and the execution-claim refusals elsewhere are
 /// untouched.
 fn operator_lock_override(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     denied: ReservationOutcome,
     tool_context: &ToolContext,
@@ -247,7 +248,7 @@ fn operator_lock_override(
         )?,
     };
     let gate = crate::app::port::JobAdmission(runtime).lock_conflict_gate(&conflicts);
-    let actor = runtime.actor().label.clone();
+    let actor = runtime.base().actor().label.clone();
     for task_id in task_ids {
         crate::app::port::JobAdmission(runtime).record_readiness_override(
             task_id,

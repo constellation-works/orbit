@@ -62,7 +62,7 @@ impl Fixture {
         format!(
             "{:?}",
             orbit_core::app::run::run_job_v2_from_yaml(
-                &self.runtime,
+                self.runtime.run(),
                 &self.repo.join("sweep.yaml"),
                 json!({})
             )
@@ -70,7 +70,7 @@ impl Fixture {
     }
 
     fn open(&self) -> Vec<DecisionRequest> {
-        orbit_core::app::run::open_script_grant_requests(&self.runtime).unwrap()
+        orbit_core::app::run::open_script_grant_requests(self.runtime.run()).unwrap()
     }
 
     fn only_open(&self) -> (DecisionRequest, ScriptGrantRequest) {
@@ -86,7 +86,7 @@ impl Fixture {
     }
 
     fn current_digest(&self) -> String {
-        orbit_core::app::run::script_grant_overview(&self.runtime)
+        orbit_core::app::run::script_grant_overview(self.runtime.run())
             .unwrap()
             .into_iter()
             .find(|script| script.name == SCRIPT)
@@ -96,7 +96,7 @@ impl Fixture {
 
     fn answer(&self, request: &DecisionRequest, answer: &str) -> Result<DecisionRequest, String> {
         task::answer_decision_request_as_human(
-            &self.runtime,
+            self.runtime.run(),
             &request.id,
             answer,
             None,
@@ -108,7 +108,7 @@ impl Fixture {
 
     fn tool(&self, tool: &str, input: serde_json::Value, session: ToolSessionContext) -> String {
         match orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            &self.runtime,
+            self.runtime.run(),
             tool,
             input,
             None,
@@ -265,7 +265,7 @@ fn stored_script_grant_timeout_checks() {
             message,
             record,
         } = Dispatch::run_script_step(
-            &orbit_core::test_support::EngineHost::new(&fx.runtime),
+            &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
             &ScriptStepRequest {
                 run_id: "stored-grant-timeout".to_string(),
                 step_id: "run".to_string(),
@@ -416,7 +416,7 @@ fn a_missing_grant_raises_one_request_and_a_repeat_refusal_reuses_it() {
 
     // The decision tool surface filters by the new gate.
     let listed = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        &fx.runtime,
+        fx.runtime.run(),
         "orbit.decision",
         json!({"action": "list", "gate": "script_grant"}),
         None,
@@ -493,7 +493,7 @@ fn a_stale_grant_raises_a_request_with_both_digests_and_the_diff() {
         "-qam",
         "Report a change",
     ]);
-    let overview = orbit_core::app::run::script_grant_overview(&fx.runtime)
+    let overview = orbit_core::app::run::script_grant_overview(fx.runtime.run())
         .unwrap()
         .into_iter()
         .find(|script| script.name == SCRIPT)
@@ -620,7 +620,7 @@ fn a_requested_timeout_above_the_default_ceiling_is_granted_by_answer_and_dashbo
     fx.write_manifest("  requests:\n    timeout_seconds: 7200\n");
     let digest = fx.current_digest();
     let grant = orbit_core::app::run::grant_script_from_dashboard(
-        &fx.runtime,
+        fx.runtime.run(),
         SCRIPT,
         &digest,
         HUMAN.to_string(),
@@ -670,7 +670,7 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
     fx.write_manifest(&manifest);
     let digest = fx.current_digest();
     let error = orbit_core::app::run::grant_script_from_dashboard(
-        &fx.runtime,
+        fx.runtime.run(),
         SCRIPT,
         &digest,
         HUMAN.to_string(),
@@ -691,7 +691,7 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
     let before = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
     let digest = fx.current_digest();
     let error = orbit_core::app::run::grant_script_from_dashboard(
-        &fx.runtime,
+        fx.runtime.run(),
         SCRIPT,
         &digest,
         HUMAN.to_string(),
@@ -718,9 +718,9 @@ fn a_registered_channel_answer_writes_the_grant_with_channel_provenance() {
     .unwrap();
     fx.run();
     let (request, payload) = fx.only_open();
-    let token = task::mint_decision_token(&fx.runtime, CHANNEL, &request.id).unwrap();
+    let token = task::mint_decision_token(fx.runtime.run(), CHANNEL, &request.id).unwrap();
     task::submit_decision_via_channel(
-        &fx.runtime,
+        fx.runtime.run(),
         DecisionSubmitParams {
             channel: CHANNEL.to_string(),
             request_id: request.id.clone(),
@@ -753,7 +753,7 @@ fn agents_and_unauthorized_callbacks_cannot_answer_or_grant() {
     .unwrap();
     fx.run();
     let (request, _) = fx.only_open();
-    let token = task::mint_decision_token(&fx.runtime, CHANNEL, &request.id).unwrap();
+    let token = task::mint_decision_token(fx.runtime.run(), CHANNEL, &request.id).unwrap();
 
     // An agent session answering through the tool surface.
     let answer = fx.tool(
@@ -775,7 +775,7 @@ fn agents_and_unauthorized_callbacks_cannot_answer_or_grant() {
     );
     // An agent-attributed human answer.
     let attributed = task::answer_decision_request_as_human(
-        &fx.runtime,
+        fx.runtime.run(),
         &request.id,
         "grant",
         None,
@@ -802,7 +802,7 @@ fn agents_and_unauthorized_callbacks_cannot_answer_or_grant() {
         ),
     ] {
         let error = task::submit_decision_via_channel(
-            &fx.runtime,
+            fx.runtime.run(),
             DecisionSubmitParams {
                 channel: CHANNEL.to_string(),
                 request_id: request.id.clone(),

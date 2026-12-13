@@ -11,8 +11,8 @@ use orbit_store::contract::TaskRow;
 use orbit_types::task::{Task, TaskStatus};
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::admission::pass_error::PassError;
 
@@ -26,7 +26,7 @@ use crate::unit::admission::pass_error::PassError;
 /// backlog id that appeared after that sweep is loaded for this snapshot's
 /// holds only.
 pub(super) fn prepare_pass_rows(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     admission: bool,
     task_lookup: &mut BTreeMap<String, Task>,

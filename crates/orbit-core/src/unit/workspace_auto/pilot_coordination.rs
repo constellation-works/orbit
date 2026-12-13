@@ -19,7 +19,6 @@ use super::approvals::{
 };
 use super::classify::templated_u64;
 use super::drains::{drain_run_id, live_admissions_stop};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task::pilot::{
@@ -28,6 +27,7 @@ use crate::app::task::pilot::{
     unresolved_pilot_run_id,
 };
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// One task-pilot child this drain dispatched.
@@ -173,10 +173,7 @@ pub(super) fn pilot_children(
 
 /// Whether `task`'s latest certified assessment is a fresh explicit or
 /// routine receipt this drain should approve without another pilot.
-pub(super) fn reusable_explicit_promotion(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Result<bool, OrbitError> {
+pub(super) fn reusable_explicit_promotion(runtime: &Run, task: &Task) -> Result<bool, OrbitError> {
     Ok(matches!(
         classify_explicit_assessment_reuse(runtime, task)?,
         ExplicitAssessmentReuse::Promote { .. }
@@ -227,7 +224,7 @@ fn is_task_independent_pilot_failure(
 /// unrecorded and the next drain retries it.
 /// Best effort, like the report: a task that cannot be recorded is piloted
 /// again by a later drain.
-fn record_unresolved_pilots(runtime: &OrbitRuntime, pilots: &[PilotChild]) {
+fn record_unresolved_pilots(runtime: &Run, pilots: &[PilotChild]) {
     for pilot in pilots
         .iter()
         .filter(|pilot| pilot.awaits_recording() && !pilot.task_independent_failure)
@@ -247,7 +244,7 @@ fn record_unresolved_pilots(runtime: &OrbitRuntime, pilots: &[PilotChild]) {
 }
 
 fn record_unresolved_pilot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     pilot: &PilotChild,
 ) -> Result<(), OrbitError> {
@@ -290,7 +287,7 @@ fn record_unresolved_pilot(
             return Ok(());
         }
     }
-    runtime.stores().task_records().update(
+    runtime.stored().stores().task_records().update(
         task_id,
         TaskRecordUpdateParams {
             actor: SYSTEM_ACTOR_LABEL.to_string(),
@@ -328,7 +325,7 @@ fn read_pilots_liveness_only(
 /// reconcile a reconciling `show_job_run` read performs: a run whose
 /// worker died is finalized `interrupted` there and so reads as ended.
 /// A missing run reads as ended, matching `pilot_children` skipping it.
-fn pilot_run_is_live(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
+fn pilot_run_is_live(runtime: &Run, run_id: &str) -> Result<bool, OrbitError> {
     let Some(run) = crate::app::run::get_job_run_backend(runtime.stored(), run_id)? else {
         return Ok(false);
     };
@@ -436,7 +433,7 @@ pub(super) fn record_report(
 /// view. The pass that sees a pilot finish runs this before admission, so
 /// the tasks it approved are admitted in that same pass.
 pub(crate) fn record_proposed_approvals(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
@@ -489,7 +486,7 @@ pub(crate) fn record_proposed_approvals(
 /// drain alive until its last pilot finishes, because the pilot's apply step
 /// refuses the authority of a drain that has ended.
 pub(crate) fn await_approval_pilot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {

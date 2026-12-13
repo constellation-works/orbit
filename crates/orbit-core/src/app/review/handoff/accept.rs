@@ -8,12 +8,12 @@ use orbit_store::contract::{
 use orbit_types::workflow::handoff::LandingStartRequest;
 use orbit_types::workflow::handoff::{HandoffCandidate, TaskHandoff};
 
-use crate::OrbitRuntime;
 use crate::app::port::ReviewLandingDispatch;
 use crate::app::review::ReviewLandingDispatchPort;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub fn accepted_task_handoff(
@@ -38,7 +38,7 @@ pub fn accepted_task_handoff(
 /// tree as it does for the owner's own gate [ORB-13895]. A replayed
 /// acceptance records it again, which is a no-op.
 pub fn accept_task_handoff(
-    rt: &OrbitRuntime,
+    rt: &Run,
     context: &ClaimInvocation,
     request_id: &str,
     handoff: TaskHandoff,
@@ -51,7 +51,7 @@ pub fn accept_task_handoff(
 /// [`accept_task_handoff`], also reporting whether this call
 /// committed the acceptance rather than replaying its receipt.
 pub(crate) fn accept_task_handoff_outcome(
-    rt: &OrbitRuntime,
+    rt: &Run,
     context: &ClaimInvocation,
     request_id: &str,
     handoff: TaskHandoff,
@@ -102,21 +102,21 @@ pub(crate) fn accept_task_handoff_outcome(
 
 /// Record the certificate an accepted before-PR handoff pinned, read
 /// back through the claim journal's digest check.
-fn record_handoff_review_certificate(rt: &OrbitRuntime, claim_id: &str) -> Result<(), OrbitError> {
+fn record_handoff_review_certificate(rt: &Run, claim_id: &str) -> Result<(), OrbitError> {
     let Some(certificate) = crate::app::port::JobDrain(rt)
         .owner_task_coordination()?
         .accepted_review_certificate(claim_id)?
     else {
         return Ok(());
     };
-    rt.sqlite_store()?.write(|tx| {
-        crate::app::review::ledger::record_certificate(tx, &rt.workspace_id()?, &certificate)
+    rt.stored().sqlite_store()?.write(|tx| {
+        crate::app::review::ledger::record_certificate(tx, &rt.base().workspace_id()?, &certificate)
     })
 }
 
 /// Explicit review-state approval. Does not reuse the backlog grant validator.
 pub(crate) fn approve_task_handoff(
-    rt: &OrbitRuntime,
+    rt: &Run,
     context: &ClaimInvocation,
     request_id: &str,
     handoff_id: String,

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 use crate::runtime::Base;
-use crate::runtime::RuntimeKernel;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
@@ -204,11 +204,14 @@ pub(crate) fn workspace_tag_id(
     )))
 }
 
-pub(crate) fn tool_hub_granted(runtime: &RuntimeKernel, session: &ToolSessionContext) -> bool {
+pub(crate) fn tool_hub_granted(runtime: &Run, session: &ToolSessionContext) -> bool {
     let operator = match session.transport {
         Some(McpTransport::Local) | None if session.effective_capabilities.is_empty() => {
-            crate::runtime::authorization::resolved_caller_capabilities(runtime.env(), session)
-                .contains(&McpCapability::Operator)
+            crate::runtime::authorization::resolved_caller_capabilities(
+                runtime.base().env(),
+                session,
+            )
+            .contains(&McpCapability::Operator)
         }
         _ => session
             .effective_capabilities
@@ -217,11 +220,11 @@ pub(crate) fn tool_hub_granted(runtime: &RuntimeKernel, session: &ToolSessionCon
     operator && session.worker_invocation.is_none() && can_widen(runtime)
 }
 
-pub(crate) fn can_widen(runtime: &RuntimeKernel) -> bool {
-    !runtime.role().is_replica()
-        && !runtime.role().is_worker()
-        && runtime.run().claim_owner().is_none()
-        && !crate::runtime::run_input::managed_run_context_from_env(runtime.env())
+pub(crate) fn can_widen(runtime: &Run) -> bool {
+    !runtime.base().role().is_replica()
+        && !runtime.base().role().is_worker()
+        && runtime.claim_owner().is_none()
+        && !crate::runtime::run_input::managed_run_context_from_env(runtime.base().env())
 }
 
 /// Current registry names for display. An unregistered ID stays visible

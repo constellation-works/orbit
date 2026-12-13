@@ -62,7 +62,8 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
         validation_env: json!({"source": "login_shell"}),
     };
     for index in 0..2 {
-        let task = orbit_core::adapter::tool_execution::run_tool(&runtime, "orbit.task.add", json!({
+        let task = orbit_core::adapter::tool_execution::run_tool(
+            runtime.run(), "orbit.task.add", json!({
             "title": format!("Flaky replay task {index}"), "description": "Fixture for validation history.",
             "acceptance_criteria": ["Captured replay is durable."], "type": "feature", "model": "codex",
             "workspace": repo, "complexity": "low",
@@ -71,7 +72,7 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
         record.run_id = format!("jrun-{index}");
         for _ in 0..2 {
             ReviewGate::record_flaky_validation(
-                &orbit_core::test_support::EngineHost::new(&runtime),
+                &orbit_core::test_support::EngineHost::new(runtime.run()),
                 id,
                 &record,
             )

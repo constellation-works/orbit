@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::reservation::{context_conflict_check, dependency_admission_for_input};
-use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;
 use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
@@ -127,7 +127,7 @@ impl Default for TemplateReserved {
 /// whose late poll was granted releases that grant through the audited
 /// `orbit.task.locks.release` tool before deferring.
 pub(crate) fn gate_starvation_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
     tool_context: ToolContext,
@@ -200,7 +200,7 @@ pub(crate) fn gate_starvation_step(
 /// audited as `gate.starvation` and returned as the deferral `invoke_and_wait`
 /// stops on.
 fn gate_starvation_defer(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &GateStarvationInput,
 ) -> Result<Value, DispatchError> {

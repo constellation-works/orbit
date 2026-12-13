@@ -70,7 +70,7 @@ fn final_recovery_handoff_persists_only_its_claimed_tasks_evidence() {
         "task_artifacts": [{"path": "recovery/repair.log", "source_path": ".orbit/tmp/repair.log"}]});
     let persist = |id: &str| {
         Recovery::persist_final_recovery_evidence(
-            &orbit_core::test_support::EngineHost::new(&bound),
+            &orbit_core::test_support::EngineHost::new(bound.run()),
             &leaf,
             id,
             &pair.follower_repo,
@@ -178,7 +178,7 @@ impl_test_host! {
                     "rationale": "repaired candidate",
                 }))
             }
-            _ => orbit_core::test_support::EngineHost::new(&self.bound)
+            _ => orbit_core::test_support::EngineHost::new(self.bound.run())
                 .run_deterministic(action, config, input, context),
         }
     }
@@ -188,7 +188,8 @@ impl_test_host! {
 impl_test_host! {
     impl HostEnvironment for ClaimedRecoveryHost {
         fn required_validation_commands(&self) -> Vec<String> {
-            orbit_core::test_support::EngineHost::new(&self.bound).required_validation_commands()
+            orbit_core::test_support::EngineHost::new(self.bound.run())
+                .required_validation_commands()
         }
     }
 }
@@ -197,7 +198,7 @@ impl_test_host! {
     impl RuntimeHostRunSettings for ClaimedRecoveryHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             RuntimeHostRunSettings::run_settings(&orbit_core::test_support::EngineHost::new(
-                &self.bound,
+                self.bound.run(),
             ))
         }
     }
@@ -219,7 +220,7 @@ impl_test_host! {
             update: TaskAutomationUpdate,
         ) -> Result<(), OrbitError> {
             RunLifecycle::apply_task_automation_update(
-                &orbit_core::test_support::EngineHost::new(&self.bound),
+                &orbit_core::test_support::EngineHost::new(self.bound.run()),
                 task_id,
                 update,
             )
@@ -233,7 +234,7 @@ impl_test_host! {
             &self,
             run: &str,
         ) -> Result<Option<orbit_types::workflow::JobRun>, OrbitError> {
-            orbit_core::test_support::EngineHost::new(&self.bound).get_job_run(run)
+            orbit_core::test_support::EngineHost::new(self.bound.run()).get_job_run(run)
         }
     }
 }
@@ -249,7 +250,7 @@ impl_test_host! {
             compound: &BTreeMap<String, Value>,
             script_outputs: &BTreeMap<String, orbit_types::workflow::activity_job::ScriptOutputSet>,
         ) -> Result<(), DispatchError> {
-            orbit_core::test_support::EngineHost::new(&self.bound).checkpoint_step(
+            orbit_core::test_support::EngineHost::new(self.bound.run()).checkpoint_step(
                 run_id,
                 index,
                 step_id,
@@ -267,7 +268,7 @@ impl_test_host! {
             evidence: &Value,
         ) -> Result<(), OrbitError> {
             Recovery::persist_final_recovery_evidence(
-                &orbit_core::test_support::EngineHost::new(&self.bound),
+                &orbit_core::test_support::EngineHost::new(self.bound.run()),
                 run_id,
                 task_id,
                 workspace,
@@ -276,7 +277,7 @@ impl_test_host! {
         }
 
         fn final_recovery_log_tail(&self, run: &str) -> Result<Option<String>, OrbitError> {
-            orbit_core::test_support::EngineHost::new(&self.bound).final_recovery_log_tail(run)
+            orbit_core::test_support::EngineHost::new(self.bound.run()).final_recovery_log_tail(run)
         }
 
         fn admit_final_recovery(
@@ -284,7 +285,7 @@ impl_test_host! {
             run: &str,
             request: &FinalRecoveryAdmissionRequest,
         ) -> Result<FinalRecoveryAdmission, OrbitError> {
-            orbit_core::test_support::EngineHost::new(&self.bound)
+            orbit_core::test_support::EngineHost::new(self.bound.run())
                 .admit_final_recovery(run, request)
         }
 
@@ -294,7 +295,7 @@ impl_test_host! {
             application: &FinalRecoveryApplication,
         ) -> Result<FinalRecoveryApplied, OrbitError> {
             Recovery::apply_final_recovery(
-                &orbit_core::test_support::EngineHost::new(&self.bound),
+                &orbit_core::test_support::EngineHost::new(self.bound.run()),
                 run,
                 application,
             )
@@ -311,7 +312,7 @@ impl_test_host! {
             path: &str,
             content: Vec<u8>,
         ) -> Result<(), OrbitError> {
-            orbit_core::test_support::EngineHost::new(&self.bound)
+            orbit_core::test_support::EngineHost::new(self.bound.run())
                 .attach_task_validation_log(task, run, path, content)
         }
     }
@@ -535,7 +536,7 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     assert!(patch_text.contains("repaired"), "{patch_text}");
     assert!(patch_text.contains("TOKEN=x"), "{patch_text}");
     let retrieved = orbit_core::adapter::tool_execution::run_tool(
-        &accepted.bound,
+        accepted.bound.run(),
         "orbit.task.artifact.get",
         json!({"id": accepted.task, "path": artifact_name}),
     )
@@ -548,7 +549,7 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     .unwrap();
     assert_eq!(decoded, stored.content);
     let owner_retrieved = orbit_core::adapter::tool_execution::run_tool(
-        owner,
+        owner.run(),
         "orbit.task.artifact.get",
         json!({"id": accepted.task, "path": artifact_name}),
     )
@@ -583,7 +584,7 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     // Claim fence preservation on the active claim:
     // - Cannot write an artifact to another task.
     let foreign_err = RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&accepted.bound),
+        &orbit_core::test_support::EngineHost::new(accepted.bound.run()),
         &accepted.other,
         TaskAutomationUpdate {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -613,7 +614,7 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     let record = accepted.pair.admission(&accepted.leaf);
     let claim = record.receipt.as_ref().unwrap().claim.clone().unwrap();
     let direct_err = orbit_core::adapter::tool_execution::execute_owner_coordination(
-        owner,
+        owner.run(),
         "orbit.task.update",
         json!({
             "id": accepted.task,
@@ -651,7 +652,7 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     accepted.pair.leaf_fails_with(&accepted.leaf, "claim ended");
     accepted.pair.pass(&accepted.drain);
     let stale_err = RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&accepted.bound),
+        &orbit_core::test_support::EngineHost::new(accepted.bound.run()),
         &accepted.task,
         TaskAutomationUpdate {
             upsert_artifacts: vec![TaskArtifact::from_text(

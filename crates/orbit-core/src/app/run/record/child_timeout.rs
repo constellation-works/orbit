@@ -20,8 +20,8 @@ use std::collections::HashMap;
 use super::action::{CancellationRequest, cancellation_note};
 use super::owner::signal_run_owner_confirmed;
 use super::types::JobRunCancelResult;
-use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 
 /// `source` recorded on the cancellation of a child its parent stopped
 /// waiting for.
@@ -35,7 +35,7 @@ const FAILURE_HANDOFF: &str = "pr_failure_handoff";
 /// kept candidate in the note, and a blocking child of its own is
 /// cancelled the same way.
 pub(crate) fn cancel_timed_out_child(
-    rt: &OrbitRuntime,
+    rt: &Run,
     child_run_id: &str,
     reason: &str,
 ) -> Result<JobRunCancelResult, OrbitError> {
@@ -58,11 +58,7 @@ pub(crate) fn cancel_timed_out_child(
 /// its worker is stopped, and name what it kept in the task note the
 /// cancellation settles with. Best effort: the run is cancelled whether
 /// or not its candidate could be kept.
-pub(super) fn keep_timed_out_candidate(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-    request: CancellationRequest<'_>,
-) {
+pub(super) fn keep_timed_out_candidate(rt: &Run, run: &JobRun, request: CancellationRequest<'_>) {
     let reason = request
         .reason
         .map(str::trim)
@@ -86,17 +82,18 @@ pub(super) fn keep_timed_out_candidate(
     let reason = format!("{reason}; {kept}");
     let provenance = RunCancellationProvenance::new(request.actor, request.source, Some(&reason));
     let note = cancellation_note(&provenance.actor, provenance.reason.as_deref());
-    if let Err(error) = rt
-        .stores()
-        .jobs()
-        .update_run_state(&run.run_id, &mut |_, state| {
-            state.task_cancellation_policy = Some(TaskCancellationPolicy {
-                block: request.block_task,
-                note: note.clone(),
-                provenance: Some(provenance.clone()),
-            });
-            Ok(())
-        })
+    if let Err(error) =
+        rt.stored()
+            .stores()
+            .jobs()
+            .update_run_state(&run.run_id, &mut |_, state| {
+                state.task_cancellation_policy = Some(TaskCancellationPolicy {
+                    block: request.block_task,
+                    note: note.clone(),
+                    provenance: Some(provenance.clone()),
+                });
+                Ok(())
+            })
     {
         tracing::warn!(
             target: "orbit.core.job_run",
@@ -110,7 +107,7 @@ pub(super) fn keep_timed_out_candidate(
 /// What the handoff kept, as a clause for the task note; `None` when the
 /// run's job keeps no candidate this way or it never set up a worktree.
 fn try_keep_timed_out_candidate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     reason: &str,
 ) -> Result<Option<String>, OrbitError> {
@@ -148,7 +145,8 @@ fn try_keep_timed_out_candidate(
         &HashMap::new(),
         None,
     )?;
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .update_run_state(&run.run_id, &mut |_, state| {
             state.record_failure_activity(

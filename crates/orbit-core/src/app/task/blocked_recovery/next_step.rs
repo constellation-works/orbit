@@ -10,9 +10,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::readout::{blocking_run_id, current_block, is_escalation};
-use crate::OrbitRuntime;
 use crate::app::task::requeue::{BacklogReturnOverride, backlog_return_refused_locally};
 use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
+use crate::runtime::Run;
 
 /// The status events a run failure records when it blocks a task.
 const RUN_BLOCK_EVENTS: [&str; 2] = ["workflow_run_failed", "workflow_run_interrupted"];
@@ -49,7 +49,7 @@ pub struct BlockedNextStep {
 /// block no run failure or final-recovery escalation caused. Reads the run
 /// without reconciling it: a task read must not change state.
 pub fn blocked_next_step(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
 ) -> Option<BlockedNextStep> {
@@ -79,7 +79,7 @@ pub fn blocked_next_step(
             .flatten()
     };
     let resumable = !live_cancel
-        && rt.task_run_is_local(task)
+        && rt.stored().task_run_is_local(task)
         && crate::app::port::TaskJob(rt)
             .observed_job_run(&run_id)
             .is_ok_and(|run| is_resumable(&run));

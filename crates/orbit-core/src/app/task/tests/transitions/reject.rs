@@ -15,7 +15,7 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
     // A local run starts owning the task after the operator archive's outer
     // ownership pre-check and before the archive write commits.
     runtime.set_transition_run_hook_task(Some(&task.id));
-    let result = task::archive_task_as_operator(&runtime, &task.id, false);
+    let result = task::archive_task_as_operator(runtime.run(), &task.id, false);
     runtime.set_transition_run_hook_task(None);
 
     let refusal = result
@@ -40,7 +40,7 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
         "a refused archive writes nothing"
     );
 
-    task::archive_task_as_operator(&runtime, &task.id, true)
+    task::archive_task_as_operator(runtime.run(), &task.id, true)
         .expect("force archives despite the owning run");
     assert_eq!(
         task::get_task(runtime.stored(), &task.id)
@@ -56,7 +56,7 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
         "the forced archive is recorded as forced"
     );
     assert!(
-        !crate::app::run::show_job_run(&runtime, &run_id)
+        !crate::app::run::show_job_run(runtime.run(), &run_id)
             .expect("owning run")
             .state
             .is_terminal(),

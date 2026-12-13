@@ -14,11 +14,11 @@ use super::checkpoint::{
     run_task_ids, state_belongs_to,
 };
 use super::parsing::{observe_commit, observe_landing, parse_commit_output, summarize};
-use crate::OrbitRuntime;
 use crate::app::run::JobAutomationPort;
 use crate::app::run::V2JobNameCache;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(super) const COMMIT_ACTIVITY: &str = "git_commit";
@@ -118,7 +118,7 @@ pub(crate) struct CodebaseDeliveryScan {
 /// of this workspace. Read-only: the run is read as stored, without the
 /// stale-run reconciliation an operator read performs.
 pub fn observe_run_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
 ) -> Result<RunDeliveryObservation, OrbitError> {
@@ -129,7 +129,7 @@ pub fn observe_run_delivery(
 
 /// [`observe_run_delivery`] when the caller already holds `task`.
 pub(crate) fn observe_run_delivery_for_task(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task: &orbit_types::task::Task,
 ) -> Result<RunDeliveryObservation, OrbitError> {
@@ -158,7 +158,7 @@ pub(crate) fn observe_run_delivery_for_task(
 /// [`observe_run_delivery`] makes. The owner holds no record of the
 /// leaf, so only this side can answer for it.
 pub(crate) fn observe_claimed_leaf_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     leaf: &crate::app::run::ClaimedLeaf,
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let run_id = leaf.binding.bound_run_id.as_str();
@@ -394,7 +394,7 @@ pub(super) fn inherited_commit(
 /// run's own submitted input and a job that holds task delivery — so the
 /// default never picks a run the explicit form would refuse.
 pub fn observe_task_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     run_id: Option<&str>,
 ) -> Result<RunDeliveryObservation, OrbitError> {
@@ -408,14 +408,14 @@ pub fn observe_task_delivery(
 /// Find this workspace's latest delivery observation for one task, if a
 /// delivery run was submitted with it.
 pub(crate) fn find_task_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<Option<RunDeliveryObservation>, OrbitError> {
     find_task_delivery_with_task_id(rt, task_id).map(|(_, observation)| observation)
 }
 
 fn find_task_delivery_with_task_id(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<(String, Option<RunDeliveryObservation>), OrbitError> {
     let task_id = bounded_id(task_id, "task_id")?;
@@ -453,7 +453,7 @@ fn find_task_delivery_with_task_id(
 /// Everything `scan` holds is resolved once across the scan, including
 /// a failed resolution.
 pub(crate) fn observe_codebase_task_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     scan: &CodebaseDeliveryScan,
 ) -> Result<RunDeliveryObservation, OrbitError> {
@@ -526,17 +526,15 @@ pub(crate) fn add_delivery_repository_reads(delta: u64) {
     }
 }
 
-pub(super) fn delivery_repository(rt: &OrbitRuntime) -> Result<String, String> {
-    rt.delivery_repository
-        .get_or_init(|| {
-            #[cfg(feature = "test-support")]
-            DELIVERY_REPOSITORY_READS.with(|reads| reads.set(reads.get() + 1));
+pub(super) fn delivery_repository(rt: &Run) -> Result<String, String> {
+    rt.base().delivery_repository(|| {
+        #[cfg(feature = "test-support")]
+        DELIVERY_REPOSITORY_READS.with(|reads| reads.set(reads.get() + 1));
 
-            crate::app::port::JobAutomation(rt)
-                .source_repository()
-                .map_err(|error| one_line_unavailable_reason(&error.to_string()))
-        })
-        .clone()
+        crate::app::port::JobAutomation(rt)
+            .source_repository()
+            .map_err(|error| one_line_unavailable_reason(&error.to_string()))
+    })
 }
 
 fn one_line_unavailable_reason(text: &str) -> String {

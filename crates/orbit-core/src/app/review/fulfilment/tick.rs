@@ -16,7 +16,6 @@ use super::{
     HOLD_KEY_FIELD, MAX_ACTIVE_EVIDENCE_FULFILMENTS, MAX_FULFILMENT_ATTEMPTS,
     REVIEW_EVIDENCE_FULFILMENT_JOB, RUN_SCAN_LIMIT, TRIGGER_CONSUMER, TRIGGER_NAME,
 };
-use crate::OrbitRuntime;
 use crate::app::review::evidence::{evidence_hold, evidence_ready, hold_is_current};
 use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use crate::app::task;
@@ -24,6 +23,7 @@ use crate::app::task::RetryKey;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort};
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// What one fulfilment tick did.
@@ -92,21 +92,25 @@ pub(super) fn fulfilment_host_refusal(_rt: &Base) -> Option<(FulfilmentRefusal, 
 /// this host can produce, at most `MAX_ACTIVE_EVIDENCE_FULFILMENTS`
 /// live at once.
 pub fn run_review_evidence_fulfilment_tick(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
 ) -> Result<EvidenceFulfilmentTick, OrbitError> {
-    let orbit_dir = rt.shared_root();
+    let orbit_dir = rt.base().shared_root();
     let mut tick = EvidenceFulfilmentTick::default();
     if let Some(reason) = review_evidence_fulfilment_disabled_reason(rt.base()) {
         tick.skipped = Some(reason);
         return Ok(tick);
     }
-    let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(REVIEW_EVIDENCE_FULFILMENT_JOB.to_string()),
-        limit: Some(RUN_SCAN_LIMIT),
-        include_steps: false,
-        ..JobRunQuery::default()
-    })?;
+    let runs = rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(REVIEW_EVIDENCE_FULFILMENT_JOB.to_string()),
+            limit: Some(RUN_SCAN_LIMIT),
+            include_steps: false,
+            ..JobRunQuery::default()
+        })?;
     let active = runs
         .iter()
         .filter(|run| !run.state.is_terminal() && run.state != JobRunState::Skipped)
@@ -123,7 +127,7 @@ pub fn run_review_evidence_fulfilment_tick(
             .as_ref()
             .and_then(min_free_mib_of)
             .unwrap_or(DEFAULT_FULFILMENT_MIN_FREE_MIB);
-    let free = free_mib(&rt.paths().state_dir)?;
+    let free = free_mib(&rt.base().paths().state_dir)?;
     if free < min_free_mib {
         tick.skipped = Some(format!(
             "{free} MiB free under the state directory; a fulfilment needs {min_free_mib}"
@@ -246,7 +250,7 @@ fn next_fulfilment_attempt(
 /// `codeql` run or a Linux `host_sandbox_test`, and its evidence not yet
 /// arrived.
 pub(super) fn fulfilable_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
 ) -> Result<Option<ReviewEvidenceHold>, OrbitError> {
     let Some(hold) = evidence_hold(runtime.stored(), &task.id)? else {

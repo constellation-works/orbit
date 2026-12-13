@@ -160,7 +160,7 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
     )
     .unwrap();
     let task_id = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Synthetic diagnostic failure".into(),
             ..Default::default()
@@ -300,7 +300,7 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
     )
     .unwrap();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "History delivery fixture".into(),
             description: "Identify the task in its delivery run.".into(),
@@ -803,7 +803,7 @@ fn history_failures_reports_one_row_per_task_and_root_cause() {
     .unwrap();
     let task = |title: &str| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "History failure fixture.".into(),
@@ -1006,7 +1006,7 @@ fn history_rows_carry_pipeline_state_and_fail_when_it_is_unreadable() {
         )
         .unwrap();
     }
-    let drain = orbit_core::app::run::show_job_run(&runtime, "jrun-history-drain").unwrap();
+    let drain = orbit_core::app::run::show_job_run(runtime.run(), "jrun-history-drain").unwrap();
     let mut state = PipelineState::new(drain.run_id.clone(), drain.job_id.clone(), json!({}));
     state.record_child_dispatch(ChildDispatch::submitted(
         "jrun-history-leaf".into(),

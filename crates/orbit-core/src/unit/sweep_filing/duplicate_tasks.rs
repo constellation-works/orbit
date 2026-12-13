@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::app::task::{self, task_has_all_normalized_tags};
+use crate::runtime::Run;
 use crate::runtime::stored::task_access::ListedRow;
 
 const MAX_EVIDENCE_FIELDS: usize = 6;
@@ -113,7 +114,7 @@ pub(crate) trait DuplicateTaskLookup {
     }
 }
 
-impl DuplicateTaskLookup for crate::OrbitRuntime {
+impl DuplicateTaskLookup for Run {
     fn list_tasks_by_tags(&self, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
         task::list_tasks_by_tags(self.stored(), tags)
     }

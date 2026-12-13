@@ -171,11 +171,11 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
             .status,
         TaskStatus::Backlog
     );
-    let previous = orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id).unwrap();
-    let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let previous = orbit_core::app::run::show_job_run(fixture.runtime.run(), &hold.run_id).unwrap();
+    let next = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .apply_task_automation_update(
             &fixture.task_id,
             orbit_engine::TaskAutomationUpdate {

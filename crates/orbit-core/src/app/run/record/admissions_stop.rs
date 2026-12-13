@@ -21,8 +21,8 @@ use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
 
 use super::state_write::{RunStateCreation, terminal_run_error};
-use crate::OrbitRuntime;
 use crate::app::run::{JobDrainPort, JobPullSettlementPort};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const STOP_REQUEST_AUDIT: &str = "pipeline.run.admissions_stop.requested";
@@ -192,10 +192,11 @@ impl DrainAdmissionsStopResult {
 /// jobs are not inspected. A missing coordinator is success (`idle`). A
 /// repeated stop is success (`unchanged` per coordinator).
 pub fn stop_workspace_auto_admissions(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: DrainAdmissionsStopRequest<'_>,
 ) -> Result<DrainAdmissionsStopResult, OrbitError> {
-    rt.require_workspace_claim(STOP_OPERATION, request.claim_token)?;
+    rt.stored()
+        .require_workspace_claim(STOP_OPERATION, request.claim_token)?;
     let (previous_drain_intent_known, previous_drain_intent) =
         match super::standing_drain::workspace_drain_intent(rt.stored()) {
             Ok(intent) => (true, intent),
@@ -207,6 +208,7 @@ pub fn stop_workspace_auto_admissions(
     let request_id = audit_execution_id("admissions_stop");
     let drain_job_id = orbit_types::workflow::WORKSPACE_AUTO_PIPELINE_JOB;
     let mut coordinators = rt
+        .stored()
         .stores()
         .jobs()
         .list_pending_or_running_job_runs(drain_job_id)?;
@@ -216,7 +218,8 @@ pub fn stop_workspace_auto_admissions(
     // then runs a settle-only pass of its own, so settlements a cancelled
     // drain left behind reach the owner without starting another drain.
     coordinators.extend(
-        rt.stores()
+        rt.stored()
+            .stores()
             .jobs()
             .list_pending_or_running_job_runs(crate::app::run::PULL_DRAIN_JOB)?,
     );
@@ -249,7 +252,7 @@ pub fn stop_workspace_auto_admissions(
             outcome: DrainAdmissionsStopOutcome::Idle,
             coordinators: Vec::new(),
             pull_settlements: crate::app::port::JobPullSettlement(rt).settle_workspace_pulls(),
-            replica_owner_machine_id: rt.role().replica_owner().map(str::to_owned),
+            replica_owner_machine_id: rt.base().role().replica_owner().map(str::to_owned),
             drain_intent,
         });
     }
@@ -324,7 +327,7 @@ pub fn stop_workspace_auto_admissions(
         outcome,
         coordinators: changes,
         pull_settlements: crate::app::port::JobPullSettlement(rt).settle_workspace_pulls(),
-        replica_owner_machine_id: rt.role().replica_owner().map(str::to_owned),
+        replica_owner_machine_id: rt.base().role().replica_owner().map(str::to_owned),
         drain_intent,
     })
 }
@@ -367,7 +370,7 @@ pub(crate) fn drain_admissions_stopped(rt: &Stored, run_id: &str) -> bool {
 }
 
 fn apply_stop_to_coordinator(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     request: DrainAdmissionsStopRequest<'_>,
 ) -> Result<DrainAdmissionsStopChange, OrbitError> {
@@ -451,10 +454,7 @@ fn apply_stop_to_coordinator(
 /// A local drain's open child dispatches, or the claimed leaves a pull
 /// drain is still carrying (it dispatches none: its leaves are recorded
 /// as pull admissions).
-fn remaining_children(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<Vec<RemainingDrainChild>, OrbitError> {
+fn remaining_children(rt: &Run, run_id: &str) -> Result<Vec<RemainingDrainChild>, OrbitError> {
     let mut remaining = crate::app::port::JobDrain(rt)
         .drain_claimed_leaves(run_id)?
         .into_iter()

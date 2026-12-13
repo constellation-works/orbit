@@ -21,7 +21,7 @@ fn system_writes_cannot_borrow_the_operator_for_history() {
     let runtime = &gated.fixture.runtime;
     let before = task::get_task_history(runtime.stored(), &gated.task_id).expect("history");
     task::update_task_as_system(
-        runtime,
+        runtime.run(),
         &gated.task_id,
         crate::app::task::TaskUpdateParams {
             title: Some("System-updated fixture".to_string()),

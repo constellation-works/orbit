@@ -14,17 +14,14 @@ use std::ffi::OsStr;
 use super::cycle::live_cycle_from_history;
 use super::due::checkpoints;
 use super::{resident_mandate_ended, resident_mandate_from_artifact};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const MAX_CHECKPOINT_REFUSAL_CHARS: usize = 500;
 
-pub(super) fn ensure_resident_comment_assignment(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Result<(), OrbitError> {
+pub(super) fn ensure_resident_comment_assignment(rt: &Run, task: &Task) -> Result<(), OrbitError> {
     if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
         return Err(invalid(
             "resident records belong on a resident mandate's assignment task",
@@ -42,7 +39,7 @@ pub(super) fn ensure_resident_comment_assignment(
 
 /// Called under the task lock, before any part of a task update writes.
 pub(crate) fn validate_resident_comment_write(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     message: Option<&str>,
     human_writer: bool,
@@ -110,7 +107,7 @@ pub(crate) fn validate_resident_comment_write(
 #[cfg(feature = "test-support")]
 /// Append one checkpoint through the same admission as task comments.
 pub fn append_resident_checkpoint(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     record: Value,
     agent: Option<String>,
@@ -120,7 +117,7 @@ pub fn append_resident_checkpoint(
 }
 
 pub(crate) fn append_resident_checkpoint_for_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     mut record: Value,
     agent: Option<String>,
@@ -194,7 +191,7 @@ pub(crate) fn append_resident_checkpoint_for_run(
 }
 
 fn try_append_resident_checkpoint(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     record: &mut Value,
     initial_message: &str,
@@ -227,6 +224,7 @@ fn try_append_resident_checkpoint(
                     &checkpoint.cycle,
                 );
                 let env_rebuilt = rt
+                    .base()
                     .execution_env_policy()
                     .process_env()
                     .orbit_activity_resident_continuity()

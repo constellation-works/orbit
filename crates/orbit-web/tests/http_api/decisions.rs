@@ -24,7 +24,7 @@ fn decision_listing_warns_when_a_bundle_has_a_missing_artifact() {
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
             let task = task::add_task(
-                runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: "Task with missing evidence".into(),
                     ..Default::default()
@@ -32,7 +32,7 @@ fn decision_listing_warns_when_a_bundle_has_a_missing_artifact() {
             )
             .unwrap();
             task::update_task_with_identity(
-                runtime,
+                runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     upsert_artifacts: vec![TaskArtifact::from_text(
@@ -83,7 +83,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
             let task = task::add_task(
-                runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: "Blocked awaiting a decision".into(),
                     status: Some(TaskStatus::Blocked),
@@ -114,7 +114,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                 "block_triage".into(),
                 chrono::Utc::now(),
             );
-            orbit_core::test_support::EngineHost::new(runtime)
+            orbit_core::test_support::EngineHost::new(runtime.run())
                 .apply_task_automation_update(
                     &task.id,
                     TaskAutomationUpdate {
@@ -157,7 +157,7 @@ fn blocked_task_with_request(
     title: &str,
 ) -> DecisionRequest {
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.into(),
             status: Some(TaskStatus::Blocked),
@@ -195,7 +195,7 @@ fn raise_block_triage(
         "block_triage".into(),
         chrono::Utc::now(),
     );
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
@@ -242,7 +242,7 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
             let runtime = &fixture.runtime;
             let waiting = blocked_task_with_request(runtime, "Waits on a decision");
             let quiet = task::add_task(
-                runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: "Blocked, nothing asked yet".into(),
                     status: Some(TaskStatus::Blocked),
@@ -251,7 +251,7 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
             )
             .unwrap();
             let evidence = task::add_task(
-                runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: "Holds evidence".into(),
                     status: Some(TaskStatus::Done),
@@ -260,7 +260,7 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
             )
             .unwrap();
             task::update_task_with_identity(
-                runtime,
+                runtime.run(),
                 &evidence.id,
                 TaskUpdateParams {
                     upsert_artifacts: vec![TaskArtifact::from_text("checks/gates.log", "passed")],
@@ -399,7 +399,7 @@ fn plugin_request_answers_need_the_operator_session() {
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
             let task = task::add_task(
-                runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: "Holds a plugin decision".into(),
                     ..Default::default()
@@ -436,7 +436,7 @@ fn plugin_request_answers_need_the_operator_session() {
                 revision: "r1".into(),
                 requested_by: None,
             }));
-            orbit_core::test_support::EngineHost::new(runtime)
+            orbit_core::test_support::EngineHost::new(runtime.run())
                 .apply_task_automation_update(
                     &task.id,
                     TaskAutomationUpdate {
@@ -460,7 +460,7 @@ fn plugin_request_answers_need_the_operator_session() {
                 403,
                 "plugin_unavailable",
             );
-            let open = task::get_task_decision_requests(runtime, &task.id).unwrap();
+            let open = task::get_task_decision_requests(runtime.run(), &task.id).unwrap();
             assert_eq!(open[0].state, DecisionRequestState::Open);
         },
     );
@@ -480,7 +480,7 @@ fn act_request_answers_need_the_operator_session() {
             let runtime = &fixture.runtime;
             let add = |title: &str, crew: Option<&str>| {
                 task::add_task(
-                    runtime,
+                    runtime.run(),
                     TaskAddParams {
                         title: title.into(),
                         crew: crew.map(str::to_string),
@@ -495,7 +495,7 @@ fn act_request_answers_need_the_operator_session() {
             let holder = add("Withdraw the design", Some("dk"));
             let target = add("Design part one", None);
             let raised = orbit_core::adapter::tool_execution::run_tool(
-                runtime,
+                runtime.run(),
                 "orbit.decision.raise",
                 json!({
                     "model": "codex",
@@ -539,7 +539,7 @@ fn act_request_answers_need_the_operator_session() {
                 "authorization_denied",
             );
             assert_eq!(denied["operation"], "decision.act_approve", "{denied}");
-            let open = task::get_task_decision_requests(runtime, &holder).unwrap();
+            let open = task::get_task_decision_requests(runtime.run(), &holder).unwrap();
             assert_eq!(open[0].state, DecisionRequestState::Open);
             assert_eq!(
                 task::get_task(runtime.stored(), &target).unwrap().status,
@@ -588,7 +588,7 @@ fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
             assert_eq!(
                 shown,
                 orbit_core::adapter::tool_execution::run_tool(
-                    &fixture.runtime,
+                    fixture.runtime.run(),
                     "orbit.decision.show",
                     json!({"id": request.id})
                 )

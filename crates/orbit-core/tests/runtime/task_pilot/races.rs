@@ -59,7 +59,7 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
     .map(|title| workspace.task(title));
     for task in &tasks[..2] {
         task::update_task_as_human(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &task.id,
             TaskUpdateParams {
                 status: Some(TaskStatus::Backlog),
@@ -75,12 +75,12 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
         .collect::<Vec<_>>();
     let prepared = workspace.prepare(&ids);
     for task in &tasks[..2] {
-        orbit_core::test_support::EngineHost::new(&workspace.runtime)
+        orbit_core::test_support::EngineHost::new(workspace.runtime.run())
             .admit_task_for_workflow(&task.id, "worktree_setup")
             .unwrap();
     }
     task::update_task_with_identity(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &tasks[1].id,
         TaskUpdateParams {
             plan: Some("The admitted implementer's concrete plan.".into()),
@@ -96,7 +96,7 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
         TaskStatus::Someday,
     ]) {
         task::update_task_as_human(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &task.id,
             TaskUpdateParams {
                 status: Some(status),
@@ -137,7 +137,7 @@ fn human_material_edits_supersede_preparation_without_writes() {
         for field in ["description", "plan", "context"] {
             let task = workspace.task(&format!("edit {field} admitted {admitted}"));
             task::update_task_as_human(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     status: Some(TaskStatus::Backlog),
@@ -148,7 +148,7 @@ fn human_material_edits_supersede_preparation_without_writes() {
             .unwrap();
             let prepared = workspace.prepare(&[&task.id]);
             if admitted {
-                orbit_core::test_support::EngineHost::new(&workspace.runtime)
+                orbit_core::test_support::EngineHost::new(workspace.runtime.run())
                     .admit_task_for_workflow(&task.id, "worktree_setup")
                     .unwrap();
             }
@@ -166,9 +166,13 @@ fn human_material_edits_supersede_preparation_without_writes() {
                     ..Default::default()
                 },
             };
-            let edited =
-                task::update_task_as_human(&workspace.runtime, &task.id, params, "fixture".into())
-                    .unwrap();
+            let edited = task::update_task_as_human(
+                workspace.runtime.run(),
+                &task.id,
+                params,
+                "fixture".into(),
+            )
+            .unwrap();
             let mut input = apply_input(&workspace, &prepared);
             if field == "context" {
                 input["results"][0]["tasks"][0]["context_files_before"] =
@@ -195,7 +199,7 @@ fn agent_before_echo_is_advisory_and_replays_use_the_prepared_snapshot() {
     ] {
         let task = workspace.task(case);
         task::update_task_as_human(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &task.id,
             TaskUpdateParams {
                 context_files: Some(vec!["file:README.md".into(), "dir:src".into()]),
@@ -249,7 +253,7 @@ fn promoting_ci_sweep_replay_settles_already_applied_without_writes() {
     let workspace = Workspace::new();
     let task = workspace.task("promoting CI-sweep replay");
     task::update_task_as_human(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &task.id,
         TaskUpdateParams {
             tags: Some(vec![
@@ -335,7 +339,7 @@ fn superseded_sibling_survives_targeted_repair_and_a_valid_sibling_applies() {
             .collect::<Vec<_>>(),
     );
     task::update_task_as_human(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &tasks[0].id,
         TaskUpdateParams {
             status: Some(TaskStatus::Rejected),
@@ -362,7 +366,7 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
     let workspace = Workspace::new();
     let task = workspace.task("ready to deliver");
     task::update_task_as_human(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -393,7 +397,7 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
         );
     }
     let held_ship = orbit_core::app::run::submit_ship_run(
-        &workspace.runtime,
+        workspace.runtime.run(),
         orbit_core::app::run::ShipRunRequest {
             mode: orbit_types::workflow::ShipMode::Local,
             base_branch: Some("main"),
@@ -436,7 +440,7 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
     }
     let job = assets.join("jobs/task_auto_pipeline.yaml");
     let held = orbit_core::app::run::run_job_v2_from_yaml(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &job,
         json!({"task_ids": [task.id], "mode": "local"}),
     )
@@ -448,14 +452,15 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
     );
     let runs = workspace.jobs.list_job_runs("task_auto_pipeline").unwrap();
     assert_eq!(runs.len(), 1);
-    let audit = orbit_core::app::run::show_job_run(&workspace.runtime, &runs[0].run_id).unwrap();
+    let audit =
+        orbit_core::app::run::show_job_run(workspace.runtime.run(), &runs[0].run_id).unwrap();
     assert_eq!(audit.state, JobRunState::Failed);
     assert!(
         format!("{audit:?}").contains("active_pilot_preparation"),
         "{audit:?}"
     );
     let empty = orbit_core::app::run::run_job_v2_from_yaml(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &job,
         json!({"mode": "local"}),
     )
@@ -467,7 +472,7 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
     );
     assert_eq!(wave["loose_task_ids"], json!([]), "{wave}");
     let ready = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &[],
         None,
         50,
@@ -496,7 +501,7 @@ fn pilot_overlap_gate_worker() {
     let run = std::env::var("ORBIT_TEST_PILOT_RUN").unwrap();
     let runtime = runtime_at(Path::new(&global), Path::new(&workspace));
     install_pilot_overlap_worker(&runtime);
-    orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &run).unwrap();
 }
 
 fn install_pilot_overlap_worker(runtime: &OrbitRuntime) {
@@ -530,7 +535,7 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
     let eligible = workspace.task("eligible sibling");
     for task in [&held, &eligible] {
         task::update_task_as_human(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &task.id,
             TaskUpdateParams {
                 status: Some(TaskStatus::Backlog),
@@ -561,7 +566,7 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
     install_pilot_overlap_worker(&workspace.runtime);
     let request = |ids: &[String]| {
         orbit_core::app::run::submit_ship_run(
-            &workspace.runtime,
+            workspace.runtime.run(),
             orbit_core::app::run::ShipRunRequest {
                 mode: orbit_types::workflow::ShipMode::Local,
                 base_branch: Some("main"),
@@ -574,12 +579,12 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
     };
     let mixed = request(&[held.id.clone(), eligible.id.clone()]);
     orbit_core::adapter::tool_execution::run_tool(
-        &workspace.runtime,
+        workspace.runtime.run(),
         "orbit.pipeline.wait",
         json!({"run_ids": [mixed.run_id], "timeout_seconds": 60}),
     )
     .unwrap();
-    let audit = orbit_core::app::run::show_job_run(&workspace.runtime, &mixed.run_id).unwrap();
+    let audit = orbit_core::app::run::show_job_run(workspace.runtime.run(), &mixed.run_id).unwrap();
     assert_eq!(audit.state, JobRunState::Failed, "{audit:?}");
     assert!(
         format!("{audit:?}").contains("active_pilot_preparation"),
@@ -597,7 +602,7 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
         .unwrap();
     let retry = request(std::slice::from_ref(&held.id));
     orbit_core::adapter::tool_execution::run_tool(
-        &workspace.runtime,
+        workspace.runtime.run(),
         "orbit.pipeline.wait",
         json!({"run_ids": [retry.run_id], "timeout_seconds": 60}),
     )

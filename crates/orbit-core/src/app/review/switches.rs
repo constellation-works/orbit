@@ -25,10 +25,10 @@ use super::crew::{
 use super::{
     ReviewDistributedPort, local_route_before_landing_conflict, local_route_before_pr_conflict,
 };
-use crate::OrbitRuntime;
 use crate::app::automation::{AfterLandingHealth, after_landing_health, after_landing_switch};
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// Every automatic-review switch as this workspace resolves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -240,7 +240,7 @@ pub struct AfterLandingSwitch {
 /// action and last batch — share one acquisition of the task store's commit
 /// boundary.
 pub fn review_switches_view(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     policy: &OperationPolicy,
     now: DateTime<Utc>,
 ) -> JsonValue {
@@ -259,21 +259,18 @@ pub fn review_switches_view(
 }
 
 /// Resolve every review switch for `runtime`'s workspace at `now`.
-pub fn review_switches(
-    runtime: &OrbitRuntime,
-    now: DateTime<Utc>,
-) -> Result<ReviewSwitches, OrbitError> {
-    review_switches_under(runtime, runtime.operation_policy(), now)
+pub fn review_switches(runtime: &Run, now: DateTime<Utc>) -> Result<ReviewSwitches, OrbitError> {
+    review_switches_under(runtime, runtime.base().operation_policy(), now)
 }
 
 fn review_switches_under(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     policy: &OperationPolicy,
     now: DateTime<Utc>,
 ) -> Result<ReviewSwitches, OrbitError> {
     // The same mode the drain delivers in. A registered PR workspace is
     // unaffected; a local-only one cannot run either switch [ORB-14168].
-    let local_route = runtime.automatic_delivery_ship_mode() == ShipMode::Local;
+    let local_route = runtime.base().automatic_delivery_ship_mode() == ShipMode::Local;
     let before_pr_on = policy.review_before_pr.value;
     let before_landing_on = policy.review_before_landing.value;
     let mut before_pr_problems = Vec::new();

@@ -170,9 +170,10 @@ fn dashboard_timing_edits_persist_guards_and_refuse_stale_values() {
             let now = chrono::DateTime::parse_from_rfc3339("2026-10-31T12:00:00Z")
                 .unwrap()
                 .with_timezone(&Utc);
-            run_auto_task_scheduler_at(&fixture.runtime, now, SchedulerOptions::default()).unwrap();
+            run_auto_task_scheduler_at(fixture.runtime.run(), now, SchedulerOptions::default())
+                .unwrap();
             let outcome = run_auto_task_scheduler_at(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 now + chrono::Duration::minutes(30),
                 SchedulerOptions::default(),
             )

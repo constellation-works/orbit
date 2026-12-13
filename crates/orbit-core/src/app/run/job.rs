@@ -6,9 +6,10 @@ use crate::app::run::V2JobRunResult;
 use crate::app::run::run_error_step;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::{
-    JobRunState, OrbitError, OrbitRuntime, PipelineInvokeResult, PipelineWaitEntry,
-    PipelineWaitStatus, find_workflow,
+    JobRunState, OrbitError, PipelineInvokeResult, PipelineWaitEntry, PipelineWaitStatus,
+    find_workflow,
 };
 
 const TASK_PILOT_WORKFLOW: &str = "task-pilot";
@@ -50,7 +51,7 @@ impl PilotRequest {
 impl PilotRequest {
     fn submit(
         self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         timeout_seconds: Option<u64>,
     ) -> Result<Vec<WorkflowDispatchResult>, OrbitError> {
         let input = build_task_pilot_input(
@@ -138,7 +139,7 @@ pub struct SubmittedJob {
 
 impl SubmittedJob {
     fn finish(
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         invoke: PipelineInvokeResult,
         timeout: Option<u64>,
     ) -> Result<Outcome<Self>, OrbitError> {
@@ -177,7 +178,7 @@ impl<'a> Command<'a, SubmittedJob> {
                 let runtime = core.runtime();
                 let invoke = crate::app::run::submit_job_run(runtime, id, input, None)?;
                 for message in [
-                    runtime.unset_env_pass_warning(),
+                    runtime.base().unset_env_pass_warning(),
                     crate::app::run::unset_crew_env_warning(runtime),
                 ]
                 .into_iter()
@@ -283,7 +284,7 @@ fn job_run_operation(sub: &'static str, id: &str) -> Operation {
 
 /// Keep the core wait-envelope timeout separate from the durable run state.
 fn wait_for_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     timeout_seconds: u64,
 ) -> Result<(PipelineWaitEntry, bool), OrbitError> {
@@ -309,7 +310,7 @@ fn wait_for_run(
 }
 
 fn dispatch_pilot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     timeout_seconds: Option<u64>,
 ) -> Result<WorkflowDispatchResult, OrbitError> {

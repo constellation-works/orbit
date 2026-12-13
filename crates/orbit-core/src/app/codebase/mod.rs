@@ -168,7 +168,7 @@ impl App for CodebaseApp {
             Command::Scan => Outcome::Facts(codebase_scan(runtime)?),
             Command::RelatedScan(query) => Outcome::Facts(codebase_related_scan(runtime, &query)?),
             Command::RegressionLayers => {
-                Outcome::RegressionLayers(runtime.regression_layers().to_vec())
+                Outcome::RegressionLayers(runtime.base().regression_layers().to_vec())
             }
             Command::LandedDiffStats(since) => {
                 Outcome::LandedDiffStats(landed_diff_stats(runtime.stored(), since)?)

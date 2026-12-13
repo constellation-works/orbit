@@ -30,7 +30,7 @@ fn assessed_backlog_with(workspace: &Workspace, warning: bool) -> Task {
     let task = workspace.task("backlog requirements");
     freshness::apply_explicit_pilot_assessment(workspace, &task, warning);
     task::update_task_as_human(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -55,8 +55,12 @@ fn edit_requirements(workspace: &Workspace, task: &Task, field: &str) {
     } else {
         json!(["Changed acceptance criterion."])
     };
-    orbit_core::adapter::tool_execution::run_tool(&workspace.runtime, "orbit.task.update", input)
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        workspace.runtime.run(),
+        "orbit.task.update",
+        input,
+    )
+    .unwrap();
     let selected = workspace.action("list_backlog_tasks", json!({}));
     assert_eq!(selected["task_ids"], json!([]), "{selected}");
     assert!(
@@ -73,10 +77,10 @@ fn edited_backlog_is_repiloted_once_by_the_bundled_routine() {
         let task = assessed_backlog(&workspace);
         let routine = bundled_routine();
         let now = Utc::now();
-        let unchanged = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+        let unchanged = evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
         assert!(unchanged.batch.is_empty(), "{unchanged:?}");
         update_as(&workspace, &task, "comment", json!("Ready for pickup."));
-        let commented = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+        let commented = evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
         assert!(
             !commented
                 .state
@@ -87,7 +91,7 @@ fn edited_backlog_is_repiloted_once_by_the_bundled_routine() {
                 .contains_key(&task.id)
         );
         edit_requirements(&workspace, &task, field);
-        let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+        let observed = evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
         assert!(
             observed
                 .state
@@ -98,7 +102,7 @@ fn edited_backlog_is_repiloted_once_by_the_bundled_routine() {
                 .contains_key(&task.id)
         );
         let due = evaluate_routine(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &routine,
             false,
             now + Duration::minutes(3),
@@ -125,7 +129,7 @@ fn edited_backlog_is_repiloted_once_by_the_bundled_routine() {
             json!([task.id])
         );
         let preparing = evaluate_routine(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &routine,
             false,
             now + Duration::minutes(4),
@@ -145,14 +149,14 @@ fn edited_backlog_is_repiloted_once_by_the_bundled_routine() {
         let applied = apply_claim(&workspace, &attempt, &prepared);
         assert_eq!(applied["applied_count"], 1, "{applied}");
         workspace.record_steps(run_id, &[("prepare", &prepared), ("apply", &applied)]);
-        orbit_core::app::run::cancel_job_run(&workspace.runtime, run_id).unwrap();
+        orbit_core::app::run::cancel_job_run(workspace.runtime.run(), run_id).unwrap();
         assert_eq!(
             workspace.action("list_backlog_tasks", json!({}))["task_ids"],
             json!([task.id])
         );
         for minutes in [15, 60, 1440] {
             let evaluated = evaluate_routine(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &routine,
                 false,
                 now + Duration::minutes(minutes),
@@ -183,7 +187,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
         update_as(&workspace, &task, "tags", json!(["no-drain"]));
         let routine = bundled_routine();
         let now = Utc::now();
-        evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+        evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
 
         match field {
             "acceptance_criteria" => {
@@ -215,9 +219,9 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
             }
             _ => update_as(&workspace, &task, field, json!("Ready for manual pickup.")),
         }
-        evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+        evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
         let due = evaluate_routine(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &routine,
             false,
             now + Duration::minutes(11),
@@ -225,11 +229,11 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
         .unwrap();
         let members = due.state.unwrap().members.unwrap();
         let run = members.active;
-        let started = task::start_task(&workspace.runtime, &task.id, None, None);
+        let started = task::start_task(workspace.runtime.run(), &task.id, None, None);
         // Cancel an unexpected run before asserting, including when reproducing
         // the original refusal on the unmodified scheduler.
         if let Some(run_id) = run.as_ref().and_then(|attempt| attempt.action_id.as_ref()) {
-            orbit_core::app::run::cancel_job_run(&workspace.runtime, run_id).unwrap();
+            orbit_core::app::run::cancel_job_run(workspace.runtime.run(), run_id).unwrap();
         }
         assert_eq!(
             started
@@ -249,7 +253,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
 
         if field == "acceptance_criteria" {
             task::update_task_as_human(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     status: Some(TaskStatus::Backlog),
@@ -259,13 +263,14 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
             )
             .unwrap();
             let explicit = orbit_core::app::run::submit_explicit_task_pilot(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &task.id,
                 Some("operator"),
                 JobRunTrigger::cli(),
             )
             .unwrap();
-            orbit_core::app::run::cancel_job_run(&workspace.runtime, &explicit.run_id).unwrap();
+            orbit_core::app::run::cancel_job_run(workspace.runtime.run(), &explicit.run_id)
+                .unwrap();
             let run = workspace
                 .jobs
                 .get_job_run(&explicit.run_id)
@@ -274,7 +279,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
             assert_eq!(run.input.unwrap()["task_ids"], json!([task.id]));
 
             let delivery = RunLifecycle::insert_job_run(
-                &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+                &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
                 "task_pr_pipeline",
                 1,
                 Utc::now(),
@@ -282,7 +287,8 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 None,
             )
             .unwrap();
-            let refused = task::start_task(&workspace.runtime, &task.id, None, None).unwrap_err();
+            let refused =
+                task::start_task(workspace.runtime.run(), &task.id, None, None).unwrap_err();
             let owner = refused.force_overridable().unwrap();
             assert_eq!(
                 owner.kind,
@@ -290,7 +296,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
             );
             assert_eq!(owner.run_id.as_deref(), Some(delivery.run_id.as_str()));
             RunLifecycle::finalize_job_run(
-                &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+                &orbit_core::test_support::EngineHost::new(workspace.runtime.run()),
                 &delivery.run_id,
                 JobRunState::Cancelled,
                 Utc::now(),
@@ -299,7 +305,8 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
             .unwrap();
 
             let _connection = hold_execution_claim(&workspace, &task);
-            let refused = task::start_task(&workspace.runtime, &task.id, None, None).unwrap_err();
+            let refused =
+                task::start_task(workspace.runtime.run(), &task.id, None, None).unwrap_err();
             assert!(
                 refused.to_string().contains("fixture-claim-run"),
                 "{refused}"
@@ -355,7 +362,7 @@ fn live_execution_claim_keeps_edited_backlog_settled() {
     let routine = bundled_routine();
     for minutes in [3, 15] {
         let held = evaluate_routine(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &routine,
             false,
             Utc::now() + Duration::minutes(minutes),
@@ -385,7 +392,7 @@ fn live_execution_claim_keeps_edited_backlog_settled() {
             ["backlog-repilot-claim"],
         )
         .unwrap();
-    let observed = evaluate_routine(&workspace.runtime, &routine, true, Utc::now()).unwrap();
+    let observed = evaluate_routine(workspace.runtime.run(), &routine, true, Utc::now()).unwrap();
     assert!(
         observed
             .state
@@ -405,9 +412,9 @@ fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
     edit_requirements(&workspace, &task, "description");
     let routine = bundled_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let due = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(3),
@@ -420,13 +427,13 @@ fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
     for index in 1..=max_attempts {
         assert_eq!(attempt.attempt, index);
         orbit_core::app::run::cancel_job_run(
-            &workspace.runtime,
+            workspace.runtime.run(),
             attempt.action_id.as_ref().unwrap(),
         )
         .unwrap();
         tick += 1;
         let failed = evaluate_routine(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &routine,
             false,
             now + Duration::minutes(tick),
@@ -436,7 +443,7 @@ fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
             assert_eq!(failed.reason, "retry_backoff", "{failed:?}");
             tick += 6;
             let retry = evaluate_routine(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &routine,
                 false,
                 now + Duration::minutes(tick),
@@ -447,7 +454,7 @@ fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
     }
     for minutes in [tick + 1, tick + 60, tick + 1440] {
         let held = evaluate_routine(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &routine,
             false,
             now + Duration::minutes(minutes),
@@ -472,7 +479,7 @@ fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
     }
     let connection = hold_execution_claim(&workspace, &task);
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(tick + 1441),
@@ -485,7 +492,7 @@ fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
         )
         .unwrap();
     let held = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(tick + 1442),
@@ -521,8 +528,12 @@ fn selected_for_repilot(workspace: &Workspace, task: &Task) -> bool {
 fn update_as(workspace: &Workspace, task: &Task, field: &str, value: Value) {
     let mut input = json!({"id": task.id, "model": "codex", "allow_missing_context": true});
     input[field] = value;
-    orbit_core::adapter::tool_execution::run_tool(&workspace.runtime, "orbit.task.update", input)
-        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        workspace.runtime.run(),
+        "orbit.task.update",
+        input,
+    )
+    .unwrap();
 }
 
 fn context_files_edit_repilots_a_held_backlog_task() {
@@ -628,7 +639,7 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
     update_as(&workspace, &task, "plan", json!("Inspect Cargo.toml."));
     update_as(&workspace, &task, "execution_summary", json!("Summary."));
     update_as(&workspace, &task, "comment", json!("Answered the warning."));
-    orbit_core::test_support::EngineHost::new(&workspace.runtime)
+    orbit_core::test_support::EngineHost::new(workspace.runtime.run())
         .widen_task_context_files(
             &task.id,
             "fixture-run",
@@ -695,7 +706,7 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
     };
     let response =
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            &workspace.runtime,
+            workspace.runtime.run(),
             "orbit.attention",
             json!({"kind": ["pilot_warning", "pilot_hold"]}),
             None,

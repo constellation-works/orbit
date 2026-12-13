@@ -158,7 +158,7 @@ impl Fixture {
         let file = format!("{title}.txt");
         std::fs::write(self.runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: title.to_string(),
                 description: format!("Fixture task: {title}"),
@@ -305,7 +305,7 @@ fn write_proc(proc_root: &Path, used_gib: u64) {
 
 fn classify(runtime: &OrbitRuntime, drain: &str, slots: u32) -> Value {
     crate::scenarios::with_immutable_host_load(|| {
-        orbit_core::test_support::EngineHost::new(runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .run_deterministic(
                 "classify_workspace_auto_tasks",
                 &json!({}),
@@ -643,12 +643,12 @@ fn per_run_mode_overrides_the_host_and_survives_reopen() {
         let other = fixture.drain();
         let config = std::fs::read(fixture.global.join("config.toml")).unwrap();
         let reopened = fixture.with_mode("shadow");
-        let input = orbit_core::app::run::show_job_run(&reopened, &drain)
+        let input = orbit_core::app::run::show_job_run(reopened.run(), &drain)
             .unwrap()
             .input
             .unwrap();
         let pass = crate::scenarios::with_immutable_host_load(|| {
-            orbit_core::test_support::EngineHost::new(&reopened).run_deterministic(
+            orbit_core::test_support::EngineHost::new(reopened.run()).run_deterministic(
             "classify_workspace_auto_tasks", &json!({}),
             &json!({"run_id":drain,"auto_concurrency":input["auto_concurrency"],"max_active_leaf_runs":4}),
             ToolContext::default()).unwrap()
@@ -690,7 +690,7 @@ fn a_live_local_drain_refreshes_only_its_inherited_mode() {
         let drain = fixture.drain();
         let pass = |mode: &str, source: &str| {
             crate::scenarios::with_immutable_host_load(|| {
-                orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                orbit_core::test_support::EngineHost::new(fixture.runtime.run())
                     .run_deterministic(
                         "classify_workspace_auto_tasks",
                         &json!({}),
@@ -1071,7 +1071,7 @@ fn a_pass_records_its_forecast_hour_as_bucket_maxima() {
         assert_eq!(record.memory_peak.as_ref().unwrap().minute, 0);
 
         let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            &runtime,
+            runtime.run(),
             &[],
             Some(4),
             50,

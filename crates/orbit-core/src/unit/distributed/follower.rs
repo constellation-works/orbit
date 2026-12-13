@@ -54,10 +54,10 @@ use std::time::Instant;
 
 use super::pull_waiting::{OwnerAnswer, PullWaiting};
 use super::{ensure_distributed_mutation_available, probe_pull_contract};
-use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::PipelineInvokeResult;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The drain run-input key holding the owner's validation gates as its probe
@@ -377,7 +377,7 @@ pub(crate) fn take_pull_single_pass(rt: &Stored, run_id: &str) -> Result<bool, O
 /// Verify this replica against its owner and submit its pull drain.
 /// Windows over 24 hours are refused before contacting the owner.
 pub fn submit_workspace_pull_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: WorkspacePullRequest<'_>,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
@@ -478,12 +478,13 @@ fn gate_drift(rt: &Base, recorded: Option<&Value>) -> Option<String> {
 /// that answer reported (`None` from an older owner). Submits nothing; the
 /// replica readiness report calls it with a deadline for its `owner-probe` row.
 pub(crate) fn resolve_pull_destination(
-    rt: &OrbitRuntime,
+    rt: &Run,
     selector: &str,
     deadline: Option<Instant>,
 ) -> Result<(PullDestination, Option<ValidationGates>), OrbitError> {
     let selector = selector.trim();
     let owner_machine = rt
+        .base()
         .role()
         .replica_owner()
         .ok_or_else(pull_on_owner_refusal)?;
@@ -500,6 +501,7 @@ pub(crate) fn resolve_pull_destination(
         )));
     }
     let logical = rt
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.as_str())
         .ok_or_else(|| {
@@ -512,6 +514,7 @@ pub(crate) fn resolve_pull_destination(
         )));
     }
     let execution_machine = rt
+        .stored()
         .automation_machine_identity()
         .ok_or_else(|| {
             OrbitError::InvalidInput(

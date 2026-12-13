@@ -28,7 +28,7 @@ fn aggregator_session() -> ToolSessionContext {
 
 fn call_with(runtime: &OrbitRuntime, input: Value, session: ToolSessionContext) -> Value {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime,
+        runtime.run(),
         "orbit.attention",
         input,
         None,
@@ -225,7 +225,7 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
     let now = chrono::Utc::now().to_rfc3339();
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
     let task = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
@@ -499,7 +499,7 @@ fn ci_red_folds_into_existing_repair_task() {
     let now = chrono::Utc::now().to_rfc3339();
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
     let task = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
@@ -551,7 +551,7 @@ fn add_sweep_repair(
     age: chrono::Duration,
 ) -> orbit_types::task::Task {
     let task = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
@@ -677,7 +677,7 @@ fn add_proposed_repair(
     age: chrono::Duration,
 ) -> orbit_types::task::Task {
     let task = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),

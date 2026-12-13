@@ -12,8 +12,8 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{FindingDisposition, REVIEW_REPORT_ARTIFACT, ReviewReport};
 
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Words the offer uses when answering the option discards the candidate.
@@ -22,7 +22,7 @@ const CANDIDATE_DISCARDED_PHRASE: &str = "candidate is discarded";
 /// Offer acceptance of open findings, and say when a rewrite discards the
 /// preserved candidate. Stored requests are unchanged.
 pub(in crate::app::task) fn add_candidate_disposition_answers_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],
@@ -103,7 +103,7 @@ fn open_review_finding_lines_with(
 /// Whether accepting the open findings can resume `task`'s candidate.
 /// A refusal to resume hides the offer; it does not fail the decision read.
 fn accept_findings_resumable_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],

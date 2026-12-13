@@ -15,7 +15,7 @@ use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
 
 use super::root_cause::RunFailureContextProfile;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// Newest finished runs read per job. A streak that fills it is reported as
 /// "at least" that long, because an older success could still be unseen.
@@ -113,7 +113,7 @@ struct StreakErrors {
 /// finished run failed, in `job_ids` order. Reads recorded runs without
 /// reconciling them.
 pub fn job_failure_streaks(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_ids: &[String],
 ) -> Result<Vec<JobFailureStreak>, OrbitError> {
     let mut streaks = Vec::new();
@@ -160,7 +160,7 @@ pub fn job_failure_streaks(
 /// cannot be read has no signature: it is neither agreement nor a
 /// difference, so "same error" is only claimed when every run of the
 /// streak was read and matched.
-fn streak_errors(rt: &OrbitRuntime, streak: &[&JobRun]) -> StreakErrors {
+fn streak_errors(rt: &Run, streak: &[&JobRun]) -> StreakErrors {
     let errors: Vec<Option<String>> = streak
         .iter()
         .take(SIGNATURE_RUN_LIMIT)
@@ -190,7 +190,7 @@ fn streak_errors(rt: &OrbitRuntime, streak: &[&JobRun]) -> StreakErrors {
 }
 
 /// The deepest recorded cause of one failed run as "step: message".
-fn failed_run_error(rt: &OrbitRuntime, run: &JobRun) -> Option<String> {
+fn failed_run_error(rt: &Run, run: &JobRun) -> Option<String> {
     let run = super::query::get_job_run_backend(rt.stored(), &run.run_id)
         .ok()
         .flatten()?;

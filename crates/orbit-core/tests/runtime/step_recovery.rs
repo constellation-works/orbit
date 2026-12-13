@@ -388,7 +388,7 @@ impl_test_host! {
     impl Recovery for RecoveryHost<'_> {
         fn final_recovery_log_tail(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
             Recovery::final_recovery_log_tail(
-                &orbit_core::test_support::EngineHost::new(self.runtime),
+                &orbit_core::test_support::EngineHost::new(self.runtime.run()),
                 run_id,
             )
         }
@@ -400,7 +400,7 @@ impl_test_host! {
             fs_audit: Option<std::sync::Arc<dyn orbit_tools::FsAuditLogger>>,
             proc_allowed_programs: Option<&[String]>,
         ) -> orbit_tools::ToolContext {
-            orbit_core::test_support::EngineHost::new(self.runtime).tool_context_for_activity(
+            orbit_core::test_support::EngineHost::new(self.runtime.run()).tool_context_for_activity(
                 run_id,
                 fs_profile,
                 fs_audit,
@@ -444,7 +444,8 @@ impl_test_host! {
             activity: &str,
             disallow_list: &[String],
         ) -> Result<ResolvedActivityTools, DispatchError> {
-            orbit_core::test_support::EngineHost::new(self.runtime).resolve_activity_tool_denials(
+            orbit_core::test_support::EngineHost::new(self.runtime.run())
+                .resolve_activity_tool_denials(
                 None,
                 &[],
                 activity,
@@ -460,7 +461,7 @@ impl_test_host! {
             &self,
             request: &StepRecoveryDecisionRequest,
         ) -> Result<Option<StepRecoveryDecisionSlot>, OrbitError> {
-            let slot = orbit_core::test_support::EngineHost::new(self.runtime)
+            let slot = orbit_core::test_support::EngineHost::new(self.runtime.run())
                 .allocate_step_recovery_decision(request)?;
             self.slots.lock().unwrap().extend(slot.clone());
             Ok(slot)
@@ -473,7 +474,7 @@ impl_test_host! {
             if self.read_failure {
                 return Err(OrbitError::Io("injected decision read failure".to_string()));
             }
-            orbit_core::test_support::EngineHost::new(self.runtime)
+            orbit_core::test_support::EngineHost::new(self.runtime.run())
                 .read_step_recovery_decision(slot)
         }
     }
@@ -975,7 +976,7 @@ fn evidence_for_another_invocation_or_an_unsafe_path_admits_no_retry() {
     };
     let source: Value = serde_json::from_slice(&std::fs::read(&source_slot.path).unwrap()).unwrap();
     assert!(matches!(
-        orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        orbit_core::test_support::EngineHost::new(fixture.runtime.run())
             .read_step_recovery_decision(source_slot)
             .unwrap(),
         StepRecoveryDecisionRead::Verified {
@@ -998,7 +999,7 @@ fn evidence_for_another_invocation_or_an_unsafe_path_admits_no_retry() {
         ("external_blocker_without_blocker", "needs a blocker"),
         ("retry_with_blocker", "only an external_blocker"),
     ] {
-        let slot = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        let slot = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
             .allocate_step_recovery_decision(&StepRecoveryDecisionRequest {
                 run_id: source_slot.run_id.clone(),
                 failed_step_id: source_slot.failed_step_id.clone(),
@@ -1045,7 +1046,7 @@ fn evidence_for_another_invocation_or_an_unsafe_path_admits_no_retry() {
             _ => {}
         }
         std::fs::write(&slot.path, bytes).unwrap();
-        let read = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        let read = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
             .read_step_recovery_decision(&slot)
             .unwrap();
         let StepRecoveryDecisionRead::Invalid { diagnostic } = read else {

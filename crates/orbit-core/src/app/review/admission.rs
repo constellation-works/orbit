@@ -28,13 +28,13 @@ use serde_json::Value;
 
 use super::REVIEW_ADMITTED_JOBS;
 use super::crew::pre_landing_review_crew_unset;
-use crate::OrbitRuntime;
 use crate::app::run::ReviewAdmissionHook;
 #[cfg(feature = "test-support")]
 use crate::app::run::review_layer_json_for_run;
 use crate::app::task;
 use crate::app::task::{HandoffLandingReview, TaskReviewPort};
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -129,7 +129,7 @@ pub fn run_review_layer(rt: &Stored, run_id: &str) -> Result<Value, OrbitError> 
 
 /// Authenticate the exact-head review for a security-state delivery.
 pub(crate) fn security_state_review_ready(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     head: &str,
 ) -> Result<bool, OrbitError> {

@@ -158,7 +158,7 @@ fn implementers_compare_actual_outcomes_with_the_same_tier_mix() {
                     }
                 }
             }
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let card = agent_scorecard(
                 &facts,
                 AgentRole::Implementers,
@@ -203,7 +203,7 @@ fn implementers_compare_actual_outcomes_with_the_same_tier_mix() {
                     ),
                 );
             }
-            let next = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let next = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let card = agent_scorecard(
                 &next,
                 AgentRole::Implementers,
@@ -271,7 +271,7 @@ fn implementers_pool_sparse_tiers_without_amplifying_single_task_outliers() {
             let now = Utc::now();
             let query = AgentQuery::parse(Some("30d"), None).unwrap();
             let empty = orbit_core::app::agent::agent_role_scorecard(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 AgentRole::Implementers,
                 &query,
             )
@@ -344,7 +344,7 @@ fn implementers_pool_sparse_tiers_without_amplifying_single_task_outliers() {
                 }
             }
             let card = orbit_core::app::agent::agent_role_scorecard(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 AgentRole::Implementers,
                 &query,
             )
@@ -393,7 +393,7 @@ fn by_type_cells_classify_n_and_shrink_empty_cells_to_the_crew_mean() {
             for (crew, tagged) in [("alpha", true), ("beta", false)] {
                 for index in 0..3 {
                     let id = task::add_task(
-                        &fixture.runtime,
+                        fixture.runtime.run(),
                         TaskAddParams {
                             title: "by-type fixture".into(),
                             description: "by-type fixture".into(),
@@ -433,7 +433,7 @@ fn by_type_cells_classify_n_and_shrink_empty_cells_to_the_crew_mean() {
                 tags: vec!["audit-work".into()],
                 paths: Vec::new(),
             }];
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let card = agent_by_type_scorecard(&facts, &query, &types, std::time::Duration::ZERO);
             assert_eq!(card["types"][0]["name"], "review", "{card}");
             let cells = card["cells"].as_array().unwrap();
@@ -483,7 +483,7 @@ fn landed_in_tier(
     let now = Utc::now();
     let start = now - Duration::hours(3);
     let id = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: "no-diff exclusion fixture".into(),
             description: "no-diff exclusion fixture".into(),
@@ -550,7 +550,7 @@ fn implementers_leave_no_diff_expected_work_out_but_count_untagged_no_diff_outco
                     ),
                 );
             }
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let before = agent_scorecard(
                 &facts,
                 AgentRole::Implementers,
@@ -580,7 +580,7 @@ fn implementers_leave_no_diff_expected_work_out_but_count_untagged_no_diff_outco
                 RegressionNature::DefectInNew,
                 RegressionEscape::NoTest,
             );
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             assert!(
                 facts.charges().iter().all(|charge| charge.task_id != tagged
                     || charge.owner != Owner::Role(AgentRole::Implementers)),
@@ -611,7 +611,7 @@ fn implementers_leave_no_diff_expected_work_out_but_count_untagged_no_diff_outco
             landed_with_tags(&fixture, "jrun-verified-no-diff", "solo", Vec::new());
             let late = landed_with_tags(&fixture, "jrun-late-tag", "solo", Vec::new());
             retag(&fixture, &late, vec!["no-diff-expected".to_string()]);
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let card = agent_scorecard(
                 &facts,
                 AgentRole::Implementers,
@@ -684,7 +684,7 @@ fn implementers_review_terms_ignore_review_coverage() {
                 }
             }
             let export = orbit_core::app::agent::per_task_export(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 &AgentQuery::parse(Some("30d"), Some(1)).unwrap(),
             )
             .unwrap();
@@ -817,7 +817,7 @@ fn two_reviewed_deliveries_do_not_move_the_raw_score() {
                 }
             }
             let card = orbit_core::app::agent::agent_role_scorecard(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 AgentRole::Implementers,
                 &AgentQuery::parse(Some("30d"), Some(1)).unwrap(),
             )
@@ -875,7 +875,7 @@ fn a_defect_both_review_layers_report_counts_once() {
                 );
             }
             let card = orbit_core::app::agent::agent_role_scorecard(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 AgentRole::Implementers,
                 &query,
             )
@@ -959,7 +959,8 @@ fn same_file_regressions_require_defect_overlap_across_scorecard_consumers() {
             let matrix = json_ok(server.get(&format!(
                 "/api/agents/implementers/by-type?{WS}&window=30d&min_support=1"
             )));
-            let export = orbit_core::app::agent::per_task_export(&fixture.runtime, &query).unwrap();
+            let export =
+                orbit_core::app::agent::per_task_export(fixture.runtime.run(), &query).unwrap();
             let mean = cases.iter().map(|case| case.3 as f64).sum::<f64>() / cases.len() as f64;
             for (crew, _, _, expected) in cases {
                 let headline = row(&card, crew);
@@ -1056,7 +1057,7 @@ fn delivery_review_regressions_rank_crews_without_pre_landing_review() {
             // No task has a pre-landing review: the delivery-review finding
             // is the only review evidence, and it must reach the score.
             let card = orbit_core::app::agent::agent_role_scorecard(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 AgentRole::Implementers,
                 &query,
             )
@@ -1098,7 +1099,7 @@ fn delivery_review_regressions_rank_crews_without_pre_landing_review() {
                     RegressionEscape::NoTest,
                 );
             }
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let card = agent_scorecard(
                 &facts,
                 AgentRole::Implementers,

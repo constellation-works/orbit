@@ -696,7 +696,7 @@ fn claimed_leaf_settlement_carries_its_review_ledger() {
         )
         .expect("leaf failed");
     }
-    let settled = record_claimed_leaf_settlement(&runtime, &run_id, None)
+    let settled = record_claimed_leaf_settlement(runtime.run(), &run_id, None)
         .expect("record")
         .expect("the leaf had a pull");
     let ClaimMutation::Fail(evidence) = settled.settlement.as_ref().expect("a failure settlement")

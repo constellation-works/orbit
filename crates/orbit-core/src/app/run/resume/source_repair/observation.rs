@@ -6,6 +6,7 @@ use orbit_types::workflow::{SuccessfulCheckpoint, pr_auto_fix_pushes};
 use super::proof::PublicationReads;
 use super::*;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const MAX_HELD_RETRY_HOPS: usize = 64;
@@ -23,13 +24,17 @@ impl crate::app::run::TaskPort<'_> {
         task: &Task,
     ) -> Result<Option<JobRun>, OrbitError> {
         let rt = self.0;
-        let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-            job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
-            task_id: Some(task.id.clone()),
-            limit: Some(1),
-            include_steps: false,
-            ..Default::default()
-        })?;
+        let newest = rt
+            .stored()
+            .stores()
+            .jobs()
+            .list_job_runs_filtered(&JobRunQuery {
+                job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
+                task_id: Some(task.id.clone()),
+                limit: Some(1),
+                include_steps: false,
+                ..Default::default()
+            })?;
         match newest.first().filter(|run| run.state == JobRunState::Held) {
             Some(listed) => crate::app::run::get_job_run_backend(rt.stored(), &listed.run_id),
             None => Ok(None),
@@ -61,7 +66,7 @@ impl crate::app::run::TaskPort<'_> {
 }
 
 pub(super) fn observe_published_source(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     mode: PublicationMode,
@@ -85,7 +90,7 @@ pub(super) fn observe_published_source(
 }
 
 pub(super) fn observe_held_retry_source(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     lineage: &[String],
@@ -108,7 +113,7 @@ pub(super) fn observe_held_retry_source(
 /// the `requeued` decision that supersedes the escalation, so the next
 /// run's adoption passes the guard this skips.
 pub(super) fn observe_escalated_publication_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     held_retry_lineage: Option<&[String]>,
@@ -358,7 +363,7 @@ pub(super) fn republished_by_own_recovery(
 }
 
 fn observe_publication_checkpoints(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     explicit: bool,
@@ -382,7 +387,7 @@ fn observe_publication_checkpoints(
 }
 
 fn observe_publication_checkpoints_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: JobRun,
     task: Task,
     escalation_requeue: bool,

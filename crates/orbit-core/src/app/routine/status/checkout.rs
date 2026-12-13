@@ -1,19 +1,22 @@
 use super::*;
 use crate::app::routine::RoutineEnabledOutcome;
 use crate::app::routine::toggle::toggle_enabled;
+use crate::runtime::Run;
 
 /// A selected checkout is the entire discovery scope: never another store by
 /// cwd, never a client-supplied path.
-pub(crate) struct SelectedCheckout<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct SelectedCheckout<'a>(pub(crate) &'a Run);
 
 /// Find the selected checkout's disabled cycle definition without building a
 /// full status report. Discovery uses the same role and loader as the report.
 impl SelectedCheckout<'_> {
     pub(crate) fn disabled_cycle_routine_name(&self) -> Option<String> {
         let runtime = self.0;
-        let discovered = self.discover_workspaces(&runtime.global_root()).ok()?;
+        let discovered = self
+            .discover_workspaces(&runtime.base().global_root())
+            .ok()?;
         let host = collect_host_routines(&discovered);
-        first_disabled_cycle_name(&host.collection.routines, &runtime.paths().orbit_dir)
+        first_disabled_cycle_name(&host.collection.routines, &runtime.base().paths().orbit_dir)
     }
 }
 
@@ -21,15 +24,16 @@ impl RoutineWorkspaceProvider for SelectedCheckout<'_> {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         let runtime = self.0;
         let workspace = Workspace {
-            id: runtime.workspace_id()?,
-            name: runtime.workspace_label(),
+            id: runtime.base().workspace_id()?,
+            name: runtime.base().workspace_label(),
             retired_names: Vec::new(),
             owner_machine_id: runtime
+                .base()
                 .workspace_runtime_binding()
                 .and_then(|binding| binding.owner_machine_id.clone()),
             git_remote: None,
             ship_mode: None,
-            base_branch: runtime.workspace_base_branch().into(),
+            base_branch: runtime.base().workspace_base_branch().into(),
             status: WorkspaceStatus::Active,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -64,14 +68,13 @@ fn first_disabled_cycle_name<'a>(
 
 /// Routine status for one selected checkout, with the same replica rule the
 /// host sweep applies.
-pub(crate) fn checkout_routine_statuses(
-    runtime: &OrbitRuntime,
-) -> Result<RoutineStatusReport, OrbitError> {
+pub(crate) fn checkout_routine_statuses(runtime: &Run) -> Result<RoutineStatusReport, OrbitError> {
     routine_statuses_from_store(
-        &runtime.sqlite_store()?,
-        &runtime.global_root(),
+        &runtime.stored().sqlite_store()?,
+        &runtime.base().global_root(),
         RoutineMachineIdentity {
             machine_id: runtime
+                .stored()
                 .automation_machine_identity()
                 .unwrap_or("local")
                 .into(),
@@ -89,7 +92,7 @@ pub(crate) fn checkout_routine_statuses(
 /// itself; a definition its owner schedules is refused with the owner named,
 /// and a claimed worker never toggles anything.
 pub(crate) fn toggle_checkout_routine(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     name: &str,
     target: &str,
     expected_enabled: bool,
@@ -111,12 +114,12 @@ pub(crate) fn toggle_checkout_routine(
 /// guard: an owner checkout keeps the general coordination-write guard, a
 /// replica checkout reaches selection (which refuses owner-only routines),
 /// and a claimed worker is refused.
-pub(crate) fn checkout_edit_report(
-    runtime: &OrbitRuntime,
-) -> Result<RoutineStatusReport, OrbitError> {
-    let replica = runtime.role().is_replica();
+pub(crate) fn checkout_edit_report(runtime: &Run) -> Result<RoutineStatusReport, OrbitError> {
+    let replica = runtime.base().role().is_replica();
     if !replica {
-        runtime.ensure_coordination_task_write_permitted()?;
+        runtime
+            .stored()
+            .ensure_coordination_task_write_permitted()?;
     }
     checkout_routine_statuses(runtime)
 }

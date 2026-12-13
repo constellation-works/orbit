@@ -46,7 +46,7 @@ impl Fixture {
     /// An in-progress task, as a failing run holds it.
     fn task(&self) -> String {
         let task = orbit_core::adapter::tool_execution::run_tool(
-            &self.runtime,
+            self.runtime.run(),
             "orbit.task.add",
             json!({
                 "title": "Recover a failed run",
@@ -66,7 +66,7 @@ impl Fixture {
             json!({"id": id, "status": "in_progress", "model": "codex"}),
         ] {
             orbit_core::adapter::tool_execution::run_tool(
-                &self.runtime,
+                self.runtime.run(),
                 "orbit.task.update",
                 update,
             )
@@ -78,7 +78,7 @@ impl Fixture {
     /// A task whose implementer needs tools a recovery activity may disallow.
     fn task_requiring(&self, tools: &[&str]) -> String {
         let task = orbit_core::adapter::tool_execution::run_tool(
-            &self.runtime,
+            self.runtime.run(),
             "orbit.task.add",
             json!({
                 "title": "Require a tool recovery must not call",
@@ -130,7 +130,7 @@ impl Fixture {
     }
 
     fn admit(&self, run: &str, task: &str) -> FinalRecoveryAdmission {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .admit_final_recovery(
                 run,
                 &FinalRecoveryAdmissionRequest {
@@ -163,7 +163,7 @@ impl Fixture {
         // Named through the trait: `OrbitRuntime` also has the applier's own
         // `apply_final_recovery`, which the host method calls after recording.
         Recovery::apply_final_recovery(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
             run,
             &FinalRecoveryApplication {
                 fault: Default::default(),
@@ -234,7 +234,7 @@ impl Fixture {
     /// The decision comments the applier wrote on `task`.
     fn decision_comments(&self, task: &str) -> usize {
         orbit_core::adapter::tool_execution::run_tool(
-            &self.runtime,
+            self.runtime.run(),
             "orbit.task.show",
             json!({ "id": task }),
         )
@@ -252,7 +252,7 @@ impl Fixture {
 
     fn status(&self, task: &str) -> String {
         orbit_core::adapter::tool_execution::run_tool(
-            &self.runtime,
+            self.runtime.run(),
             "orbit.task.show",
             json!({ "id": task }),
         )
@@ -289,7 +289,7 @@ impl Fixture {
             })
             .unwrap();
         RunLifecycle::apply_task_automation_update(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
             &task,
             orbit_engine::blocked_workflow_failure_update(
                 "task_pr_pipeline",
@@ -337,7 +337,7 @@ impl Fixture {
     fn apply_backstop(&self, recovery: &str, episode: &Value, result: Value) -> Value {
         use orbit_tools::{ReservationOwnerContext, ToolContext};
         Dispatch::run_deterministic(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
             "apply_blocked_task_recovery",
             &json!({}),
             &json!({
@@ -357,7 +357,7 @@ impl Fixture {
 
     fn history_events(&self, task: &str) -> Vec<String> {
         orbit_core::adapter::tool_execution::run_tool(
-            &self.runtime,
+            self.runtime.run(),
             "orbit.task.show",
             json!({ "id": task }),
         )
@@ -373,9 +373,9 @@ impl Fixture {
     /// where an escalation's ask lives.
     fn comments_text(&self, task: &str) -> String {
         let requests =
-            task::list_decision_requests(&self.runtime, None, Some(task), false).unwrap();
+            task::list_decision_requests(self.runtime.run(), None, Some(task), false).unwrap();
         orbit_core::adapter::tool_execution::run_tool(
-            &self.runtime,
+            self.runtime.run(),
             "orbit.task.show",
             json!({ "id": task }),
         )
@@ -401,7 +401,7 @@ fn execute_tool_command_with_current_env(
 ) -> Result<Value, orbit_common::OrbitError> {
     let env = orbit_common::Env::capture();
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-        runtime,
+        runtime.run(),
         &env,
         orbit_core::adapter::command::ToolCommandCall {
             name,
@@ -531,7 +531,7 @@ fn final_recovery_is_admitted_once_and_a_resume_drops_the_stale_checkpoints() {
         };
         assert_eq!(
             Recovery::apply_final_recovery(
-                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+                &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
                 &run,
                 &FinalRecoveryApplication {
                     fault: Default::default(),
@@ -621,10 +621,14 @@ fn a_resumed_run_inherits_its_sources_final_recovery_checkpoint() {
         .finalize_job_run(&source, JobRunState::Failed, Utc::now(), Some(1))
         .unwrap();
 
-    let resumed =
-        orbit_core::app::run::submit_resume_run(&fixture.runtime, &source, Some("operator"), None)
-            .expect("resume the failed source from its checkpoints")
-            .run_id;
+    let resumed = orbit_core::app::run::submit_resume_run(
+        fixture.runtime.run(),
+        &source,
+        Some("operator"),
+        None,
+    )
+    .expect("resume the failed source from its checkpoints")
+    .run_id;
     assert_ne!(resumed, source, "the resume is a distinct run");
     // The engine marks a resumed run running before it reaches the
     // final-recovery hook; the substitute worker does not.
@@ -806,7 +810,7 @@ fn a_run_resumed_after_a_crash_mid_settlement_converges_on_one_outcome() {
     fixture.apply(&run, &task, archive(), None);
     drop(fault);
     let before = orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.show",
         json!({ "id": task }),
     )
@@ -819,7 +823,7 @@ fn a_run_resumed_after_a_crash_mid_settlement_converges_on_one_outcome() {
         "{replayed:?}"
     );
     let after = orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.show",
         json!({ "id": task }),
     )
@@ -870,7 +874,7 @@ fn final_recovery_log_tail_reads_only_the_requested_runs_bounded_log() {
     .unwrap();
     std::fs::write(logs.join("jrun-other.worker.log"), "foreign-log").unwrap();
     let tail = Recovery::final_recovery_log_tail(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         "jrun-own",
     )
     .unwrap()
@@ -884,7 +888,7 @@ fn final_recovery_log_tail_reads_only_the_requested_runs_bounded_log() {
     assert!(!tail.contains("foreign-log"));
     assert_eq!(
         Recovery::final_recovery_log_tail(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+            &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
             "jrun-missing"
         )
         .unwrap(),
@@ -892,7 +896,7 @@ fn final_recovery_log_tail_reads_only_the_requested_runs_bounded_log() {
     );
     assert!(
         Recovery::final_recovery_log_tail(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+            &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
             "../jrun-other"
         )
         .is_err(),
@@ -929,7 +933,7 @@ fn final_recovery_keeps_run_observers_and_every_declared_tool_write_denied() {
                 "ORB-14267: {activity} must withhold {observer}; recovery receives run evidence without operator authority"
             );
         }
-        let resolved = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        let resolved = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
             .resolve_activity_tool_denials(None, &[], activity, &denied)
             .unwrap();
         assert!(
@@ -1019,7 +1023,7 @@ fn agent_loop_activities_withhold_run_show_and_keep_its_operator_gate() {
             orbit_types::workflow::tool_allowed("orbit.workflow.run.show", &denied),
             "{activity} must withhold the operator-only run observer from its agent"
         );
-        let resolved = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        let resolved = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
             .resolve_activity_tool_denials(None, &[], activity, &denied)
             .unwrap();
         assert!(
@@ -1033,7 +1037,7 @@ fn agent_loop_activities_withhold_run_show_and_keep_its_operator_gate() {
 
     let _env = orbit_common::test_env::scoped([("ORBIT_AGENT_NAME", Some("codex"))]);
     let error = orbit_core::adapter::command::execute_tool_command(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.run",
         json!({"action": "show", "id": "jrun-missing"}),
         None,
@@ -1059,7 +1063,7 @@ fn final_recovery_drops_a_required_tool_its_disallow_list_covers() {
         denied.iter().any(|tool| tool == "orbit.task.add"),
         "ORB-15156: final_recovery disallows orbit.task.add"
     );
-    let resolved = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let resolved = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .resolve_activity_tool_denials(None, tasks, "final_recovery", &denied)
         .expect("final recovery starts when the implementer requires a disallowed tool");
     assert!(
@@ -1094,7 +1098,7 @@ fn final_recovery_drops_a_required_tool_its_disallow_list_covers() {
     );
 
     let covering = vec!["orbit.task.add".to_string()];
-    let step = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let step = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .resolve_activity_tool_denials(None, tasks, "step_failure_recovery", &covering)
         .expect("step recovery drops a covered requirement instead of refusing to start");
     assert!(
@@ -1126,7 +1130,7 @@ fn assert_admission_refused(
     disallow_list: &[String],
     task_id: &str,
 ) {
-    let refused = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let refused = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .resolve_activity_tool_denials(None, tasks, activity, disallow_list)
         .expect_err(
             "an implementing activity stays fail-closed when the list covers a requirement",

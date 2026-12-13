@@ -101,7 +101,7 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
                     // invoke_and_wait already durably linked the blocking
                     // child. Legacy cancellation of this pending parent is
                     // intentional and must keep working.
-                    orbit_core::app::run::cancel_job_run(runtime, &fixture.parent).unwrap();
+                    orbit_core::app::run::cancel_job_run(runtime.run(), &fixture.parent).unwrap();
                     let state =
                         orbit_core::app::run::read_run_state(runtime.stored(), &fixture.parent)
                             .unwrap()

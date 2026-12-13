@@ -100,13 +100,15 @@ impl DashboardAudit {
         let runtime = core.runtime();
         let workspace = spec.origin.workspace.clone().unwrap_or_else(|| {
             runtime
+                .base()
                 .workspace_id()
-                .unwrap_or_else(|_| runtime.shared_root().display().to_string())
+                .unwrap_or_else(|_| runtime.base().shared_root().display().to_string())
         });
         let working_directory = runtime
+            .base()
             .workspace_runtime_binding()
             .map(|binding| binding.repo_root.display().to_string())
-            .unwrap_or_else(|| runtime.shared_root().display().to_string());
+            .unwrap_or_else(|| runtime.base().shared_root().display().to_string());
         let row = insert_params(
             spec,
             started,

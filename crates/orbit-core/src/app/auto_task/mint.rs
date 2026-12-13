@@ -121,8 +121,10 @@ pub(super) fn auto_task_mint_command(
 ) -> Result<AutoTaskMintReport, AutoTaskMintError> {
     // Keep the checkout-role refusal ahead of acknowledgement on replicas so
     // the caller gets the owner-machine guidance before any mint-specific prompt.
-    if core.runtime().role().is_replica() {
-        core.runtime().ensure_coordination_task_write_permitted()?;
+    if core.runtime().base().role().is_replica() {
+        core.runtime()
+            .stored()
+            .ensure_coordination_task_write_permitted()?;
     }
     if let AutoTaskMintAdmission::Acknowledged(acknowledged) = admission {
         validate_mint_acknowledgement(acknowledged)?;

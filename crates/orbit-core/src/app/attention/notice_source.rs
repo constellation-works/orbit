@@ -13,9 +13,9 @@ use serde_json::json;
 use super::source::{
     SharedOpenTasks, Subject, attention_reason, attention_task, finalize_attention_item,
 };
-use crate::OrbitRuntime;
 use crate::app::resident;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 fn notice_attention_severity(notice: &Notice, now: DateTime<Utc>) -> AttentionSeverity {
@@ -222,7 +222,7 @@ pub(super) fn friction_attention_items(
 /// Paused, taken-over, handed-off and ended mandates are meant
 /// to wait and are never stalled.
 pub(super) fn resident_stalled_items(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     workspace: &AttentionWorkspace,
     host: &AttentionHost,
     now: DateTime<Utc>,

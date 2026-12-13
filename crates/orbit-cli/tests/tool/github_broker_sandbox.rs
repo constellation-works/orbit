@@ -206,12 +206,12 @@ fn sandbox_fixture() {
         Some(&mask),
     )
     .expect("compile the agent sandbox");
-    let broker = orbit_core::test_support::EngineHost::new(&runtime)
+    let broker = orbit_core::test_support::EngineHost::new(runtime.run())
         .start_plugin_broker(&run)
         .expect("start broker")
         .expect("Unix broker");
     let mut env =
-        orbit_core::test_support::EngineHost::new(&runtime).agent_subprocess_environment(&[]);
+        orbit_core::test_support::EngineHost::new(runtime.run()).agent_subprocess_environment(&[]);
     env.push((
         "ORBIT_PLUGIN_BROKER".to_string(),
         broker.socket_path().display().to_string(),

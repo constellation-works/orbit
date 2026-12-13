@@ -158,7 +158,7 @@ fn build_blocked_adoption_conflict_incident(settle_final_recovery: bool) -> Conf
 
     let first_submit = f.submit(f.inspect());
     let first = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         first_submit,
     )
@@ -475,7 +475,7 @@ fn inspect_for(f: &Fixture, run_id: &str) -> Result<Value, String> {
     let mut req = f.request("inspect");
     req["id"] = json!(run_id);
     orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         req,
     )
@@ -539,7 +539,7 @@ fn blocked_adoption_conflict_recovers_by_targeting_failed_repair_run() {
         "Previous repair hit blocked_adoption_conflict before implementation; resolve the merge conflict on the existing PR."
     );
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         submit.clone(),
     )
@@ -552,7 +552,7 @@ fn blocked_adoption_conflict_recovers_by_targeting_failed_repair_run() {
 
     // Idempotent replay of the new request_key returns the same run.
     let replayed = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         submit,
     )
@@ -629,7 +629,7 @@ fn blocked_adoption_conflict_recovers_by_targeting_original_publisher() {
     let mut submit = f.submit(binding);
     submit["source_repair"]["request_key"] = json!("repair-2");
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         submit,
     )
@@ -804,7 +804,7 @@ fn blocked_adoption_conflict_refuses_when_implementation_or_publication_ran() {
         let saved = task::get_task_artifact(f.runtime.stored(), &f.task, &artifact_name)
             .unwrap()
             .unwrap();
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -822,7 +822,7 @@ fn blocked_adoption_conflict_refuses_when_implementation_or_publication_ran() {
             "tampered adoption-conflict patch artifact",
             "changed after blocked_adoption_conflict handoff",
         );
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {

@@ -118,7 +118,7 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
         merge_commit: head.into(),
         merged_at: chrono::Utc::now(),
     });
-    let settlement = task::settle_externally_merged_task(owner, task)
+    let settlement = task::settle_externally_merged_task(owner.run(), task)
         .expect("the failed claim's kept PR still authorizes settlement after compaction");
     assert_eq!(settlement.pr_number, 42);
     assert_eq!(pair.owner_status(task), "done");
@@ -273,12 +273,15 @@ fn landed_no_diff_completion_replays_after_admission_receipt_compaction() {
         observed: Some(handoff.candidate.clone()),
         evidence: landed["evidence"].to_string(),
     };
-    ReviewGate::record_handoff_landing(&orbit_core::test_support::EngineHost::new(owner), &update)
-        .expect("recorded Complete replays without the compacted admission receipt");
+    ReviewGate::record_handoff_landing(
+        &orbit_core::test_support::EngineHost::new(owner.run()),
+        &update,
+    )
+    .expect("recorded Complete replays without the compacted admission receipt");
     let mut changed = update;
     changed.evidence = json!({"delivery": "changed"}).to_string();
     let error = ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner),
+        &orbit_core::test_support::EngineHost::new(owner.run()),
         &changed,
     )
     .expect_err("changed completion input must not reuse the receipt");

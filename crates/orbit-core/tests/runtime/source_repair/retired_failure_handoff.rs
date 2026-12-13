@@ -59,7 +59,7 @@ fn retired_failure_handoff_fixture(recorded_number: Value) -> Fixture {
     let forge = delivery_forge(&f);
     f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge));
     park_source(&mut f, JobRunState::Interrupted, false);
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -69,7 +69,7 @@ fn retired_failure_handoff_fixture(recorded_number: Value) -> Fixture {
         )
         .unwrap();
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -79,7 +79,7 @@ fn retired_failure_handoff_fixture(recorded_number: Value) -> Fixture {
         "human".into(),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -102,7 +102,7 @@ fn retired_failure_handoff_fixture(recorded_number: Value) -> Fixture {
 }
 
 fn block(f: &Fixture) {
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -174,7 +174,7 @@ fn retired_failure_handoff_allows_the_transient_infra_requeue() {
         class: TransientInfrastructure::LockBusy,
     })
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -198,7 +198,7 @@ fn retired_failure_handoff_allows_the_transient_infra_requeue() {
         .unwrap();
     block(&f);
     assert_eq!(
-        task::requeue_cleared_transient_infra_blocks(&f.runtime)
+        task::requeue_cleared_transient_infra_blocks(f.runtime.run())
             .unwrap()
             .len(),
         1

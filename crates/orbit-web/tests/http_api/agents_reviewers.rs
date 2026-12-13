@@ -170,7 +170,7 @@ fn unverified_finding(
     relations: Vec<TaskRelation>,
 ) -> String {
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "a defect the review job found".into(),
@@ -196,7 +196,7 @@ fn unverified_finding(
 /// Move a fixture task to `status`, as its lifecycle would.
 fn settle_task(fixture: &Fixture, task_id: &str, status: TaskStatus) {
     task::force_update_task_with_identity(
-        &fixture.runtime,
+        fixture.runtime.run(),
         task_id,
         TaskUpdateParams {
             status: Some(status),
@@ -664,7 +664,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             filed_finding(&fixture, &review_job, "REJECTED", None);
 
             // Who each new problem counts against.
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let owners = |task: &str, problem: Problem| -> Vec<(Owner, Option<String>)> {
                 facts
                     .charges()
@@ -776,7 +776,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             );
             assert_eq!(
                 reviewers(
-                    &orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap(),
+                    &orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap(),
                     "90d"
                 )["rows"],
                 scorecard["rows"],
@@ -797,7 +797,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             fs::write(comments_path, format!("{display}\n")).unwrap();
             assert_eq!(
                 reviewers(
-                    &orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap(),
+                    &orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap(),
                     "90d"
                 )["rows"],
                 scorecard["rows"],
@@ -884,7 +884,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
                 },
             );
             let after_false = reviewers(
-                &orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap(),
+                &orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap(),
                 "90d",
             );
             assert_eq!(row(&after_false, "vega")["counts"]["false_rejects"], 2);
@@ -903,7 +903,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
                 },
             );
             let after_pending = reviewers(
-                &orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap(),
+                &orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap(),
                 "90d",
             );
             assert_eq!(
@@ -925,7 +925,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
                 RegressionNature::DefectInNew,
                 RegressionEscape::ReviewMissed,
             );
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let missed = facts
                 .charges()
                 .iter()
@@ -1049,7 +1049,7 @@ fn reviewer_scorecard_judges_unverified_job_findings_by_task_outcome() {
             unverified_finding(&fixture, &nova, "open one", vec![]);
             unverified_finding(&fixture, &nova, "open two", vec![]);
 
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let scorecard = reviewers(&facts, "90d");
             assert_eq!(scorecard["status"], "ok", "{scorecard}");
             let sol = row(&scorecard, "sol");
@@ -1197,7 +1197,7 @@ fn reviewer_scorecard_attributes_review_job_units_to_filing_executor_effort() {
             filed_finding(&fixture, &review_job, "CONFIRMED", Some("high"));
             filed_finding(&fixture, &review_job, "REJECTED", None);
 
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let scorecard = reviewers(&facts, "90d");
             assert_eq!(scorecard["status"], "ok", "{scorecard}");
             let by_label = |label: &str| {

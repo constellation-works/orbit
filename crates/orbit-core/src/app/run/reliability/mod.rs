@@ -87,7 +87,7 @@
 //!
 //! # Layout
 //!
-//! The reads are flows over `rt: &OrbitRuntime` in this module. The pure
+//! The reads are flows over a runtime layer `rt` in this module. The pure
 //! classification and aggregation live in `rule`, callable without a runtime.
 //!
 //! [`JobRunState`]: orbit_types::workflow::JobRunState

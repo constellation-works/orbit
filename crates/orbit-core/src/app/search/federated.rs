@@ -145,7 +145,7 @@ fn query_one_workspace(
         };
 
     let runtime = match catalog.open(target) {
-        Ok(kernel) => crate::runtime::from_kernel(kernel),
+        Ok(kernel) => kernel.into_run(),
         Err(error) => {
             record_note(&mut report, &mut notes, format!("skipped: {error}"));
             return WorkspaceOutcome {

@@ -102,7 +102,7 @@ impl Drains {
 
     /// The drain's own window answer for the deadline its loop echoes.
     fn window(&self, run_id: &str, echoed: DateTime<Utc>) -> Value {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .run_deterministic(
                 "drain_window",
                 &json!({}),
@@ -215,7 +215,7 @@ fn extending_a_pull_or_owner_drain_moves_the_deadline_its_window_reads_and_never
 
     // Readiness reports the owner drain's extended deadline, not the stamp.
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        &drains.runtime,
+        drains.runtime.run(),
         &[],
         None,
         10,
@@ -316,7 +316,7 @@ fn readiness_exposes_running_drain_task_slots_separately_from_leaf_capacity() {
     });
 
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        &drains.runtime,
+        drains.runtime.run(),
         &[],
         Some(15),
         10,

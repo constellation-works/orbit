@@ -69,7 +69,7 @@ fn term<'a>(detail: &'a Value, key: &str) -> &'a Value {
 }
 
 fn scorecard(fixture: &Fixture, window: &str) -> Value {
-    let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+    let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
     let query = AgentQuery::parse(Some(window), Some(1)).unwrap();
     agent_scorecard(&facts, AgentRole::Pilots, &query, StdDuration::ZERO)
 }
@@ -569,7 +569,7 @@ fn pilots_grade_each_crew_against_landed_diffs() {
             );
             // Left out: no-diff, bulk, unassessed; too old for 30 days.
             let no_diff = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "no diff".into(),
                     description: "pilot scorecard fixture".into(),
@@ -657,7 +657,7 @@ fn pilots_grade_each_crew_against_landed_diffs() {
                 "the larger lift ranks higher"
             );
 
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
             let detail = agent_detail(
                 &facts,
@@ -709,7 +709,7 @@ fn calibrated(fixture: &Fixture, repo: &std::path::Path, sample: CalibrationFixt
         now,
     } = sample;
     let id = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "pilot scorecard fixture".into(),
@@ -932,7 +932,7 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
             assert_eq!(b["counts"]["lock_wait_hours"], 0);
             assert_eq!(b["counts"]["costly_misses"], 0);
 
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
             let detail = agent_detail(
                 &facts,
@@ -1111,7 +1111,7 @@ fn pilots_calibrate_only_placed_tasks() {
         assert_eq!(runtime["rows"], card["rows"]);
         assert_eq!(runtime["terms"], card["terms"]);
         let tool = orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.agents.scorecard",
             json!({
                 "role": "pilots", "window": "30d", "min_support": 1,
@@ -1380,7 +1380,7 @@ fn pilots_settle_held_warnings_from_history() {
                 "provisional terms leave a zero-unit row unjudged: {warden}"
             );
 
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = orbit_core::app::agent::agent_scan(fixture.runtime.run()).unwrap();
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
             let detail = agent_detail(
                 &facts,

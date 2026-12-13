@@ -101,7 +101,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             .id;
         let task = failed_task(&runtime, "Recover terminal side effects");
         let task = task::update_task(
-            &runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 relations: Some(vec![TaskRelation {
@@ -114,6 +114,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         )
         .expect("record relation");
         runtime
+            .run()
             .engine_host()
             .apply_task_automation_update(
                 &task.id,
@@ -133,7 +134,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         forge.closed.lock().unwrap().clear();
         let request = request(&runtime, &task, &repo, FinalRecoveryCompletion::Done);
         crate::app::task::final_recovery::apply::FAIL_SIDE_EFFECT_READ.with(|fail| fail.set(true));
-        let error = apply_final_recovery(&runtime, &request, Some(&output))
+        let error = apply_final_recovery(runtime.run(), &request, Some(&output))
             .expect_err("post-lock read fails once");
         assert!(
             error
@@ -168,7 +169,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             task::get_task_history(runtime.stored(), &task.id).expect("history after recovery");
         if expected_status == TaskStatus::Done {
             crate::adapter::tool_execution::run_tool(
-                &runtime,
+                runtime.run(),
                 "orbit.friction.update",
                 json!({"id": friction, "status": "open"}),
             )
@@ -229,7 +230,7 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
     let targets = [add(), add(), add()];
     let task = failed_task(&runtime, "Recover named frictions");
     let task = task::update_task(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             description: Some(format!("Fix {}.", targets[0].id)),
@@ -315,7 +316,7 @@ fn repository(path: &Path) -> (String, String) {
 /// An in-progress task, as a failed run leaves it.
 fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: "Exercise the final-recovery applier.".to_string(),
@@ -326,7 +327,7 @@ fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
     )
     .expect("add task");
     task::update_task(
-        runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -358,7 +359,7 @@ fn apply(
     request: &FinalRecoveryRequest,
     output: Value,
 ) -> FinalRecoveryOutcome {
-    apply_final_recovery(runtime, request, Some(&output)).expect("apply decision")
+    apply_final_recovery(runtime.run(), request, Some(&output)).expect("apply decision")
 }
 
 /// The one comment the applier wrote for this run's decision.

@@ -5,15 +5,15 @@ use orbit_config::{CrewPoolEntry, canonical_crew_pool_entries};
 use serde_json::Value;
 
 use super::definition::ExperimentOverlay;
-use crate::OrbitRuntime;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::unit::crew_pool;
 use crate::unit::crew_pool::ExperimentCrewPool;
 
 /// Freeze a claimed leaf's treatment once on the executing host. Its
 /// pipeline state retains both the draw and any availability deviation.
 pub(crate) fn install_claimed_experiment_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &mut Value,
 ) -> Result<(), OrbitError> {
     let leaf = crate::app::run::current_claimed_leaf(rt)?;
@@ -83,7 +83,7 @@ pub(crate) fn install_claimed_experiment_crew(
 
 /// Existing assignments only: eligibility must never enroll a task.
 pub(crate) fn experiment_crew_pool(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<Option<ExperimentCrewPool>, OrbitError> {
     let capture = super::capture::existing_task_experiment_capture(rt, task_id)?;
@@ -104,7 +104,8 @@ pub(crate) fn experiment_crew_pool(
                     weight: member.weight,
                 })
                 .collect::<Vec<_>>();
-            let entries = canonical_crew_pool_entries(&entries, rt.settings().crews(), &source)?;
+            let entries =
+                canonical_crew_pool_entries(&entries, rt.base().settings().crews(), &source)?;
             return Ok(Some(ExperimentCrewPool {
                 entries,
                 source,

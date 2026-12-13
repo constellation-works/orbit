@@ -215,7 +215,7 @@ fn oversized_read_responses_are_bounded_errors_and_other_connections_still_work(
     }
     let fixture = FrameLimitFixture::start();
     let granted = orbit_core::app::run::request_lease(
-        &fixture.runtime,
+        fixture.runtime.run(),
         json!({
             "principal": "alice", "selectors": ["dir:src"],
             "tags": ["x".repeat(LEASE_INTAKE_MAX_FRAME_BYTES as usize)]
@@ -303,7 +303,7 @@ fn oversized_token_request_is_refused_before_any_grant_or_notice() {
     }
     let fixture = FrameLimitFixture::start();
     let held = orbit_core::app::run::request_lease(
-        &fixture.runtime,
+        fixture.runtime.run(),
         json!({"principal": "alice", "selectors": ["dir:src"]}),
         None,
         None,
@@ -386,7 +386,7 @@ fn token_queued_selector_expansion_retries_do_not_double_count() {
         .expect("create Carol selector file");
 
     orbit_core::app::run::request_lease(
-        &fixture.runtime,
+        fixture.runtime.run(),
         json!({"principal": "alice", "selectors": ["dir:blocked"], "mode": "hard"}),
         None,
         None,
@@ -575,7 +575,7 @@ fn token_grant_answers_fit_the_frame_without_compensating_release() {
     let held: Vec<String> = (0..40)
         .map(|index| {
             let granted = orbit_core::app::run::request_lease(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 json!({
                     "principal": "alice",
                     "selectors": [format!("file:src/{index:02}-{}.rs", "h".repeat(120))],
@@ -672,7 +672,7 @@ fn token_hard_holder_lists_are_bounded_while_every_holder_still_blocks() {
     let mut held: Vec<String> = (0..HOLDERS)
         .map(|index| {
             let granted = orbit_core::app::run::request_lease(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 json!({
                     "principal": "alice",
                     "selectors": [format!("file:src/{index:02}.rs")],
@@ -838,7 +838,7 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
     let mut task_ids: Vec<String> = (0..3)
         .map(|index| {
             task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: format!("task context holder {index}"),
                     description: "lease holder fixture".to_string(),
@@ -858,7 +858,7 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
     // this selector. Its first conflict also sizes a budget that fits exactly
     // one conflict while leaving room for the runtime's omission witness.
     let unbounded = orbit_core::app::run::request_lease(
-        &fixture.runtime,
+        fixture.runtime.run(),
         json!({
             "principal": "operator",
             "selectors": [BLOCKED],
@@ -913,7 +913,7 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
         max_response_bytes: FRAME,
     };
     let request_probe = orbit_core::app::run::request_lease_with_token(
-        &fixture.runtime,
+        fixture.runtime.run(),
         json!({
             "selectors": ["file:src/new.rs"],
             "mode": "hard",
@@ -981,7 +981,7 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
     // operator-created lease is only a fixture for the public token preflight;
     // that refusal occurs before it can change the lease.
     let expansion_probe = orbit_core::app::run::request_lease(
-        &fixture.runtime,
+        fixture.runtime.run(),
         json!({
             "principal": "carol",
             "selectors": ["file:src/new.rs"],
@@ -1015,7 +1015,7 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
     .expect("release expansion budget probe");
 
     let expandable = orbit_core::app::run::request_lease(
-        &fixture.runtime,
+        fixture.runtime.run(),
         json!({
             "principal": "carol",
             "selectors": ["file:src/new.rs"],
@@ -1602,7 +1602,7 @@ fn notice_pages_over_the_frame_limit_are_shortened_without_skipping_a_notice() {
             .map(|index| format!("file:src/{lease}-{index:03}-{}.rs", "x".repeat(180)))
             .collect();
         orbit_core::app::run::request_lease(
-            &fixture.runtime,
+            fixture.runtime.run(),
             json!({"principal": "alice", "selectors": selectors}),
             None,
             None,
@@ -1755,7 +1755,7 @@ fn token_expansion_accounts_for_a_near_limit_deadlock_cycle() {
         if let Some(tag) = tag {
             input["tags"] = json!([tag]);
         }
-        let granted = orbit_core::app::run::request_lease(&fixture.runtime, input, None, None)
+        let granted = orbit_core::app::run::request_lease(fixture.runtime.run(), input, None, None)
             .expect("seed hard lease");
         assert_eq!(granted["granted"], true, "{granted}");
         assert_eq!(granted["lease"]["mode"], "hard", "{granted}");
@@ -1766,7 +1766,7 @@ fn token_expansion_accounts_for_a_near_limit_deadlock_cycle() {
     };
     let expand_operator = |lease_id: &str, selector: &str| {
         orbit_core::app::run::expand_lease(
-            &fixture.runtime,
+            fixture.runtime.run(),
             json!({"lease_id": lease_id, "selectors": [selector]}),
             None,
             None,

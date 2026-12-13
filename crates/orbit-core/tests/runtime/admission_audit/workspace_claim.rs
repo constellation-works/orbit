@@ -31,7 +31,7 @@ fn acquire_claim(runtime: &OrbitRuntime, actor: &str) -> String {
 
 fn add_backlog_task(runtime: &OrbitRuntime) -> String {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Workspace claim fixture".to_string(),
             description: "A task selected by a workspace-claim test.".to_string(),
@@ -57,7 +57,7 @@ fn a_refused_dispatch_is_recorded_as_denied_without_the_holders_token() {
     let task_id = add_backlog_task(&runtime);
 
     let _ = orbit_core::app::run::submit_ship_run(
-        &runtime,
+        runtime.run(),
         orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),

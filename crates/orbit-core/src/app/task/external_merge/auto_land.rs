@@ -66,12 +66,12 @@ use super::land::{DeliveryMergeOutcome, OpenDelivery};
 use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use super::landing_stop::{StoppedDelivery, ask_when_stood, close_ended_holders};
 use super::model::LandedPullRequest;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
     DeliveryCompletion, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskRunReadPort,
     TaskWorkspaceAutoPort,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// History event recorded when the owner leaves a review task's pull request
@@ -130,9 +130,9 @@ pub struct AutoLanding {
 /// Merge and settle every `review` task whose authorised delivery left a
 /// mergeable pull request behind (the owner pass; see the module docs). A
 /// task that cannot be judged or written is logged and skipped.
-pub fn land_completion_authorized_tasks(rt: &OrbitRuntime) -> Result<Vec<AutoLanding>, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    let tasks = rt.stores().tasks().list_tasks_filtered(
+pub fn land_completion_authorized_tasks(rt: &Run) -> Result<Vec<AutoLanding>, OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let tasks = rt.stored().stores().tasks().list_tasks_filtered(
         Some(TaskStatus::Review),
         None,
         None,
@@ -166,7 +166,7 @@ pub fn land_completion_authorized_tasks(rt: &OrbitRuntime) -> Result<Vec<AutoLan
 }
 
 fn auto_land_one(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: Task,
     carried: &std::collections::BTreeSet<String>,
 ) -> Result<Option<AutoLanding>, OrbitError> {
@@ -261,8 +261,8 @@ fn auto_land_one(
             return Ok(None);
         }
     };
-    let repo_root = rt.paths().repo_root.clone();
-    let forge = rt.task_pr_forge();
+    let repo_root = rt.base().paths().repo_root.clone();
+    let forge = rt.host().task_pr_forge();
     let blockers = match forge.pull_request_blockers(&repo_root, number) {
         Ok(Some(blockers)) => blockers,
         // GitHub is still computing mergeability, or cannot say: the next
@@ -351,8 +351,8 @@ fn auto_land_one(
     }
     if let Some(base) = base.as_deref()
         && let Some(hold) = orbit_engine::candidate_completion_hold(
-            rt.env(),
-            crate::runtime::RuntimeKernel::completion_hold_rules(rt),
+            rt.base().env(),
+            rt.base().completion_hold_rules(),
             &task,
             &repo_root,
             base,
@@ -362,7 +362,7 @@ fn auto_land_one(
     {
         // The same record a held run leaves: the task now carries its
         // reason and an operator approves it after merging by hand.
-        rt.stores().task_records().update(
+        rt.stored().stores().task_records().update(
             &id,
             TaskRecordUpdateParams {
                 actor: AUTO_LAND_ACTOR.to_string(),

@@ -52,7 +52,7 @@ impl RuntimeKernel {
         &self,
         name: &str,
     ) -> Result<Option<orbit_types::policy::PolicyDef>, OrbitError> {
-        self.stores().policies().read().policy_def().get(name)
+        self.stored().get_policy_def(name)
     }
 }
 
@@ -72,5 +72,12 @@ impl Stored {
         name: &str,
     ) -> Result<Option<orbit_types::workflow::ExecutorDef>, OrbitError> {
         self.stores().executors().read().executor_def().get(name)
+    }
+
+    pub fn get_policy_def(
+        &self,
+        name: &str,
+    ) -> Result<Option<orbit_types::policy::PolicyDef>, OrbitError> {
+        self.stores().policies().read().policy_def().get(name)
     }
 }

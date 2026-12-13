@@ -114,7 +114,7 @@ fn env_pass_rows(runtime: &OrbitRuntime, host: &dyn Host) -> Vec<WorkspaceDoctor
     let probe = doctor_report_probes()
         .find(|probe| probe.name == "env-pass")
         .expect("the doctor reports env-pass");
-    probe.run(runtime, &Env::capture(), false, host)
+    probe.run(runtime.run(), &Env::capture(), false, host)
 }
 
 #[test]

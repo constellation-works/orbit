@@ -6,16 +6,16 @@ use orbit_store::TaskCoordination;
 use orbit_store::contract::{AdmissionReceipt, DrainLeafOccupancy, LocalPullAdmission};
 use orbit_types::workflow::ResourceThrottle;
 
-use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
 use crate::app::run::{
     ClaimedLeafStage, DrainClaimedLeaf, DrainEntryPoint, PullCrewWindow, PullLeafClaim,
     RefusedPullSettlement,
 };
+use crate::runtime::Run;
 use crate::unit::crew_pool::CrewPoolDrainPort;
 use crate::unit::crew_pool::HostProviderHold;
 
-pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct JobPort<'a>(pub(crate) &'a Run);
 
 impl JobDrainPort for JobPort<'_> {
     fn admit_explicit_drain_entry(

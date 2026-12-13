@@ -276,14 +276,19 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                 actor.clone(),
             )
             .unwrap();
-            experiment::change_experiment(runtime, &experiment.id, ExperimentChange::Start, actor)
-                .unwrap();
+            experiment::change_experiment(
+                runtime.run(),
+                &experiment.id,
+                ExperimentChange::Start,
+                actor,
+            )
+            .unwrap();
 
             let mut seq = 0u64;
             let mut measured = |arm: &str, cost: f64, lines: u64| {
                 seq += 1;
                 let task = task::add_task(
-                    runtime,
+                    runtime.run(),
                     TaskAddParams {
                         title: format!("per-line cumulative {arm}"),
                         complexity: TaskComplexity::Low,

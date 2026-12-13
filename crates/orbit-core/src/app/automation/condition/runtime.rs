@@ -5,15 +5,15 @@ use orbit_types::workflow::automation::ConditionAudit;
 use super::enable::{ConditionEnablePreview, ConditionStallCleared, enable_preview};
 use super::evaluate::{ConditionDefinition, condition_consumer, condition_refusal};
 use super::status::condition_definition_for;
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// The enable dry run of a condition auto-task (§9): what enabling it now
 /// would baseline or fire, and whether `max_matches` refuses it. Writes
 /// nothing.
 pub(crate) fn auto_task_enable_preview(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
 ) -> Result<ConditionEnablePreview, OrbitError> {
     let definition = crate::app::port::AutomationAutoTask(rt.host())

@@ -55,37 +55,37 @@ macro_rules! dashboard_reads {
 dashboard_reads! {
     /// Invocation counts and durations per activity.
     activity_metrics() -> Vec<ActivityInvocationMetrics> = "activity-metrics",
-        |rt| rt.activity_invocation_metrics();
+        |rt| rt.stored().activity_invocation_metrics();
     /// Invocation counts and durations per tool.
     tool_metrics() -> Vec<ToolInvocationMetrics> = "tool-metrics",
-        |rt| rt.tool_invocation_metrics();
+        |rt| rt.stored().tool_invocation_metrics();
     /// One task's invocation counts and durations.
     task_metrics(task_id: &'a str) -> TaskInvocationMetrics = "task-metrics",
-        |rt| rt.task_invocation_metrics(task_id);
+        |rt| rt.stored().task_invocation_metrics(task_id);
     /// Managed-execution accounting grouped by orchestrator ownership.
     orchestrator_metrics(since: Option<DateTime<Utc>>, until: Option<DateTime<Utc>>)
         -> OrchestratorInvocationMetrics = "orchestrator-metrics",
-        |rt| rt.orchestrator_invocation_metrics(since, until);
+        |rt| rt.stored().orchestrator_invocation_metrics(since, until);
     /// The bound workspace's invocation records matching `query`.
     invocations(query: InvocationQuery) -> Vec<InvocationRecord> = "invocations",
-        |rt| rt.workspace_invocation_records(query);
+        |rt| rt.stored().workspace_invocation_records(query);
     /// Invocation spend per task since `since`.
     invocation_spend(since: Option<DateTime<Utc>>) -> Vec<InvocationSpend> = "invocation-spend",
-        |rt| rt.invocation_spend(since);
+        |rt| rt.stored().invocation_spend(since);
     /// Token totals per task since `since`.
     task_token_totals(since: Option<DateTime<Utc>>)
         -> BTreeMap<String, super::TaskTokenTotals> = "task-token-totals",
-        |rt| rt.task_token_totals(since);
+        |rt| rt.stored().task_token_totals(since);
     /// The first edit of each implementation invocation since `since`.
     first_implement_edits(since: Option<DateTime<Utc>>) -> FirstImplementEdits
         = "first-implement-edits",
-        |rt| rt.first_implement_edits(since);
+        |rt| rt.stored().first_implement_edits(since);
     /// One page of version-2 audit events.
     audit_events(filter: V2AuditEventFilter) -> Vec<V2AuditEventRow> = "audit-events",
         |rt| crate::runtime::list_v2_audit_events(rt.stored(), filter);
     /// A run's audit steps, one per attempt.
     audit_step_attempts(run_id: &'a str) -> Vec<RunAuditStep> = "audit-step-attempts",
-        |rt| rt.collect_run_audit_step_attempts(run_id);
+        |rt| rt.stored().collect_run_audit_step_attempts(run_id);
     /// The change stamp of every run updated since `since`.
     state_stamps(since: DateTime<Utc>) -> Vec<RunStateStamp> = "state-stamps",
         |rt| crate::unit::change_watch::run_state_stamps(rt.stored(), since);
@@ -97,16 +97,16 @@ dashboard_reads! {
 dashboard_reads! {
     /// The host resource monitor the workspace samples.
     host_resource_monitor() -> Arc<HostResourceMonitor> = "host-resource-monitor",
-        |rt| Ok(rt.host_resource_monitor());
+        |rt| Ok(rt.host().host_resource_monitor());
     /// The global Orbit root the workspace was opened under.
     global_root() -> PathBuf = "global-root",
-        |rt| Ok(rt.global_root());
+        |rt| Ok(rt.base().global_root());
     /// The paths whose volumes hold the workspace: its repository and its
     /// worktrees.
     host_disk_paths() -> [PathBuf; 2] = "host-disk-paths",
         |rt| Ok([
-            rt.paths().repo_root.clone(),
-            rt.shared_root().join("state/worktrees"),
+            rt.base().paths().repo_root.clone(),
+            rt.base().shared_root().join("state/worktrees"),
         ]);
     /// The host's provider usage readings and weekly account and crew
     /// pressures as of `now`, or why they cannot be read.
@@ -126,7 +126,7 @@ dashboard_reads! {
         };
     /// The workspace's id.
     workspace_id() -> String = "workspace-id",
-        |rt| rt.workspace_id();
+        |rt| rt.base().workspace_id();
 }
 
 impl<'a> Command<'a, ()> {
@@ -136,7 +136,11 @@ impl<'a> Command<'a, ()> {
     pub fn ingest_invocation(params: &'a InvocationInsertParams) -> Self {
         Self::new(
             Operation::dashboard_read("run", "ingest-invocation"),
-            move |core| core.runtime().insert_invocation_trace_record(params),
+            move |core| {
+                core.runtime()
+                    .stored()
+                    .insert_invocation_trace_record(params)
+            },
         )
     }
 }
@@ -144,7 +148,7 @@ impl<'a> Command<'a, ()> {
 dashboard_reads! {
     /// The crews this host configures.
     crew_registry() -> ConfiguredCrewRegistryProjection = "crew-registry",
-        |rt| Ok(rt.configured_crew_registry_projection());
+        |rt| Ok(rt.base().configured_crew_registry_projection());
     /// Decision requests across the workspace, in the dashboard's profile.
     decision_requests(query: DecisionListQuery) -> Value = "decision-requests",
         |rt| task::list_decision_requests_projected(rt, &query, DecisionListProfile::Dashboard);
@@ -182,8 +186,8 @@ dashboard_reads! {
     /// The stored record of one of this workspace's runs.
     stored_run(run_id: &'a str) -> Option<JobRun> = "stored-run",
         |rt| {
-            let workspace_id = rt.workspace_id()?;
-            rt.sqlite_store()?
+            let workspace_id = rt.base().workspace_id()?;
+            rt.stored().sqlite_store()?
                 .read()
                 .and_then(|snapshot| snapshot.job_run().get(&workspace_id, run_id))
         };
@@ -217,8 +221,8 @@ dashboard_reads! {
     /// identity its automation writes under.
     task_write_identity() -> Option<String> = "task-write-identity",
         |rt| {
-            rt.ensure_coordination_task_write_permitted()?;
-            Ok(rt.automation_machine_identity().map(str::to_string))
+            rt.stored().ensure_coordination_task_write_permitted()?;
+            Ok(rt.stored().automation_machine_identity().map(str::to_string))
         };
 }
 
@@ -228,23 +232,23 @@ dashboard_reads! {
         |rt| crate::app::task::active_task_triage_map(rt);
     /// The auto-concurrency settings.
     auto_concurrency_settings() -> AutoConcurrencySettings = "auto-concurrency-settings",
-        |rt| Ok(rt.auto_concurrency_settings());
+        |rt| Ok(rt.host().auto_concurrency_settings());
     /// The host's capacity, when it was probed.
     host_capacity() -> Option<HostCapacity> = "host-capacity",
-        |rt| Ok(rt.host_capacity());
+        |rt| Ok(rt.host().host_capacity());
     /// The resource profiles, over `window` samples when one is named.
     resource_profiles(window: Option<usize>) -> Arc<ProfileSet> = "resource-profiles",
         |rt| match window {
-            Some(window) => rt.resource_profiles_over(window),
-            None => rt.resource_profiles(),
+            Some(window) => rt.host().resource_profiles_over(window),
+            None => rt.host().resource_profiles(),
         };
     /// The change stamp of each task.
     task_change_stamps() -> Arc<Vec<TaskChangeStamp>> = "task-change-stamps",
         |rt| crate::unit::change_watch::task_change_stamps(rt.stored());
     /// The keys of the active task reservations.
     task_reservation_keys() -> Vec<String> = "task-reservation-keys",
-        |rt| rt.active_task_reservation_keys();
+        |rt| rt.stored().active_task_reservation_keys();
     /// Whether the workspace grants leases.
     leases_enabled() -> bool = "leases-enabled",
-        |rt| Ok(rt.leases_enabled());
+        |rt| Ok(rt.base().leases_enabled());
 }

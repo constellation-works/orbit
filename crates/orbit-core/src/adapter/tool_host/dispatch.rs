@@ -220,7 +220,7 @@ pub(super) fn execute(
         caller.session_context,
         session_write_surface(caller.session_context),
     );
-    let actor = runtime.session_record_actor(
+    let actor = runtime.host().session_record_actor(
         caller.session_context,
         task_scope.run_id.as_deref(),
         caller
@@ -266,8 +266,8 @@ pub(super) fn execute(
         && (task_scope
             .run_id
             .as_deref()
-            .is_some_and(|run_id| runtime.is_act_council_run(run_id))
-            || runtime.env_names_act_council(runtime.env()))
+            .is_some_and(|run_id| runtime.stored().is_act_council_run(run_id))
+            || runtime.stored().env_names_act_council(runtime.base().env()))
     {
         task::council_member_read(response, requested_field.as_deref());
     }
@@ -301,7 +301,7 @@ fn execute_admitted(
         && task_verb_mutation_name(verb, &input).is_some()
         && let Some(run_id) = task_scope.run_id.as_deref()
     {
-        run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+        run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
     }
     if let Some(mut result) =
         super::worker_tools::execute(runtime, session_context, action, &input)?
@@ -325,7 +325,7 @@ fn execute_admitted(
     // task without starting work on it.
     let operator = agent.is_none()
         && model.is_none()
-        && resolved_caller_capabilities(runtime.env(), session_context)
+        && resolved_caller_capabilities(runtime.base().env(), session_context)
             .contains(&McpCapability::Operator);
     let agent_for_audit = agent.clone();
     let model_for_audit = model.clone();
@@ -441,7 +441,7 @@ fn execute_admitted(
                 DecisionVerb::Submit | DecisionVerb::Raise | DecisionVerb::PluginRaise
             ) && let Some(run_id) = task_scope.run_id.as_deref()
             {
-                run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+                run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
             }
             run_audited_task_mutation(
                 core,
@@ -582,7 +582,7 @@ fn execute_admitted(
             if mutation_verb.is_some()
                 && let Some(run_id) = task_scope.run_id.as_deref()
             {
-                run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+                run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
             }
             let input_task_id = input
                 .get("id")

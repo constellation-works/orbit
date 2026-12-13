@@ -28,9 +28,9 @@ use orbit_types::identity::{Crew, resolve_crew, same_crew_family};
 use orbit_types::workflow::CrewEnvUnset;
 use orbit_types::workflow::activity_job::Provider;
 
-use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 /// Why a crew cannot run on this host.
 enum Unrunnable {
@@ -43,11 +43,11 @@ enum Unrunnable {
 /// Why `crew` cannot run here, judged on its own composed agent
 /// environment. `None` for a crew that can (or is disabled, which
 /// selection refuses on its own).
-fn crew_unrunnable(rt: &OrbitRuntime, crew: &Crew) -> Option<Unrunnable> {
+fn crew_unrunnable(rt: &Run, crew: &Crew) -> Option<Unrunnable> {
     if !crew.enabled {
         return None;
     }
-    let policy = rt.execution_env_policy();
+    let policy = rt.base().execution_env_policy();
     let unset = policy.unset_crew_env(&crew.env);
     if !unset.is_empty() {
         let file_problems = unset
@@ -87,12 +87,13 @@ pub fn configured_crew_env_sources(
 /// `[crews.<name>] env` names a source this runtime's environment (runtime
 /// defaults such as `clock.env` included) holds no value for. Names only,
 /// never values.
-pub fn unset_crew_env(rt: &OrbitRuntime) -> Vec<CrewEnvUnset> {
+pub fn unset_crew_env(rt: &Run) -> Vec<CrewEnvUnset> {
     // The crew registry comes from the last-known-good admission policy,
     // not the open-time settings, so a long-lived worker sees crews whose
     // `env` requirements were added or removed since it started. Inside
     // an admission pass this is that pass's pinned snapshot.
-    rt.admission_crew_settings()
+    rt.host()
+        .admission_crew_settings()
         .crews
         .values()
         .filter_map(|crew| match crew_unrunnable(rt, crew) {
@@ -104,7 +105,7 @@ pub fn unset_crew_env(rt: &OrbitRuntime) -> Vec<CrewEnvUnset> {
 
 /// The warning for [`unset_crew_env`], for drain, ship and job
 /// starts and `orbit doctor`. `None` when every crew's sources are set.
-pub fn unset_crew_env_warning(rt: &OrbitRuntime) -> Option<String> {
+pub fn unset_crew_env_warning(rt: &Run) -> Option<String> {
     let unset = unset_crew_env(rt);
     (!unset.is_empty()).then(|| {
         format!(
@@ -135,10 +136,10 @@ pub fn unset_crew_env_warning(rt: &OrbitRuntime) -> Option<String> {
 /// can run here. An empty list would mean "unrestricted", so a host with
 /// no such crew refuses rather than admit work it cannot run.
 pub(crate) fn drain_crews_runnable_here(
-    rt: &OrbitRuntime,
+    rt: &Run,
     requested: Vec<String>,
 ) -> Result<Vec<String>, OrbitError> {
-    let crews = rt.settings().crews();
+    let crews = rt.base().settings().crews();
     let blocked: Vec<(&Crew, Unrunnable)> = crews
         .values()
         .filter_map(|crew| crew_unrunnable(rt, crew).map(|reason| (crew, reason)))
@@ -156,7 +157,7 @@ pub(crate) fn drain_crews_runnable_here(
     if !requested.is_empty() {
         let kept: Vec<String> = requested
             .into_iter()
-            .filter(|name| runnable(name) || rt.is_human_crew(Some(name)))
+            .filter(|name| runnable(name) || rt.host().is_human_crew(Some(name)))
             .collect();
         if kept.is_empty() {
             return Err(OrbitError::InvalidInput(format!(
@@ -220,8 +221,9 @@ pub(crate) fn claude_crews_without_recorded_credential(
 
 /// The submission warning for a drain whose window excludes Claude crews
 /// for want of the credential [ORB-16663]. `None` when none is excluded.
-pub(crate) fn claude_worker_credential_warning(rt: &OrbitRuntime) -> Option<String> {
-    rt.settings()
+pub(crate) fn claude_worker_credential_warning(rt: &Run) -> Option<String> {
+    rt.base()
+        .settings()
         .crews()
         .values()
         .any(|crew| {

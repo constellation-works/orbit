@@ -184,7 +184,7 @@ fn has_admitted_local_setup_after_hold(
     context: &AttentionSourceContext<'_>,
     hold: &Hold<'_>,
 ) -> Result<bool, OrbitError> {
-    let jobs = context.runtime.stores().jobs();
+    let jobs = context.runtime.stored().stores().jobs();
     let branch_values = [hold.branch.to_owned(), format!("origin/{}", hold.branch)];
     let explicit_local_jobs = DELIVERY_LEAF_JOBS
         .iter()
@@ -252,7 +252,7 @@ fn observe(
     branch: &str,
     checkout: Option<&str>,
 ) -> Result<Option<(AttentionItem, Option<String>)>, OrbitError> {
-    let repo_path = &context.runtime.paths().repo_root;
+    let repo_path = &context.runtime.base().paths().repo_root;
     let repo = git2::Repository::open(repo_path).map_err(|error| {
         OrbitError::Execution(format!(
             "Cannot open workspace repository '{}': {error}",
@@ -437,7 +437,7 @@ pub(super) fn read(
     }
     let start = Instant::now();
     let result: Result<ScanOutcome, OrbitError> = (|| {
-        let jobs = context.runtime.stores().jobs();
+        let jobs = context.runtime.stored().stores().jobs();
         let delivery_jobs: Vec<String> = DELIVERY_LEAF_JOBS
             .iter()
             .map(|job| (*job).to_owned())

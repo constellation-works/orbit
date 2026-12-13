@@ -114,7 +114,7 @@ fn cancellation_writes_preserve_interleaved_worker_checkpoints_and_lineage() {
 
         let result =
             crate::app::run::record::action::cancel_job_run_with_reason_and_policy_and_signal(
-                &runtime,
+                runtime.run(),
                 &run.run_id,
                 "operator",
                 "test",

@@ -178,7 +178,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
         .unwrap();
     let add = |title: &str| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "Explicit pilot eligibility fixture".into(),
@@ -204,7 +204,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     ] {
         let task = add(&format!("unsupported {status}"));
         task::force_update_task_with_identity(
-            &runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 status: Some(status),
@@ -303,7 +303,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
         let task = add(&format!("eligible {status}"));
         if status == TaskStatus::Backlog {
             task::update_task_as_human(
-                &runtime,
+                runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     status: Some(status),
@@ -477,7 +477,7 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
     install_pilot_provider(&fixture, &runtime);
     let add = |title: &str, crew: &str| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "Explicit mixed-crew pilot fixture".into(),
@@ -525,8 +525,9 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
     let mut task_ids = Vec::new();
     for entry in runs {
         assert_eq!(entry["state"], "success", "{entry}");
-        let run = orbit_core::app::run::show_job_run(&runtime, entry["run_id"].as_str().unwrap())
-            .unwrap();
+        let run =
+            orbit_core::app::run::show_job_run(runtime.run(), entry["run_id"].as_str().unwrap())
+                .unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
         let state = orbit_core::app::run::read_run_state(runtime.stored(), &run.run_id)
             .unwrap()
@@ -597,7 +598,7 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
     let ids: Vec<String> = (0..51)
         .map(|index| {
             task::add_task(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: format!("job default pilot task {index}"),
                     description: "Explicit job-default pilot fixture".into(),
@@ -724,7 +725,7 @@ fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
         .unwrap();
     let add = |title: &str| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "Held pilot fixture".into(),

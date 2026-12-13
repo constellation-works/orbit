@@ -99,7 +99,7 @@ impl RoutineWorkspaceProvider for SingleWorkspace {
             updated_at: Utc::now(),
         };
         Ok(DiscoveredWorkspaces {
-            entries: vec![(workspace, self.0.clone())],
+            entries: vec![(workspace, self.0.run().clone())],
             ..DiscoveredWorkspaces::default()
         })
     }
@@ -123,7 +123,7 @@ fn tick(f: &Fixture) {
 
 pub(super) fn requeue(f: &Fixture, discard: bool) -> Result<Value, orbit_common::OrbitError> {
     orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.requeue",
         json!({"id": f.task, "workspace": f.repo, "reason": "the publication is sound; resume it",
             "discard_candidate": discard}),
@@ -254,7 +254,7 @@ fn operator_requeue_resumes_the_failure_handoff_candidate_and_pull_request() {
     let (f, _) = escalated_handoff_fixture(None, None);
     assert_eq!(status(&f), TaskStatus::Blocked);
     assert!(
-        task::transient_infra_blocked_tasks(&f.runtime)
+        task::transient_infra_blocked_tasks(f.runtime.run())
             .unwrap()
             .is_empty(),
         "an agent's escalation is not an infra block"
@@ -321,7 +321,7 @@ fn requeue_keeps_the_published_owner_refusals() {
     set_origin(&foreign);
     refused(&f, false, "foreign");
     set_origin(&stopped);
-    let newer = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let newer = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -339,7 +339,7 @@ fn requeue_keeps_the_published_owner_refusals() {
 fn requeue_refuses_a_newer_different_publication() {
     for (pr, head) in [("18", "old-head"), ("17", "different-head")] {
         let (f, _) = escalated_handoff_fixture(None, None);
-        let mut newer = orbit_core::test_support::EngineHost::new(&f.runtime)
+        let mut newer = orbit_core::test_support::EngineHost::new(f.runtime.run())
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
@@ -371,7 +371,7 @@ fn requeue_refuses_a_newer_different_publication() {
 
 fn requeue_names_the_held_completion_resume() {
     let (f, _) = escalated_handoff_fixture(None, None);
-    let mut newer = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let mut newer = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .insert_job_run(
             "task_pr_pipeline",
             2,
@@ -385,7 +385,7 @@ fn requeue_names_the_held_completion_resume() {
     newer.finished_at = Some(Utc::now());
     save_run(&f, &newer);
     let now = Utc::now();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .complete_job_run_step(
             &newer.run_id,
             &orbit_store::contract::JobRunStepParams {
@@ -422,7 +422,7 @@ fn requeue_names_the_held_completion_resume() {
 fn changed_or_discarded_candidates_are_refused_with_a_discard_exit() {
     let (mut f, _) = escalated_handoff_fixture(None, None);
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             discard_candidate: true,
@@ -433,7 +433,7 @@ fn changed_or_discarded_candidates_are_refused_with_a_discard_exit() {
     .unwrap();
     refused(&f, false, "discarded");
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("Repair the remaining compiler error and its sibling".into()),
@@ -478,23 +478,23 @@ fn changed_or_discarded_candidates_are_refused_with_a_discard_exit() {
 fn a_transient_infra_block_is_requeued_onto_its_candidate_after_the_probe() {
     let (f, _) = escalated_handoff_fixture(None, Some(TransientInfrastructure::StoreLocked));
     assert_eq!(status(&f), TaskStatus::Blocked);
-    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
+    let blocked = task::transient_infra_blocked_tasks(f.runtime.run()).unwrap();
     assert_eq!(blocked.len(), 1, "{blocked:?}");
     assert_eq!(blocked[0].class, TransientInfrastructure::StoreLocked);
     assert_eq!(blocked[0].pull_request.as_deref(), Some("17"));
     assert!(blocked[0].cleared, "the store takes a write now");
     assert!(!blocked[0].exhausted);
-    let requeued = task::requeue_cleared_transient_infra_blocks(&f.runtime).unwrap();
+    let requeued = task::requeue_cleared_transient_infra_blocks(f.runtime.run()).unwrap();
     assert_eq!(requeued.len(), 1);
     assert_eq!(status(&f), TaskStatus::Backlog);
     assert!(
-        task::transient_infra_blocked_tasks(&f.runtime)
+        task::transient_infra_blocked_tasks(f.runtime.run())
             .unwrap()
             .is_empty(),
         "the block is spent"
     );
     assert!(
-        task::requeue_cleared_transient_infra_blocks(&f.runtime)
+        task::requeue_cleared_transient_infra_blocks(f.runtime.run())
             .unwrap()
             .is_empty(),
         "a repeat requeues nothing"
@@ -527,7 +527,7 @@ fn transient_requeues_are_bounded_per_publication() {
         surface: None,
         caller: None,
     };
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -536,12 +536,12 @@ fn transient_requeues_are_bounded_per_publication() {
             },
         )
         .unwrap();
-    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
+    let blocked = task::transient_infra_blocked_tasks(f.runtime.run()).unwrap();
     assert_eq!(blocked.len(), 1);
     assert_eq!(blocked[0].requeues, 2);
     assert!(blocked[0].exhausted);
     assert!(
-        task::requeue_cleared_transient_infra_blocks(&f.runtime)
+        task::requeue_cleared_transient_infra_blocks(f.runtime.run())
             .unwrap()
             .is_empty()
     );
@@ -553,7 +553,7 @@ fn transient_requeues_are_bounded_per_publication() {
     f.runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
     for shelf in [TaskStatus::Someday, TaskStatus::Backlog] {
         task::update_task_as_human(
-            &f.runtime,
+            f.runtime.run(),
             &f.task,
             orbit_core::app::task::TaskUpdateParams {
                 status: Some(shelf),
@@ -577,7 +577,7 @@ fn nothing_is_requeued_until_the_publishing_run_stops() {
     let (f, _) =
         escalated_handoff_fixture_with(None, Some(TransientInfrastructure::StoreLocked), &|f| {
             assert_eq!(status(f), TaskStatus::Blocked, "blocked before the handoff");
-            let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
+            let blocked = task::transient_infra_blocked_tasks(f.runtime.run()).unwrap();
             assert_eq!(blocked.len(), 1, "{blocked:?}");
             assert_eq!(blocked[0].pull_request, None, "nothing published yet");
             assert!(
@@ -588,7 +588,7 @@ fn nothing_is_requeued_until_the_publishing_run_stops() {
                 "{blocked:?}"
             );
             assert!(
-                task::requeue_cleared_transient_infra_blocks(&f.runtime)
+                task::requeue_cleared_transient_infra_blocks(f.runtime.run())
                     .unwrap()
                     .is_empty()
             );
@@ -615,7 +615,7 @@ fn nothing_is_requeued_until_the_publishing_run_stops() {
 fn a_human_word_on_a_transient_block_stands() {
     let (f, _) = escalated_handoff_fixture(None, Some(TransientInfrastructure::LockBusy));
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             comment: Some("Holding this one: the lock holder is under investigation.".into()),
@@ -624,7 +624,7 @@ fn a_human_word_on_a_transient_block_stands() {
         "human".into(),
     )
     .unwrap();
-    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
+    let blocked = task::transient_infra_blocked_tasks(f.runtime.run()).unwrap();
     assert_eq!(blocked.len(), 1);
     assert!(
         blocked[0]
@@ -701,7 +701,7 @@ fn automatic_authentication_failures_are_bounded() {
         let forge_calls_before =
             std::fs::read_to_string(&attempts).map_or(0, |calls| calls.lines().count());
         assert!(
-            task::requeue_cleared_transient_infra_blocks(&f.runtime)
+            task::requeue_cleared_transient_infra_blocks(f.runtime.run())
                 .unwrap()
                 .is_empty(),
             "transient forge errors leave the publication blocked"
@@ -720,7 +720,7 @@ fn automatic_authentication_failures_are_bounded() {
 
     assert_eq!(recorded(&f, TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT), 0);
     let forge_calls_at_cap = std::fs::read_to_string(&attempts).unwrap().lines().count();
-    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
+    let blocked = task::transient_infra_blocked_tasks(f.runtime.run()).unwrap();
     assert_eq!(blocked.len(), 1, "{blocked:?}");
     assert!(
         blocked[0]
@@ -734,7 +734,7 @@ fn automatic_authentication_failures_are_bounded() {
     // do not retry, append deferral records, or release the blocked task.
     for _ in 0..2 {
         assert!(
-            task::requeue_cleared_transient_infra_blocks(&f.runtime)
+            task::requeue_cleared_transient_infra_blocks(f.runtime.run())
                 .unwrap()
                 .is_empty()
         );
@@ -756,7 +756,7 @@ fn automatic_authentication_failures_are_bounded() {
 fn a_refused_publication_is_recorded_once() {
     use orbit_types::workflow::TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT;
     let (f, _) = escalated_handoff_fixture(None, Some(TransientInfrastructure::LockBusy));
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -779,14 +779,14 @@ fn a_refused_publication_is_recorded_once() {
         .unwrap();
     for _ in 0..2 {
         assert!(
-            task::requeue_cleared_transient_infra_blocks(&f.runtime)
+            task::requeue_cleared_transient_infra_blocks(f.runtime.run())
                 .unwrap()
                 .is_empty()
         );
     }
     assert_eq!(recorded(&f, TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT), 1);
     assert_eq!(status(&f), TaskStatus::Blocked);
-    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
+    let blocked = task::transient_infra_blocked_tasks(f.runtime.run()).unwrap();
     assert!(
         blocked[0]
             .held
@@ -799,7 +799,7 @@ fn a_refused_publication_is_recorded_once() {
 /// An operator re-blocks the backlog task, as a human would.
 fn reblock(f: &Fixture) {
     orbit_core::adapter::tool_execution::run_tool(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.update",
         json!({"id": f.task, "workspace": f.repo, "status": "blocked", "model": "claude"}),
     )
@@ -828,7 +828,7 @@ fn a_repeated_requeue_of_a_changed_task_is_refused_with_a_discard_exit() {
     let (f, _) = escalated_handoff_fixture(None, None);
     requeue(&f, false).unwrap();
     reblock(&f);
-    orbit_core::adapter::tool_execution::run_tool(&f.runtime,
+    orbit_core::adapter::tool_execution::run_tool(f.runtime.run(),
             "orbit.task.update",
             json!({"id": f.task, "workspace": f.repo, "title": "Retitled after the requeue", "model": "claude"}),
         )
@@ -866,7 +866,7 @@ pub(super) fn plain_backlog(f: &Fixture, discard: bool) -> Result<(), orbit_comm
         // The tool host carries `discard_candidate` as a CLI-style option;
         // the human surface below is the same shared core operation.
         task::update_task_as_human(
-            &f.runtime,
+            f.runtime.run(),
             &f.task,
             orbit_core::app::task::TaskUpdateParams {
                 status: Some(TaskStatus::Backlog),
@@ -878,7 +878,7 @@ pub(super) fn plain_backlog(f: &Fixture, discard: bool) -> Result<(), orbit_comm
         return Ok(());
     }
     orbit_core::adapter::tool_execution::run_tool(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.update",
         json!({"id": f.task, "workspace": f.repo, "status": "backlog", "model": "claude"}),
     )?;
@@ -925,7 +925,7 @@ fn plain_status_update_resumes_the_failure_handoff_candidate() {
 fn plain_status_update_refuses_changed_publication_and_discard_closes_it() {
     let (mut f, _) = escalated_handoff_fixture(None, None);
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             description: Some("Repair the remaining compiler error and its sibling".into()),
@@ -964,7 +964,7 @@ fn plain_status_update_refuses_changed_publication_and_discard_closes_it() {
     let history_before =
         serde_json::to_value(task::get_task_history(f.runtime.stored(), &f.task).unwrap()).unwrap();
     let mcp_discard_error = orbit_core::adapter::tool_execution::run_tool(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.update",
         json!({"id": f.task, "workspace": f.repo, "status": "backlog",
                 "discard_candidate": true, "model": "claude"}),
@@ -1025,7 +1025,7 @@ fn plain_status_update_refuses_an_unbound_pull_request() {
     orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
     let error = plain_refused(&f, "unbound pull request");
     assert!(error.contains("--discard-candidate"), "{error}");
-    let resume_error = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let resume_error = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .owner_published_candidate(&f.task, Some(&f.source.run_id))
         .expect_err("an unbound publication refuses candidate resume")
         .to_string();
@@ -1049,7 +1049,7 @@ fn plain_status_update_refuses_an_unbound_pull_request() {
 fn a_backlog_return_that_selects_the_crew_keeps_the_candidate_resumable() {
     let (f, _) = escalated_handoff_fixture(None, None);
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -1079,7 +1079,7 @@ fn a_backlog_return_that_selects_the_crew_keeps_the_candidate_resumable() {
 fn a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable() {
     let (f, _) = escalated_handoff_fixture(None, None);
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             crew: Some(Some("fixture".into())),
@@ -1098,7 +1098,7 @@ fn a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable() {
         Some("explicit")
     );
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &f.task,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -1289,7 +1289,7 @@ fn requeue_recovers_the_owner_commit_after_sync_fails_with_output() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, report.to_string()).unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.task.artifact.put",
         json!({"id":f.task,"model":"codex","path":REVIEW_REPORT_ARTIFACT,"source_path":path}),
     )
@@ -1385,12 +1385,12 @@ fn failed_sync_handoff_still_requires_owner_evidence_and_publication_identity() 
 fn the_final_recovery_requeue_answer_resumes_a_validate_failure_handoff() {
     let (f, _) = escalated_handoff_fixture(None, None);
     forget_the_failed_step_state(&f);
-    let request = task::list_decision_requests(&f.runtime, None, Some(&f.task), false)
+    let request = task::list_decision_requests(f.runtime.run(), None, Some(&f.task), false)
         .unwrap()
         .pop()
         .expect("the escalation opened a requeue decision");
     task::answer_decision_request_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &request.id,
         "done",
         None,
@@ -1455,7 +1455,7 @@ fn a_refused_handoff_names_the_condition_that_disagreed() {
     forget_the_failed_step_state(&f);
     tamper_receipt(&f, "task_spec_digest", json!("0".repeat(64)));
     let error = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         f.request("inspect"),
     )

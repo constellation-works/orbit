@@ -276,7 +276,7 @@ fn archived_claim_reissues_the_same_obligations_as_a_new_task() {
         let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
-        let evaluated = evaluate_auto_task(&runtime, &definition, false, Utc::now())
+        let evaluated = evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
             .unwrap()
             .state
             .unwrap();
@@ -336,7 +336,7 @@ fn unminted_retry_recovers_after_a_legacy_task_closed_and_settings_changed() {
         let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
-        let before = evaluate_auto_task(&runtime, &definition, false, Utc::now())
+        let before = evaluate_auto_task(runtime.run(), &definition, false, Utc::now())
             .unwrap()
             .state
             .unwrap();
@@ -503,7 +503,8 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
                 .unwrap()
                 .unwrap();
             let diagnostic =
-                evaluate_auto_task(&runtime, &definition, !checkpointed_id, Utc::now()).unwrap();
+                evaluate_auto_task(runtime.run(), &definition, !checkpointed_id, Utc::now())
+                    .unwrap();
             assert_eq!(diagnostic.reason, "definition_changed");
             assert_eq!(diagnostic.refusals, ["active_execution"]);
         }
@@ -514,7 +515,8 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
         let archived = task::get_task(runtime.stored(), &action_id).unwrap();
         retune(&fixture, 15);
         let now = Utc::now();
-        let tick = run_auto_task_scheduler_at(&runtime, now, SchedulerOptions::default()).unwrap();
+        let tick =
+            run_auto_task_scheduler_at(runtime.run(), now, SchedulerOptions::default()).unwrap();
         assert!(tick.errors.is_empty(), "{tick:?}");
         let report = tick
             .reports
@@ -555,8 +557,13 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
         let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
             .unwrap()
             .unwrap();
-        let resumed =
-            evaluate_auto_task(&runtime, &definition, false, now + Duration::minutes(6)).unwrap();
+        let resumed = evaluate_auto_task(
+            runtime.run(),
+            &definition,
+            false,
+            now + Duration::minutes(6),
+        )
+        .unwrap();
         let resumed_state = resumed.state.unwrap();
         assert_ne!(resumed_state.epoch, after.epoch);
         assert_debt_unchanged(&before, &resumed_state);
@@ -584,7 +591,7 @@ fn version_one_receipts_still_read_as_accepted_coverage(
     assert_eq!(receipts.len(), 1);
     let evidence =
         orbit_core::test_support::fixture_engine::RunLifecycle::accepted_automation_coverage(
-            &orbit_core::test_support::EngineHost::new(runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &receipts[0].action_id,
         )
         .unwrap()

@@ -86,7 +86,13 @@ fn started_crew_experiment(runtime: &OrbitRuntime) -> String {
         actor.clone(),
     )
     .unwrap();
-    experiment::change_experiment(runtime, &experiment.id, ExperimentChange::Start, actor).unwrap();
+    experiment::change_experiment(
+        runtime.run(),
+        &experiment.id,
+        ExperimentChange::Start,
+        actor,
+    )
+    .unwrap();
     experiment.id
 }
 
@@ -119,7 +125,7 @@ fn delivery_job_in_state(fx: &Fixture, state: &str) -> std::path::PathBuf {
 /// Admit `task` through a real submission; returns the run's input.
 fn submit(fx: &Fixture, job: &std::path::Path, input: Value) -> Value {
     let submitted = orbit_core::app::run::submit_job_run(
-        &fx.runtime,
+        fx.runtime.run(),
         job.to_str().unwrap(),
         input,
         Some("admitted-crew-test"),
@@ -454,7 +460,7 @@ fn a_disabled_delivery_leaves_the_task_crew_and_history_unchanged() {
     let assigned_before = crew_assigned_entries(&fx, &task);
 
     let error = orbit_core::app::run::submit_job_run(
-        &fx.runtime,
+        fx.runtime.run(),
         job.to_str().unwrap(),
         json!({ "task_id": task, "crew": "luna" }),
         Some("admitted-crew-test"),
@@ -467,7 +473,7 @@ fn a_disabled_delivery_leaves_the_task_crew_and_history_unchanged() {
     // A disabled job has no catalog entry to filter runs by, so list them all:
     // the fixture workspace admitted nothing.
     let runs =
-        orbit_core::app::run::list_job_runs(&fx.runtime, JobRunListParams::default()).unwrap();
+        orbit_core::app::run::list_job_runs(fx.runtime.run(), JobRunListParams::default()).unwrap();
     assert!(runs.is_empty(), "{runs:?}");
 }
 
@@ -580,7 +586,7 @@ fn a_complexity_rerate_after_admission_does_not_invent_a_control_mismatch() {
     let (_treated, control) = enroll_both_arms(&fx, &job);
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("sol"));
     task::update_task_with_identity(
-        &fx.runtime,
+        fx.runtime.run(),
         &control,
         TaskUpdateParams {
             complexity: Some(TaskComplexity::Hard),
@@ -738,7 +744,7 @@ fn backfill_leaves_an_explicit_crew_newer_than_its_latest_run() {
     assert_eq!(input["crew_selection"]["crew"], "luna", "{input}");
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));
     task::update_task_with_identity(
-        &fx.runtime,
+        fx.runtime.run(),
         &task,
         TaskUpdateParams {
             crew: Some(Some("opus".to_string())),
@@ -781,14 +787,15 @@ fn submit_and_cancel_before_the_worker_settles(
         resume.recv_timeout(HOLD_DEADLINE).unwrap();
     });
     let submitted = orbit_core::app::run::submit_job_run(
-        &fx.runtime,
+        fx.runtime.run(),
         job.to_str().unwrap(),
         json!({ "task_id": task }),
         Some("admitted-crew-test"),
     )
     .unwrap();
     at_observer.recv_timeout(HOLD_DEADLINE).unwrap();
-    let cancelled = orbit_core::app::run::cancel_job_run(&fx.runtime, &submitted.run_id).unwrap();
+    let cancelled =
+        orbit_core::app::run::cancel_job_run(fx.runtime.run(), &submitted.run_id).unwrap();
     assert_eq!(
         cancelled.outcome,
         JobRunCancelOutcome::Cancelled,
@@ -847,7 +854,7 @@ fn backfill_copies_from_a_latest_run_its_worker_abandoned_before_the_cancel() {
     let job = delivery_job(&fx);
     let task = fx.tagged_task(&[], None).id;
     let submitted = orbit_core::app::run::submit_job_run(
-        &fx.runtime,
+        fx.runtime.run(),
         job.to_str().unwrap(),
         json!({ "task_id": task }),
         Some("admitted-crew-test"),
@@ -865,7 +872,8 @@ fn backfill_copies_from_a_latest_run_its_worker_abandoned_before_the_cancel() {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let cancelled = orbit_core::app::run::cancel_job_run(&fx.runtime, &submitted.run_id).unwrap();
+    let cancelled =
+        orbit_core::app::run::cancel_job_run(fx.runtime.run(), &submitted.run_id).unwrap();
     assert_eq!(
         cancelled.outcome,
         JobRunCancelOutcome::AlreadyTerminal,
@@ -913,7 +921,7 @@ fn backfill_does_not_overwrite_an_explicit_crew_assigned_during_the_backfill() {
         let ran = ran.clone();
         move || {
             task::update_task_with_identity(
-                &owner,
+                owner.run(),
                 &task,
                 TaskUpdateParams {
                     crew: Some(Some("opus".to_string())),
@@ -983,7 +991,7 @@ fn a_rerate_onto_a_superseded_delivery_crew_is_unavailable_not_a_mismatch() {
     // Re-queue onto the medium pool without another delivery, so the next
     // admission runs the pool's sol without changing the pool assignment.
     task::update_task_with_identity(
-        &fx.runtime,
+        fx.runtime.run(),
         &target,
         TaskUpdateParams {
             crew: Some(None),

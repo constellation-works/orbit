@@ -4,7 +4,7 @@ use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::CrewPurpose;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::BundleCrews;
 use crate::unit::crew_pool::{
@@ -22,7 +22,7 @@ const RETIRED_SYSTEM_CREW_KEY: &str = "workflow.system_crew";
 const RETIRED_SYSTEM_CREW_COMPLEXITY: TaskComplexity = TaskComplexity::Medium;
 
 pub(super) fn agent_crew_config_for_input(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &serde_json::Value,
 ) -> Result<Option<CrewConfig>, DispatchError> {
     let named = input
@@ -31,7 +31,7 @@ pub(super) fn agent_crew_config_for_input(
         .map(str::trim)
         .filter(|value| !value.is_empty());
     let names_retired = named.is_some_and(|crew| {
-        orbit_config::names_retired_system_crew(crew, runtime.settings().crews())
+        orbit_config::names_retired_system_crew(crew, runtime.base().settings().crews())
     });
     // An explicit crew is used as it is: no purpose or pool draw overrides it
     // [ORB-16511]. A retired `system` name this host does not define is not
@@ -59,6 +59,7 @@ pub(super) fn agent_crew_config_for_input(
     let config_key = config_key.as_deref().filter(|_| explicit.is_none());
     let crew = match (explicit, config_key) {
         (Some(crew_name), _) => runtime
+            .host()
             .resolve_crew_for_task(Some(crew_name), None)
             .map_err(|error| {
                 DispatchError::JobValidation(format!(
@@ -122,11 +123,14 @@ pub(super) fn agent_crew_config_for_input(
     // the only one that sees the crew *after* alias and default resolution.
     // A pool draw, an explicit activity crew, and the run's own crew
     // all arrive here, so one check covers every route into a provider.
-    let allowlist = runtime.crew_allowlist_from_input(input).map_err(|error| {
-        DispatchError::JobValidation(format!(
-            "run crew allowlist cannot be resolved for activity dispatch: {error}"
-        ))
-    })?;
+    let allowlist = runtime
+        .host()
+        .crew_allowlist_from_input(input)
+        .map_err(|error| {
+            DispatchError::JobValidation(format!(
+                "run crew allowlist cannot be resolved for activity dispatch: {error}"
+            ))
+        })?;
     let origin = match (explicit, config_key) {
         (Some(_), _) => "an explicit activity crew".to_string(),
         (None, Some(key)) => format!("`{key}`"),

@@ -131,7 +131,7 @@ fn a_credentialless_pull_drain_excludes_claude_provider_aliases_before_claiming(
     assert_eq!(pair.run_state(&drain), JobRunState::Success);
     let (follower, _) = bound_follower(&pair);
     let warnings = orbit_core::app::run::submission_notices(
-        &follower,
+        follower.run(),
         orbit_core::app::run::SubmissionKind::PullDrain,
     )
     .warnings();
@@ -161,7 +161,7 @@ fn run_single_pass_drain(
     install_pull_job_assets(pair);
     let (follower, selector) = bound_follower(pair);
     let submitted = orbit_core::unit::distributed::submit_workspace_pull_run(
-        &follower,
+        follower.run(),
         orbit_core::unit::distributed::WorkspacePullRequest {
             selector: &selector,
             for_seconds,
@@ -198,7 +198,7 @@ fn run_single_pass_drain(
         .unwrap();
     std::fs::write(root.join(format!("drain-{run_id}")), "").unwrap();
     std::fs::write(root.join("leaves-exit"), "").unwrap();
-    let executed = orbit_core::app::run::execute_pipeline_run_worker(&follower, &run_id);
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(follower.run(), &run_id);
     std::fs::write(root.join(format!("started-{run_id}")), "").unwrap();
     executed.expect("the drain runs to its end");
     let state = orbit_core::app::run::read_run_state(pair.follower.stored(), &run_id)
@@ -378,7 +378,7 @@ fn a_stop_before_the_single_pass_takes_it_away() {
     let pair = Pair::new(1);
     let drain = pair.run_drain();
     let stopped = orbit_core::app::run::stop_workspace_auto_admissions(
-        &pair.follower,
+        pair.follower.run(),
         DrainAdmissionsStopRequest {
             actor: "operator",
             source: "run_auto_stop",
@@ -409,7 +409,7 @@ fn a_cancel_before_the_single_pass_admits_nothing() {
     let pair = Pair::new(1);
     let drain = pair.run_drain();
     orbit_core::app::run::cancel_job_run_with_options(
-        &pair.follower,
+        pair.follower.run(),
         &drain,
         "operator",
         "cli",
@@ -504,7 +504,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
     crate::worker_fixture::install(&release, "created");
     let (follower, selector) = bound_follower(&pair);
     let source = orbit_core::unit::distributed::submit_workspace_pull_run(
-        &follower,
+        follower.run(),
         orbit_core::unit::distributed::WorkspacePullRequest {
             selector: &selector,
             for_seconds: None,
@@ -542,7 +542,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         .unwrap();
 
     let resumed =
-        orbit_core::app::run::submit_resume_run(&follower, &source, Some("review-test"), None)
+        orbit_core::app::run::submit_resume_run(follower.run(), &source, Some("review-test"), None)
             .expect("resume through the supported job API")
             .run_id;
     let run = pair
@@ -561,7 +561,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         "the legacy checkpoint remains marker-free"
     );
 
-    let pass = orbit_core::test_support::EngineHost::new(&follower)
+    let pass = orbit_core::test_support::EngineHost::new(follower.run())
         .run_deterministic(
             "pull_refill",
             &json!({}),
@@ -621,7 +621,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
     .unwrap();
     let replayed = replay.run_id;
     assert_eq!(replay.retry_source_run_id.as_deref(), Some(source.as_str()));
-    let replayed_pass = orbit_core::test_support::EngineHost::new(&follower)
+    let replayed_pass = orbit_core::test_support::EngineHost::new(follower.run())
         .run_deterministic(
             "pull_refill",
             &json!({}),

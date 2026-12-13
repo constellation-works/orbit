@@ -129,7 +129,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
         task::mutate_execution_claim(owner.host(), Some(&landing), id, &mutation).unwrap();
     }
     ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(&owner),
+        &orbit_core::test_support::EngineHost::new(owner.run()),
         &orbit_engine::HandoffLandingUpdate {
             handoff_id,
             step: orbit_engine::HandoffLandingStep::Stop { repairable: true },
@@ -171,7 +171,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
     if busy {
         let unrelated = backlog_task(&owner, &pair.owner_repo, "src/unrelated.rs", None);
         orbit_core::adapter::tool_execution::run_tool(
-            &owner,
+            owner.run(),
             "orbit.task.update",
             json!({"id": unrelated, "status": "in-progress", "model": "codex"}),
         )
@@ -180,7 +180,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
         assert_eq!(owner_jobs.drain_leaf_occupancy().unwrap().occupied, 1);
     }
     let auto_pass = |ceiling| {
-        let wave = orbit_core::test_support::EngineHost::new(&owner)
+        let wave = orbit_core::test_support::EngineHost::new(owner.run())
             .run_deterministic(
                 "classify_workspace_auto_tasks",
                 &json!({}),
@@ -326,7 +326,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
         }
         // The pass stops after the leaf exists and the owner bound its claim.
         itself.lose_next_reply("orbit.drain.claim.bind");
-        let pass = orbit_core::test_support::EngineHost::new(&owner)
+        let pass = orbit_core::test_support::EngineHost::new(owner.run())
             .run_deterministic(
                 "pull_refill",
                 &json!({}),
@@ -365,7 +365,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             )
             .unwrap();
             let claims_before = pair.owner_claims().len();
-            let full = orbit_core::test_support::EngineHost::new(&owner)
+            let full = orbit_core::test_support::EngineHost::new(owner.run())
                 .run_deterministic(
                     "pull_refill",
                     &json!({}),
@@ -425,7 +425,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, "owner evidence").unwrap();
         orbit_core::adapter::tool_execution::run_tool(
-            &bound,
+            bound.run(),
             "orbit.task.artifact.put",
             json!({
                 "id": task, "path": "repair-context.txt", "source_path": source, "model": "codex"
@@ -440,7 +440,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
                 .content,
             b"owner evidence"
         );
-        orbit_core::adapter::tool_execution::run_tool(&bound, "orbit.task.update", json!({
+        orbit_core::adapter::tool_execution::run_tool(bound.run(), "orbit.task.update", json!({
             "id": task, "execution_summary": "repair advanced through owner coordination", "model": "codex"
         })).unwrap();
         assert_eq!(
@@ -496,7 +496,10 @@ impl OwnerCoordinator for RepairOwnerCoordinator {
         session.transport = Some(McpTransport::SshMcp);
         session.effective_capabilities = BTreeSet::from([McpCapability::Agent]);
         orbit_core::adapter::tool_execution::execute_owner_coordination(
-            &self.0, name, input, session,
+            self.0.run(),
+            name,
+            input,
+            session,
         )
     }
 }
@@ -577,7 +580,7 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
         task::mutate_execution_claim(broken_owner.host(), Some(&landing), id, &mutation).unwrap();
     }
     ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(&broken_owner),
+        &orbit_core::test_support::EngineHost::new(broken_owner.run()),
         &orbit_engine::HandoffLandingUpdate {
             handoff_id,
             step: orbit_engine::HandoffLandingStep::Stop { repairable: true },
@@ -624,7 +627,7 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
     .unwrap();
 
     let pull = orbit_core::test_support::with_repair_owner_fallback_elapsed(|| {
-        let wave = orbit_core::test_support::EngineHost::new(&broken_owner)
+        let wave = orbit_core::test_support::EngineHost::new(broken_owner.run())
             .run_deterministic(
                 "classify_workspace_auto_tasks",
                 &json!({}),
@@ -639,7 +642,7 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
     });
     workers.own(&pull).expect("hold repair pull worker");
 
-    let failed = orbit_core::app::run::execute_pipeline_run_worker(&broken_owner, &pull)
+    let failed = orbit_core::app::run::execute_pipeline_run_worker(broken_owner.run(), &pull)
         .expect_err("routing failure on single-pass repair pull must fail the run");
     assert!(
         failed.to_string().contains(&format!(

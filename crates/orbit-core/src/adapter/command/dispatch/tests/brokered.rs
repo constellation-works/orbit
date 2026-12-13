@@ -87,7 +87,7 @@ impl FamilyDispatch for OrbitRuntime {
         let (tool, input) = orbit_types::tool::tool_family_call(operation, input);
         let env = orbit_common::Env::capture();
         crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-            self,
+            self.run(),
             &env,
             crate::adapter::command::ToolCommandCall {
                 name: &tool,
@@ -350,7 +350,7 @@ impl Drop for RestoreOrbitMode {
 
 fn serve(fixture: &Fixture, run: PluginBrokerRun) -> Serving {
     let runtime = fixture.runtime();
-    let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
+    let dispatch = Arc::new(RunDispatch::new(runtime.run().clone(), run));
     let broker = PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("start broker");
     broker.bind_anchor(PeerAnchor::Ancestor(
         process_start_key(std::process::id()).expect("own start key"),
@@ -477,7 +477,7 @@ fn the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else()
     let (runtime, partition) = bound_runtime(&fixture);
     let outside = fixture.global_root.clone();
     let serve_bound = |run: PluginBrokerRun| {
-        let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
+        let dispatch = Arc::new(RunDispatch::new(runtime.run().clone(), run));
         let broker =
             PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("start broker");
         broker.bind_anchor(PeerAnchor::Ancestor(
@@ -731,7 +731,7 @@ fn a_backend_answering_with_a_listener_code_is_audited_once_by_the_broker() {
     unsafe { std::env::set_var("ORBIT_PLUGIN_BROKER", serving.broker.socket_path()) };
 
     let error = crate::adapter::command::execute_tool_command_dispatch(
-        &fixture.runtime(),
+        fixture.runtime().run(),
         "demo.hello",
         json!({}),
         None,
@@ -763,7 +763,7 @@ fn resident_cycle_run(
     use orbit_types::tool::{McpCapability, ToolSessionContext};
 
     let mandate = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "[orchestration]: broker - sol".into(),
             tags: vec!["resident".into()],
@@ -784,7 +784,7 @@ fn resident_cycle_run(
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
     task::update_task_as_human(
-        runtime,
+        runtime.run(),
         &mandate,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -797,7 +797,7 @@ fn resident_cycle_run(
     )
     .expect("mandate");
     crate::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime,
+        runtime.run(),
         "orbit.resident.grant",
         json!({"task_id": mandate, "add": rights, "workspaces": [workspace]}),
         None,
@@ -820,7 +820,7 @@ fn resident_cycle_run(
     else {
         panic!("a fresh run key admits its run");
     };
-    resident::begin_resident_cycle(runtime, &job_run.run_id, chrono::Utc::now())
+    resident::begin_resident_cycle(runtime.run(), &job_run.run_id, chrono::Utc::now())
         .expect("begin cycle");
     let mut run = fixture.run(&[BROKERED_RESIDENT_SHIP_TOOL]);
     run.job_run_id = Some(job_run.run_id);
@@ -893,7 +893,7 @@ fn brokered_resident_store_gc_holds_explicit_input_and_refuses_default_input() {
     );
     assert!(held.to_string().contains("consensus_held"), "{held}");
     let requests = task::list_decision_requests(
-        &serving.runtime,
+        serving.runtime.run(),
         Some(orbit_types::task::DecisionGate::ConsensusCall),
         None,
         false,
@@ -1070,7 +1070,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     });
     let merging_run = merging.job_run_id.clone().expect("cycle run");
     let delivered = task::add_task(
-        &runtime,
+        runtime.run(),
         crate::app::task::TaskAddParams {
             title: "Delivered".into(),
             status: Some(orbit_types::task::TaskStatus::Review),
@@ -1145,7 +1145,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     let env = orbit_common::Env::capture();
     let completed =
         crate::adapter::command::execute_tool_command_dispatch_with_session_context_and_env(
-            &runtime,
+            runtime.run(),
             &env,
             crate::adapter::command::ToolCommandCall {
                 name: UPDATE,
@@ -1193,7 +1193,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     let runtime = fixture.runtime();
     let raise_on = |crew: &str, title: &str| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "Which export format ships first?".into(),
@@ -1234,7 +1234,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     });
     let run_id = cycle.job_run_id.clone().expect("cycle run");
     let dispatch = Arc::new(HostWritableOrbit {
-        dispatch: RunDispatch::new(runtime.clone(), cycle),
+        dispatch: RunDispatch::new(runtime.run().clone(), cycle),
         orbit_dir: fixture.workspace_root.clone(),
     });
     let broker = PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("start broker");
@@ -1266,7 +1266,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     assert_eq!(raised["task_id"], human_task.as_str(), "{raised}");
     assert!(raised["resident_action_key"].is_string(), "{raised}");
     let requests = task::list_decision_requests(
-        &runtime,
+        runtime.run(),
         Some(DecisionGate::AgentRequest),
         Some(&human_task),
         false,
@@ -1290,7 +1290,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     assert!(error.contains("not assigned to a human crew"), "{error}");
     assert!(
         task::list_decision_requests(
-            &runtime,
+            runtime.run(),
             Some(DecisionGate::AgentRequest),
             Some(&agent_task),
             false
@@ -1387,7 +1387,7 @@ fn a_resident_raise_of_a_pre_approved_line_settles_as_act_allow() {
         "{raised}"
     );
     let requests =
-        task::list_decision_requests(&runtime, Some(DecisionGate::ActRequest), None, true)
+        task::list_decision_requests(runtime.run(), Some(DecisionGate::ActRequest), None, true)
             .expect("decision requests");
     assert_eq!(requests.len(), 1, "{requests:?}");
     assert_eq!(requests[0].state, DecisionRequestState::Answered);
@@ -1417,7 +1417,7 @@ fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
     let runtime = fixture.runtime();
     let add = |crew: &str, title: &str| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "Which export format ships first?".into(),

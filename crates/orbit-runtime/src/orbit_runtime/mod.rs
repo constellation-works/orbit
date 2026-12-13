@@ -5,8 +5,6 @@ mod build;
 mod validation_warning;
 
 use std::path::PathBuf;
-#[cfg(any(test, feature = "test-support"))]
-use std::sync::{Arc, Mutex};
 
 use crate::base::Base;
 use crate::host::Host;
@@ -17,31 +15,13 @@ pub use self::build::RuntimeOpenOptions;
 pub use crate::base::RuntimeConfigLoader;
 pub use crate::host::admission::AdmissionCrewSettings;
 
-/// One-shot callback for the next orphaned-leaf reconciliation on a runtime.
-#[cfg(any(test, feature = "test-support"))]
-type OrphanReconcileCallback = Box<dyn FnOnce() + Send>;
-
-#[cfg(any(test, feature = "test-support"))]
-type OrphanReconcileHook = Arc<Mutex<Option<OrphanReconcileCallback>>>;
-
 /// The whole runtime of one process: the four layers, reached through
-/// [`Self::run`], [`Self::host`], [`Self::stored`] and [`Self::base`], plus
-/// the test seams that are not yet layered.
+/// [`Self::run`], [`Self::host`], [`Self::stored`] and [`Self::base`]. It
+/// holds the top layer and nothing else.
 #[derive(Clone)]
 pub struct RuntimeKernel {
     /// The top layer, which holds the three below it.
     run: Run,
-    /// One-shot hook run at the start of the next orphaned-leaf reconciliation.
-    /// The pull-refill boundary test persists a graceful cancel there. Empty
-    /// in production. Instance-scoped so concurrent tests cannot collide.
-    #[cfg(any(test, feature = "test-support"))]
-    orphan_reconcile_hook: OrphanReconcileHook,
-    /// Test-only seam for the dashboard archive race: when set to a task id,
-    /// the archive path inserts a non-terminal local run owning that task
-    /// after the outer ownership pre-check, so the under-lock recheck can
-    /// observe the lost race. Instance-scoped like the orphan hook above.
-    #[cfg(any(test, feature = "test-support"))]
-    transition_run_hook: Arc<Mutex<Option<String>>>,
 }
 
 /// The four layers. Each is reached by its accessor; none dereferences to
@@ -71,6 +51,7 @@ impl RuntimeKernel {
         &mut self.run
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn host_mut(&mut self) -> &mut Host {
         self.run.host_mut()
     }
@@ -81,6 +62,19 @@ impl RuntimeKernel {
 
     pub(crate) fn base_mut(&mut self) -> &mut Base {
         self.run.host_mut().stored_mut().base_mut()
+    }
+
+    /// The top layer, owned: everything this runtime holds.
+    pub fn into_run(self) -> Run {
+        self.run
+    }
+}
+
+/// The whole runtime a run is the top layer of, for a flow that holds
+/// `&Run` and hands an owned runtime on.
+impl From<Run> for RuntimeKernel {
+    fn from(run: Run) -> Self {
+        Self { run }
     }
 }
 

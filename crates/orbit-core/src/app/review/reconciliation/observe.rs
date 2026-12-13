@@ -15,11 +15,11 @@ use orbit_types::workflow::{
 };
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::review::crew::{configured_pool_members, pool_source};
 use crate::app::task;
 use crate::app::task::HandoffPullRequest;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::unit::crew_pool::seeded_crew_ticket;
 
 /// A merged foreign delivery whose head differs from its handed-off candidate.
@@ -77,7 +77,7 @@ pub(super) fn binds(
 
 /// Observe `task_id`'s merged foreign delivery, refusing with the next step
 /// whenever it is not one a reconciliation can bind.
-pub(super) fn observe(runtime: &OrbitRuntime, task_id: &str) -> Result<Observation, OrbitError> {
+pub(super) fn observe(runtime: &Run, task_id: &str) -> Result<Observation, OrbitError> {
     let task = task::get_task(runtime.stored(), task_id)?;
     if task.status != TaskStatus::Review {
         return Err(refused(format!(
@@ -116,9 +116,9 @@ pub(super) fn observe(runtime: &OrbitRuntime, task_id: &str) -> Result<Observati
              reconciliation, so complete the task from review"
         )));
     }
-    let repo = &runtime.paths().repo_root;
+    let repo = &runtime.base().paths().repo_root;
     let readable = |commit: &str| {
-        review_gate::fetch_landed_commit(runtime.env(), repo, commit).map_err(|error| {
+        review_gate::fetch_landed_commit(runtime.base().env(), repo, commit).map_err(|error| {
             refused(format!(
                 "commit {commit} of pull request #{number} is not readable in the owner checkout \
                  ({error}); fetch origin there and retry"
@@ -126,7 +126,7 @@ pub(super) fn observe(runtime: &OrbitRuntime, task_id: &str) -> Result<Observati
         })
     };
     readable(&pull_request.head)?;
-    let merged_head = review_gate::revision(runtime.env(), repo, &pull_request.head)?;
+    let merged_head = review_gate::revision(runtime.base().env(), repo, &pull_request.head)?;
     let merge_commit = pull_request.merge_commit.as_deref().ok_or_else(|| {
         refused(format!(
             "the provider reported pull request #{number} as merged without its merge commit; \
@@ -135,12 +135,12 @@ pub(super) fn observe(runtime: &OrbitRuntime, task_id: &str) -> Result<Observati
         ))
     })?;
     readable(merge_commit)?;
-    let landed = review_gate::revision(runtime.env(), repo, merge_commit)?;
+    let landed = review_gate::revision(runtime.base().env(), repo, merge_commit)?;
     let landed_on = format!("{}^1", landed.commit);
     let base_commit = merge_base(repo, &merged_head.commit, &landed_on)?;
-    let base = review_gate::revision(runtime.env(), repo, &base_commit)?;
+    let base = review_gate::revision(runtime.base().env(), repo, &base_commit)?;
     let binding = ReconciliationBinding {
-        workspace_id: runtime.workspace_id()?,
+        workspace_id: runtime.base().workspace_id()?,
         task_id: task.id.to_string(),
         task_meaning_digest: task_digest(&task)?,
         execution: ReconciledExecution {

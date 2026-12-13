@@ -33,11 +33,11 @@ use orbit_types::workflow::automation::DirectLandingRequest;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::review::ReviewCandidateSizePort;
 use crate::app::task;
 use crate::app::task::TaskCodebasePort;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Done tasks one backfill diffs and records at most.
@@ -151,7 +151,7 @@ impl ReviewCandidateSizePort for ReviewPort<'_> {
 
 /// Implements [`TaskCodebasePort`] for `task` over the landing recorder.
 pub(crate) struct TaskPort<'a> {
-    pub(crate) rt: &'a OrbitRuntime,
+    pub(crate) rt: &'a Run,
 }
 
 /// The done-landing hook a task write reaches through its port [ORB-22625].
@@ -168,10 +168,12 @@ impl TaskCodebasePort for TaskPort<'_> {
             let Some((commit, landed_at)) = super::landed::receipt(&history) else {
                 return Ok(());
             };
-            let repo_root = &self.rt.paths().repo_root;
-            if let Err(error) =
-                orbit_engine::review_gate::fetch_landed_commit(self.rt.env(), repo_root, &commit)
-            {
+            let repo_root = &self.rt.base().paths().repo_root;
+            if let Err(error) = orbit_engine::review_gate::fetch_landed_commit(
+                self.rt.base().env(),
+                repo_root,
+                &commit,
+            ) {
                 tracing::warn!(task_id = %task.id, %commit, %error, "landed commit could not be fetched");
             }
             let repo = git2::Repository::open(repo_root)
@@ -248,7 +250,7 @@ pub(crate) fn landed_task_lines_changed(
 /// from `before_commit` to `after_commit`. One task takes the whole
 /// range; several share it by the commits whose message names exactly
 /// one of them.
-pub(crate) fn record_direct_landing_diff_stats(rt: &OrbitRuntime, request: &DirectLandingRequest) {
+pub(crate) fn record_direct_landing_diff_stats(rt: &Run, request: &DirectLandingRequest) {
     if let Err(error) = try_record_direct_landing(rt, request) {
         tracing::warn!(
             run_id = %request.run_id,
@@ -258,10 +260,7 @@ pub(crate) fn record_direct_landing_diff_stats(rt: &OrbitRuntime, request: &Dire
     }
 }
 
-fn try_record_direct_landing(
-    rt: &OrbitRuntime,
-    request: &DirectLandingRequest,
-) -> Result<(), OrbitError> {
+fn try_record_direct_landing(rt: &Run, request: &DirectLandingRequest) -> Result<(), OrbitError> {
     let task_ids: Vec<String> = if request.task_ids.is_empty() {
         crate::app::run::show_job_run(rt, &request.run_id)?
             .input
@@ -274,7 +273,7 @@ fn try_record_direct_landing(
     } else {
         request.task_ids.clone()
     };
-    let repo = git2::Repository::open(&rt.paths().repo_root)
+    let repo = git2::Repository::open(&rt.base().paths().repo_root)
         .map_err(|error| OrbitError::Execution(format!("open repository: {error}")))?;
     let classes = diff_classes(rt.base());
     let now = Utc::now();
@@ -302,7 +301,7 @@ fn try_record_direct_landing(
             request,
             many,
             &classes,
-            rt.settings().machine_task_prefix(),
+            rt.base().settings().machine_task_prefix(),
         )?,
     };
     for (task_id, attributed) in per_task {
@@ -331,20 +330,18 @@ fn try_record_direct_landing(
 /// a landing or a local commit cost one history read each and are only
 /// counted. Only commits the local checkout already holds are diffed;
 /// nothing is fetched. Running it again skips every task that has a row.
-pub fn backfill_landed_diff_stats(
-    rt: &OrbitRuntime,
-    limit: usize,
-) -> Result<DiffStatsBackfill, OrbitError> {
+pub fn backfill_landed_diff_stats(rt: &Run, limit: usize) -> Result<DiffStatsBackfill, OrbitError> {
     if limit == 0 || limit > DIFF_STATS_BACKFILL_MAX_LIMIT {
         return Err(OrbitError::InvalidInput(format!(
             "backfill limit must be between 1 and {DIFF_STATS_BACKFILL_MAX_LIMIT}"
         )));
     }
     let recorded: BTreeSet<String> = rt
+        .stored()
         .sqlite_store()?
         .read()?
         .landed_diff()
-        .task_ids(&rt.workspace_id()?)?;
+        .task_ids(&rt.base().workspace_id()?)?;
     let mut done: Vec<Task> = task::list_task_metadata(rt.stored())?
         .into_iter()
         .filter(|task| task.status == TaskStatus::Done && !recorded.contains(task.id.as_str()))
@@ -354,7 +351,7 @@ pub fn backfill_landed_diff_stats(
         limit,
         ..DiffStatsBackfill::default()
     };
-    let repo = git2::Repository::open(&rt.paths().repo_root)
+    let repo = git2::Repository::open(&rt.base().paths().repo_root)
         .map_err(|error| OrbitError::Execution(format!("open repository: {error}")))?;
     let mut scanner = super::landed::Scanner::new(rt.base());
     for (index, task) in done.iter().enumerate() {
@@ -405,7 +402,7 @@ pub fn backfill_landed_diff_stats(
 /// Diff `landing` and write its row. `false` when its commits are not
 /// in the checkout.
 fn record_landing(
-    rt: &OrbitRuntime,
+    rt: &Run,
     repo: &git2::Repository,
     task: &Task,
     landing: &Landing<'_>,
@@ -425,14 +422,14 @@ fn record_landing(
         landing.task_id,
         &classes,
         counts.reviewable_lines(),
-        rt.settings().machine_task_prefix(),
+        rt.base().settings().machine_task_prefix(),
     );
     write_row(rt, task, landing, &base, counts, reviewable)?;
     Ok(true)
 }
 
 fn write_row(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     landing: &Landing<'_>,
     base_commit: &str,
@@ -450,7 +447,7 @@ fn write_row(
         .or_else(|| task.crew.clone());
     let model = run.and_then(|run| run.crew_model);
     let row = LandedDiffStats {
-        workspace_id: rt.workspace_id()?,
+        workspace_id: rt.base().workspace_id()?,
         task_id: landing.task_id.to_string(),
         landed_commit: landing.landed_commit.to_string(),
         base_commit: base_commit.to_string(),
@@ -469,7 +466,9 @@ fn write_row(
         other: counts.other,
         reviewable,
     };
-    rt.sqlite_store()?.write(|tx| tx.landed_diff().put(&row))?;
+    rt.stored()
+        .sqlite_store()?
+        .write(|tx| tx.landed_diff().put(&row))?;
     Ok(())
 }
 

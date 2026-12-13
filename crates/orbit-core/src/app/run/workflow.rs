@@ -11,6 +11,7 @@ use super::{
     Command, Operation, ResumeSubmissionProfile, ResumeSubmissionReceipt, RunListFilter,
     RunListProfile,
 };
+use crate::ShipMode;
 use crate::app::run::{
     ActivityInvocationEvidence, JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run,
     run_display_steps, run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
@@ -18,12 +19,12 @@ use crate::app::run::{
 use crate::app::run::{ShipModeResolutionProfile, ShipSubmissionProfile};
 use crate::app::tool_fields::serialize_error;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::{
     MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunExecutionProgress, RunRecoveryAttempts,
 };
 use crate::runtime::audit::tag_instructions::RunTagInstructions;
-use crate::{OrbitRuntime, ShipMode};
 
 const DEFAULT_RUN_LIST_LIMIT: usize = 25;
 
@@ -58,7 +59,7 @@ impl<'a> Command<'a, Value> {
 /// Run a workflow operation. `trigger` is the provenance of a run this call
 /// submits.
 fn dispatch(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session: &orbit_types::tool::ToolSessionContext,
     verb: WorkflowVerb,
     input: Value,
@@ -111,7 +112,7 @@ fn dispatch(
 }
 
 fn ship(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -184,7 +185,7 @@ pub(super) fn review_layer(
 /// dashboard about lineage instead of each reader seeing a different half of
 /// the truth. An unreadable state degrades to an empty list rather than
 /// failing the read.
-fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, OrbitError> {
+fn show(runtime: &Run, input: Value, observed: bool) -> Result<Value, OrbitError> {
     let id = orbit_common::protocol::tool_input::required_string(&input, &["id"], "id")?;
     let run = if observed {
         crate::app::run::show_job_run_observed(runtime.stored(), &id)?
@@ -194,7 +195,10 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
     let state = crate::app::run::read_run_state(runtime.stored(), &run.run_id)
         .ok()
         .flatten();
-    let recovery = runtime.collect_run_recovery_attempts(&run.run_id).ok();
+    let recovery = runtime
+        .stored()
+        .collect_run_recovery_attempts(&run.run_id)
+        .ok();
     // An unreadable invocation store shows every activity as `unavailable`,
     // never as a failed read of the run.
     let evidence = crate::app::run::activity_invocation_evidence(runtime.stored(), &run.run_id)
@@ -209,6 +213,7 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
         url.as_deref(),
     );
     let progress = runtime
+        .stored()
         .collect_run_execution_progress(&run.run_id)
         .unwrap_or_else(|_| RunExecutionProgress::unavailable());
     // [ORB-13899] One run, so the invocation also gets its child's evidence:
@@ -225,6 +230,7 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
     // reader can tell why an agent followed them; `unavailable` when the
     // audit trail cannot be read.
     value["tag_instructions"] = runtime
+        .stored()
         .collect_run_tag_instructions(&run.run_id)
         .unwrap_or_else(|_| RunTagInstructions::unavailable())
         .to_json();
@@ -244,7 +250,7 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
 /// `list` deliberately does not carry `execution_progress` [ORB-11752]:
 /// that evidence costs an audit scan plus a liveness probe per open child,
 /// the right price for one deliberate `show` and the wrong one for a page.
-fn list(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
+fn list(runtime: &Run, input: Value) -> Result<Value, OrbitError> {
     let states = optional_string(&input, "state")?
         .map(|token| RunListProfile::Workflow.parse_state(&token))
         .transpose()
@@ -316,7 +322,7 @@ fn project_workflow_run_list(
 }
 
 fn resume(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: Value,
     agent: Option<String>,
     model: Option<String>,

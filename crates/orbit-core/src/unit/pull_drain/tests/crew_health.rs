@@ -95,7 +95,13 @@ fn same_crew_same_cause_across_drains_keeps_one_open_friction() {
     seed_run(jobs, &run_a.run_id, CAUSE);
     seed_run(jobs, &run_b.run_id, CAUSE);
 
-    record_pool_crew_health(&runtime, &run_a.run_id, &input, None, &exclusion(CAUSE));
+    record_pool_crew_health(
+        runtime.run(),
+        &run_a.run_id,
+        &input,
+        None,
+        &exclusion(CAUSE),
+    );
     let after_first = open_pool_crew_frictions(&runtime, CREW);
     assert_eq!(
         after_first.len(),
@@ -103,7 +109,13 @@ fn same_crew_same_cause_across_drains_keeps_one_open_friction() {
         "ORB-22362: first sustained drain files one open friction"
     );
 
-    record_pool_crew_health(&runtime, &run_b.run_id, &input, None, &exclusion(CAUSE));
+    record_pool_crew_health(
+        runtime.run(),
+        &run_b.run_id,
+        &input,
+        None,
+        &exclusion(CAUSE),
+    );
     let after_second = open_pool_crew_frictions(&runtime, CREW);
     assert_eq!(
         after_second.len(),
@@ -133,7 +145,7 @@ fn same_crew_same_cause_across_drains_keeps_one_open_friction() {
         .expect("insert run c");
     seed_run(jobs, &run_c.run_id, OTHER_CAUSE);
     record_pool_crew_health(
-        &runtime,
+        runtime.run(),
         &run_c.run_id,
         &input,
         None,
@@ -152,7 +164,13 @@ fn same_crew_same_cause_across_drains_keeps_one_open_friction() {
     frictions
         .resolve(&first_id, Utc::now())
         .expect("resolve first friction");
-    record_pool_crew_health(&runtime, &run_b.run_id, &input, None, &exclusion(CAUSE));
+    record_pool_crew_health(
+        runtime.run(),
+        &run_b.run_id,
+        &input,
+        None,
+        &exclusion(CAUSE),
+    );
     let after_resolve = open_pool_crew_frictions(&runtime, CREW);
     assert_eq!(
         after_resolve.len(),
@@ -201,7 +219,7 @@ fn concurrent_drains_with_same_crew_and_cause_file_one_friction() {
         for run_id in &run_ids {
             let (runtime, input) = (&runtime, &input);
             scope.spawn(move || {
-                record_pool_crew_health(runtime, run_id, input, None, &exclusion(CAUSE));
+                record_pool_crew_health(runtime.run(), run_id, input, None, &exclusion(CAUSE));
             });
         }
     });

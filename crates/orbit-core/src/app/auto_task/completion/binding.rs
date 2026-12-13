@@ -12,10 +12,10 @@ use orbit_types::workflow::{
 };
 
 use super::{adapter, contract, trust};
-use crate::OrbitRuntime;
 use crate::app::auto_task::step_observation::StepContext;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 enum BoundCompletion {
     /// Neither the step nor the definition declares a contract.
@@ -29,7 +29,7 @@ enum BoundCompletion {
 /// Runs the adapter, so only the engine's own pass calls this; the admission
 /// and start guards share the read-only observation.
 pub(in crate::app::auto_task) fn bind_completion_result(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     observation: &mut AutoTaskObservation,
     now: DateTime<Utc>,
@@ -55,7 +55,7 @@ pub(in crate::app::auto_task) fn bind_completion_result(
 }
 
 fn bound_completion_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     record: &AutoTaskStepRecord,
     task_id: &str,
@@ -94,7 +94,7 @@ fn bound_completion_outcome(
 
 /// Validate one completed task against owner records, then its adapter.
 pub(super) fn validate_completion(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     checked: &CheckedAutoTaskStep,
     record: &AutoTaskStepRecord,

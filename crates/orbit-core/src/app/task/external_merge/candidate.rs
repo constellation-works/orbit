@@ -23,11 +23,11 @@ use super::entry::backlog_delivery;
 use super::model::{BacklogDelivery, HeadObservedEvidence, SETTLEABLE_STATUSES};
 use super::persistence::OwnerPublicationRevision;
 use super::persistence::owner_publication_revision;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::unsettled_claim_reason;
 use crate::app::task::{TaskPublicationPort, TaskReviewPort, TaskRunReadPort};
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
 
@@ -188,7 +188,7 @@ fn settlement_claims<'a>(
 /// the post-handoff evidence the caller's landing step checks, or checked,
 /// before the merge; see [`settlement_candidate_with_claims`].
 pub(super) fn settlement_candidate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: Task,
     carried: &BTreeSet<String>,
     pre_merge: &[ObservedEvidence],
@@ -433,7 +433,7 @@ fn refresh_handoff_with_claims(
 /// revoked handoff anticipates nothing: its claim settlement records no
 /// criterion met.
 pub(super) fn settlement_candidate_with_claims(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: Task,
     carried: &BTreeSet<String>,
     pre_merge: &[ObservedEvidence],
@@ -498,7 +498,13 @@ pub(super) fn settlement_candidate_with_claims(
             return Err(owed);
         }
     }
-    build_candidate(rt.stores().tasks(), task, claims, backlog_delivery, revoked)
+    build_candidate(
+        rt.stored().stores().tasks(),
+        task,
+        claims,
+        backlog_delivery,
+        revoked,
+    )
 }
 
 /// The task's unsettled claim as a stopped or revoked handoff that may
@@ -710,7 +716,7 @@ pub(super) fn delivers_candidate(
 /// backlog owner publication accepts only its exact published head. Any
 /// other commit on these pinned publications does not settle.
 pub(super) fn delivery_merge(
-    rt: &OrbitRuntime,
+    rt: &Run,
     candidate: &Candidate,
     merged: &[MergedPullRequest],
     authors: &OnceCell<Vec<String>>,
@@ -777,8 +783,8 @@ pub(super) fn delivery_merge(
         let refresh_from = reviewed.as_deref().unwrap_or(&proof.head);
         let verify = |head: &str| {
             orbit_engine::verify_merged_base_refresh(
-                rt.env(),
-                &rt.paths().repo_root,
+                rt.base().env(),
+                &rt.base().paths().repo_root,
                 &orbit_engine::MergedBaseRefresh {
                     published_head: head,
                     merged_head: &merged.head_sha,
@@ -814,7 +820,7 @@ pub(super) fn delivery_merge(
     Ok(matching
         .filter(|merged| {
             names_delivery(
-                &rt.settings().pr_settings().conventions.branch_name,
+                &rt.base().settings().pr_settings().conventions.branch_name,
                 merged,
                 &task.id,
             )
@@ -823,7 +829,7 @@ pub(super) fn delivery_merge(
             let authors: &[String] = if candidate.follower_prs.contains_key(&merged.pull.number) {
                 &[]
             } else {
-                authors.get_or_init(|| settlement_authors(rt.host(), &rt.paths().repo_root))
+                authors.get_or_init(|| settlement_authors(rt.host(), &rt.base().paths().repo_root))
             };
             delivers_candidate(
                 rt.stored(),
@@ -848,7 +854,7 @@ pub(super) fn delivery_merge(
 /// candidate of an accepted complete review, or a verified clean base
 /// refresh of either that candidate or the published head.
 pub(super) fn stopped_publication_mismatch(
-    rt: &OrbitRuntime,
+    rt: &Run,
     candidate: &Candidate,
     pull: &ForgePullRequest,
     base_branch: Option<&str>,
@@ -877,8 +883,8 @@ pub(super) fn stopped_publication_mismatch(
     }
     if proof.head != head_sha
         && orbit_engine::verify_refreshed_head_from_base(
-            rt.env(),
-            &rt.paths().repo_root,
+            rt.base().env(),
+            &rt.base().paths().repo_root,
             &proof.head,
             head_sha,
             &proof.base_branch,
@@ -911,7 +917,7 @@ pub(super) fn stopped_publication_mismatch(
 /// `handed_off` claim must be recovered instead. A `partial` criterion owed to
 /// evidence in `observed` does not hold.
 pub(super) fn settlement_hold(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     status: TaskStatus,
     revoked: Option<&RevokedHandoff>,

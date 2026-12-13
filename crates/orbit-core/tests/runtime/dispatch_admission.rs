@@ -346,7 +346,7 @@ fn write_files(repo: &Path, files: &[&str]) {
 /// The readiness view dispatch and ship share: no explicit tasks, the default
 /// page, and no tag filter.
 fn default_readiness(runtime: &OrbitRuntime) -> Value {
-    orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
+    orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime.run(), &[], None, 50, &[])
         .expect("workspace auto readiness")
 }
 
@@ -363,7 +363,7 @@ fn seed(runtime: &OrbitRuntime, seed: Seed<'_>) -> Task {
         }
     };
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: seed.title.to_string(),
             description: format!("Fixture task: {}", seed.title),
@@ -400,7 +400,7 @@ fn run_det(
     activity: &str,
     input: Value,
 ) -> Result<Value, orbit_engine::DispatchError> {
-    orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
+    orbit_core::test_support::EngineHost::new(runtime.run()).run_deterministic(
         activity,
         &json!({}),
         &input,
@@ -429,7 +429,7 @@ fn admitted(output: &Value) -> Vec<String> {
 fn release(runtime: &OrbitRuntime, task_id: &str) {
     for status in [TaskStatus::Review, TaskStatus::Done] {
         task::update_task_as_human(
-            runtime,
+            runtime.run(),
             task_id,
             orbit_core::app::task::TaskUpdateParams {
                 status: Some(status),
@@ -470,7 +470,7 @@ fn reserve_locks(runtime: &OrbitRuntime, task_id: &str) -> Value {
 }
 
 fn as_operator(runtime: &OrbitRuntime, tool: &str, input: Value) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_tool_with_context(
             tool,
             input,
@@ -491,7 +491,7 @@ fn ship_tasks(
     claim_token: Option<&str>,
 ) -> OrbitError {
     orbit_core::app::run::submit_ship_run(
-        runtime,
+        runtime.run(),
         orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
@@ -738,7 +738,7 @@ fn doc_duties_mints_an_admissible_locking_context() {
         include_str!("../../assets/auto_tasks/doc-duties.yaml"),
     )
     .unwrap();
-    let minted = orbit_core::app::auto_task::auto_task_mint(&rt, "doc-duties").unwrap();
+    let minted = orbit_core::app::auto_task::auto_task_mint(rt.run(), "doc-duties").unwrap();
     assert_eq!(
         minted.context_files,
         [
@@ -760,7 +760,7 @@ fn doc_duties_mints_an_admissible_locking_context() {
     // The shipped chore mints proposed and awaits approval. Approve it so the
     // drain admits it from backlog, as an approved chore does.
     task::update_task_as_human(
-        &rt,
+        rt.run(),
         &minted.id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -1182,15 +1182,20 @@ fn a_held_workspace_claim_gates_dispatch_to_its_holder() {
         assert_eq!(claim.holder, "claude");
         assert!(!claim.expires_at.is_empty());
     }
-    let resume =
-        orbit_core::app::run::submit_resume_run(&rt, "jrun-does-not-exist", Some("test"), None)
-            .expect_err("resume is gated before run lookup");
+    let resume = orbit_core::app::run::submit_resume_run(
+        rt.run(),
+        "jrun-does-not-exist",
+        Some("test"),
+        None,
+    )
+    .expect_err("resume is gated before run lookup");
     assert!(matches!(resume, OrbitError::WorkspaceClaimHeld(_)));
-    let fg =
-        |claim| orbit_core::app::run::replay_job_run_with_claim(&rt, "missing", claim).unwrap_err();
+    let fg = |claim| {
+        orbit_core::app::run::replay_job_run_with_claim(rt.run(), "missing", claim).unwrap_err()
+    };
     let bg = |claim| {
         orbit_core::app::run::submit_replay_run(
-            &rt,
+            rt.run(),
             "missing",
             None,
             claim,
@@ -1204,7 +1209,7 @@ fn a_held_workspace_claim_gates_dispatch_to_its_holder() {
         }
     }
     assert!(matches!(
-        orbit_core::app::run::replay_job_run(&rt, "missing").unwrap_err(),
+        orbit_core::app::run::replay_job_run(rt.run(), "missing").unwrap_err(),
         OrbitError::WorkspaceClaimHeld(_)
     ));
     for err in [fg(Some(token)), bg(Some(token)), ship(&rt, Some(token))] {
@@ -1220,11 +1225,11 @@ fn a_replica_refuses_foreground_and_detached_replay_before_persisting_a_run() {
     let source = running_run(&rt, "replay_fixture", json!({"task_ids": ["some-task"]}));
     let replica =
         orbit_core::runtime::with_coordination_write_owner(rt, Some("owner-machine".into()));
-    let before = orbit_core::app::run::list_job_runs(&replica, Default::default()).unwrap();
+    let before = orbit_core::app::run::list_job_runs(replica.run(), Default::default()).unwrap();
     for err in [
-        orbit_core::app::run::replay_job_run(&replica, &source).unwrap_err(),
+        orbit_core::app::run::replay_job_run(replica.run(), &source).unwrap_err(),
         orbit_core::app::run::submit_replay_run(
-            &replica,
+            replica.run(),
             &source,
             None,
             None,
@@ -1235,7 +1240,7 @@ fn a_replica_refuses_foreground_and_detached_replay_before_persisting_a_run() {
         assert!(matches!(err, OrbitError::CapabilityRefused(_)), "{err:?}");
     }
     assert_eq!(
-        orbit_core::app::run::list_job_runs(&replica, Default::default()).unwrap(),
+        orbit_core::app::run::list_job_runs(replica.run(), Default::default()).unwrap(),
         before
     );
 }
@@ -1327,7 +1332,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         git(&["add", "."]);
         git(&["commit", "-m", "seed"]);
         let task = task::add_task(
-            &rt,
+            rt.run(),
             TaskAddParams {
                 title: "Review provenance fixture".into(),
                 description: "Exercise the deterministic review gate.".into(),
@@ -1359,7 +1364,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             captured_at: Utc::now(),
             host_evidence: Vec::new(),
         };
-        let run = orbit_core::test_support::EngineHost::new(&rt)
+        let run = orbit_core::test_support::EngineHost::new(rt.run())
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
@@ -1369,7 +1374,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             )
             .unwrap();
         task::update_task_with_identity(
-            &rt,
+            rt.run(),
             &task.id,
             TaskUpdateParams {
                 job_run_id: Some(Some(run.run_id.clone())),
@@ -1426,7 +1431,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         let report_path = scratch.join(REVIEW_REPORT_ARTIFACT);
         std::fs::write(&report_path, report.to_string()).unwrap();
         orbit_core::adapter::tool_execution::run_tool(
-            &rt,
+            rt.run(),
             "orbit.task.artifact.put",
             json!({
                 "id": task.id, "model": "codex",
@@ -1435,7 +1440,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         )
         .unwrap();
         orbit_core::adapter::tool_execution::run_tool(
-            &rt,
+            rt.run(),
             "orbit.task.update",
             json!({"id": task.id, "model": "codex", "comment": "Reviewer report ready."}),
         )
@@ -1656,7 +1661,7 @@ fn sustained_host_pressure(kind: HostPressure) {
             },
             ..ToolContext::default()
         };
-        let status = orbit_core::test_support::EngineHost::new(&rt)
+        let status = orbit_core::test_support::EngineHost::new(rt.run())
             .run_tool_with_context(
                 "orbit.workflow.auto",
                 json!({
@@ -1873,7 +1878,7 @@ fn a_cpu_only_throttle_holds_qa_sweep_while_admitting_review_auto_tasks() {
     ] {
         std::fs::write(defs.join(format!("{name}.yaml")), body).unwrap();
     }
-    let mint = |name| orbit_core::app::auto_task::auto_task_mint(&rt, name).unwrap();
+    let mint = |name| orbit_core::app::auto_task::auto_task_mint(rt.run(), name).unwrap();
     let (qa_sweep, qa_full, review, curation) = (
         mint("qa-sweep"),
         mint("qa-full-sweep"),
@@ -2147,7 +2152,7 @@ fn no_drain_task_is_excluded_automatically_but_ships_explicitly() {
 
     // Removing the tag makes it admissible on the next pass.
     task::update_task_as_human(
-        &rt,
+        rt.run(),
         &held.id,
         orbit_core::app::task::TaskUpdateParams {
             tags: Some(Vec::new()),

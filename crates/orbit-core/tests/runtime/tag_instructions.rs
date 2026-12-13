@@ -74,7 +74,7 @@ impl Fixture {
 
     fn task(&self, tags: &[&str]) -> String {
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: "Tag instruction fixture".into(),
                 description: "A task whose tags select instructions.".into(),
@@ -114,7 +114,7 @@ impl Fixture {
         task: &str,
     ) -> Result<Vec<TagInstruction>, DispatchError> {
         Dispatch::tag_instructions_for_activity(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
             run,
             activity,
             &json!({ "task_id": task }),
@@ -446,8 +446,13 @@ fn experiment_suppression_applies_before_prompt_budget_on_owner() {
         actor.clone(),
     )
     .unwrap();
-    experiment::change_experiment(&fx.runtime, &created.id, ExperimentChange::Start, actor)
-        .unwrap();
+    experiment::change_experiment(
+        fx.runtime.run(),
+        &created.id,
+        ExperimentChange::Start,
+        actor,
+    )
+    .unwrap();
 
     let assign = |task_id: &str, arm_name: &str| {
         fx.runtime

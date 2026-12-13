@@ -30,7 +30,6 @@ use super::input::{
 use super::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
 use super::write_response::STORED_ARTIFACTS_KEY;
 use super::{TaskDispatchPort, TaskResidentPort, TaskResidentTicket, ToolCaller};
-use crate::OrbitRuntime;
 use crate::app::port::TaskJob;
 use crate::app::task::{self, parse_task_create_status, parse_task_status};
 use crate::app::task::{
@@ -42,6 +41,7 @@ use crate::app::task::{
     screened_task_write_response_json,
 };
 use crate::app::tool_fields::{empty_string_to_none, optional_bool_alias, parse_task_priority};
+use crate::runtime::Run;
 
 /// The CLI-only options `orbit task add` sends.
 const ADD_CLI_OPTIONS: &[&str] = &[
@@ -135,7 +135,7 @@ fn write_screen(
 /// Create a task. One a claimed worker files carries, as its first comment,
 /// the claim and run that filed it [ORB-14792].
 pub(super) fn add(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     caller: ToolCaller<'_>,
     input: &Value,
 ) -> Result<TaskWriteOutput, OrbitError> {
@@ -159,7 +159,7 @@ pub(super) fn add(
     // canonicalize against the repository root regardless of its value.
     let _ = required_string(input, &["workspace"], "workspace")?;
     let screen = write_screen(
-        runtime.env(),
+        runtime.base().env(),
         cli.is_some(),
         allows_missing_context(input)?,
         // Creation was never bound to a reservation owner.
@@ -227,7 +227,7 @@ pub(super) fn add(
 }
 
 pub(super) fn update(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     caller: ToolCaller<'_>,
     input: &Value,
     operator: bool,
@@ -269,9 +269,10 @@ pub(super) fn update(
             )?;
             let response_fields = write_response_fields(input)?;
             let mut params = task_update_params_from_input(input, Some(TaskStatus::Archived))?;
-            params.trusted_artifact_origin = runtime.artifact_origin(caller.session_context);
+            params.trusted_artifact_origin =
+                runtime.stored().artifact_origin(caller.session_context);
             let screen = write_screen(
-                runtime.env(),
+                runtime.base().env(),
                 false,
                 allows_missing_context(input)?,
                 caller.reservation_owner,
@@ -311,14 +312,15 @@ pub(super) fn update(
             let response_fields = write_response_fields(input)?;
             let note = optional_string(input, "note")?;
             let mut params = task_update_params_from_input(input, Some(TaskStatus::Done))?;
-            params.trusted_artifact_origin = runtime.artifact_origin(caller.session_context);
+            params.trusted_artifact_origin =
+                runtime.stored().artifact_origin(caller.session_context);
             params.comment = Some(match params.comment.take() {
                 Some(comment) => format!("{comment}\n\n{}", record.comment),
                 None => record.comment,
             });
             params.shortfall_acceptance = Some(record.note);
             let screen = write_screen(
-                runtime.env(),
+                runtime.base().env(),
                 false,
                 allows_missing_context(input)?,
                 caller.reservation_owner,
@@ -375,7 +377,7 @@ pub(super) fn update(
 }
 
 fn update_tool_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     caller: ToolCaller<'_>,
     input: &Value,
     operator: bool,
@@ -384,6 +386,7 @@ fn update_tool_task(
         return update_without_repilot(runtime, caller, input, operator);
     }
     runtime
+        .stored()
         .admit_operator_operation("orbit.task.repilot", caller.session_context)
         .map_err(|error| match error {
             OrbitError::CapabilityDenied(message) => {
@@ -400,7 +403,7 @@ fn update_tool_task(
         )));
     }
     if let Some(crew) = optional_string(input, "crew")?
-        && runtime.is_human_crew(Some(&crew))
+        && runtime.host().is_human_crew(Some(&crew))
     {
         return Err(OrbitError::InvalidInput(format!(
             "`repilot: true` cannot assign the task to human crew `{crew}`. Assign an agent crew before asking an operator to run `orbit task repilot {id}`."
@@ -416,6 +419,7 @@ fn update_tool_task(
     // Same reentrant task lock as decision answers and direct submission:
     // another explicit request cannot slip between this edit and its run.
     runtime
+        .stored()
         .stores()
         .tasks()
         .with_task_write_lock(&id, &mut || {
@@ -470,7 +474,7 @@ fn task_pilot_meaning_changed(task: &Task, input: &Value) -> Result<bool, OrbitE
 }
 
 fn update_without_repilot(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     caller: ToolCaller<'_>,
     input: &Value,
     operator: bool,
@@ -478,7 +482,7 @@ fn update_without_repilot(
     if let Some(options) = cli_options(input, UPDATE_CLI_OPTIONS)? {
         return cli_update(runtime, caller, input, options);
     }
-    let origin = runtime.artifact_origin(caller.session_context);
+    let origin = runtime.stored().artifact_origin(caller.session_context);
     let ToolCaller {
         agent,
         model,
@@ -491,7 +495,7 @@ fn update_without_repilot(
         .map(|value| parse_task_status("status", &value))
         .transpose()?;
     let screen = write_screen(
-        runtime.env(),
+        runtime.base().env(),
         false,
         allows_missing_context(input)?,
         reservation_owner,
@@ -504,6 +508,7 @@ fn update_without_repilot(
         // rather than treating an in-flight write as absent. The locked
         // update reads the task itself.
         let current = runtime
+            .stored()
             .stores()
             .tasks()
             .task_envelope(&id)?
@@ -548,7 +553,7 @@ fn update_without_repilot(
 /// (recorded as forced), and the status change runs as a plain lifecycle
 /// update rather than the tool's guarded transitions.
 fn cli_update(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     caller: ToolCaller<'_>,
     input: &Value,
     options: &Value,
@@ -597,7 +602,7 @@ fn cli_update(
         &id,
         params,
         &write_screen(
-            runtime.env(),
+            runtime.base().env(),
             true,
             allows_missing_context(input)?,
             reservation_owner,
@@ -635,12 +640,12 @@ fn reject_fields_for_approve(input: &Value) -> Result<(), OrbitError> {
 /// `orbit.task.artifact.put`: store a prepared artifact payload through the
 /// task update write.
 pub(super) fn artifact_put(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     caller: ToolCaller<'_>,
     input: &Value,
     operator: bool,
 ) -> Result<TaskWriteOutput, OrbitError> {
-    let origin = runtime.artifact_origin(caller.session_context);
+    let origin = runtime.stored().artifact_origin(caller.session_context);
     let id = required_string(input, &["id"], "id")?;
     let upserts = parse_artifacts(input)?;
     let stored_artifacts = stored_artifact_receipts(&upserts)?;
@@ -655,11 +660,11 @@ pub(super) fn artifact_put(
     // The shared writer classifier still refuses agent identities/envelopes;
     // labels, omitted models and operator overrides cannot erase them.
     let native_operator = operator
-        && !agent_context_declared(runtime.execution_env_policy().process_env())
+        && !agent_context_declared(runtime.base().execution_env_policy().process_env())
         && caller.session_context.transport.is_none()
         && caller.session_context.worker_invocation.is_none();
     let screen = write_screen(
-        runtime.env(),
+        runtime.base().env(),
         native_operator,
         false,
         caller.reservation_owner,
@@ -735,7 +740,7 @@ fn insert_stored_artifacts(stored_artifacts: &[Value], response: &mut Value) {
 /// the shared projection plus, only when non-empty, the write's
 /// `warnings` and `context_files_unverified` selectors.
 fn screened_write_response(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     written: &ScreenedTaskWrite,
     fields: Option<&TaskFieldProjection>,
 ) -> Result<TaskWriteOutput, OrbitError> {

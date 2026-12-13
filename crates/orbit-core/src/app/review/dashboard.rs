@@ -78,7 +78,11 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
                 &format!("dashboard-approve:{handoff_id}:{request_id}"),
             ),
             PreparedWrite::Retry { request } => ReviewLandingDispatch(runtime)
-                .retry_handoff_as_operator(&runtime.workspace_id()?, &request, OPERATOR_ACTOR)
+                .retry_handoff_as_operator(
+                    &runtime.base().workspace_id()?,
+                    &request,
+                    OPERATOR_ACTOR,
+                )
                 .map(|(response, _)| response),
             PreparedWrite::Revoke {
                 handoff_id,

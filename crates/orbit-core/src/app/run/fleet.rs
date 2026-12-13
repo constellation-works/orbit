@@ -1,7 +1,8 @@
 //! Bounded reads across the workspaces of a single app command.
 
+use crate::Core;
 use crate::fan_out::{available_workers, fan_out};
-use crate::{Core, OrbitRuntime};
+use crate::runtime::Run;
 
 /// Upper bound on the scoped threads one fleet request fans out to.
 /// Each workspace read is independent (its own runtime and store), so the
@@ -13,7 +14,7 @@ const MAX_FLEET_READERS: usize = 8;
 pub(super) fn read<T: Send>(
     first: &Core,
     others: &[&Core],
-    query: impl Fn(&OrbitRuntime) -> T + Sync,
+    query: impl Fn(&Run) -> T + Sync,
 ) -> Vec<T> {
     let cores = std::iter::once(first)
         .chain(others.iter().copied())

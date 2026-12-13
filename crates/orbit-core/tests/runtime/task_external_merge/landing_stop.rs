@@ -69,7 +69,7 @@ fn stopped_with_run(extra_config: &str, answer: MergeabilityAnswer) -> (Fixture,
 }
 
 fn append(fx: &Fixture, task: &str, entries: Vec<TaskHistoryEntry>) {
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -134,7 +134,7 @@ fn spent_repairs(fx: &Fixture, task: &str, count: u32) {
 }
 
 fn owner_pass(fx: &Fixture) -> Vec<String> {
-    task::land_completion_authorized_tasks(&fx.runtime)
+    task::land_completion_authorized_tasks(fx.runtime.run())
         .unwrap()
         .into_iter()
         .map(|landing| landing.task_id)
@@ -156,7 +156,7 @@ fn the_holder(fx: &Fixture) -> Task {
 }
 
 fn requests(fx: &Fixture, task: &str) -> Vec<DecisionRequest> {
-    task::get_task_decision_requests(&fx.runtime, task).unwrap()
+    task::get_task_decision_requests(fx.runtime.run(), task).unwrap()
 }
 
 fn open_requests(fx: &Fixture, task: &str) -> Vec<DecisionRequest> {
@@ -329,7 +329,7 @@ fn a_capped_or_expired_request_is_raised_again_on_the_same_holder() {
     let capped = (0..5)
         .map(|index| {
             let id = task::add_task(
-                &fx.runtime,
+                fx.runtime.run(),
                 TaskAddParams {
                     title: format!("Earlier stop {index}"),
                     description: "Holds an earlier decision.".into(),
@@ -341,7 +341,7 @@ fn a_capped_or_expired_request_is_raised_again_on_the_same_holder() {
             .unwrap()
             .id;
             task::raise_agent_decision_request(
-                &fx.runtime,
+                fx.runtime.run(),
                 AgentDecisionRaise {
                     task_id: id,
                     question: format!("Earlier question {index}?"),
@@ -768,7 +768,7 @@ fn pressing_the_repair_on_a_succeeded_publication_starts_the_source_repair() {
         head_sha: Some(published.head.clone()),
         detail: "pull request #17 conflicts with its base".into(),
     };
-    orbit_core::test_support::EngineHost::new(rt)
+    orbit_core::test_support::EngineHost::new(rt.run())
         .apply_task_automation_update(
             &published.task,
             TaskAutomationUpdate {
@@ -784,7 +784,7 @@ fn pressing_the_repair_on_a_succeeded_publication_starts_the_source_repair() {
             },
         )
         .unwrap();
-    task::land_completion_authorized_tasks(rt).unwrap();
+    task::land_completion_authorized_tasks(rt.run()).unwrap();
 
     let holders = task::list_tasks(rt.stored())
         .unwrap()
@@ -794,7 +794,7 @@ fn pressing_the_repair_on_a_succeeded_publication_starts_the_source_repair() {
     let [holder] = holders.as_slice() else {
         panic!("one holder expected: {holders:?}");
     };
-    let open = task::get_task_decision_requests(rt, &holder.id)
+    let open = task::get_task_decision_requests(rt.run(), &holder.id)
         .unwrap()
         .into_iter()
         .filter(|request| request.state == DecisionRequestState::Open)

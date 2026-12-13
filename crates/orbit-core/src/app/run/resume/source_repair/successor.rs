@@ -7,6 +7,7 @@ use crate::app::task;
 use crate::app::task::FinalRecoveryOutcome;
 use crate::app::task::RetainedCandidate;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The newest runs carrying the task read to find every binding between the
@@ -57,12 +58,12 @@ pub(super) fn repairable_published_source(
 /// replacement that produced no candidate or publication; the digest
 /// covers them all, so a later change to any member invalidates it.
 pub(super) fn observe_source_successor(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: &JobRun,
     task: &Task,
     admitted: Option<&str>,
 ) -> Result<SourceRepairSuccessor, OrbitError> {
-    if !rt.task_run_is_local(task) {
+    if !rt.stored().task_run_is_local(task) {
         return Err(refuse("newer task binding belongs to another machine"));
     }
     let id = task
@@ -216,7 +217,7 @@ fn successor_chain(
 /// One newer binding's acknowledged evidence, or the reason it cannot be
 /// set aside.
 pub(super) fn observe_successor_member(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: &JobRun,
     task: &Task,
     successor: &JobRun,
@@ -234,7 +235,12 @@ pub(super) fn observe_successor_member(
         || successor.input.as_ref().is_none_or(|i| {
             i["claimed"] == true || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
         })
-        || rt.stores().jobs().local_pull_for_run(id)?.is_some()
+        || rt
+            .stored()
+            .stores()
+            .jobs()
+            .local_pull_for_run(id)?
+            .is_some()
     {
         return Err(refuse(
             "newer binding must be a conclusively stopped cancelled, failed or held owner-local replacement",
@@ -262,7 +268,7 @@ pub(super) fn observe_successor_member(
     if failed && super::adoption_conflict::is_blocked_adoption_conflict_handoff(&state) {
         let definition = source_repair_definition(rt.host(), successor)?;
         super::adoption_conflict::authenticate_blocked_adoption_conflict(
-            rt.host(),
+            rt.host().stored(),
             successor,
             task,
             &state,
@@ -364,7 +370,7 @@ pub(super) fn observe_successor_member(
     let rows = crate::runtime::list_v2_audit_events(
         rt.stored(),
         orbit_store::contract::V2AuditEventFilter {
-            workspace_id: rt.workspace_id()?,
+            workspace_id: rt.base().workspace_id()?,
             run_id: Some(id.into()),
             source: Some("v2_envelope".into()),
             body_kinds: vec!["step_started".into()],
@@ -419,7 +425,7 @@ pub(super) fn observe_successor_member(
 }
 
 pub(super) fn source_successor_unchanged(
-    rt: &OrbitRuntime,
+    rt: &Run,
     binding: &SourceRepairBinding,
     admitted_run_id: &str,
 ) -> Result<bool, OrbitError> {

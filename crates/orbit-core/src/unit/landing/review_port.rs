@@ -1,5 +1,5 @@
 //! Landing's adapter for the review-owned dispatch port.
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
-pub(crate) struct ReviewPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct ReviewPort<'a>(pub(crate) &'a Run);

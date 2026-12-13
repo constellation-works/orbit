@@ -63,8 +63,9 @@ fn toggle_denies_a_caller_without_operator_capability() {
                 assert_eq!(saved.description, params.description);
                 assert_eq!(saved.dedupe, params.dedupe);
 
-                let expected = orbit_core::app::auto_task::auto_task_add(&fixture.runtime, params)
-                    .unwrap_err();
+                let expected =
+                    orbit_core::app::auto_task::auto_task_add(fixture.runtime.run(), params)
+                        .unwrap_err();
                 let refused = operator.send("POST", create_url, request);
                 assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
                 assert_eq!(
@@ -125,7 +126,7 @@ fn require_localhost_origin_rejects_prefix_match() {
                     .unwrap();
                 assert_eq!(response.status(), StatusCode::FORBIDDEN);
                 assert_eq!(
-                    orbit_core::app::run::show_job_run(&fixture.runtime, &run.run_id)
+                    orbit_core::app::run::show_job_run(fixture.runtime.run(), &run.run_id)
                         .unwrap()
                         .state,
                     JobRunState::Pending
@@ -303,7 +304,7 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                 let runtime = Arc::new(fixture.runtime.clone());
                 let run = fixture.seed_run(run_id, "task_pr_pipeline", JobRunState::Pending);
                 let task = task::add_task(
-                    &runtime,
+                    runtime.run(),
                     TaskAddParams {
                         title: "dashboard cancelled task".into(),
                         description: "candidate should remain available".into(),
@@ -318,7 +319,7 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                 )
                 .expect("create task");
                 task::update_task_as_human(
-                    &runtime,
+                    runtime.run(),
                     &task.id,
                     TaskUpdateParams {
                         status: Some(TaskStatus::InProgress),
@@ -520,7 +521,7 @@ fn force_cancel_exposes_stopped_and_unstopped_local_children() {
                     .contains("could not confirm")
             );
             assert_eq!(
-                orbit_core::app::run::show_job_run(&runtime, &failed.run_id)
+                orbit_core::app::run::show_job_run(runtime.run(), &failed.run_id)
                     .unwrap()
                     .state
                     .to_string(),

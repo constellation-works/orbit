@@ -42,7 +42,7 @@ fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], status: TaskStatus) 
     );
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
@@ -59,7 +59,7 @@ fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], status: TaskStatus) 
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -108,7 +108,7 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
 
 fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
     orbit_core::app::run::submit_ship_run(
-        runtime,
+        runtime.run(),
         orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
@@ -153,7 +153,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
     assert_eq!(skipped["detail"], wait, "{discovered}");
 
     let drain = running_run(&linux, "workspace_auto_pipeline", json!({}));
-    let wave = orbit_core::test_support::EngineHost::new(&linux)
+    let wave = orbit_core::test_support::EngineHost::new(linux.run())
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -182,7 +182,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
     assert_eq!(waiting.detail.as_deref(), Some(wait));
 
     let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&linux, &[], None, 50, &[])
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(linux.run(), &[], None, 50, &[])
             .unwrap();
     let entry = readiness["tasks"]
         .as_array()
@@ -193,7 +193,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
     assert_eq!(entry["eligible"], false, "{readiness}");
     assert_eq!(entry["reason"], "host_os_mismatch", "{readiness}");
     assert_eq!(entry["detail"], wait, "{readiness}");
-    let warning = task::host_os_backlog_warning(&linux).expect("a drain start warns");
+    let warning = task::host_os_backlog_warning(linux.run()).expect("a drain start warns");
     assert!(warning.contains(&format!("{} {wait}", mac.id)), "{warning}");
 
     let refused = ship(&linux, &mac.id);
@@ -221,7 +221,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
         admitted(&backlog(&mac_host)),
         vec![mac.id, either.id, anywhere.id]
     );
-    assert!(task::host_os_backlog_warning(&mac_host).is_none());
+    assert!(task::host_os_backlog_warning(mac_host.run()).is_none());
 }
 
 /// Retagging a backlog task applies at its next admission; the retag write on a
@@ -241,7 +241,7 @@ fn retagging_applies_at_the_next_admission_and_a_retag_leaves_a_running_task_unt
 
     for id in [&queued.id, &running.id] {
         orbit_core::adapter::tool_execution::run_tool(
-            &linux,
+            linux.run(),
             "orbit.task.update",
             json!({"id": id, "tags": ["ci-failure-sweep", "os:macos"], "model": "codex"}),
         )
@@ -274,7 +274,7 @@ fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
     let (root, runtime) = runtime_on(HostOs::Linux);
     let workspace = root.path().join("repo").to_string_lossy().into_owned();
     let add = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.task.add",
         json!({
             "title": "Typo", "description": "Fixture.", "tags": ["os:mac"],
@@ -295,7 +295,7 @@ fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
 
     let valid = task(&runtime, "valid", &["os:linux"], TaskStatus::Backlog);
     let update = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.task.update",
         json!({"id": valid.id, "tags": ["os:linux", "os:osx"], "model": "codex",
                 "workspace": workspace}),

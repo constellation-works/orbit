@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::template::sync_retires_routine;
-use crate::OrbitRuntime;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 pub use orbit_automation::routines::loader::{
     LoadedRoutine, RetiredRoutine, RoutineCatalogLookup, RoutineCollection, RoutineLoadError,
@@ -47,14 +47,14 @@ const REPLICA_LOCAL_ROUTINE_JOBS: &[&str] =
 #[derive(Default)]
 pub struct DiscoveredWorkspaces {
     /// Active, openable owner checkouts with their runtimes.
-    pub entries: Vec<(Workspace, OrbitRuntime)>,
+    pub entries: Vec<(Workspace, Run)>,
     /// Registered workspaces that could not be opened.
     pub errors: Vec<RoutineLoadError>,
     /// Active replica checkouts. The sweep delivers the pull settlements
     /// their follower drains recorded and fires only their replica-local
     /// routines (`runs_in_replica`); no other routine, auto-task
     /// or task recovery runs in them.
-    pub replicas: Vec<(Workspace, OrbitRuntime)>,
+    pub replicas: Vec<(Workspace, Run)>,
     /// Registered workspaces not opened because this tick exhausted its budget.
     pub skipped_workspaces: Vec<String>,
 }
@@ -62,9 +62,9 @@ pub struct DiscoveredWorkspaces {
 impl DiscoveredWorkspaces {
     /// One selected checkout as the whole discovery scope, placed by its own
     /// role: a replica checkout contributes only its replica-local routines.
-    pub(crate) fn single_checkout(workspace: Workspace, runtime: OrbitRuntime) -> Self {
+    pub(crate) fn single_checkout(workspace: Workspace, runtime: Run) -> Self {
         let checkout = vec![(workspace, runtime)];
-        if checkout[0].1.role().is_replica() {
+        if checkout[0].1.base().role().is_replica() {
             Self {
                 replicas: checkout,
                 ..Self::default()
@@ -212,12 +212,13 @@ pub(crate) fn collect_host_routines_across(groups: &[&DiscoveredWorkspaces]) -> 
         .flat_map(|discovered| discovered.replicas.iter())
         .map(|(workspace, runtime)| {
             let owner = runtime
+                .base()
                 .role()
                 .replica_owner()
                 .map(str::to_owned)
                 .or_else(|| workspace.owner_machine_id.clone())
                 .unwrap_or_else(|| "its owner".to_string());
-            (runtime.shared_root(), owner)
+            (runtime.base().shared_root(), owner)
         })
         .collect();
     let mut owner_only = Vec::new();
@@ -335,13 +336,13 @@ pub fn declares_any_routine_name(orbit_dir: &Path, names: &BTreeSet<String>) -> 
             .any(|name| names.contains(name))
 }
 
-fn collect_routines(workspaces: &[&(Workspace, OrbitRuntime)]) -> RoutineCollection {
+fn collect_routines(workspaces: &[&(Workspace, Run)]) -> RoutineCollection {
     let job_names_by_root = preload_job_execution_names(workspaces);
     let sources = workspaces
         .iter()
         .map(|(workspace, runtime)| RoutineSource {
             workspace: workspace.name.clone(),
-            orbit_dir: runtime.shared_root(),
+            orbit_dir: runtime.base().shared_root(),
         })
         .collect::<Vec<_>>();
     let plugin_states = workspace_plugin_states(workspaces);
@@ -368,14 +369,14 @@ fn discovered_routines_dir(orbit_dir: &Path) -> PathBuf {
 
 /// Plugin installs are host-local, but each workspace narrows them with its
 /// own `[plugin_enablement]` toggles, so the active set is per workspace.
-fn workspace_plugin_states(workspaces: &[&(Workspace, OrbitRuntime)]) -> Vec<WorkspacePluginState> {
+fn workspace_plugin_states(workspaces: &[&(Workspace, Run)]) -> Vec<WorkspacePluginState> {
     workspaces
         .iter()
         .map(|(workspace, runtime)| {
-            let load = runtime.plugin_load();
+            let load = runtime.host().plugin_load();
             WorkspacePluginState {
                 workspace: workspace.name.clone(),
-                routines_dir: discovered_routines_dir(&runtime.shared_root()),
+                routines_dir: discovered_routines_dir(&runtime.base().shared_root()),
                 active: load
                     .active()
                     .map(|plugin| plugin.namespace().to_string())
@@ -513,7 +514,7 @@ fn membership_share_key(runtime: &Host) -> (PathBuf, Option<PathBuf>, Vec<PathBu
 }
 
 fn preload_job_execution_names(
-    workspaces: &[&(Workspace, OrbitRuntime)],
+    workspaces: &[&(Workspace, Run)],
 ) -> BTreeMap<PathBuf, std::rc::Rc<crate::app::run::V2JobExecutionMembership>> {
     let mut job_names_by_root = BTreeMap::new();
     let mut shared: BTreeMap<
@@ -530,7 +531,7 @@ fn preload_job_execution_names(
             })
             .clone();
         job_names_by_root
-            .entry(runtime.shared_root())
+            .entry(runtime.base().shared_root())
             .or_insert(membership);
     }
     job_names_by_root

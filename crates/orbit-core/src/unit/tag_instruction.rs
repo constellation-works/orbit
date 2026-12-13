@@ -18,9 +18,9 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::run_input::singular_task_id_from_input;
 
 // Compatibility shim: the commit-pinned readers moved to
@@ -216,7 +216,7 @@ pub(crate) fn pilot_notes_for_activity(
 /// receipt's capture; every other run resolves this host's mapping, with
 /// workspace files read at the run's base revision.
 pub(crate) fn tag_instructions_for_activity(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     activity_name: &str,
     input: &Value,
@@ -354,8 +354,8 @@ fn resolve_tag_instruction(
 /// The receipt's capture when this process executes a claimed leaf. A
 /// leaf whose admission is unreadable, or whose older owner captured
 /// nothing, resolves on this replica instead and says so.
-pub(crate) fn claimed_tag_instructions(rt: &OrbitRuntime) -> Option<CapturedTagInstructions> {
-    if !rt.role().is_worker() {
+pub(crate) fn claimed_tag_instructions(rt: &Run) -> Option<CapturedTagInstructions> {
+    if !rt.base().role().is_worker() {
         return None;
     }
     let captured = crate::app::run::current_claimed_leaf(rt).map(|leaf| {

@@ -11,8 +11,94 @@ use orbit_types::tool::ToolSessionContext;
 use super::exec::tool_exec::CapabilityEnforcement;
 use crate::RuntimeKernel;
 use crate::base::policy::{DECISION_DIGEST_OPERATION_ID, DECISION_SUBMIT_OPERATION_ID};
+use crate::host::Host;
+use crate::stored::Stored;
 
 impl RuntimeKernel {
+    pub fn authorize_tool_operation(
+        &self,
+        tool_name: &str,
+        session_context: &ToolSessionContext,
+        capability_enforcement: CapabilityEnforcement,
+    ) -> Result<(), OrbitError> {
+        self.host()
+            .authorize_tool_operation(tool_name, session_context, capability_enforcement)
+    }
+
+    /// Refuse a caller without the operation, leaving the success row to the
+    /// handler that records its own decision. A denial is still recorded.
+    pub fn refuse_tool_operation(
+        &self,
+        tool_name: &str,
+        session_context: &ToolSessionContext,
+        capability_enforcement: CapabilityEnforcement,
+    ) -> Result<(), OrbitError> {
+        self.authorize_tool_operation_recording(
+            tool_name,
+            session_context,
+            capability_enforcement,
+            false,
+            None,
+        )
+    }
+
+    pub fn record_activity_tool_policy_denial(
+        &self,
+        name: &str,
+        reason: &str,
+        session: &ToolSessionContext,
+        enforcement: CapabilityEnforcement,
+    ) {
+        self.stored()
+            .record_activity_tool_policy_denial(name, reason, session, enforcement)
+    }
+
+    pub(crate) fn authorize_tool_operation_recording(
+        &self,
+        tool_name: &str,
+        session_context: &ToolSessionContext,
+        capability_enforcement: CapabilityEnforcement,
+        record_success: bool,
+        act_target: Option<&str>,
+    ) -> Result<(), OrbitError> {
+        self.host().authorize_tool_operation_recording(
+            tool_name,
+            session_context,
+            capability_enforcement,
+            record_success,
+            act_target,
+        )
+    }
+}
+
+impl Stored {
+    /// Keep activity-policy refusals queryable through the same authorization
+    /// predicate as capability refusals, including tools with no governed row.
+    pub fn record_activity_tool_policy_denial(
+        &self,
+        name: &str,
+        reason: &str,
+        session: &ToolSessionContext,
+        enforcement: CapabilityEnforcement,
+    ) {
+        let envelope = match enforcement {
+            CapabilityEnforcement::Enforce if session.worker_invocation.is_none() => {
+                CallerEnvelope::from_process_env(self.base().env(), session)
+            }
+            _ => CallerEnvelope::mcp_session(session),
+        };
+        self.record_authorization_event(
+            name,
+            OperationSurface::Tool,
+            &CallerCapabilities::resolve(&envelope),
+            AuditEventStatus::Denied,
+            Some(reason.to_string()),
+            session.trace_id.as_deref(),
+        );
+    }
+}
+
+impl Host {
     /// Authorize a governed tool call.
     ///
     /// Called from `run_tool_with_context`, which every tool caller
@@ -36,48 +122,6 @@ impl RuntimeKernel {
             true,
             None,
         )
-    }
-
-    /// Refuse a caller without the operation, leaving the success row to the
-    /// handler that records its own decision. A denial is still recorded.
-    pub fn refuse_tool_operation(
-        &self,
-        tool_name: &str,
-        session_context: &ToolSessionContext,
-        capability_enforcement: CapabilityEnforcement,
-    ) -> Result<(), OrbitError> {
-        self.authorize_tool_operation_recording(
-            tool_name,
-            session_context,
-            capability_enforcement,
-            false,
-            None,
-        )
-    }
-
-    /// Keep activity-policy refusals queryable through the same authorization
-    /// predicate as capability refusals, including tools with no governed row.
-    pub fn record_activity_tool_policy_denial(
-        &self,
-        name: &str,
-        reason: &str,
-        session: &ToolSessionContext,
-        enforcement: CapabilityEnforcement,
-    ) {
-        let envelope = match enforcement {
-            CapabilityEnforcement::Enforce if session.worker_invocation.is_none() => {
-                CallerEnvelope::from_process_env(self.env(), session)
-            }
-            _ => CallerEnvelope::mcp_session(session),
-        };
-        self.record_authorization_event(
-            name,
-            OperationSurface::Tool,
-            &CallerCapabilities::resolve(&envelope),
-            AuditEventStatus::Denied,
-            Some(reason.to_string()),
-            session.trace_id.as_deref(),
-        );
     }
 
     pub(crate) fn authorize_tool_operation_recording(
@@ -124,8 +168,8 @@ impl RuntimeKernel {
             ) && session_context.worker_invocation.is_none()))
             && matches!(
                 orbit_tools::plugin::resolve_plugin_callback_session(
-                    self.env(),
-                    &self.global_root()
+                    self.base().env(),
+                    &self.base().global_root()
                 )?,
                 orbit_tools::plugin::CallbackResolution::Identified(_)
             )
@@ -139,11 +183,12 @@ impl RuntimeKernel {
         };
         let envelope = match capability_enforcement {
             CapabilityEnforcement::Enforce => {
-                CallerEnvelope::from_process_env(self.env(), session_context)
+                CallerEnvelope::from_process_env(self.base().env(), session_context)
             }
             CapabilityEnforcement::McpSessionOnly => CallerEnvelope::mcp_session(session_context),
         };
-        self.decide_recording(operation, envelope, record_success, act_target)
+        self.stored()
+            .decide_recording(operation, envelope, record_success, act_target)
             .map_err(|error| {
                 if plugin_raise {
                     OrbitError::decision_refused(

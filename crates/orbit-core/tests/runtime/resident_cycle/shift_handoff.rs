@@ -38,7 +38,7 @@ fn ask(fx: &Fixture, title: &str) -> (String, String) {
         ..Default::default()
     });
     let request = orbit_core::adapter::tool_execution::run_tool(
-        &fx.runtime,
+        fx.runtime.run(),
         "orbit.decision.raise",
         json!({
             "task_id": holder,
@@ -56,7 +56,7 @@ fn ask(fx: &Fixture, title: &str) -> (String, String) {
 
 fn answer(fx: &Fixture, request: &str) {
     task::answer_decision_request_as_human(
-        &fx.runtime,
+        fx.runtime.run(),
         request,
         "1",
         None,
@@ -128,7 +128,8 @@ fn routine_shift_handoff_closes_and_wakes_its_successor() {
     fx.finish_cycle(&run);
     answer(&fx, &resolved_request);
 
-    let expired = resident::expire_resident_mandates_past_deadline(&fx.runtime, deadline).unwrap();
+    let expired =
+        resident::expire_resident_mandates_past_deadline(fx.runtime.run(), deadline).unwrap();
     assert_eq!(expired.as_slice(), std::slice::from_ref(&previous));
     let assignment = task::get_task(fx.runtime.stored(), &previous).unwrap();
     assert_eq!(assignment.status, TaskStatus::Archived);
@@ -229,7 +230,7 @@ fn exceptional_shift_handoffs_wait_in_review() {
         }),
     );
     fx.finish_cycle(&run);
-    resident::expire_resident_mandates_past_deadline(&fx.runtime, deadline).unwrap();
+    resident::expire_resident_mandates_past_deadline(fx.runtime.run(), deadline).unwrap();
     assert_eq!(
         task::get_task(fx.runtime.stored(), &blocked)
             .unwrap()
@@ -241,7 +242,7 @@ fn exceptional_shift_handoffs_wait_in_review() {
     let run = fx.cycle_run(&incomplete, "incomplete-cycle");
     fx.begin_cycle(&run, now);
     // Expiry with a live cycle waits for finalize to write its checkpoint.
-    resident::expire_resident_mandates_past_deadline(&fx.runtime, deadline).unwrap();
+    resident::expire_resident_mandates_past_deadline(fx.runtime.run(), deadline).unwrap();
     assert_eq!(
         task::get_task(fx.runtime.stored(), &incomplete)
             .unwrap()

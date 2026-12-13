@@ -6,9 +6,9 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::crew_allowlist_names_from_input;
 use crate::unit::admission::PassError;
@@ -398,10 +398,7 @@ fn json_u32(value: &Value) -> Option<u32> {
     }
 }
 
-pub(super) fn live_leaf_runs(
-    runtime: &OrbitRuntime,
-    action: &str,
-) -> Result<Vec<LiveLeafRun>, PassError> {
+pub(super) fn live_leaf_runs(runtime: &Run, action: &str) -> Result<Vec<LiveLeafRun>, PassError> {
     // Reconcile first, unscoped: occupancy now counts every live leaf
     // definition (`task_pr_pipeline`, `task_local_pipeline`, and the claimed
     // pair), not just wrappers. One orphaned `running` row — a worker killed

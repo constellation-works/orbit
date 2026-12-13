@@ -139,7 +139,7 @@ fn process_actor_is_used_for_task_attribution() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Process actor attribution fixture".into(),
             ..Default::default()

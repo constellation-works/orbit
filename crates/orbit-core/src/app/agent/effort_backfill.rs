@@ -10,7 +10,7 @@ use orbit_store::migrate::dispatch_effort;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub use orbit_store::migrate::dispatch_effort::DispatchEffortBackfill;
@@ -149,9 +149,7 @@ pub(crate) fn backfill_dispatch_effort(rt: &Stored) -> Result<DispatchEffortBack
 /// that crew with its model. A leaf this host
 /// holds no matching record of is counted and nothing is sent. Changes
 /// nothing on this host; running it again records nothing new.
-pub fn backfill_claimed_leaf_effort(
-    rt: &OrbitRuntime,
-) -> Result<ClaimedEffortBackfill, OrbitError> {
+pub fn backfill_claimed_leaf_effort(rt: &Run) -> Result<ClaimedEffortBackfill, OrbitError> {
     let transport = rt.drain_owner_transport().cloned().ok_or_else(|| {
         OrbitError::InvalidInput(
             "this runtime has no federated owner route; register the owner with \
@@ -159,7 +157,7 @@ pub fn backfill_claimed_leaf_effort(
                 .into(),
         )
     })?;
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     let mut report = ClaimedEffortBackfill {
         workspace: jobs.workspace_id().to_string(),
         ..ClaimedEffortBackfill::default()

@@ -99,7 +99,7 @@ impl Fixture {
         };
         let response =
             orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-                &self.runtime,
+                self.runtime.run(),
                 "orbit.attention",
                 json!({"kind": "drain_breaker_open"}),
                 None,
@@ -199,7 +199,7 @@ fn a_pause_after_a_hand_start_does_not_reopen_the_closed_breaker() {
         fixture.intent_paused(Utc::now() + Duration::seconds(2));
         assert!(fixture.breaker_items().is_empty());
         let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &[],
             None,
             50,
@@ -214,7 +214,7 @@ fn a_pause_after_a_hand_start_does_not_reopen_the_closed_breaker() {
             .find(|probe| probe.name == "standing-drain")
             .unwrap();
         let rows = probe.run(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &orbit_common::Env::capture(),
             false,
             &super::attention_host_health::NoHost,
@@ -269,7 +269,7 @@ fn stop_returns_persisted_last_started_at_cutoff() {
     assert!(hand_start.last_started_at.is_some());
 
     let stopped = orbit_core::app::run::stop_workspace_auto_admissions(
-        &fixture.runtime,
+        fixture.runtime.run(),
         orbit_core::app::run::DrainAdmissionsStopRequest {
             actor: "cli",
             source: "cli",

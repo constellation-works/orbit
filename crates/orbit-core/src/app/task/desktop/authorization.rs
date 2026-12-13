@@ -8,11 +8,11 @@ use orbit_types::tool::ToolSessionContext;
 
 use super::execution::desktop_foreign_execution;
 use super::validation::{criteria, invalid};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ensure_status_change_allowed;
 use crate::app::task::{TaskRunReadPort, TaskUpdateParams};
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 fn desktop_tool_allowed(session: &ToolSessionContext, name: &str) -> Result<(), OrbitError> {
@@ -62,7 +62,7 @@ pub(super) fn desktop_ship_allowed(
 }
 
 pub(super) fn desktop_status_allowed(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     target: TaskStatus,
     session: &ToolSessionContext,
@@ -82,11 +82,11 @@ pub(super) fn desktop_status_allowed(
 }
 
 pub(super) fn desktop_completion_allowed(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     session: &ToolSessionContext,
 ) -> Result<(), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     authorize(
         &DESKTOP_TASK_COMPLETE,
         &CallerCapabilities::resolve(&CallerEnvelope::mcp_session(session)),
@@ -107,7 +107,7 @@ pub(super) fn desktop_completion_allowed(
 
 /// This machine's own linked run, and every child it dispatched, must
 /// have stopped.
-fn desktop_local_runs_stopped(rt: &OrbitRuntime, task: &Task) -> Result<(), OrbitError> {
+fn desktop_local_runs_stopped(rt: &Run, task: &Task) -> Result<(), OrbitError> {
     let mut pending = task.job_run_id.clone().into_iter().collect::<Vec<_>>();
     let mut visited = std::collections::HashSet::new();
     while let Some(run_id) = pending.pop() {

@@ -459,7 +459,7 @@ impl CleanLeaf {
         let base = prepare_clean_owner(&pair, &task);
         if !tags.is_empty() {
             orbit_core::app::task::update_task_as_human(
-                &pair.wire.owner,
+                pair.wire.owner.run(),
                 &task,
                 orbit_core::app::task::TaskUpdateParams {
                     tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
@@ -471,7 +471,7 @@ impl CleanLeaf {
         }
         if !evidence.artifacts.is_empty() {
             orbit_core::app::task::update_task_as_human(
-                &pair.wire.owner,
+                pair.wire.owner.run(),
                 &task,
                 orbit_core::app::task::TaskUpdateParams {
                     upsert_artifacts: evidence.artifacts.to_vec(),
@@ -555,12 +555,12 @@ impl CleanLeaf {
         );
         let report = if already_landed {
             let task = RunLifecycle::get_task(
-                &orbit_core::test_support::EngineHost::new(&fixture.bound),
+                &orbit_core::test_support::EngineHost::new(fixture.bound.run()),
                 &fixture.task,
             )
             .unwrap();
             let comments = RunLifecycle::get_task_comments(
-                &orbit_core::test_support::EngineHost::new(&fixture.bound),
+                &orbit_core::test_support::EngineHost::new(fixture.bound.run()),
                 &fixture.task,
             )
             .unwrap();
@@ -619,7 +619,7 @@ impl CleanLeaf {
 
     pub(crate) fn assert_bulk_evidence_exceeds_ceiling(&self) {
         let error = RunLifecycle::get_task_artifacts(
-            &orbit_core::test_support::EngineHost::new(&self.bound),
+            &orbit_core::test_support::EngineHost::new(self.bound.run()),
             &self.task,
         )
         .expect_err("ORB-16120: former bulk evidence read must overflow the unchanged MCP ceiling");
@@ -667,14 +667,14 @@ impl CleanLeaf {
     }
 
     pub(crate) fn attach(&self, path: &str, value: Value) {
-        orbit_core::test_support::EngineHost::new(&self.bound)
+        orbit_core::test_support::EngineHost::new(self.bound.run())
             .attach_claim_validation_log(path, serde_json::to_vec(&value).unwrap())
             .unwrap();
     }
 
     pub(crate) fn action(&self, action: &str, input: &Value) -> Value {
         if action == "review_gate_admit" {
-            orbit_core::test_support::EngineHost::new(&self.bound)
+            orbit_core::test_support::EngineHost::new(self.bound.run())
                 .run_deterministic(action, &json!({}), input, ToolContext::default())
                 .unwrap()
         } else {
@@ -807,7 +807,7 @@ impl CleanLeaf {
             input,
             &self.leaf,
             audit,
-            &orbit_core::test_support::EngineHost::new(&self.bound),
+            &orbit_core::test_support::EngineHost::new(self.bound.run()),
             Some(&resume),
         )
     }
@@ -893,7 +893,7 @@ impl CleanLeaf {
     /// The commands the owner holds a passing log for.
     pub(crate) fn owner_validated_commands(&self, handoff: &TaskHandoff) -> Vec<String> {
         let artifacts = RunLifecycle::get_task_artifacts(
-            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
+            &orbit_core::test_support::EngineHost::new(self.pair.wire.owner.run()),
             &self.task,
         )
         .unwrap();
@@ -920,7 +920,7 @@ impl CleanLeaf {
             "a refused leaf records no handoff"
         );
         let artifacts = RunLifecycle::get_task_artifacts(
-            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
+            &orbit_core::test_support::EngineHost::new(self.pair.wire.owner.run()),
             &self.task,
         )
         .unwrap();
@@ -1004,7 +1004,7 @@ impl CleanLeaf {
     /// Every artifact the owner holds for this leaf's task.
     pub(crate) fn owner_artifacts(&self) -> Vec<TaskArtifact> {
         RunLifecycle::get_task_artifacts(
-            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
+            &orbit_core::test_support::EngineHost::new(self.pair.wire.owner.run()),
             &self.task,
         )
         .unwrap()
@@ -1017,7 +1017,7 @@ pub(crate) fn engine_action(
     input: &Value,
 ) -> Result<Value, OrbitError> {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host),
+        &orbit_core::test_support::EngineHost::new(host.run()),
         action,
         &json!({}),
         input,

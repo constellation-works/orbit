@@ -208,7 +208,7 @@ pub(super) fn reserve_step(
         diagnostic: None,
     };
     Recovery::checkpoint_auto_task_step(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         run,
         step,
         &record,
@@ -230,7 +230,7 @@ pub(super) fn observe_step(
     auto_task: &str,
 ) -> orbit_engine::AutoTaskObservation {
     Recovery::observe_auto_task_step(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         run,
         &AutoTaskStepRequest {
             step_id: step.into(),
@@ -288,7 +288,7 @@ pub(super) fn complete_with_evidence(
         "artifacts": [{"path": "report.json", "sha256": orbit_common::security::release::sha256_hex(report.as_bytes())}],
     });
     task::force_update_task_with_identity(
-        runtime,
+        runtime.run(),
         child,
         TaskUpdateParams {
             job_run_id: Some(Some(execution.run_id.clone())),
@@ -303,7 +303,7 @@ pub(super) fn complete_with_evidence(
     )
     .unwrap();
     task::force_update_task_with_identity(
-        runtime,
+        runtime.run(),
         child,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -331,7 +331,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
     for (name, expected_minted) in [("first-readiness", true), ("second-readiness", false)] {
         let (run, mut record) = reserve(&runtime, name, &revision);
         let AutoTaskAdmission::Bound { task_id, minted } = Recovery::admit_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &run,
             "qa",
         )
@@ -343,7 +343,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
         record.minted = minted;
         record.status = AutoTaskStepStatus::Queued;
         Recovery::checkpoint_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &run,
             "qa",
             &record,
@@ -366,7 +366,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
     let (different_definition, _) = reserve(&runtime, "different-definition", &revision);
     assert!(matches!(
         Recovery::admit_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &different_definition,
             "qa"
         )
@@ -378,7 +378,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
     let (different_source, _) = reserve(&runtime, "different-source", &next_revision);
     assert!(matches!(
         Recovery::admit_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &different_source,
             "qa"
         )
@@ -398,7 +398,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
             record.task_id = Some(child.clone());
             record.input_digest = consumers[0].1.input_digest.clone();
             Recovery::checkpoint_auto_task_step(
-                &orbit_core::test_support::EngineHost::new(&runtime),
+                &orbit_core::test_support::EngineHost::new(runtime.run()),
                 run,
                 "qa",
                 &record,
@@ -428,7 +428,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
             record.status = AutoTaskStepStatus::Done;
             record.settled_at = Some(Utc::now());
             Recovery::checkpoint_auto_task_step(
-                &orbit_core::test_support::EngineHost::new(&runtime),
+                &orbit_core::test_support::EngineHost::new(runtime.run()),
                 &run,
                 "qa",
                 &record,

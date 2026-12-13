@@ -520,7 +520,7 @@ impl<'a> App for WorkspaceApp<'a> {
                 Outcome::PublicationRemoved(Box::new(registry::unbind_publication(core)?))
             }
             Command::Remove(flow) | Command::Teardown { teardown: flow, .. } => {
-                flow(&runtime.global_root())?;
+                flow(&runtime.base().global_root())?;
                 Outcome::Done
             }
             Command::Rename {
@@ -586,7 +586,7 @@ pub fn enable_preset_definitions(
 /// The retired-name forwarding warning carried by the workspace `core` opened,
 /// when an explicit selector resolved through a retired name.
 pub fn workspace_forward_warning(core: &Core) -> Option<&str> {
-    core.runtime().workspace_forward_warning()
+    core.runtime().base().workspace_forward_warning()
 }
 
 /// Authorize, audit and run one workspace command.

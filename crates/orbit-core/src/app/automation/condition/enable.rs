@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use super::evaluate::{ConditionDefinition, condition_consumer};
 use super::host;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// What enabling a condition definition would do now (§9): the subjects
@@ -48,7 +48,7 @@ pub struct ConditionStallCleared {
 
 /// Preview an enable, an epoch change or `fire_existing` without writing.
 pub(crate) fn enable_preview(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &ConditionDefinition<'_>,
     now: DateTime<Utc>,
 ) -> Result<ConditionEnablePreview, OrbitError> {
@@ -59,6 +59,7 @@ pub(crate) fn enable_preview(
         match condition_consumer(runtime.stored(), definition.carrier, definition.name) {
             Ok(consumer) => {
                 let state = runtime
+                    .stored()
                     .sqlite_store()?
                     .read()
                     .and_then(|snapshot| snapshot.condition().state(&consumer))?;

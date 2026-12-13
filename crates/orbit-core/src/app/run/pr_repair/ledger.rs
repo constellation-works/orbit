@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use super::admission::{pr_auto_fix_budget, pr_auto_fix_spent};
 use super::adoption::Verdict;
-use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::runtime::Run;
 
 /// Task history event recording one out-of-run auto-fix a drain or the
 /// dashboard started.
@@ -42,7 +42,7 @@ pub(super) struct OutOfRunStart {
 /// Record `start` in the task's history, which bounds later passes. A
 /// lost record is logged: the resumed run's own ledger admission still
 /// bounds its repair.
-pub(super) fn record_out_of_run_start(rt: &OrbitRuntime, task_id: &str, start: &OutOfRunStart) {
+pub(super) fn record_out_of_run_start(rt: &Run, task_id: &str, start: &OutOfRunStart) {
     let result = serde_json::to_string(start)
         .map_err(|error| OrbitError::Execution(error.to_string()))
         .and_then(|note| {

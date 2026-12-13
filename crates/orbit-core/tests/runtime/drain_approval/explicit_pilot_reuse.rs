@@ -116,7 +116,7 @@ fn run_drain_pilots(
                 if child.job_name == PILOT_JOB && !ran.contains(&child.child_run_id) {
                     ran.push(child.child_run_id.clone());
                     let _ = orbit_core::app::run::execute_pipeline_run_worker(
-                        &runtime,
+                        runtime.run(),
                         &child.child_run_id,
                     );
                 }
@@ -160,7 +160,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
     // The operator's request, through the same submission `orbit task
     // repilot` uses. Its worker runs here and blocks in the provider.
     let explicit = orbit_core::app::run::submit_explicit_task_pilot(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &task.id,
         Some("operator"),
         JobRunTrigger::cli(),
@@ -171,7 +171,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
         let runtime = workspace.runtime.clone();
         let explicit = explicit.clone();
         std::thread::spawn(move || {
-            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &explicit)
+            orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &explicit)
         })
     };
     workspace.wait_for(
@@ -182,7 +182,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
 
     // An approve-proposed drain starts while that pilot is assessing.
     let drain = orbit_core::app::run::submit_pipeline_run(
-        &workspace.runtime,
+        workspace.runtime.run(),
         "workspace_auto_pipeline",
         json!({
             "for_seconds": 3600,
@@ -204,7 +204,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
         let runtime = workspace.runtime.clone();
         let drain = drain.clone();
         std::thread::spawn(move || {
-            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &drain)
+            orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &drain)
         })
     };
     let first_pass = workspace.wait_for(&drain, "a drain pass over the piloted task", || {
@@ -251,7 +251,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
 
     workspace.settle_leaf(&leaf, &task);
     orbit_core::app::run::stop_workspace_auto_admissions(
-        &workspace.runtime,
+        workspace.runtime.run(),
         DrainAdmissionsStopRequest {
             actor: "operator",
             source: "fixture",

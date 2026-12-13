@@ -8,7 +8,7 @@
 //!   exit amended into reconciliation's diagnostic. The persisted record's
 //!   format and its readers belong to `app/run/record` (`worker_exit`).
 //!
-//! What takes an [`OrbitRuntime`] here is the *child* process's own work:
+//! What takes the runtime here is the *child* process's own work:
 //! executing the run it was handed (`execute`), its startup checks (`start`),
 //! the diagnostics it records (`audit`) and the per-minute resource history
 //! of its own scope on Linux, or its process tree on macOS (`usage`, keyed

@@ -122,7 +122,7 @@ impl Fixture {
 
     fn task(&self) -> String {
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: "Provider budget fixture".into(),
                 description: "A task whose crew's provider is near its budget.".into(),
@@ -142,7 +142,7 @@ impl Fixture {
     /// `task`'s entry in `orbit run readiness --json`.
     fn readiness(&self, task: &str) -> Value {
         let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            &self.runtime,
+            self.runtime.run(),
             &[],
             None,
             50,
@@ -376,9 +376,14 @@ fn an_empty_budget_window_reports_positive_zero() {
     assert!(description.contains("0%"), "{description}");
     assert!(!description.contains("-0%"), "{description}");
 
-    let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&fx.runtime, &[], None, 50, &[])
-            .unwrap();
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        fx.runtime.run(),
+        &[],
+        None,
+        50,
+        &[],
+    )
+    .unwrap();
     let json_reading = readiness["provider_limits"]
         .as_array()
         .unwrap()

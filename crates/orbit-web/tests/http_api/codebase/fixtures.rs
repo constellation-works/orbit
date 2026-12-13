@@ -195,7 +195,7 @@ pub(super) fn denied_events(fixture: &Fixture) -> Vec<orbit_types::telemetry::Au
 }
 
 pub(super) fn request_lock(fixture: &Fixture, task: &str) -> Value {
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .run_deterministic(
             "reserve_locks",
             &json!({}),
@@ -596,7 +596,7 @@ pub(super) fn seed_task(
     params: TaskAddParams,
 ) -> String {
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "codebase analytics fixture".into(),
@@ -794,7 +794,7 @@ pub(crate) fn pilot_receipt_with(
         let content = serde_json::to_vec(&body).unwrap();
         let digest = orbit_common::security::release::sha256_hex(&content);
         task::update_task_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             task_id,
             orbit_core::app::task::TaskUpdateParams {
                 upsert_artifacts: vec![orbit_types::task::TaskArtifact {

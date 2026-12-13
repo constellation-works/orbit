@@ -41,8 +41,8 @@ use super::step::{
     Refusal, admitted_input, admitted_interpreter, check_requests_within_grant,
     script_sandbox_report, workspace_script_snapshot,
 };
-use crate::OrbitRuntime;
 use crate::app::task::{self, ActFailure};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Where a script's grant stands against the bytes an act would run.
@@ -559,12 +559,7 @@ pub(crate) fn load_script_act(
 
 /// Record how `run_id` ended on its act's row. A run no approval started
 /// records nothing.
-pub(crate) fn record_script_act(
-    rt: &OrbitRuntime,
-    run_id: &str,
-    request_id: &str,
-    end: &ScriptActEnd,
-) {
+pub(crate) fn record_script_act(rt: &Run, run_id: &str, request_id: &str, end: &ScriptActEnd) {
     let found = task::find_decision_request(rt, request_id, None, false);
     let approved = match approved_script_act(rt.stored(), run_id, request_id, found) {
         Ok(found) => found,

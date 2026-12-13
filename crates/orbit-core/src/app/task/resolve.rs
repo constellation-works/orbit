@@ -26,10 +26,10 @@ use orbit_types::workflow::handoff::{LANDING_COMPLETED_EVENT, LandingCompletedNo
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{SYSTEM_ACTOR_LABEL, TaskCodebasePort, TaskNoticePort, TaskRecordUpdateParams};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::FINAL_RECOVERY_COMPLETED_EVENT;
 use crate::app::task::TaskRecords;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const RESOLVES_LANDING_EVENT: &str = "friction_resolved_on_landing";
@@ -72,11 +72,7 @@ enum UnfinishedResolve {
 /// for a later retry, never returned to the caller. Unreadable history
 /// resolves nothing: without the landing evidence a target could only be
 /// dropped or resolved with less, and its committed pending entry keeps it.
-pub(crate) fn record_resolves_side_effects(
-    rt: &OrbitRuntime,
-    previous_status: TaskStatus,
-    task: &Task,
-) {
+pub(crate) fn record_resolves_side_effects(rt: &Run, previous_status: TaskStatus, task: &Task) {
     if task.tags.iter().any(|tag| tag == RESIDENT_TAG)
         && matches!(
             task.status,

@@ -18,17 +18,17 @@ use orbit_types::task::{
 use orbit_types::workflow::handoff::HandoffCandidate;
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::TaskDispatchPort;
+use crate::runtime::Run;
 
 /// This owner's light-delivery decisions for a claimed `task_id`'s
 /// handed-off candidate, judged in its own checkout against its own
 /// allow-list [ORB-16855]. A candidate that changes nothing, or a task
 /// that carries neither tag, has none.
 pub(crate) fn owner_light_delivery(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     candidate: &HandoffCandidate,
 ) -> Result<Vec<LightDeliveryDecision>, OrbitError> {
@@ -40,7 +40,7 @@ pub(crate) fn owner_light_delivery(
     for tag in LIGHT_DELIVERY_TAGS {
         decisions.extend(light_delivery_decision(
             rt,
-            &rt.paths().repo_root,
+            &rt.base().paths().repo_root,
             &candidate.base.commit,
             &candidate.candidate.commit,
             &tasks,
@@ -49,7 +49,7 @@ pub(crate) fn owner_light_delivery(
     }
     decisions.extend(review_skip_decisions(
         rt,
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
         &candidate.base.commit,
         &candidate.candidate.commit,
         &tasks,
@@ -62,7 +62,7 @@ pub(crate) fn owner_light_delivery(
 /// `tasks` carries, judged against that tag's paths and guard. On a
 /// claimed leaf the profiles are the owner's captured copy.
 pub(crate) fn review_skip_decisions(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     workspace: &Path,
     base: &str,
     head: &str,
@@ -94,7 +94,7 @@ pub(crate) fn review_skip_decisions(
 /// The decision for `tag` over `tasks` and the candidate `head` on `base`
 /// in `workspace`, or `None` when no task carries the tag.
 pub(crate) fn light_delivery_decision(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     workspace: &Path,
     base: &str,
     head: &str,
@@ -105,7 +105,7 @@ pub(crate) fn light_delivery_decision(
         return Ok(None);
     }
     let judgement = orbit_engine::judge_light_delivery(
-        runtime.env(),
+        runtime.base().env(),
         workspace,
         base,
         head,
@@ -146,7 +146,7 @@ pub(crate) fn records_light_delivery(
 /// Record `decision` once in each of `task_ids`' history. A claimed leaf
 /// writes no owner history; its owner records the decision at acceptance.
 pub(crate) fn record_light_delivery(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_ids: &[String],
     decision: &LightDeliveryDecision,
 ) -> Result<(), OrbitError> {

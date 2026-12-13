@@ -160,7 +160,9 @@ fn try_dispatch_with_audit(
         }),
         audit,
         run_id: "agy-fake",
-        host: Some(&orbit_core::test_support::EngineHost::new(&harness.runtime)),
+        host: Some(&orbit_core::test_support::EngineHost::new(
+            harness.runtime.run(),
+        )),
     })
     .map(|outcome| (outcome, store))
     .map_err(|error| error.to_string())

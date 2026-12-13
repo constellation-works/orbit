@@ -33,7 +33,7 @@ fn contract(name: &str, body: impl FnOnce()) {
 
 fn seed_task_with_status(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}."),
@@ -57,7 +57,7 @@ fn seed_context_task(
     tags: &[&str],
 ) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "Context selector fixture".into(),
@@ -91,7 +91,7 @@ fn seed_task_with_artifact_payload(
 ) -> Task {
     let task = seed_backlog_task(runtime, "Artifact task");
     task::update_task_with_identity(
-        runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             upsert_artifacts: vec![artifact(path, media_type, content)],
@@ -284,7 +284,7 @@ fn record_pilot_assessment(
     let digest = orbit_common::security::release::sha256_hex(&content);
     let path = "pilot/assessment.json";
     task::update_task_as_human(
-        runtime,
+        runtime.run(),
         task_id,
         TaskUpdateParams {
             comment: Some(format!(
@@ -720,7 +720,7 @@ fn task_list_and_detail_carry_readiness_for_proposed_and_backlog_only() {
             let proposed =
                 seed_task_with_status(runtime, "Unprepared proposal", TaskStatus::Proposed);
             let backlog = task::add_task(
-                runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: "Assessed backlog task".to_string(),
                     description: "Fixture task without context selectors.".to_string(),
@@ -791,7 +791,7 @@ fn pilot_warnings_are_observational_in_task_displays() {
         let leaf = seed_backlog_task(runtime, "Transitive prerequisite");
         let add = |title: &str, status, dependency: &str| {
             task::add_task(
-                runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: title.into(),
                     status: Some(status),
@@ -875,7 +875,7 @@ fn backlog_open_decisions_are_observational_in_task_detail() {
                 "task_pilot".into(),
                 Utc::now(),
             );
-            orbit_core::test_support::EngineHost::new(runtime)
+            orbit_core::test_support::EngineHost::new(runtime.run())
                 .apply_task_automation_update(
                     &backlog.id,
                     TaskAutomationUpdate {
@@ -931,7 +931,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
 
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
-            let engine = orbit_core::test_support::EngineHost::new(runtime);
+            let engine = orbit_core::test_support::EngineHost::new(runtime.run());
             let task = seed_backlog_task(runtime, "Blocked task with candidate decision");
             let report = ReviewReport {
                 external_evidence: Vec::new(),
@@ -952,7 +952,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                 escalation: None,
             };
             task::update_task_as_human(
-                runtime,
+                runtime.run(),
                 &task.id,
                 TaskUpdateParams {
                     upsert_artifacts: vec![artifact(
@@ -1193,7 +1193,7 @@ fn seed_delivery_task(
     pr: Option<&str>,
 ) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.into(),
             description: "Delivery attention fixture".into(),
@@ -1408,7 +1408,7 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                 surface: None,
                 caller: None,
             };
-            let engine = orbit_core::test_support::EngineHost::new(runtime);
+            let engine = orbit_core::test_support::EngineHost::new(runtime.run());
             let append = |task_id: &str, entries| {
                 let update = TaskAutomationUpdate {
                     append_history: entries,
@@ -1821,7 +1821,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                 "HTTP must not expire reservations or record expiry events"
             );
             let shared = orbit_core::adapter::tool_execution::run_tool(
-                runtime,
+                runtime.run(),
                 "orbit.task.locks",
                 json!({}),
             )

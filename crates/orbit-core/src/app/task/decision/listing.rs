@@ -7,10 +7,10 @@ use orbit_types::task::{
 };
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The page size of a listing that includes a closed state when the caller
@@ -185,7 +185,7 @@ struct ScannedDecisions {
     warnings: Vec<String>,
 }
 
-pub(crate) struct DecisionWakeReads<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct DecisionWakeReads<'a>(pub(crate) &'a Run);
 
 impl DecisionWakeReads<'_> {
     /// Open requests that may address a seat, using only local records.
@@ -219,7 +219,7 @@ impl DecisionWakeReads<'_> {
 /// Strict: any unreadable bundle fails the call. Listing surfaces use
 /// [`list_decision_requests_with_warnings`] for partial results.
 pub fn list_decision_requests(
-    rt: &OrbitRuntime,
+    rt: &Run,
     gate: Option<DecisionGate>,
     task_id: Option<&str>,
     include_closed: bool,
@@ -230,7 +230,7 @@ pub fn list_decision_requests(
 /// List readable requests and warn for corrupt bundles in a workspace
 /// scan. An explicit `task_id` stays strict, as do non-corruption errors.
 pub fn list_decision_requests_with_warnings(
-    rt: &OrbitRuntime,
+    rt: &Run,
     gate: Option<DecisionGate>,
     task_id: Option<&str>,
     include_closed: bool,
@@ -256,7 +256,7 @@ pub fn list_decision_requests_with_warnings(
 /// `truncated`, and the Tool envelope's `total`, the count of all
 /// matches. A non-empty `warnings` list is added to either.
 pub fn list_decision_requests_projected(
-    rt: &OrbitRuntime,
+    rt: &Run,
     query: &DecisionListQuery,
     profile: DecisionListProfile,
 ) -> Result<Value, OrbitError> {
@@ -345,7 +345,7 @@ pub fn list_decision_requests_projected(
 /// It reads the closed-request projections [`list_decision_requests_projected`]
 /// reads, writes nothing, and tolerates corrupt bundles into `warnings`.
 pub(crate) fn search_decision_history(
-    rt: &OrbitRuntime,
+    rt: &Run,
     query: &str,
     states: &[DecisionRequestState],
     limit: usize,
@@ -395,7 +395,7 @@ pub(crate) fn search_decision_history(
 /// "unavailable", reason}`, so the prompt and the answers that need no such
 /// evidence stay available.
 pub fn decision_request_shown(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     task_hint: Option<&str>,
 ) -> Result<Value, OrbitError> {
@@ -518,7 +518,7 @@ fn approvals_of_act(scanned: &ScannedDecisions, digest: &str) -> usize {
 }
 
 fn scan_decision_requests(
-    rt: &OrbitRuntime,
+    rt: &Run,
     gate: Option<DecisionGate>,
     task_id: Option<&str>,
     include_closed: bool,
@@ -548,7 +548,7 @@ fn scan_decision_requests(
 /// Requests in the scope with their history projections, oldest first.
 /// An empty `gates` admits every gate.
 fn scan_decision_projections(
-    rt: &OrbitRuntime,
+    rt: &Run,
     gates: &[DecisionGate],
     task_id: Option<&str>,
     scan: DecisionScan,
@@ -571,7 +571,8 @@ fn scan_decision_projections(
         Default::default()
     };
     let mut snapshots = if use_cache {
-        rt.stores()
+        rt.stored()
+            .stores()
             .tasks()
             .task_decision_snapshots()
             .unwrap_or_else(|error| {
@@ -684,7 +685,7 @@ fn decision_scan_task_ids(rt: &Stored) -> Result<Vec<String>, OrbitError> {
 /// One decision request by id, with its effective state, or `None`
 /// when no task in the workspace carries it.
 pub fn get_decision_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
 ) -> Result<Option<DecisionRequest>, OrbitError> {
     Ok(find_decision_request(rt, request_id, None, true)?.map(|(_, request)| request))
@@ -699,7 +700,7 @@ pub fn get_decision_request(
 /// owner's candidate, review and forge evidence makes eligible; without it,
 /// no remote read runs.
 pub(crate) fn find_decision_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     task_hint: Option<&str>,
     derive: bool,
@@ -725,7 +726,8 @@ pub(crate) fn find_decision_request(
     let indexed = if rt.stored().task().held_by_owner() || !rt.stored().task().reads_visible() {
         None
     } else {
-        rt.stores()
+        rt.stored()
+            .stores()
             .tasks()
             .decision_request_task_id(request_id)
             .unwrap_or_else(|error| {
@@ -759,7 +761,7 @@ pub(crate) fn find_decision_request(
 
 /// The task's open decision requests in the compact show form: id,
 /// gate, answer ids and expiry per request.
-pub fn open_decisions_json(rt: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
+pub fn open_decisions_json(rt: &Run, task_id: &str) -> Result<Value, OrbitError> {
     Ok(open_decisions_compact_json(
         &super::query::get_task_decision_requests(rt, task_id)?,
     ))

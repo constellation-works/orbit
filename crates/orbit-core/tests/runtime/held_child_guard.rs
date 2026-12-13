@@ -20,7 +20,7 @@ fn open() -> (TempDir, OrbitRuntime) {
 }
 
 fn guard(runtime: &OrbitRuntime, input: Value) -> Result<Value, String> {
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(
             "pipeline_success_guard",
             &json!({}),

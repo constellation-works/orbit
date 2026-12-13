@@ -12,9 +12,9 @@ use orbit_types::workflow::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::OrbitRuntime;
 use crate::app::task::TaskReviewPort;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run::cost::InvocationSpend;
 
@@ -71,7 +71,7 @@ pub(super) struct ReviewHistory {
 
 impl ReviewHistory {
     pub(super) fn collect(
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         spends: &[InvocationSpend],
         task_ids: &BTreeSet<&str>,
     ) -> Result<Self, OrbitError> {

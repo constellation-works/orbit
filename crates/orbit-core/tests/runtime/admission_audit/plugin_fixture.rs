@@ -163,7 +163,7 @@ impl PluginFixture {
         // `plugin.tool.read_only` already admits — rather than depending on
         // the runner's environment.
         orbit_core::adapter::command::execute_tool_command_with_session_context(
-            runtime,
+            runtime.run(),
             tool,
             input,
             None,

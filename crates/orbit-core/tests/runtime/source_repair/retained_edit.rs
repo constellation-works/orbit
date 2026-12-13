@@ -34,7 +34,7 @@ fn incident() -> (Fixture, PathBuf, String) {
     super::inline_publication::reload(&mut f);
     let forge = super::escalated_publication::green_forge(&mut f);
     forge.set(&f.head, &["help-entrypoint"], &[], &[]);
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -58,7 +58,7 @@ fn adopting_inspection(f: &Fixture) -> Result<Value, String> {
     let mut request = f.request("inspect");
     request["source_repair"]["adopt_retained_edits"] = json!(true);
     orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         request,
     )
@@ -122,7 +122,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     std::fs::write(&f.answer, original.to_string()).unwrap();
 
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -141,7 +141,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
 
     // Replay returns the original successor and spends no second attempt.
     let replayed = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input.clone(),
     )
@@ -455,7 +455,7 @@ fn before_landing_retained_fixture() -> (Fixture, PathBuf) {
     super::inline_publication::reload(&mut f);
     let forge = super::escalated_publication::green_forge(&mut f);
     forge.set(&f.head, &["help-entrypoint"], &[], &[]);
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    orbit_core::test_support::EngineHost::new(f.runtime.run())
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -496,7 +496,7 @@ fn binary_conflict_before_resume(f: &Fixture, checkout: &std::path::Path) -> Bin
     input["source_repair"]["unmet_acceptance"] =
         json!("Required help-entrypoint check failed; retained binary edit must be carried.");
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input,
     )
@@ -741,7 +741,7 @@ fn retained_symlink_conflict_to_directory_preserves_both_sides_in_successor() {
     input["source_repair"]["unmet_acceptance"] =
         json!("Required help-entrypoint check failed; retained symlink edit must be carried.");
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input,
     )
@@ -896,7 +896,7 @@ fn retained_crlf_unmarked_conflict_preserves_all_sides() {
     input["source_repair"]["policy_digest"] = inspection["policy_digest"].clone();
     input["source_repair"]["unmet_acceptance"] = json!("Retained CRLF edit must be carried.");
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input,
     )
@@ -997,7 +997,7 @@ fn retained_custom_width_text_conflict_stays_a_marked_text_conflict() {
         "Required help-entrypoint check failed; retained custom-width text edits must be carried."
     );
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input,
     )
@@ -1191,7 +1191,7 @@ fn retained_merge_time_attribute_and_invalid_marker_size_stay_marked_conflicts()
         "Required help-entrypoint check failed; retained merge-time attribute and fallback markers must stay marked."
     );
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &f.runtime,
+        f.runtime.run(),
         "orbit.workflow.run.resume",
         input,
     )

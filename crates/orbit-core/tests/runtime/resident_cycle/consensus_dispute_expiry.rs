@@ -238,25 +238,27 @@ fn a_disputed_request_keeps_its_channel_token_after_it_is_answered() {
         vec![SENDER.to_string()],
     )
     .unwrap();
-    let reply_token = task::mint_decision_token(rt, CHANNEL, &replied.id).unwrap();
-    let other_token = task::mint_decision_token(rt, CHANNEL, &answered_elsewhere.id).unwrap();
+    let reply_token = task::mint_decision_token(rt.run(), CHANNEL, &replied.id).unwrap();
+    let other_token = task::mint_decision_token(rt.run(), CHANNEL, &answered_elsewhere.id).unwrap();
 
     // The channel answers the request, then sees its token replayed.
     let answer = disputed.answer_id.as_str();
     let done =
-        task::submit_decision_via_channel(rt, submission(&replied, answer, &reply_token)).unwrap();
+        task::submit_decision_via_channel(rt.run(), submission(&replied, answer, &reply_token))
+            .unwrap();
     assert_eq!(done.state, DecisionRequestState::Answered);
     assert_eq!(done.expires_at, disputed.extended_expiry());
-    let replay = task::submit_decision_via_channel(rt, submission(&replied, answer, &reply_token))
-        .unwrap_err()
-        .to_string();
+    let replay =
+        task::submit_decision_via_channel(rt.run(), submission(&replied, answer, &reply_token))
+            .unwrap_err()
+            .to_string();
     assert!(replay.contains("token_consumed"), "{replay}");
 
     // Another surface answers the second request first; the late channel
     // reply is superseded and its token is spent.
     select_workspace(&mut fx, rt.clone());
     task::answer_decision_request_as_human(
-        rt,
+        rt.run(),
         &answered_elsewhere.id,
         answer,
         None,
@@ -265,14 +267,14 @@ fn a_disputed_request_keeps_its_channel_token_after_it_is_answered() {
     )
     .unwrap();
     let late = task::submit_decision_via_channel(
-        rt,
+        rt.run(),
         submission(&answered_elsewhere, answer, &other_token),
     )
     .unwrap_err()
     .to_string();
     assert!(late.contains("request_superseded"), "{late}");
     let again = task::submit_decision_via_channel(
-        rt,
+        rt.run(),
         submission(&answered_elsewhere, answer, &other_token),
     )
     .unwrap_err()
@@ -328,7 +330,7 @@ fn reversing_a_leader_settlement_after_the_original_expiry_stays_open() {
 
     select_workspace(&mut fx, disputed.peers[0].clone());
     let reversed =
-        task::reverse_decision_answer(&fixture_operator(&fx), id, "human:fixture").unwrap();
+        task::reverse_decision_answer((fixture_operator(&fx)).run(), id, "human:fixture").unwrap();
     assert_eq!(reversed.state, DecisionRequestState::Open, "{reversed:?}");
     assert!(reversed.resolution.is_none());
     assert!(reversed.awaits_operator());

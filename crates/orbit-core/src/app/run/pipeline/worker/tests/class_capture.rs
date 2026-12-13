@@ -108,7 +108,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
     }
     let (_root, runtime) = runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Docs audit fixture".into(),
             tags: tags(&["auto-task:docs-audit", "no-diff-expected"]),
@@ -129,7 +129,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
     let parent = persisted_run(&runtime, "task_auto_pipeline", parent_input.clone());
 
     task::update_task(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             tags: Some(Vec::new()),
@@ -262,7 +262,7 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
 
     let (root, runtime) = runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Scope fixture".into(),
             complexity: TaskComplexity::Low,

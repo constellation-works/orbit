@@ -22,9 +22,10 @@ use super::{
     AutoTaskAddParams, AutoTaskDeleteParams, AutoTaskTemplatePatch, AutoTaskUpdateParams,
     cursor_state_path, cursor_store,
 };
+use crate::Core;
 use crate::app::task;
 use crate::runtime::Base;
-use crate::{Core, OrbitRuntime};
+use crate::runtime::Run;
 
 /// A field-scoped template edit: absent fields are unchanged and present
 /// lists replace the stored ones.
@@ -90,7 +91,7 @@ pub(super) fn dispatch(
 /// enabled state. The dashboard operation admits an operator before this
 /// runs, since the fields can include tool grants.
 pub(super) fn create_from_fields(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     fields: Value,
     enabled: Option<bool>,
 ) -> Result<Value, OrbitError> {
@@ -98,11 +99,7 @@ pub(super) fn create_from_fields(
     add(runtime, &input, enabled)
 }
 
-fn add(
-    runtime: &OrbitRuntime,
-    input: &OperationInput,
-    enabled: Option<bool>,
-) -> Result<Value, OrbitError> {
+fn add(runtime: &Run, input: &OperationInput, enabled: Option<bool>) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let description = input
         .optional_raw_string("description")?
@@ -136,7 +133,7 @@ fn add(
 /// unless `include_inactive_plugins` is true; then each is marked with the
 /// plugin and the reason it never fires. A delivery definition this host can
 /// never admit carries that reason too.
-fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn list(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let include_inactive_plugins = input
         .optional_bool("include_inactive_plugins")?
         .unwrap_or(false);
@@ -157,7 +154,7 @@ fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
 /// One definition with the diagnostics that explain why it did or did not
 /// mint: where it is defined, how its settings layer over a bundled body, the
 /// host-local scheduler cursor, and a delivery definition's automation state.
-fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn show(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let definition = existing_definition(runtime.base(), &name)?;
     // A definition listings hide still resolves here, marked inactive.
@@ -180,7 +177,7 @@ fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
     }
     // An unreadable cursor file is reported, never rendered as "never
     // observed".
-    match cursor_store(&cursor_state_path(&runtime.paths().state_dir))
+    match cursor_store(&cursor_state_path(&runtime.base().paths().state_dir))
         .read()
         .auto_task()
         .get()
@@ -220,7 +217,7 @@ fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
     Ok(value)
 }
 
-fn update(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn update(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     // The tool's `template` is a full replacement, including defaults for
     // omitted fields. `template_patch`, which the CLI composes from its flags,
@@ -266,7 +263,7 @@ fn update(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
     with_warnings(response, warnings)
 }
 
-fn toggle(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn toggle(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let enabled = match input.required_string("state")?.as_str() {
         "on" => true,
@@ -303,7 +300,7 @@ fn toggle(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
     Ok(value)
 }
 
-fn delete(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn delete(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let report = super::delete::auto_task_delete(
         runtime,
         AutoTaskDeleteParams {
@@ -328,7 +325,7 @@ fn mint(core: &Core, input: &OperationInput) -> Result<Value, OrbitError> {
 
 /// Recover a delivery consumer stalled by settings or rebased history.
 /// Without an applying request this is a read-only preview.
-fn recover(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn recover(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let request = RecoveryRequest {
         adopt_settings: input.optional_bool("adopt_settings")?.unwrap_or(false),
@@ -358,7 +355,7 @@ fn recover(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbi
 
 /// Forget one delivery consumer's coverage debt and re-baseline it. Without a
 /// `reason` this only previews what would be forgotten.
-fn reset(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
+fn reset(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let request = ResetRequest {
         reason: input.optional_string("reason")?.unwrap_or_default(),

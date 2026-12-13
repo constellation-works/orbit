@@ -40,11 +40,11 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use crate::OrbitRuntime;
 use crate::app::run::JobRunListParams;
 use crate::app::run::PublishedDelivery;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::stored::locks::{
     EmptyTaskSurfacePolicy, ReservationOutcome, TaskLockIndex, parse_task_ids,
     prepare_reserve_with_index, reserve_deferred_footprint, runs_holding_file_reservations,
@@ -80,7 +80,7 @@ const FINAL_RECOVERY_ACTIVITY: &str = "final_recovery";
 /// `footprint_deferred` tells the leaf to take the footprint itself
 /// before it edits.
 pub(crate) fn deferred_footprint_reservation(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     denied: &ReservationOutcome,
     agent: Option<String>,
@@ -125,7 +125,7 @@ pub(crate) fn deferred_footprint_reservation(
 /// such runs refusing each other until both time out. Once it takes its
 /// files, its reservation holds them against this run.
 pub(crate) fn acquire_deferred_footprint(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     activity_name: &str,
 ) -> Result<(), OrbitError> {

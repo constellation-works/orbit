@@ -73,7 +73,7 @@ impl RoutineWorkspaceProvider for ClockWorkspace {
                     created_at: Utc::now(),
                     updated_at: Utc::now(),
                 },
-                self.0.clone(),
+                self.0.run().clone(),
             )],
             ..Default::default()
         })
@@ -98,12 +98,12 @@ fn requeue_after(rt: &OrbitRuntime, current: &Task, after: &str) -> FinalRecover
 }
 
 fn admission(rt: &OrbitRuntime, id: &str) -> Result<Task, OrbitError> {
-    RunLifecycle::admit_task_for_workflow(&EngineHost::new(rt), id, "worktree_setup")
+    RunLifecycle::admit_task_for_workflow(&EngineHost::new(rt.run()), id, "worktree_setup")
 }
 
 fn attention(rt: &OrbitRuntime, id: &str) -> Value {
     orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        rt,
+        rt.run(),
         "orbit.attention",
         json!({"kind": ["final_recovery_wait", "decision_open"], "task": id}),
         None,
@@ -121,7 +121,7 @@ fn attention(rt: &OrbitRuntime, id: &str) -> Value {
 fn assert_wait(rt: &OrbitRuntime, task: &Task, after: &str) -> Value {
     assert_eq!(status(rt, &task.id), TaskStatus::Backlog);
     assert!(
-        task::get_task_decision_requests(rt, &task.id)
+        task::get_task_decision_requests(rt.run(), &task.id)
             .unwrap()
             .is_empty()
     );
@@ -145,7 +145,7 @@ pub(super) fn dependency_wait_releases_when_the_blocking_task_is_done() {
     let dependency = failed_task(&rt, "Dependency on the base");
     let waiting = failed_task(&rt, "Dependent delivery");
     let waiting = task::force_update_task_with_identity(
-        &rt,
+        rt.run(),
         &waiting.id,
         TaskUpdateParams {
             dependencies: Some(vec![dependency.id.clone()]),
@@ -163,7 +163,7 @@ pub(super) fn dependency_wait_releases_when_the_blocking_task_is_done() {
     assert_wait(&rt, &waiting, &after);
 
     task::force_update_task_with_identity(
-        &rt,
+        rt.run(),
         &dependency.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -201,7 +201,7 @@ pub(super) fn provider_wait_reuses_the_named_provider_hold() {
             run_id: "jrun-provider-limit".into(),
         };
         RunLifecycle::apply_task_automation_update(
-            &EngineHost::new(&rt),
+            &EngineHost::new(rt.run()),
             &task.id,
             TaskAutomationUpdate {
                 append_history: vec![
@@ -386,13 +386,13 @@ pub(super) fn base_wait_uses_only_cached_checks_for_admission() {
     assert!(admission(&rt, &task.id).is_err());
     assert_eq!(forge.0.load(Ordering::SeqCst), 0);
     assert!(
-        task::get_task_decision_requests(&rt, &task.id)
+        task::get_task_decision_requests(rt.run(), &task.id)
             .unwrap()
             .is_empty()
     );
     assert_wait(&rt, &task, "base_green");
     assert_eq!(forge.0.load(Ordering::SeqCst), 0);
-    task::refresh_baseline_holds(&rt, None).unwrap();
+    task::refresh_baseline_holds(rt.run(), None).unwrap();
     let result = attention(&rt, &task.id);
     assert_eq!(result["items"], json!([]), "{result}");
     assert_eq!(forge.0.load(Ordering::SeqCst), 1);
@@ -422,7 +422,7 @@ pub(super) fn expired_wait_raises_one_reversible_request_with_its_history() {
     let dependency = failed_task(&rt, "Still outstanding");
     let task = failed_task(&rt, "Expired wait");
     let task = task::force_update_task_with_identity(
-        &rt,
+        rt.run(),
         &task.id,
         TaskUpdateParams {
             dependencies: Some(vec![dependency.id.clone()]),
@@ -443,7 +443,7 @@ pub(super) fn expired_wait_raises_one_reversible_request_with_its_history() {
         .find(|entry| entry.event == "final_recovery_wait")
         .unwrap();
     assert!(
-        task::get_task_decision_requests(&rt, &task.id)
+        task::get_task_decision_requests(rt.run(), &task.id)
             .unwrap()
             .is_empty()
     );
@@ -454,7 +454,7 @@ pub(super) fn expired_wait_raises_one_reversible_request_with_its_history() {
     tick(&rt, expires);
     tick(&rt, expires);
     assert_eq!(status(&rt, &task.id), TaskStatus::Blocked);
-    let requests = task::get_task_decision_requests(&rt, &task.id).unwrap();
+    let requests = task::get_task_decision_requests(rt.run(), &task.id).unwrap();
     let [request] = requests.as_slice() else {
         panic!("expected one request after expiry, got {requests:?}");
     };
@@ -507,7 +507,7 @@ pub(super) fn requested_act_and_code_refusals_record_the_required_authority() {
             decision,
         );
         assert!(matches!(outcome, FinalRecoveryOutcome::Escalated { .. }));
-        let requests = task::get_task_decision_requests(&rt, &task.id).unwrap();
+        let requests = task::get_task_decision_requests(rt.run(), &task.id).unwrap();
         assert_eq!(requests.len(), 1, "{requests:?}");
         assert_eq!(requests[0].act, Some(act));
         assert_eq!(requests[0].risk_tier, tier);

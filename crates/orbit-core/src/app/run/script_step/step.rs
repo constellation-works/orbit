@@ -39,7 +39,6 @@ use super::execution::{
 };
 use super::input::{ScriptInputSources, admit_script_inputs};
 use super::output::keep_declared_outputs;
-use crate::OrbitRuntime;
 use crate::app::run::{ScriptScopeLauncher, script_containment_is_strict, script_scope_launcher};
 use crate::runtime::{Base, Run};
 
@@ -102,16 +101,13 @@ fn refuse_for_grant(code: &'static str, message: impl Into<String>) -> Refusal {
 }
 
 /// Run one attempt, or refuse it before spawning anything.
-pub(crate) fn run_script_step(
-    runtime: &OrbitRuntime,
-    request: &ScriptStepRequest,
-) -> ScriptStepRun {
+pub(crate) fn run_script_step(runtime: &Run, request: &ScriptStepRequest) -> ScriptStepRun {
     let mut record = ScriptExecutionRecord {
         script: request.script.clone(),
         ..ScriptExecutionRecord::default()
     };
     let mut snapshot = None;
-    match prepare_and_run(runtime.run(), request, &mut record, &mut snapshot) {
+    match prepare_and_run(runtime, request, &mut record, &mut snapshot) {
         Ok(ran) => ScriptStepRun::Ran(Box::new(ran)),
         Err(Refusal {
             code,
@@ -135,7 +131,7 @@ pub(crate) fn run_script_step(
 /// raise that cannot be recorded (a replica checkout, a store error) leaves
 /// the refusal exactly as it was.
 fn with_grant_request(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     request: &ScriptStepRequest,
     snapshot: &ScriptSnapshot,
     code: &'static str,

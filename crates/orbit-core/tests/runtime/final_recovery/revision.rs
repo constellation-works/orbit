@@ -47,7 +47,7 @@ fn context_files(fixture: &Fixture, task: &str) -> Vec<String> {
 /// Widen `task` over `path` as a recovery agent's repair in `run` does.
 fn recovery_widens(fixture: &Fixture, task: &str, run: &str, path: &str) {
     let widened = RunLifecycle::widen_task_context_files(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         task,
         run,
         ContextWideningStep::Recovery,
@@ -60,7 +60,7 @@ fn recovery_widens(fixture: &Fixture, task: &str, run: &str, path: &str) {
 
 fn set_scope(fixture: &Fixture, task: &str, selectors: Vec<String>) {
     task::update_task_as_human(
-        &fixture.runtime,
+        fixture.runtime.run(),
         task,
         TaskUpdateParams {
             context_files: Some(selectors),
@@ -109,14 +109,14 @@ fn writes_the_recovery_may_cause_leave_its_requeue_standing() {
     // The agent records the root cause, repairs a path outside the task's
     // selectors, and the run records its own comment and summary.
     orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.friction.add",
         json!({"body": "The sandbox helper was missing.", "during_task": task, "model": "codex"}),
     )
     .unwrap();
     recovery_widens(&fixture, &task, &run, "src/repair.rs");
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &task,
         TaskAutomationUpdate {
             execution_summary: Some("Recovery verified the environment.".to_string()),
@@ -148,8 +148,13 @@ fn writes_the_recovery_may_cause_leave_its_requeue_standing() {
 fn a_lifecycle_change_after_the_failure_still_refuses_the_decision() {
     let fixture = fixture("[\"sol\"]");
     let human = |task: &str, params: TaskUpdateParams| {
-        task::update_task_as_human(&fixture.runtime, task, params, "human:operator".to_string())
-            .unwrap();
+        task::update_task_as_human(
+            fixture.runtime.run(),
+            task,
+            params,
+            "human:operator".to_string(),
+        )
+        .unwrap();
     };
     let changes: [(&str, &Change); 6] = [
         ("an operator re-crew", &|task| {
@@ -195,10 +200,11 @@ fn a_lifecycle_change_after_the_failure_still_refuses_the_decision() {
                 orbit_types::task::TaskStatus::InProgress,
             ] {
                 task::force_update_task_with_identity(
-                    &orbit_core::runtime::with_actor(
+                    (orbit_core::runtime::with_actor(
                         fixture.runtime.clone(),
                         orbit_core::runtime::context::ActorIdentity::human("human:operator"),
-                    ),
+                    ))
+                    .run(),
                     task,
                     TaskUpdateParams {
                         status: Some(status),
@@ -298,7 +304,7 @@ fn a_revision_observed_before_the_digest_compares_by_update_time() {
     legacy(&run);
     let observed = updated_at(&fixture, &task);
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &task,
         TaskAutomationUpdate {
             execution_summary: Some("Recovery verified the environment.".to_string()),

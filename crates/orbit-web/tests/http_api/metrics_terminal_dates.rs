@@ -23,7 +23,7 @@ const WS: &str = "workspace=ws_http_fixture";
 fn complete_at(fixture: &Fixture, at: DateTime<Utc>) -> String {
     let task = add_task(fixture, TaskComplexity::Low, TaskStatus::Review);
     task::update_task_as_human(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &task,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -54,7 +54,7 @@ fn done_without_transition(fixture: &Fixture, last_write: DateTime<Utc>) -> Stri
 /// a comment and an artifact, through the real writers.
 fn write_metadata_later(fixture: &Fixture, task: &str) {
     task::update_task_as_human(
-        &fixture.runtime,
+        fixture.runtime.run(),
         task,
         TaskUpdateParams {
             crew: Some(Some("sol".into())),
@@ -346,7 +346,7 @@ fn completion_trend_rereads_only_tasks_written_since_the_last_request() {
             // now; a comment on the other task moves its log stamp, not its date.
             for status in [TaskStatus::Backlog, TaskStatus::Rejected] {
                 task::update_task_as_human(
-                    &fixture.runtime,
+                    fixture.runtime.run(),
                     &reconsidered,
                     TaskUpdateParams {
                         status: Some(status),

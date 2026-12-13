@@ -231,7 +231,7 @@ impl Fixture {
             .map(orbit_core::composition::Opening::into_runtime)
             .expect("registered scratch GC runtime");
         let waited = orbit_core::app::run::wait_pipeline_runs(
-            &runtime,
+            runtime.run(),
             &[run["run_id"]
                 .as_str()
                 .expect("submitted GC run")
@@ -463,9 +463,11 @@ fn unreadable_retrying_inventory_or_state_prevents_all_scratch_deletion() {
         assert_eq!(fixture.db().execute(sql, []).unwrap(), 1);
         // Use the public GC host boundary so corrupt inventory cannot be
         // rejected earlier by the CLI's own run submission or observation.
-        let error =
-            HostEnvironment::gc_scratch(&orbit_core::test_support::EngineHost::new(&runtime), 0)
-                .unwrap_err();
+        let error = HostEnvironment::gc_scratch(
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
+            0,
+        )
+        .unwrap_err();
         assert!(
             matches!(error, orbit_common::OrbitError::Store(_)),
             "{error}"

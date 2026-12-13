@@ -27,7 +27,7 @@ fn pilot_comment(runtime: &OrbitRuntime, task: &str, rationale: &str) {
 
 fn comment_as(runtime: &OrbitRuntime, task: &str, message: &str, actor: &str) {
     task::update_task_as_human(
-        runtime,
+        runtime.run(),
         task,
         TaskUpdateParams {
             comment: Some(message.into()),
@@ -57,7 +57,7 @@ fn human_comments_outrank_superseded_pilot_assessments_in_the_comment_budget() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = runtime_at(&global, &workspace);
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Budget fixture".into(),
             description: "A task re-piloted several times.".into(),
@@ -81,7 +81,7 @@ fn human_comments_outrank_superseded_pilot_assessments_in_the_comment_budget() {
     pilot_comment(&runtime, &task, "latest pass");
 
     let context = Dispatch::task_context_for_agent_input(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "run",
         "step",
         &json!({ "task_id": task }),
@@ -124,7 +124,7 @@ fn pilot_summary_replacement_marks_comments_truncated_without_omitting_a_comment
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = runtime_at(&global, &workspace);
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Oversized pilot comment budget fixture".into(),
             description: "A large pilot receipt follows a human comment.".into(),
@@ -157,7 +157,7 @@ fn pilot_summary_replacement_marks_comments_truncated_without_omitting_a_comment
     comment_as(&runtime, &task, &oversized_pilot, "task-pilot");
 
     let context = Dispatch::task_context_for_agent_input(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "run",
         "step",
         &json!({ "task_id": task }),

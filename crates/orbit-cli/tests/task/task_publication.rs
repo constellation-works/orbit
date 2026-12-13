@@ -673,7 +673,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
     fs::write(&config_path, config.to_string()).unwrap();
     let runtime = crate::review_after_landing_cli::open_runtime(&fixture);
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Native evidence fixture".into(),
             description: "Preserve authenticated artifact writer provenance".into(),
@@ -702,7 +702,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         captured_at: Utc::now(),
         host_evidence: Vec::new(),
     };
-    let run = orbit_core::test_support::EngineHost::new(&runtime)
+    let run = orbit_core::test_support::EngineHost::new(runtime.run())
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -712,7 +712,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         )
         .unwrap();
     task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         id,
         TaskUpdateParams {
             job_run_id: Some(Some(run.run_id.clone())),
@@ -727,7 +727,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         "workspace_path": fixture.repo.canonicalize().unwrap(),
         "base": "main", "base_sync": "local", "mode": "pr",
     });
-    input["admission"] = orbit_core::test_support::EngineHost::new(&runtime)
+    input["admission"] = orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic("review_gate_admit", &json!({}), &input, Default::default())
         .unwrap();
     let scratch = fixture.repo.join(".orbit/tmp");
@@ -741,7 +741,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         "external_evidence": [{"kind": "native_os", "name": "Native fixture", "command": "native fixture", "artifact": "evidence/native.json"}],
     }).to_string()).unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.task.artifact",
         json!({"action": "put",
             "id": id, "model": "codex", "path": REVIEW_REPORT_ARTIFACT, "source_path": report,
@@ -749,7 +749,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
     )
     .unwrap();
     assert!(matches!(
-        orbit_core::test_support::EngineHost::new(&runtime).run_deterministic(
+        orbit_core::test_support::EngineHost::new(runtime.run()).run_deterministic(
             "review_gate_settle",
             &json!({}),
             &input,

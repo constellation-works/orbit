@@ -94,7 +94,7 @@ impl Prep<'_> {
         }
         if corpus_mapping::template_depends_on_corpus(&task.description, &task.tags) {
             snapshot[AGENT_CORPUS_MAPPING] =
-                corpus_mapping::effective_mapping(runtime.legacy_pilot_corpus_mapping());
+                corpus_mapping::effective_mapping(runtime.base().legacy_pilot_corpus_mapping());
         }
         let creation = task::context_creation_state(runtime.stored(), &task)
             .map_err(|error| self.fail(error))?;
@@ -169,19 +169,19 @@ impl Prep<'_> {
 pub(in crate::app::task::pilot) mod hydration_test_hook {
     use std::cell::RefCell;
 
-    use crate::OrbitRuntime;
+    use crate::runtime::Run;
 
-    type Hook = Box<dyn FnOnce(&OrbitRuntime)>;
+    type Hook = Box<dyn FnOnce(&Run)>;
 
     thread_local! {
         static HOOK: RefCell<Option<Hook>> = RefCell::new(None);
     }
 
-    pub(in crate::app::task::pilot) fn install(hook: impl FnOnce(&OrbitRuntime) + 'static) {
+    pub(in crate::app::task::pilot) fn install(hook: impl FnOnce(&Run) + 'static) {
         HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }
 
-    pub(super) fn run(runtime: &OrbitRuntime) {
+    pub(super) fn run(runtime: &Run) {
         if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
             hook(runtime);
         }

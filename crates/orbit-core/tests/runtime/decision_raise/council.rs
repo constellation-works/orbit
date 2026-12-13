@@ -175,7 +175,7 @@ impl Council {
 
     /// One deterministic step of the council job, owned by `run`.
     fn step(&self, action: &str, run: &str, holder: &str) -> Value {
-        orbit_core::test_support::EngineHost::new(&self.fx.runtime)
+        orbit_core::test_support::EngineHost::new(self.fx.runtime.run())
             .run_deterministic(
                 action,
                 &json!({}),
@@ -217,7 +217,7 @@ impl Council {
             let rt =
                 orbit_core::test_support::with_runtime_env(self.fx.runtime.clone(), env.clone());
             dispatch::execute_tool_command_dispatch_with_session_context_and_env(
-                &rt,
+                rt.run(),
                 &env,
                 orbit_core::adapter::command::ToolCommandCall {
                     name: &tool,
@@ -298,11 +298,11 @@ impl Council {
 
     /// The request as the decision surfaces show it.
     fn shown(&self, request: &str) -> Value {
-        task::decision_request_shown(&self.fx.runtime, request, None).unwrap()
+        task::decision_request_shown(self.fx.runtime.run(), request, None).unwrap()
     }
 
     fn request(&self, holder: &str) -> DecisionRequest {
-        task::get_task_decision_requests(&self.fx.runtime, holder)
+        task::get_task_decision_requests(self.fx.runtime.run(), holder)
             .unwrap()
             .remove(0)
     }
@@ -443,7 +443,7 @@ fn member_broker(
             proc_disallowed_programs: None,
         },
     };
-    orbit_core::test_support::start_test_run_broker(runtime, broker_run).unwrap()
+    orbit_core::test_support::start_test_run_broker(runtime.run(), broker_run).unwrap()
 }
 
 /// Under `all`, the first decline settles the council: the request is the
@@ -894,7 +894,7 @@ fn a_raiser_on_one_effort_of_a_crew_sits_out_for_the_family() {
             orbit_common::Env::capture(),
         );
         orbit_core::adapter::tool_execution::run_tool(
-            &rt,
+            rt.run(),
             "orbit.decision.raise",
             json!({
                 "task_id": holder,
@@ -969,7 +969,7 @@ fn seat_by_hand(
     let entry = TaskHistoryEntry::new(opened_at, ACT_COUNCIL_ACTOR, ACT_COUNCIL_SEATED_EVENT)
         .with_note(serde_json::to_string(&seated).ok())
         .with_operation_id(Some(request.id.clone()));
-    orbit_core::test_support::EngineHost::new(&council.fx.runtime)
+    orbit_core::test_support::EngineHost::new(council.fx.runtime.run())
         .apply_task_automation_update(
             holder,
             TaskAutomationUpdate {
@@ -1338,7 +1338,7 @@ fn a_member_reads_no_identity_through_a_task_show() {
     let target = council.fx.task("Design part", "sol");
     let (holder, _request) = council.raise_reject(&target);
     task::update_task_with_identity(
-        &council.fx.runtime,
+        council.fx.runtime.run(),
         &holder,
         task::TaskUpdateParams {
             planned_by: Some(Some("claude-opus-secret-planner".into())),
@@ -1416,7 +1416,7 @@ fn a_member_reads_no_identity_through_a_task_show() {
         orbit_core::runtime::context::ActorIdentity::agent("codex"),
     );
     let agent_filed = task::add_task(
-        &agent_runtime,
+        agent_runtime.run(),
         task::TaskAddParams {
             title: "Agent filed part".into(),
             description: "Fixture work".into(),
@@ -1548,14 +1548,14 @@ fn the_trigger_yields_one_council_for_each_request_a_council_may_approve() {
     );
     let routine = council_routine();
     let now = Utc::now();
-    let due = |at| evaluate_routine(&runtime, &routine, true, at).unwrap();
+    let due = |at| evaluate_routine(runtime.run(), &routine, true, at).unwrap();
 
-    evaluate_routine(&runtime, &routine, false, now).unwrap();
+    evaluate_routine(runtime.run(), &routine, false, now).unwrap();
     let off = due(now + Duration::minutes(2));
     assert!(off.batch.is_empty(), "off is inert: {off:?}");
 
     council.table("machine_approval = \"shadow\"\norbit = \"quorum\"\n");
-    let observed = evaluate_routine(&runtime, &routine, false, now).unwrap();
+    let observed = evaluate_routine(runtime.run(), &routine, false, now).unwrap();
     assert_eq!(observed.reason, "debouncing", "{observed:?}");
     let fires = due(now + Duration::minutes(2));
     assert_eq!(fires.reason, "would_fire", "{fires:?}");
@@ -1565,7 +1565,7 @@ fn the_trigger_yields_one_council_for_each_request_a_council_may_approve() {
 
     // Turned off again, the pending member is not started.
     council.table("machine_approval = \"off\"\n");
-    evaluate_routine(&runtime, &routine, false, now + Duration::minutes(2)).unwrap();
+    evaluate_routine(runtime.run(), &routine, false, now + Duration::minutes(2)).unwrap();
     let operators = due(now + Duration::minutes(5));
     assert!(operators.batch.is_empty(), "{operators:?}");
 }

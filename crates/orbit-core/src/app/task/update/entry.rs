@@ -4,10 +4,10 @@ use orbit_engine::TaskActivityUpdate;
 use orbit_types::identity::{all_agent_families, infer_agent_family_from_model};
 use orbit_types::task::{CrewSource, Task, TaskHistoryEntry, TaskStatus};
 
-use crate::OrbitRuntime;
 use crate::app::task::CreationCrewAssignment;
 use crate::app::task::decision::{ActAllows, ActCouncils};
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRow, TaskUpdateParams};
+use crate::runtime::Run;
 
 /// Which lifecycle rules a status change on this write must satisfy
 /// [ORB-12245].
@@ -105,7 +105,7 @@ impl ActCouncils<'_> {
         params: TaskUpdateParams,
     ) -> Result<Task, OrbitError> {
         let rt = self.0;
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         super::locked::update_task_with_context(
             rt,
             id,
@@ -126,7 +126,7 @@ impl ActAllows<'_> {
         params: TaskUpdateParams,
     ) -> Result<Task, OrbitError> {
         let rt = self.0;
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         super::locked::update_task_with_context(
             rt,
             id,
@@ -151,16 +151,16 @@ fn machine_act_holder_context(actor: &'static str) -> TaskUpdateContext {
 /// change no status or own the transition themselves. Everything outside
 /// this crate goes through a guarded entry point below.
 pub(crate) fn update_task(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
 ) -> Result<Task, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     super::locked::update_task_with_context(rt, id, params, TaskUpdateContext::default())
 }
 
 pub fn update_task_with_identity(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     agent: Option<String>,
@@ -170,7 +170,7 @@ pub fn update_task_with_identity(
 }
 
 pub(in crate::app::task) fn update_task_with_identity_applied(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     agent: Option<String>,
@@ -180,17 +180,17 @@ pub(in crate::app::task) fn update_task_with_identity_applied(
 }
 
 pub(in crate::app::task) fn update_task_with_identity_and_note_applied(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     agent: Option<String>,
     model: Option<String>,
     status_note: Option<String>,
 ) -> Result<(Task, Option<TaskRow>), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let operator_decision_authority = agent.is_none()
         && model.is_none()
-        && rt.actor().kind == crate::runtime::context::ActorKind::Human;
+        && rt.base().actor().kind == crate::runtime::context::ActorKind::Human;
     super::locked::update_task_applied(
         rt,
         id,
@@ -211,12 +211,12 @@ pub(in crate::app::task) fn update_task_with_identity_and_note_applied(
 /// Agent-facing callers use `update_task_with_identity`, whose provenance
 /// is validated as a canonical agent family.
 pub fn update_task_as_human(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     actor_label: String,
 ) -> Result<Task, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     super::locked::update_task_with_context(
         rt,
         id,
@@ -237,7 +237,7 @@ pub fn update_task_as_human(
 /// bypass, and the note keeps the move from permanently superseding the
 /// decision request.
 pub(crate) fn update_task_as_precedent(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
 ) -> Result<Task, OrbitError> {
@@ -249,12 +249,12 @@ pub(crate) fn update_task_as_precedent(
 /// Status moves carry the bookkeeping note, so a reversal that restores
 /// the status makes the request readable as open again.
 pub(crate) fn update_task_as_decision_automation(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     actor: &str,
 ) -> Result<Task, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     super::locked::update_task_with_context(
         rt,
         id,
@@ -277,7 +277,7 @@ pub(crate) fn update_task_as_decision_automation(
 /// registered `orbit.task.update` tool refuses a `force` argument outright,
 /// so no agent can grant itself the override.
 pub fn force_update_task_with_identity(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     agent: Option<String>,
@@ -287,7 +287,7 @@ pub fn force_update_task_with_identity(
 }
 
 pub(in crate::app::task) fn force_update_task_with_identity_applied(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     agent: Option<String>,
@@ -297,17 +297,17 @@ pub(in crate::app::task) fn force_update_task_with_identity_applied(
 }
 
 pub(in crate::app::task) fn force_update_task_with_identity_and_note_applied(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     agent: Option<String>,
     model: Option<String>,
     status_note: Option<String>,
 ) -> Result<(Task, Option<TaskRow>), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let operator_decision_authority = agent.is_none()
         && model.is_none()
-        && rt.actor().kind == crate::runtime::context::ActorKind::Human;
+        && rt.base().actor().kind == crate::runtime::context::ActorKind::Human;
     super::locked::update_task_applied(
         rt,
         id,
@@ -327,12 +327,12 @@ pub(in crate::app::task) fn force_update_task_with_identity_and_note_applied(
 /// runtime was opened by a human. Keep run ownership separate from the
 /// mutation's author; agent-facing writes use `update_task_with_owner`.
 pub(crate) fn update_task_as_system(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     owner: Option<String>,
 ) -> Result<Task, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     super::locked::update_task_with_context(
         rt,
         id,
@@ -348,7 +348,7 @@ pub(crate) fn update_task_as_system(
 }
 
 pub(crate) fn update_task_with_owner(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     agent: Option<String>,
@@ -356,7 +356,7 @@ pub(crate) fn update_task_with_owner(
     status_note: Option<String>,
     owner: Option<String>,
 ) -> Result<(Task, Option<TaskRow>), OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     super::locked::update_task_applied(
         rt,
         id,
@@ -375,11 +375,11 @@ pub(crate) fn update_task_with_owner(
 /// Apply an activity update on the coordination owner. Claimed workers
 /// must use the engine host's owner route; replica runtimes cannot write locally.
 pub fn update_task_from_activity(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     update: TaskActivityUpdate,
 ) -> Result<Task, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let TaskActivityUpdate {
         status,
         expected_status,

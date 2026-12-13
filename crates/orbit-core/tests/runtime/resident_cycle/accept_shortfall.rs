@@ -364,8 +364,14 @@ fn try_checkpoint(
         "outcome": "progress",
         "probe": false
     });
-    resident::append_resident_checkpoint(&fx.runtime, mandate, record, Some("codex".into()), None)
-        .map_err(|error| error.to_string())
+    resident::append_resident_checkpoint(
+        fx.runtime.run(),
+        mandate,
+        record,
+        Some("codex".into()),
+        None,
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn run_deferral_cycle(

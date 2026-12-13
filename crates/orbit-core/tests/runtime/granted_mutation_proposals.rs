@@ -35,7 +35,7 @@ fn granted_fixture() -> Fixture {
 fn granted_fixture_with(timing: ReviewTiming) -> Fixture {
     let fixture = Fixture::granted(timing, &[GRANT]);
     orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.auto_task.add",
         json!({
             "name": DEFINITION,
@@ -55,7 +55,7 @@ fn put(fixture: &Fixture, path: &str, content: &Value) -> Result<Value, orbit_co
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, content.to_string()).unwrap();
     orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.task.artifact.put",
         json!({"id": fixture.task_id, "model": "codex", "path": path, "source_path": source}),
     )
@@ -70,10 +70,13 @@ fn describe(description: &str) -> Value {
 }
 
 fn definition_description(runtime: &OrbitRuntime) -> String {
-    let listed =
-        orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.auto_task.list", json!({}))
-            .unwrap()
-            .to_string();
+    let listed = orbit_core::adapter::tool_execution::run_tool(
+        runtime.run(),
+        "orbit.auto_task.list",
+        json!({}),
+    )
+    .unwrap()
+    .to_string();
     for description in ["before", "revised", "rewritten"] {
         if listed.contains(&format!("\"description\":\"{description}\"")) {
             return description.to_string();
@@ -187,7 +190,7 @@ fn approved_proposal_applies_once_case() {
 fn same_key_paths_apply_once_case() {
     let mut fixture = Fixture::granted(ReviewTiming::BeforePr, &["orbit.auto_task:mint"]);
     orbit_core::adapter::tool_execution::run_tool(
-        &fixture.runtime,
+        fixture.runtime.run(),
         "orbit.auto_task.add",
         json!({
             "name": DEFINITION,
@@ -266,7 +269,7 @@ fn failed_application_is_visible_case() {
 fn run_without_review_refuses_proposals_case() {
     let fixture = granted_fixture_with(ReviewTiming::None);
     put(&fixture, PROPOSAL, &describe("revised")).unwrap();
-    let error = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let error = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -291,7 +294,7 @@ fn unapplied_proposal_blocks_completion_case() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Granted completion".into(),
             plan: "Propose the definition change.".into(),
@@ -301,7 +304,7 @@ fn unapplied_proposal_blocks_completion_case() {
     )
     .unwrap();
     task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
@@ -316,7 +319,7 @@ fn unapplied_proposal_blocks_completion_case() {
     .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
         task::update_task_with_identity(
-            &runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 status: Some(status),
@@ -328,7 +331,7 @@ fn unapplied_proposal_blocks_completion_case() {
         .unwrap();
     }
     let error = task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -350,7 +353,7 @@ fn unapplied_review_task() -> (tempfile::TempDir, OrbitRuntime, String) {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Granted completion".into(),
             plan: "Propose the definition change.".into(),
@@ -360,7 +363,7 @@ fn unapplied_review_task() -> (tempfile::TempDir, OrbitRuntime, String) {
     )
     .unwrap();
     task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
@@ -375,7 +378,7 @@ fn unapplied_review_task() -> (tempfile::TempDir, OrbitRuntime, String) {
     .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
         task::update_task_with_identity(
-            &runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 status: Some(status),
@@ -394,7 +397,7 @@ fn move_to_review(runtime: &OrbitRuntime, task_id: &str) {
         return;
     }
     task::update_task_with_identity(
-        runtime,
+        runtime.run(),
         task_id,
         TaskUpdateParams {
             status: Some(TaskStatus::Review),
@@ -409,20 +412,20 @@ fn move_to_review(runtime: &OrbitRuntime, task_id: &str) {
 fn stop_fixture_run(fixture: &Fixture) {
     let run_id = fixture.input["job_run_id"].as_str().unwrap().to_string();
     let _ = RunLifecycle::mark_job_run_running(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &run_id,
         chrono::Utc::now(),
         std::process::id(),
     );
     let _ = RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &run_id,
         orbit_types::workflow::JobRunState::Success,
         chrono::Utc::now(),
         Some(1),
     );
     let _ = task::update_task_with_identity(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.task_id,
         TaskUpdateParams {
             job_run_id: Some(None),
@@ -447,7 +450,7 @@ fn applied_fixture() -> Fixture {
 
 fn approve_unapplied_proposal_blocks_and_force_completes_case() {
     let (_root, runtime, task_id) = unapplied_review_task();
-    let error = task::approve_task(&runtime, &task_id, None, None)
+    let error = task::approve_task(runtime.run(), &task_id, None, None)
         .expect_err("approve must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_eq!(
@@ -459,7 +462,7 @@ fn approve_unapplied_proposal_blocks_and_force_completes_case() {
         orbit_core::runtime::context::ActorIdentity::human("human:operator"),
     );
     task::force_update_task_with_identity(
-        &human,
+        human.run(),
         &task_id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -478,7 +481,7 @@ fn approve_unapplied_proposal_blocks_and_force_completes_case() {
 fn automation_done_unapplied_proposal_blocks_case() {
     let (_root, runtime, task_id) = unapplied_review_task();
     let error = RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         &task_id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::Done),
@@ -510,7 +513,7 @@ fn final_recovery_done_unapplied_proposal_blocks_case() {
     let task = task::get_task(runtime.stored(), &task_id).unwrap();
     let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let error = task::apply_final_recovery(
-        &runtime,
+        runtime.run(),
         &FinalRecoveryRequest {
             task_id: task_id.clone(),
             run_id: "jrun-fr-unapplied".to_string(),
@@ -543,7 +546,7 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
         orbit_core::runtime::context::ActorIdentity::human("human:operator"),
     );
     task::force_update_task_with_identity(
-        &human,
+        human.run(),
         &task_id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -577,7 +580,7 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
     assert!(task.job_run_id.is_none(), "the completion run is stopped");
     let observed = task::final_recovery_revision(runtime.stored(), &task).unwrap();
     let outcome = task::apply_final_recovery(
-        &runtime,
+        runtime.run(),
         &FinalRecoveryRequest {
             task_id: task_id.clone(),
             run_id: "jrun-fr-already-done".to_string(),
@@ -663,7 +666,7 @@ impl TaskPrForge for MergedForge {
 fn external_merge_runtime(fixture: &Fixture) -> OrbitRuntime {
     stop_fixture_run(fixture);
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &fixture.task_id,
         TaskAutomationUpdate {
             external_refs: vec![ExternalRef::github_pr("7".to_string()).unwrap()],
@@ -695,7 +698,7 @@ fn external_merge_unapplied_proposal_blocks_case() {
     let fixture = granted_fixture();
     put(&fixture, PROPOSAL, &describe("revised")).unwrap();
     let runtime = external_merge_runtime(&fixture);
-    let error = task::settle_externally_merged_task(&runtime, &fixture.task_id)
+    let error = task::settle_externally_merged_task(runtime.run(), &fixture.task_id)
         .expect_err("external-merge settlement must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_ne!(
@@ -710,7 +713,7 @@ fn applied_proposals_still_complete_case() {
     // approve
     let fixture = applied_fixture();
     move_to_review(&fixture.runtime, &fixture.task_id);
-    task::approve_task(&fixture.runtime, &fixture.task_id, None, None).unwrap();
+    task::approve_task(fixture.runtime.run(), &fixture.task_id, None, None).unwrap();
     assert_eq!(
         task::get_task(fixture.runtime.stored(), &fixture.task_id)
             .unwrap()
@@ -721,7 +724,7 @@ fn applied_proposals_still_complete_case() {
     // automation done
     let fixture = applied_fixture();
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &fixture.task_id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::Done),
@@ -741,7 +744,7 @@ fn applied_proposals_still_complete_case() {
     move_to_review(&fixture.runtime, &fixture.task_id);
     let run_id = fixture.input["job_run_id"].as_str().unwrap().to_string();
     RunLifecycle::update_task_from_activity(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &fixture.task_id,
         TaskActivityUpdate {
             status: TaskStatus::Done,
@@ -765,7 +768,7 @@ fn applied_proposals_still_complete_case() {
     // external-merge settlement
     let fixture = applied_fixture();
     let runtime = external_merge_runtime(&fixture);
-    task::settle_externally_merged_task(&runtime, &fixture.task_id).unwrap();
+    task::settle_externally_merged_task(runtime.run(), &fixture.task_id).unwrap();
     assert_eq!(
         task::get_task(runtime.stored(), &fixture.task_id)
             .unwrap()
@@ -790,7 +793,7 @@ fn applied_proposals_still_complete_case() {
     let task = task::get_task(fixture.runtime.stored(), &fixture.task_id).unwrap();
     let observed = task::final_recovery_revision(fixture.runtime.stored(), &task).unwrap();
     task::apply_final_recovery(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &FinalRecoveryRequest {
             task_id: fixture.task_id.clone(),
             run_id: "jrun-fr-applied".to_string(),

@@ -3,10 +3,10 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::ExperimentAssignment;
 
-use crate::OrbitRuntime;
 use crate::app::task::TaskExperimentPort;
+use crate::runtime::Run;
 
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Run);
 
 impl TaskExperimentPort for TaskPort<'_> {
     fn task_experiment_assignment_readout(

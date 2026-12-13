@@ -3,11 +3,11 @@
 use orbit_common::OrbitError;
 
 use super::{ResidentControlState, resident_control_state, resident_mandate_from_artifact};
-use crate::OrbitRuntime;
 use crate::app::notice::NoticeResidentPort;
+use crate::runtime::Run;
 
 /// Binds notice's resident reads to the current workspace runtime.
-pub(crate) struct NoticePort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct NoticePort<'a>(pub(crate) &'a Run);
 
 impl NoticeResidentPort for NoticePort<'_> {
     fn heartbeat_minutes(&self, task_id: &str) -> Option<u32> {

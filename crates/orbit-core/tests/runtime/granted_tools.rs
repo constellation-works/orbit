@@ -13,7 +13,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Grant update target".into(),
             ..Default::default()
@@ -33,7 +33,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
         let tasks_before = task::list_tasks(runtime.stored()).unwrap();
         let add = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "Unusable grant".into(),
                 granted_tools: vec![tool.into()],
@@ -46,7 +46,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
             "refused add persisted a task: {tool}"
         );
         let update = task::update_task_with_identity(
-            &runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 granted_tools: Some(vec![tool.into()]),
@@ -78,7 +78,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
 
     let usable = "orbit.auto_task:update";
     let granted = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Usable grant".into(),
             granted_tools: vec![usable.into()],
@@ -93,7 +93,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         [usable]
     );
     task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             granted_tools: Some(vec![usable.into()]),
@@ -146,7 +146,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         })
         .unwrap();
     assert_eq!(
-        task::validate_required_tools(&runtime, &[warning_only.into()])
+        task::validate_required_tools(runtime.run(), &[warning_only.into()])
             .unwrap()
             .len(),
         1
@@ -165,7 +165,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         let before = task::get_task(runtime.stored(), &task.id).unwrap();
         let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
         let add_error = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "Invalid grant".into(),
                 granted_tools: vec![tool.into()],
@@ -174,7 +174,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         )
         .expect_err("creation must refuse an unavailable grant");
         let update_error = task::update_task_with_identity(
-            &runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 granted_tools: Some(vec![tool.into()]),
@@ -196,7 +196,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         );
     }
     task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             granted_tools: Some(Vec::new()),
@@ -216,7 +216,7 @@ fn wildcard_covered_grant_refuses_admission_case() {
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Wildcard-covered grant".into(),
             granted_tools: vec!["orbit.auto_task:update".into()],
@@ -225,7 +225,7 @@ fn wildcard_covered_grant_refuses_admission_case() {
     )
     .unwrap();
 
-    let error = orbit_core::test_support::EngineHost::new(&runtime)
+    let error = orbit_core::test_support::EngineHost::new(runtime.run())
         .resolve_activity_tool_denials(
             None,
             std::slice::from_ref(&task.id),

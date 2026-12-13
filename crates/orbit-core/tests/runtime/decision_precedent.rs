@@ -82,7 +82,7 @@ impl Fixture {
 
     fn task_with(&self, title: &str, relations: Vec<TaskRelation>) -> String {
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "Fixture work".into(),
@@ -103,7 +103,11 @@ impl Fixture {
     fn raise_as(&self, model: &str, input: Value) -> Result<Value, OrbitError> {
         let mut input = input;
         input["model"] = json!(model);
-        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.decision.raise", input)
+        orbit_core::adapter::tool_execution::run_tool(
+            self.runtime.run(),
+            "orbit.decision.raise",
+            input,
+        )
     }
 
     fn raise(&self, input: Value) -> Result<Value, OrbitError> {
@@ -229,7 +233,7 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         "{precedent_set}"
     );
     let tool_set = orbit_core::adapter::tool_execution::run_tool(
-        &fx.runtime,
+        fx.runtime.run(),
         "orbit.decision.rule_auto",
         json!({"rule": "pricing/sign-off", "auto": true}),
     );
@@ -284,7 +288,7 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
 
     let decision = fx.task("Sign off a different wording");
     let dependent = task::add_task(
-        &fx.runtime,
+        fx.runtime.run(),
         TaskAddParams {
             title: "Apply the price".into(),
             description: "Fixture work".into(),
@@ -352,14 +356,14 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         Some(TaskStatus::Done)
     );
 
-    let agent_reverse = task::reverse_decision_answer(&fx.runtime, request_id, "claude")
+    let agent_reverse = task::reverse_decision_answer(fx.runtime.run(), request_id, "claude")
         .expect_err("an agent cannot reverse");
     assert!(
         agent_reverse.to_string().contains("operator"),
         "{agent_reverse}"
     );
     let tool_reverse = orbit_core::adapter::tool_execution::run_tool(
-        &fx.runtime,
+        fx.runtime.run(),
         "orbit.decision.reverse",
         json!({"id": request_id}),
     );
@@ -375,7 +379,7 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     );
 
     let reopened =
-        task::reverse_decision_answer(&fx.operator(), request_id, "human:operator").unwrap();
+        task::reverse_decision_answer(fx.operator().run(), request_id, "human:operator").unwrap();
     assert_eq!(reopened.state, DecisionRequestState::Open);
     assert!(reopened.resolution.is_none());
     assert_eq!(
@@ -403,7 +407,7 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     assert_eq!(again["state"], "open", "{again}");
 
     let as_precedent = task::answer_decision_request_as_human(
-        &fx.runtime,
+        fx.runtime.run(),
         request_id,
         "1",
         None,
@@ -416,7 +420,7 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         "{as_precedent}"
     );
     let as_agent = task::answer_decision_request_as_human(
-        &fx.runtime,
+        fx.runtime.run(),
         request_id,
         "1",
         None,
@@ -428,7 +432,7 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
 
     let bytes = fx.rule_bytes();
     task::answer_decision_request_as_human(
-        &fx.operator(),
+        fx.operator().run(),
         open["id"].as_str().unwrap(),
         "2",
         Some("Ship a different price.".into()),

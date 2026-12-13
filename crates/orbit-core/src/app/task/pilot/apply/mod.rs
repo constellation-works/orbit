@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::source::SourceSnapshot;
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use admission::PromotionAuthority;
 
 pub(crate) use batch::apply;
@@ -40,7 +40,7 @@ pub(super) const ESCALATED: &str = "escalated";
 
 /// What every task of one apply is checked and written against.
 struct ApplyContext<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     action: &'a str,
     workspace_root: &'a Path,
     /// The prepared payload verbatim, for the receipt and write boundaries.

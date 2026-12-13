@@ -85,7 +85,7 @@ fn runtime_with_job(name: &str, yaml: &str) -> OrbitRuntime {
 
 fn add_auto_task(runtime: &OrbitRuntime, name: &str) {
     orbit_core::app::auto_task::auto_task_add(
-        runtime,
+        runtime.run(),
         AutoTaskAddParams {
             name: name.into(),
             description: "Full QA sweep".into(),
@@ -123,7 +123,7 @@ fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
     );
 
     let report = orbit_core::adapter::tool_execution::run_tool(
-        &runtime,
+        runtime.run(),
         "orbit.automation.explain",
         json!({"definition": "job:release-readiness"}),
     )
@@ -161,10 +161,10 @@ fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
         "now >= self.wait_started_at + duration('8h')"
     );
 
-    orbit_core::app::run::submit_job_run(&runtime, "release-readiness", json!({}), None)
+    orbit_core::app::run::submit_job_run(runtime.run(), "release-readiness", json!({}), None)
         .expect_err("a disabled job must not be submitted");
     assert!(
-        orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default())
+        orbit_core::app::run::list_job_runs(runtime.run(), JobRunListParams::default())
             .unwrap()
             .is_empty(),
         "a refused submission must record no run"
@@ -249,7 +249,7 @@ fn ill_typed_auto_task_jobs_do_not_load() {
             "{case}: a refused job must not be listed"
         );
         let explained = orbit_core::adapter::tool_execution::run_tool(
-            &runtime,
+            runtime.run(),
             "orbit.automation.explain",
             json!({"definition": "job:release-readiness"}),
         )
@@ -325,7 +325,7 @@ fn receipts_respect_step_expiry_after_downtime() {
                 request: &orbit_engine::AutoTaskStepRequest,
             ) -> Result<orbit_engine::AutoTaskObservation, orbit_engine::DispatchError> {
                 let mut observation = orbit_engine::Recovery::observe_auto_task_step(
-                    &orbit_core::test_support::EngineHost::new(self.runtime),
+                    &orbit_core::test_support::EngineHost::new(self.runtime.run()),
                     run,
                     request,
                 )?;
@@ -342,7 +342,7 @@ fn receipts_respect_step_expiry_after_downtime() {
                 record: &AutoTaskStepRecord,
             ) -> Result<(), orbit_engine::DispatchError> {
                 orbit_engine::Recovery::checkpoint_auto_task_step(
-                    &orbit_core::test_support::EngineHost::new(self.runtime),
+                    &orbit_core::test_support::EngineHost::new(self.runtime.run()),
                     run,
                     step,
                     record,
@@ -373,7 +373,7 @@ fn receipts_respect_step_expiry_after_downtime() {
     ] {
         let runtime = orbit_core::composition::in_memory().unwrap();
         let child = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: "completed child".into(),
                 status: Some(TaskStatus::Done),
@@ -519,7 +519,7 @@ fn nested_parallel_branch_waits_observe_durable_outcomes() {
         });
         jobs.write_run_state(&run.run_id, &state).unwrap();
         Recovery::observe_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &run.run_id,
             &AutoTaskStepRequest {
                 step_id: "qa".into(),
@@ -657,7 +657,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         });
         jobs.write_run_state(&source.run_id, &state).unwrap();
         let observation = Recovery::observe_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &source.run_id,
             &AutoTaskStepRequest {
                 step_id: "qa".into(),
@@ -679,7 +679,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             diagnostic: None,
         };
         Recovery::checkpoint_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &source.run_id,
             "qa",
             &record,
@@ -689,7 +689,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             task_id,
             minted: true,
         } = Recovery::admit_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &source.run_id,
             "qa",
         )
@@ -701,7 +701,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         record.minted = true;
         record.status = AutoTaskStepStatus::Queued;
         Recovery::checkpoint_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &source.run_id,
             "qa",
             &record,
@@ -714,7 +714,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             TaskStatus::Proposed
         );
         task::update_task_as_human(
-            &runtime,
+            runtime.run(),
             &task_id,
             orbit_core::app::task::TaskUpdateParams {
                 status: Some(TaskStatus::Backlog),
@@ -734,7 +734,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
 
         let submit = || {
             orbit_core::app::run::submit_pipeline_run(
-                &runtime,
+                runtime.run(),
                 "task_auto_pipeline",
                 json!({"task_id": task_id}),
                 None,
@@ -747,9 +747,12 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             ..Default::default()
         };
         let pull = |request_id: &str| {
-            let probe =
-                orbit_core::unit::distributed::drain_probe(&runtime, &session, &Default::default())
-                    .unwrap();
+            let probe = orbit_core::unit::distributed::drain_probe(
+                runtime.run(),
+                &session,
+                &Default::default(),
+            )
+            .unwrap();
             let mut request = crate::admission_test_support::admission_request(
                 request_id.into(),
                 AdmissionRunContext {
@@ -760,7 +763,8 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
                 probe.ship,
             );
             request.caller_version = probe.binary_version;
-            orbit_core::unit::distributed::serve_task_pull(&runtime, &session, &request).unwrap()
+            orbit_core::unit::distributed::serve_task_pull(runtime.run(), &session, &request)
+                .unwrap()
         };
         assert!(
             submit()
@@ -770,7 +774,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         );
         assert!(pull("before-resume").receipt.claim.is_none());
         let resumed = orbit_core::app::run::submit_resume_run(
-            &runtime,
+            runtime.run(),
             &source.run_id,
             Some("fixture"),
             None,
@@ -794,7 +798,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             task_id: rebound,
             minted: true,
         } = Recovery::admit_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &resumed.run_id,
             "qa",
         )

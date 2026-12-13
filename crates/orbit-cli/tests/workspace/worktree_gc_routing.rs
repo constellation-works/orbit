@@ -480,7 +480,7 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
     .map(orbit_core::composition::Opening::into_runtime)
     .expect("registered GC fixture runtime");
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: format!("GC fixture task {label}"),
             complexity: orbit_types::task::TaskComplexity::Low,
@@ -488,10 +488,11 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
         },
     )
     .expect("GC fixture task");
-    task::archive_task_as_operator(&runtime, &task.id, false).expect("archive GC fixture task");
+    task::archive_task_as_operator(runtime.run(), &task.id, false)
+        .expect("archive GC fixture task");
     let task_id = task.id.to_string();
     let now = Utc::now();
-    let run = orbit_core::test_support::EngineHost::new(&runtime)
+    let run = orbit_core::test_support::EngineHost::new(runtime.run())
         .insert_job_run(
             "gc_fixture_pipeline",
             1,
@@ -517,13 +518,13 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
             .expect("GC fixture owner"),
     );
     assert!(
-        orbit_core::test_support::EngineHost::new(&runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .mark_job_run_running(&run.run_id, now, owner.id())
             .expect("start GC fixture run")
             .owns_execution()
     );
     assert!(
-        orbit_core::test_support::EngineHost::new(&runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .finalize_job_run(&run.run_id, JobRunState::Success, now, Some(0))
             .expect("finish GC fixture run")
     );

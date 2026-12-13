@@ -18,7 +18,6 @@ use super::resident::resident_triage_refusal;
 use super::{
     CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, decision_comment, ensure_request_answerable,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ActFailure;
 use crate::app::task::TaskRecordUpdateParams;
@@ -34,6 +33,7 @@ use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::{TaskDispatchPort, TaskRecords, TaskResidentPort, TaskReviewPort};
 use crate::app::task::{get_decision_request, get_task_decision_requests};
 use crate::app::tool_call::ToolInvocationPort;
+use crate::runtime::Run;
 
 /// Who an answer is recorded as: the writer label, the surface or source
 /// it arrived through, and the pre-approved line it settles, if any.
@@ -60,7 +60,7 @@ impl ActCouncils<'_> {
         run_id: &str,
     ) -> Result<DecisionRequest, OrbitError> {
         let rt = self.0;
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         let mut write = task::current_task_write_provenance().unwrap_or_default();
         write.actor = Some(Box::new(crate::runtime::record_actor::actor_for_label(
             ACT_COUNCIL_ACTOR,
@@ -147,7 +147,7 @@ impl ActAllows<'_> {
         admit: impl Fn(&DecisionRequest) -> Result<(), OrbitError>,
     ) -> Result<DecisionRequest, OrbitError> {
         let rt = self.0;
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         let mut write = task::current_task_write_provenance().unwrap_or_default();
         write.actor = Some(Box::new(crate::runtime::record_actor::actor_for_label(
             ACT_ALLOW_ACTOR,
@@ -187,7 +187,7 @@ impl ActAllows<'_> {
 /// apply tool runs once and its outcome is appended as
 /// `decision_applied`. Nothing retries a failed or unknown apply.
 pub fn answer_decision_request_as_human(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     answer_id: &str,
     note: Option<String>,
@@ -208,7 +208,7 @@ pub fn answer_decision_request_as_human(
 /// Hold a caller's synchronization until the answer is durable, then
 /// release it before post-commit effects (including plugin calls).
 pub(crate) fn answer_decision_request_as_human_with_commit_hook(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     answer_id: &str,
     note: Option<String>,
@@ -216,11 +216,11 @@ pub(crate) fn answer_decision_request_as_human_with_commit_hook(
     provenance: Option<String>,
     after_commit: impl FnOnce(),
 ) -> Result<DecisionRequest, OrbitError> {
-    if let Err(error) = rt.ensure_coordination_task_write_permitted() {
+    if let Err(error) = rt.stored().ensure_coordination_task_write_permitted() {
         // Replicas cannot inspect authoritative requests, so direct every answer
         // to the owner. A claimed worker can still identify plugin requests
         // through its owner route. No replica task read is attempted.
-        let plugin_request = rt.role().is_replica()
+        let plugin_request = rt.base().role().is_replica()
             || get_decision_request(rt, request_id)
                 .ok()
                 .flatten()
@@ -254,7 +254,7 @@ pub(crate) fn answer_decision_request_as_human_with_commit_hook(
     let mut write = task::current_task_write_provenance().unwrap_or_default();
     if write.actor.is_none()
         && matches!(actor_label.as_str(), "human" | "operator")
-        && let Some(label) = rt.actor().named_human(rt.env())
+        && let Some(label) = rt.base().actor().named_human(rt.base().env())
     {
         write.actor = Some(Box::new(orbit_types::identity::RecordActor::new(
             orbit_types::identity::RecordActorKind::Human,
@@ -281,14 +281,14 @@ pub(crate) fn answer_decision_request_as_human_with_commit_hook(
 /// identity is `actor_label` and whose ledger key is `action_key`. The
 /// cycle guard has already checked the live grant holds `answer_triage`.
 pub(crate) fn answer_final_recovery_triage_as_resident(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     answer_id: &str,
     note: Option<String>,
     actor_label: &str,
     action_key: &str,
 ) -> Result<DecisionRequest, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     answer_decision_request_admitted(
         rt,
         request_id,
@@ -333,7 +333,7 @@ pub(crate) fn answer_final_recovery_triage_as_resident(
 /// applies; the caller has already refused any writer label its entry
 /// does not accept.
 fn answer_decision_request_admitted(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     answer_id: &str,
     note: Option<String>,
@@ -426,7 +426,7 @@ fn answer_decision_request_admitted(
             .with_operation_id(Some(request_id.to_string()));
         (resolution, entry)
     };
-    rt.stores()
+    rt.stored().stores()
         .tasks()
         .with_task_write_lock(&task_id, &mut || {
             // Local records only. A landing review's fetch already ran; this
@@ -480,7 +480,7 @@ fn answer_decision_request_admitted(
                 let apply = plugin_apply.as_ref().map(|call| call.record.clone());
                 let acts = act_apply.as_ref().map(|call| call.record.clone());
                 let entry = compose(&request.id, apply, acts).1;
-                rt.stores().task_records().update(
+                rt.stored().stores().task_records().update(
                     &task_id,
                     TaskRecordUpdateParams {
                         actor: actor_label.clone(),
@@ -619,7 +619,7 @@ fn answer_decision_request_admitted(
 /// non-empty only for a blocked task's reject option, which writes it in
 /// its own status update; every other answer's caller records it after.
 fn apply_decision_answer(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: &DecisionRequest,
     answer_id: &str,
     note: Option<&str>,
@@ -782,7 +782,7 @@ fn apply_decision_answer(
         }
         DecisionGate::AgentRequest | DecisionGate::ActRequest => {
             let task = task::get_task(rt.stored(), task_id)?;
-            if !rt.is_human_crew(task.crew.as_deref()) {
+            if !rt.host().is_human_crew(task.crew.as_deref()) {
                 return Err(OrbitError::decision_refused(
                     DecisionRefusalCode::AnswerNotApplicable,
                     format!(

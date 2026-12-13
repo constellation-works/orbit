@@ -40,12 +40,12 @@ use orbit_types::workflow::activity_job::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
 use crate::app::task::TaskDispatchPort;
 use crate::app::task::pilot::{OperatorValidationRequirement, operator_validation_requirements};
 use crate::app::task::validation_tool::{
     names_tool, positive_sentences_with_raw, sentence_requires_tool_invocation,
 };
+use crate::runtime::Run;
 
 /// Owner-mode attachment tool. Claimed mode does not need it: the implement
 /// handoff attaches declared `task_artifacts` either way.
@@ -226,11 +226,11 @@ pub(super) struct ImplementationLane {
 }
 
 impl ImplementationLane {
-    pub(super) fn resolve(runtime: &OrbitRuntime) -> Self {
+    pub(super) fn resolve(runtime: &Run) -> Self {
         let activity = crate::app::port::TaskJob(runtime)
             .implementer_activity_name()
             .to_string();
-        let mut registered = runtime.allowlist_known_tool_names();
+        let mut registered = runtime.host().allowlist_known_tool_names();
         registered.sort();
 
         let mcp_exposed = orbit_tools::canonical_builtin_mcp_tool_definitions()
@@ -242,7 +242,7 @@ impl ImplementationLane {
                     .collect()
             });
 
-        let catalog = runtime.v2_activity_catalog().ok();
+        let catalog = runtime.host().v2_activity_catalog().ok();
         let pilot_rules = match catalog
             .as_ref()
             .and_then(|catalog| catalog.get("task_pilot"))
@@ -319,19 +319,6 @@ impl ImplementationLane {
         self.baseline.is_some()
     }
 
-    /// Tools this task's implement activity can call: the deny-mode baseline
-    /// plus `required_tools` entries the disallow list does not remove.
-    fn granted_names(&self, required_tools: &[String]) -> Option<BTreeSet<String>> {
-        let baseline = self.baseline.as_ref()?;
-        let mut granted = baseline.iter().cloned().collect::<BTreeSet<_>>();
-        for tool in required_tools {
-            if !tool_allowed(tool, &self.disallow_list) {
-                granted.insert(tool.clone());
-            }
-        }
-        Some(granted)
-    }
-
     /// Findings for an unliftable `required_tools` entry, then for every tool
     /// this task's acceptance criteria positively require.
     ///
@@ -342,7 +329,7 @@ impl ImplementationLane {
     /// remaining findings. They are the task's validation contract; a tool
     /// named in the problem statement describes what broke, not what the
     /// implementing agent has to call.
-    pub(super) fn validation_warnings(&self, runtime: &OrbitRuntime, task: &Task) -> Vec<String> {
+    pub(super) fn validation_warnings(&self, runtime: &Run, task: &Task) -> Vec<String> {
         let granted = self.baseline.as_ref().map(|baseline| {
             baseline
                 .iter()
@@ -387,6 +374,19 @@ impl ImplementationLane {
             }
         }
         findings.ordered
+    }
+
+    /// Tools this task's implement activity can call: the deny-mode baseline
+    /// plus `required_tools` entries the disallow list does not remove.
+    fn granted_names(&self, required_tools: &[String]) -> Option<BTreeSet<String>> {
+        let baseline = self.baseline.as_ref()?;
+        let mut granted = baseline.iter().cloned().collect::<BTreeSet<_>>();
+        for tool in required_tools {
+            if !tool_allowed(tool, &self.disallow_list) {
+                granted.insert(tool.clone());
+            }
+        }
+        Some(granted)
     }
 
     /// Typed operator requirements use the same positive-mention parser as

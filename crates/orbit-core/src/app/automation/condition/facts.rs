@@ -16,11 +16,11 @@ use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition, JobRunS
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::AutomationBoardPort;
 use crate::app::task;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The board-independent inputs: the definition's own minted tasks, which
@@ -140,7 +140,7 @@ pub(crate) fn unavailable_history_notes(
 }
 
 pub(crate) fn gather(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     reads: &ConditionReads,
     now: DateTime<Utc>,
     inputs: &FactInputs,
@@ -275,7 +275,7 @@ pub(crate) fn task_facts_with(task: &Task, history: Option<&HistoryFacts>) -> Ta
 }
 
 fn board_facts(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     reads: &ConditionReads,
     tasks: &BTreeMap<String, Task>,
     own_tasks: &BTreeSet<String>,
@@ -348,8 +348,9 @@ fn board_facts(
 
 /// Pending, running and retrying job runs, and whether the local drain is
 /// running.
-fn open_runs(runtime: &OrbitRuntime) -> Result<(i64, bool), OrbitError> {
+fn open_runs(runtime: &Run) -> Result<(i64, bool), OrbitError> {
     let runs = runtime
+        .stored()
         .stores()
         .jobs()
         .list_job_runs_filtered(&JobRunQuery {

@@ -504,7 +504,7 @@ fn stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unautho
         "running",
         json!({"max_active_leaf_runs":2}),
     );
-    let original = orbit_core::app::run::show_job_run(&runtime, id).unwrap();
+    let original = orbit_core::app::run::show_job_run(runtime.run(), id).unwrap();
     let mut client = workspace.serve_with_args(&["--operator"]);
     let changed=client.call_tool_ok("orbit_workflow",json!({"action": "auto", "workspace":selector,"mode":"resize","id":id,"concurrency":3,"if_revision":0,"reason":"Wire fixture"}));
     assert_eq!(changed["outcome"], "updated");
@@ -534,7 +534,7 @@ fn stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unautho
             .unwrap(),
         before
     );
-    let current = orbit_core::app::run::show_job_run(&runtime, id).unwrap();
+    let current = orbit_core::app::run::show_job_run(runtime.run(), id).unwrap();
     assert_eq!(current.run_id, original.run_id);
     assert_eq!(current.state, original.state);
     assert_eq!(current.input, original.input);
@@ -726,14 +726,14 @@ fn stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain() {
             json!({"action": "show", "workspace":selector,"id":&id}),
         );
         assert_eq!(shown["auto_concurrency"]["mode"], mode.unwrap_or("off"));
-        let recorded = orbit_core::app::run::show_job_run(&runtime, &id).unwrap();
+        let recorded = orbit_core::app::run::show_job_run(runtime.run(), &id).unwrap();
         assert_eq!(recorded.input.as_ref().unwrap()["for_seconds"], seconds);
         assert_eq!(
             recorded.input.as_ref().unwrap()["auto_concurrency"],
             mode.unwrap_or("off")
         );
         let waited =
-            orbit_core::app::run::wait_pipeline_runs(&runtime, &[id], 10, 1, None).unwrap();
+            orbit_core::app::run::wait_pipeline_runs(runtime.run(), &[id], 10, 1, None).unwrap();
         assert!(
             waited.results[0].status == orbit_core::app::run::PipelineWaitStatus::Success,
             "fixture worker must finish before handoff"
@@ -741,13 +741,13 @@ fn stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain() {
         cleanup.armed = false;
     }
     assert_eq!(std::fs::read(root.join("config.toml")).unwrap(), config);
-    let before = orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap();
+    let before = orbit_core::app::run::list_job_runs(runtime.run(), Default::default()).unwrap();
     drop(client);
     let mut unprivileged = workspace.serve_with_args(&["--toolset", "dispatch"]);
     assert_eq!(unprivileged.call_tool_err("orbit_workflow",
         json!({"action": "auto", "workspace":selector,"mode":"start","for_seconds":60,"auto_concurrency":"enforce"}))["code"], "capability_denied");
     assert_eq!(
-        orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap(),
+        orbit_core::app::run::list_job_runs(runtime.run(), Default::default()).unwrap(),
         before
     );
 }
@@ -829,7 +829,7 @@ fn stdio_resume_runs_only_deterministic_remaining_steps_and_reopens_checkpoint_l
         "preserve successful checkpoint"
     );
     assert_eq!(
-        orbit_core::app::run::show_job_run(&runtime, source)
+        orbit_core::app::run::show_job_run(runtime.run(), source)
             .unwrap()
             .state,
         orbit_types::workflow::JobRunState::Failed

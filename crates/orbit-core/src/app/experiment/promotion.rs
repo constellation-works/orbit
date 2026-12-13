@@ -9,9 +9,9 @@ use orbit_types::task::{TaskComplexity, TaskPriority, TaskType};
 
 use super::definition::{ExperimentOverlay, InstructionOverlay, OverlayRole};
 use super::readout::ExperimentReadout;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ProposedTaskInput;
+use crate::runtime::Run;
 
 /// `bounded_text` refuses a description longer than this.
 const DESCRIPTION_LIMIT: usize = 32_768;
@@ -20,7 +20,7 @@ const DESCRIPTION_LIMIT: usize = 32_768;
 /// for this same conclusion. The payload omits the readout's `as_of`, so a
 /// retry of the same decision finds the same task.
 pub(super) fn file_experiment_promotion(
-    rt: &OrbitRuntime,
+    rt: &Run,
     record: &ExperimentRecord,
     arm_name: &str,
     readout: &ExperimentReadout,
@@ -57,7 +57,7 @@ pub(super) fn file_experiment_promotion(
             description.len()
         )));
     }
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     let input = ProposedTaskInput {
         request_id: format!("exp-conclude-{}", experiment.id),
         binding: sha256_hex(workspace_id.as_bytes()),

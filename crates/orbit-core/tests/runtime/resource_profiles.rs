@@ -128,7 +128,7 @@ impl Fixture {
         seed: RunSeed,
     ) -> String {
         let started = admitted + Duration::minutes(seed.start_minute);
-        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
+        let mut run = orbit_core::test_support::EngineHost::new(self.runtime.run())
             .insert_job_run(seed.job, 1, started, Some(json!({"task_id": task})), None)
             .unwrap();
         run.created_at = started;
@@ -169,7 +169,7 @@ impl Fixture {
 
     /// Mark a seeded live run finished `minutes` after it started.
     fn finish(&self, workspace: &str, run_id: &str, minutes: i64) {
-        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
+        let mut run = orbit_core::test_support::EngineHost::new(self.runtime.run())
             .get_job_run(run_id)
             .unwrap()
             .unwrap();
@@ -209,7 +209,7 @@ impl Fixture {
             tags.push("no-diff-expected".to_string());
         }
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: format!("{template} fixture"),
                 description: "Profile fixture task.".into(),
@@ -786,7 +786,7 @@ fn no_diff_tag_edit_reclassifies_a_template_on_the_next_read() {
     );
 
     task::update_task_with_identity(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &template,
         tags_with(&["auto-task:docs-audit", "no-diff-expected"]),
         None,
@@ -796,7 +796,7 @@ fn no_diff_tag_edit_reclassifies_a_template_on_the_next_read() {
     assert_eq!(fixture.profile(class, None).base_class, BaseClass::NoDiff);
 
     task::update_task_with_identity(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &template,
         tags_with(&["auto-task:docs-audit"]),
         None,

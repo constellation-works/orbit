@@ -29,7 +29,7 @@ fn archive_of_a_run_owned_task_requires_explicit_force() {
     let tasks = fixture.json(&["task", "list", "--json"]);
     let id = tasks[0]["id"].as_str().unwrap();
     let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "archive-fixture",
         1,
         Utc::now(),
@@ -102,7 +102,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     // The tool's proposal-approval route is a status write too, and a
     // submitted run owns its selection before it starts executing.
     let pending = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "local-run-fixture",
         1,
         Utc::now(),
@@ -125,7 +125,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     );
     assert_eq!(fixture.json(&["task", "show", &id, "--json"]), before);
     RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         &pending.run_id,
         JobRunState::Cancelled,
         Utc::now(),
@@ -136,7 +136,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     fixture.json(&["task", "update", &id, "--status", "backlog", "--json"]);
     fixture.json(&["task", "update", &id, "--status", "in-progress", "--json"]);
     let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "local-run-fixture",
         1,
         Utc::now(),
@@ -145,7 +145,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     )
     .unwrap();
     RunLifecycle::mark_job_run_running(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         &run.run_id,
         Utc::now(),
         std::process::id(),
@@ -154,7 +154,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     // A newer run naming only a singular task_id must neither confer
     // ownership nor hide the older run whose task_ids names the task.
     RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "local-run-fixture",
         1,
         Utc::now(),
@@ -220,7 +220,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     );
 
     task::update_task_from_activity(
-        &runtime,
+        runtime.run(),
         &id,
         TaskActivityUpdate {
             status: TaskStatus::Review,
@@ -275,7 +275,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         String::from_utf8_lossy(&refused.stderr)
     );
     RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         &run.run_id,
         JobRunState::Success,
         Utc::now(),
@@ -310,7 +310,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         "--json",
     ]);
     task::update_task_from_activity(
-        &runtime,
+        runtime.run(),
         &id,
         TaskActivityUpdate {
             status: TaskStatus::Review,
@@ -356,7 +356,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
             .all(|inspection| inspection.claim.task_id != trusted_id)
     );
     let trusted_run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         "local-run-fixture",
         1,
         Utc::now(),
@@ -366,7 +366,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     .unwrap();
     assert_eq!(
         task::approve_task(
-            &runtime,
+            runtime.run(),
             trusted_id,
             Some("drain promotion".to_string()),
             None
@@ -377,7 +377,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     );
     assert_eq!(
         RunLifecycle::get_job_run(
-            &orbit_core::test_support::EngineHost::new(&runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &trusted_run.run_id
         )
         .unwrap()

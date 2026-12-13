@@ -19,11 +19,11 @@ use super::request::{
 use super::requeue_count::recent_requeues;
 use super::revision::FinalRecoveryTaskRevision;
 use super::verify::verify_on_base;
-use crate::OrbitRuntime;
 use crate::app::task::{self, TaskPublicationPort};
+use crate::runtime::Run;
 
 pub(super) fn plan(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     request: &FinalRecoveryRequest,
     decision: &FinalRecoveryDecision,
@@ -41,7 +41,7 @@ pub(super) fn plan(
             evidence_commit,
             rationale,
         } => match verify_on_base(
-            rt.env(),
+            rt.base().env(),
             &request.repo_root,
             &request.base_ref,
             evidence_commit,
@@ -236,8 +236,8 @@ pub(super) fn plan(
                 if let Some(after) = after {
                     super::wait::record(
                         request,
-                        rt.workspace_base_branch(),
-                        rt.final_recovery_wait_hours(),
+                        rt.base().workspace_base_branch(),
+                        rt.base().final_recovery_wait_hours(),
                         after,
                         reason,
                         &mut plan,

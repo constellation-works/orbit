@@ -30,7 +30,7 @@ fn operator_caller() -> NoticeCaller {
 
 fn post(runtime: &OrbitRuntime, kind: NoticeKind, title: &str, dedupe_key: &str) -> String {
     orbit_core::app::notice::post_notice(
-        runtime,
+        runtime.run(),
         &operator_caller(),
         NoticePostRequest {
             kind,
@@ -61,7 +61,7 @@ fn seed_saturated_history(fixture: &Fixture) -> String {
             &format!("saturated-incident-{index}"),
         );
         orbit_core::app::notice::close_notice(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &operator_caller(),
             NoticeSelector::Id(id),
             "resolved",
@@ -343,7 +343,7 @@ fn aggregate_notices_resolve_cold_registered_workspaces() {
                 "closed",
             );
             orbit_core::app::notice::close_notice(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 &operator_caller(),
                 NoticeSelector::Id(closed.clone()),
                 "resolved",

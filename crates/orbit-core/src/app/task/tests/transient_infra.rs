@@ -33,7 +33,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
     }
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Infra blocked".into(),
             description: "The publication could not be authenticated.".into(),
@@ -48,7 +48,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .expect("insert run");
     crate::app::run::finalize_job_run_with_reservation_cleanup(
-        &runtime,
+        runtime.run(),
         &run.run_id,
         JobRunState::Interrupted,
         Utc::now(),
@@ -78,7 +78,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         .write_run_state(&run.run_id, &state)
         .expect("handoff receipt");
     RunLifecycle::apply_task_automation_update(
-        &runtime.engine_host(),
+        &runtime.run().engine_host(),
         &task.id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::Blocked),
@@ -141,7 +141,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         )
         .expect("record the block");
 
-    let scanned = task::transient_infra_blocked_tasks(&runtime)
+    let scanned = task::transient_infra_blocked_tasks(runtime.run())
         .expect("classify")
         .into_iter()
         .find(|block| block.task_id == task.id)
@@ -154,7 +154,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         "authentication failed for https://user:{SECRET_PASSWORD}@github.com/org/repo.git ({SECRET_TOKEN})"
     );
     PRESERVATION_FAULT.with(|fault| *fault.borrow_mut() = Some(secret));
-    task::requeue_cleared_transient_infra_blocks(&runtime)
+    task::requeue_cleared_transient_infra_blocks(runtime.run())
         .expect("deferral is recorded, not fatal");
 
     let history = task::get_task_history(runtime.stored(), &task.id).expect("history");
@@ -168,7 +168,7 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
     assert!(!note.contains(SECRET_TOKEN), "{note}");
     assert!(note.contains("[REDACTED"), "{note}");
 
-    let held = task::transient_infra_blocked_tasks(&runtime)
+    let held = task::transient_infra_blocked_tasks(runtime.run())
         .expect("rescan")
         .into_iter()
         .find(|block| block.task_id == task.id)

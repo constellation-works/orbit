@@ -30,7 +30,7 @@ const PREP: &str = "    - id: prep\n      target: auto-task:prepare-release\n";
 
 fn admit(runtime: &OrbitRuntime, run: &str, step: &str) -> AutoTaskAdmission {
     Recovery::admit_auto_task_step(
-        &orbit_core::test_support::EngineHost::new(runtime),
+        &orbit_core::test_support::EngineHost::new(runtime.run()),
         run,
         step,
     )
@@ -46,7 +46,7 @@ fn history_path(runtime: &OrbitRuntime) -> std::path::PathBuf {
 
 fn archive(runtime: &OrbitRuntime, task: &str) {
     task::force_update_task_with_identity(
-        runtime,
+        runtime.run(),
         task,
         TaskUpdateParams {
             status: Some(TaskStatus::Archived),
@@ -80,7 +80,7 @@ fn reuse_when_settles_on_a_revalidated_receipt_and_otherwise_mints_or_holds() {
         record.minted = true;
         record.status = AutoTaskStepStatus::Queued;
         Recovery::checkpoint_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &first,
             "qa",
             &record,
@@ -93,7 +93,7 @@ fn reuse_when_settles_on_a_revalidated_receipt_and_otherwise_mints_or_holds() {
         record.status = AutoTaskStepStatus::Done;
         record.settled_at = Some(Utc::now());
         Recovery::checkpoint_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &first,
             "qa",
             &record,
@@ -122,7 +122,7 @@ fn reuse_when_settles_on_a_revalidated_receipt_and_otherwise_mints_or_holds() {
         record.status = AutoTaskStepStatus::Done;
         record.settled_at = Some(Utc::now());
         Recovery::checkpoint_auto_task_step(
-            &orbit_core::test_support::EngineHost::new(runtime),
+            &orbit_core::test_support::EngineHost::new(runtime.run()),
             &reuse,
             "qa",
             &record,

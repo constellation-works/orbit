@@ -145,7 +145,7 @@ backend = "cli"
     .expect("config");
     let runtime = crate::composition::from_roots(&global, &workspace).expect("runtime");
     let added = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "held bundle".to_string(),
             description: "A blocked task another writer holds.".to_string(),
@@ -156,7 +156,7 @@ backend = "cli"
     )
     .expect("add task");
     task::update_task(
-        &runtime,
+        runtime.run(),
         &added.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Blocked),

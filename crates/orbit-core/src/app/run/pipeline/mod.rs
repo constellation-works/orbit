@@ -48,7 +48,6 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::OrbitRuntime;
 #[cfg(unix)]
 use crate::app::run::CANCELLATION_WORKER_EXIT_AUDIT;
 use crate::app::run::ResumePlan;

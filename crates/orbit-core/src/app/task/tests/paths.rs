@@ -16,7 +16,7 @@ use crate::app::task;
 /// Run one selector through the operator-surface guard and return the
 /// `InvalidInput` message it must produce.
 fn expect_selector_rejection(runtime: &OrbitRuntime, selector: &str) -> String {
-    match task::ensure_context_selectors_exist(runtime, &[selector.to_string()]) {
+    match task::ensure_context_selectors_exist(runtime.base(), &[selector.to_string()]) {
         Err(OrbitError::InvalidInput(message)) => message,
         other => panic!("expected InvalidInput for `{selector}`, got {other:?}"),
     }
@@ -104,7 +104,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     let context_creation =
         task::authorize_missing_context(runtime.base(), &declared).expect("declare");
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         crate::app::task::TaskAddParams {
             title: "Declared target".to_string(),
             description: "Creates src/new.rs.".to_string(),
@@ -132,7 +132,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     .expect("screen revocation")
     .1;
     task::update_task(
-        &runtime,
+        runtime.run(),
         &task.id,
         crate::app::task::TaskUpdateParams {
             context_files: Some(revoke.clone()),
@@ -142,7 +142,7 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     )
     .expect("revoke");
     let stale = task::update_task(
-        &runtime,
+        runtime.run(),
         &task.id,
         crate::app::task::TaskUpdateParams {
             context_files: Some(declared),

@@ -1,7 +1,8 @@
 use super::scan_worker::{forced_pool_size, spawn_scan_worker};
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::OrbitError;
 use crate::runtime::Base;
-use crate::{OrbitError, OrbitRuntime};
+use crate::runtime::Run;
 
 /// A directory with at least this many child directories has its subtrees
 /// split across threads; the task store holds one per task.
@@ -26,7 +27,7 @@ pub(super) type ScanReport = (
 
 /// Report Orbit-owned state directories whose write bits let another local
 /// principal replace or unlink private files held beneath them.
-pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+pub(super) fn state_directory_permissions_row(runtime: &Run) -> WorkspaceDoctorResult {
     #[cfg(unix)]
     {
         let scan =
@@ -89,7 +90,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
 
 /// Tighten only the directories reported by the read-only probe. Worktrees,
 /// targets and child symlinks share the scanner's exclusions.
-pub fn repair_state_directory_permissions(runtime: &OrbitRuntime) -> Result<usize, OrbitError> {
+pub fn repair_state_directory_permissions(runtime: &Run) -> Result<usize, OrbitError> {
     #[cfg(unix)]
     {
         let scan = inspect_state_directories(runtime.base())?;

@@ -80,11 +80,11 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::judgement::{Judgement, SettlementInputs, extend_note, write_artifact};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 impl Judgement {
@@ -95,7 +95,7 @@ impl Judgement {
     /// each claim's host runs.
     pub(super) fn verify_baseline_claims(
         &mut self,
-        runtime: &OrbitRuntime,
+        runtime: &Run,
         inputs: SettlementInputs<'_>,
         base: &SourceRevision,
         base_ref: &str,

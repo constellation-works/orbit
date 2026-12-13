@@ -27,7 +27,7 @@ fn split_filing_with_allow_missing_context_grants_the_exact_destination() {
     let runtime = crate::composition::in_memory().expect("build in-memory runtime");
 
     let refused = task::add_task_screened(
-        &runtime,
+        runtime.run(),
         split_task_params(),
         &TaskWriteScreen::unbound(false),
         None,
@@ -39,7 +39,7 @@ fn split_filing_with_allow_missing_context_grants_the_exact_destination() {
     assert!(error.contains("allow_missing_context"), "{error}");
 
     let filed = task::add_task_screened(
-        &runtime,
+        runtime.run(),
         split_task_params(),
         &TaskWriteScreen::unbound(true),
         None,

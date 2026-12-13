@@ -13,13 +13,13 @@ use orbit_types::workflow::{
 };
 use std::path::{Component, Path, PathBuf};
 
-use crate::OrbitRuntime;
 use crate::app::automation::SourceCache;
 use crate::app::plugin::InactivePlugin;
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskListFilter};
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub use orbit_automation::auto_tasks::scheduler::{
@@ -27,7 +27,7 @@ pub use orbit_automation::auto_tasks::scheduler::{
 };
 
 struct CachedDispatch<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     cache: &'a SourceCache,
 }
 
@@ -79,11 +79,11 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
     }
 
     fn definition_root(&self) -> PathBuf {
-        self.runtime.paths().local_dir.clone()
+        self.runtime.base().paths().local_dir.clone()
     }
 
     fn state_dir(&self) -> PathBuf {
-        self.runtime.paths().state_dir.clone()
+        self.runtime.base().paths().state_dir.clone()
     }
 
     fn has_open_instance(
@@ -303,7 +303,7 @@ fn is_open_instance_status(status: TaskStatus) -> bool {
 }
 
 pub fn run_auto_task_scheduler_at(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     now: DateTime<Utc>,
     options: SchedulerOptions,
 ) -> Result<AutoTaskSchedulerOutcome, OrbitError> {
@@ -311,7 +311,7 @@ pub fn run_auto_task_scheduler_at(
 }
 
 pub(crate) fn run_auto_task_scheduler_with_cache(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     now: DateTime<Utc>,
     options: SchedulerOptions,
     cache: &SourceCache,
@@ -335,7 +335,7 @@ pub(crate) fn run_auto_task_scheduler_with_cache(
 /// path reuses it verbatim and a manually minted task is field-for-field identical to
 /// a fired one, provenance tag and `system_created` marker included.
 pub(super) fn mint_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
 ) -> Result<Task, OrbitError> {
     let mut params = mint_params(runtime.host(), definition)?;

@@ -23,12 +23,12 @@ use super::candidate::{
 };
 use super::entry::settle_externally_merged_task_as;
 use super::model::{HeadObservedEvidence, LandedPullRequest};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
     TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskWorkspaceAutoPort,
 };
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
 
@@ -184,11 +184,11 @@ pub(crate) fn open_recorded_pull_requests(rt: &Host, task: &Task) -> Result<Vec<
 /// refusal, by Orbit or the forge, is a [`OrbitError::PolicyDenied`] starting
 /// with `TASK_LANDING_REFUSED`; any other error leaves the outcome unknown.
 pub fn land_task_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     actor: Option<&str>,
 ) -> Result<TaskPullRequestLanding, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let task = task::get_task(rt.stored(), id)?;
     if task.status != TaskStatus::Review {
         return Err(landing_refused(
@@ -290,7 +290,7 @@ pub(super) fn anticipated_landing_evidence(history: &[TaskHistoryEntry]) -> Vec<
 
 /// Refuse anything that would prevent a blocked handoff from settling after merge.
 pub(crate) fn preflight_handoff_landing(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     pull: &crate::runtime::task_pr_forge::HandoffLandingPullRequest,
 ) -> Result<(), OrbitError> {
@@ -309,10 +309,10 @@ pub(crate) fn preflight_handoff_landing(
         ));
     }
     let pr = &pull.blockers.pull;
-    let authors = settlement_authors(rt.host(), &rt.paths().repo_root);
+    let authors = settlement_authors(rt.host(), &rt.base().paths().repo_root);
     if !candidate.pr_numbers().contains(&pr.number)
         || !orbit_types::task::names_task_delivery_pull_request(
-            &rt.settings().pr_settings().conventions.branch_name,
+            &rt.base().settings().pr_settings().conventions.branch_name,
             &pr.head_branch,
             &pr.body,
             &task.id,
@@ -411,7 +411,7 @@ pub(super) fn open_delivery_pull_request(
 /// automatic landing); a pull request that moved since returns
 /// [`DeliveryMergeOutcome::HeadChanged`] without issuing a merge.
 pub(super) fn merge_delivery_pull_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     number: u64,
     expected_head: Option<&str>,
@@ -419,9 +419,9 @@ pub(super) fn merge_delivery_pull_request(
     require_passed_check: bool,
     attribution: &super::PullRequestMergeAttribution<'_>,
 ) -> Result<DeliveryMergeOutcome, OrbitError> {
-    let repo_root = rt.paths().repo_root.clone();
-    let forge = rt.task_pr_forge();
-    let env = rt.execution_env_policy().process_env();
+    let repo_root = rt.base().paths().repo_root.clone();
+    let forge = rt.host().task_pr_forge();
+    let env = rt.base().execution_env_policy().process_env();
     let blockers = match await_known_merge_blockers(number, forge, &repo_root, env)? {
         KnownMergeBlockers::Ready(blockers) => *blockers,
         KnownMergeBlockers::Unavailable(reason) => {
@@ -479,7 +479,7 @@ pub(super) fn merge_delivery_pull_request(
         Err(error) => return Err(error),
     };
     let message = orbit_engine::compose_squash_merge_message(
-        rt.env(),
+        rt.base().env(),
         &repo_root,
         std::slice::from_ref(&task),
         crate::runtime::pr_config(rt.base()),

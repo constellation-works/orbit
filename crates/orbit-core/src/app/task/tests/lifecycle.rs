@@ -26,7 +26,7 @@ const ALL_STATUSES: [TaskStatus; 9] = [
 /// walk measures the transition table alone.
 fn add_task_with_evidence(runtime: &OrbitRuntime, title: &str) -> Task {
     task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: "Exercise the lifecycle table.".to_string(),
@@ -42,7 +42,7 @@ fn add_task_with_evidence(runtime: &OrbitRuntime, title: &str) -> Task {
 /// an in-crate concern, and the guarded surface is what the tests measure.
 fn seed_status(runtime: &OrbitRuntime, id: &str, status: TaskStatus) {
     task::update_task(
-        runtime,
+        runtime.run(),
         id,
         TaskUpdateParams {
             execution_summary: Some("did the thing; verified".to_string()),
@@ -60,7 +60,7 @@ fn guarded_update(
     id: &str,
     params: TaskUpdateParams,
 ) -> Result<Task, OrbitError> {
-    task::update_task_with_identity(runtime, id, params, None, None)
+    task::update_task_with_identity(runtime.run(), id, params, None, None)
 }
 
 fn guarded_status(

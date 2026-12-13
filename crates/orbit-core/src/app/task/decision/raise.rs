@@ -71,11 +71,11 @@ use super::plugin_raise::{
 };
 use super::precedent::auto_answer_from_precedent;
 use super::query::get_task_decision_requests;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 
@@ -125,7 +125,7 @@ pub struct AgentDecisionRaised {
 /// including optional host and MCP session provenance.
 pub(crate) struct DecisionRaiseInput<'a> {
     /// Target workspace runtime.
-    pub(crate) runtime: &'a OrbitRuntime,
+    pub(crate) runtime: &'a Run,
     /// Human-crew holder task, or `None` when raising acts that file their own holder.
     pub(crate) task_id: Option<String>,
     /// Optional host requested on the raise.
@@ -157,7 +157,7 @@ impl DecisionRaiseInput<'_> {
             .map(str::trim)
             .filter(|host| !host.is_empty())
         {
-            let registry = orbit_registry::hosts::load_host_registry(&rt.global_root())?;
+            let registry = orbit_registry::hosts::load_host_registry(&rt.base().global_root())?;
             if let orbit_registry::hosts::ResolvedHost::Entry(holder) =
                 registry.resolve(requested_host)?
             {
@@ -196,12 +196,12 @@ impl DecisionRaiseInput<'_> {
                 "`task_id` is required when raising a decision without `acts`".into(),
             ));
         }
-        if rt.role().is_replica()
+        if rt.base().role().is_replica()
             && has_proposed_acts
             && task_id.is_none()
             && orbit_config::ResolvedConfig::load(
-                rt.env(),
-                &orbit_config::ConfigRoots::global_only(rt.global_root()),
+                rt.base().env(),
+                &orbit_config::ConfigRoots::global_only(rt.base().global_root()),
             )?
             .snapshot
             .acts_host_workspace
@@ -209,7 +209,7 @@ impl DecisionRaiseInput<'_> {
         {
             return Err(missing_acts_host_workspace_error());
         }
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         let invalid = |error: &dyn std::fmt::Display| OrbitError::InvalidInput(error.to_string());
         let question = normalize_decision_question(&params.question)?.to_string();
         let (mut answers, recommended) =
@@ -258,7 +258,7 @@ impl DecisionRaiseInput<'_> {
         // then a single task's write lock. The workspace scan runs under
         // the raise lock before any task lock is taken, so two concurrent
         // raises never form a bundle-lock cycle.
-        let raise_lock_target = rt.paths().orbit_dir.join("tasks/decision-raise");
+        let raise_lock_target = rt.base().paths().orbit_dir.join("tasks/decision-raise");
         let mut outcome: Option<AgentDecisionRaised> = None;
         orbit_common::fs::io::with_exclusive_file_lock(
             &raise_lock_target,
@@ -268,7 +268,7 @@ impl DecisionRaiseInput<'_> {
                 let check_target = |id: &str,
                                     task: &orbit_types::task::Task|
                  -> Result<(), OrbitError> {
-                    if !rt.is_human_crew(task.crew.as_deref()) {
+                    if !rt.host().is_human_crew(task.crew.as_deref()) {
                         return Err(OrbitError::PolicyDenied(format!(
                             "task {id} is not assigned to a human crew, so it cannot hold a decision request; assign it to a human crew or file a human-crew task for the decision"
                         )));
@@ -308,9 +308,9 @@ impl DecisionRaiseInput<'_> {
                 {
                     let existing_task_id = candidate.task_id.clone();
                     let existing_id = candidate.id.clone();
-                    rt.stores()
-                        .tasks()
-                        .with_task_write_lock(&existing_task_id, &mut || {
+                    rt.stored().stores().tasks().with_task_write_lock(
+                        &existing_task_id,
+                        &mut || {
                             if let Some(existing) =
                                 get_task_decision_requests(rt, &existing_task_id)?
                                     .into_iter()
@@ -325,7 +325,8 @@ impl DecisionRaiseInput<'_> {
                                 });
                             }
                             Ok(())
-                        })?;
+                        },
+                    )?;
                     if outcome.is_some() {
                         return Ok(());
                     }
@@ -366,7 +367,9 @@ impl DecisionRaiseInput<'_> {
                     None => {
                         let active: Vec<&DecisionRequest> = open.iter().collect();
                         enforce_caps(&active)?;
-                        let crew = decision_human_crew(rt.configured_crew_registry_projection())
+                        let crew = decision_human_crew(
+                            rt.base().configured_crew_registry_projection(),
+                        )
                         .ok_or_else(|| {
                             OrbitError::InvalidInput(
                                 "raising an act with no `task_id` requires a configured human crew \
@@ -390,7 +393,7 @@ impl DecisionRaiseInput<'_> {
                     }
                 };
 
-                rt.stores()
+                rt.stored().stores()
                 .tasks()
                 .with_task_write_lock(&target_task_id, &mut || {
                     let task = task::get_task(rt.stored(), &target_task_id)?;
@@ -446,8 +449,8 @@ impl DecisionRaiseInput<'_> {
                     .with_summary(question.clone(), Some(recommended.clone()))
                     .with_topic_and_filer(topic.clone(), filer.clone())
                     .with_filer_session(mcp_session.clone())
-                    .with_category(&rt.workspace_id()?);
-                    rt.stores().task_records().update(
+                    .with_category(&rt.base().workspace_id()?);
+                    rt.stored().stores().task_records().update(
                         &target_task_id,
                         TaskRecordUpdateParams {
                             actor: filer.clone(),
@@ -489,7 +492,7 @@ impl DecisionRaiseInput<'_> {
 /// open request, malformed options, and a raise past the per-workspace or
 /// per-filer cap of open agent-raised requests.
 pub fn raise_agent_decision_request(
-    rt: &OrbitRuntime,
+    rt: &Run,
     params: AgentDecisionRaise,
 ) -> Result<AgentDecisionRaised, OrbitError> {
     let task_id = {
@@ -707,12 +710,12 @@ fn archive_ended_act_request_holder(rt: &Stored, id: &str) -> Result<Option<Task
 }
 
 pub(crate) fn raise_plugin_decision(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     workspace_plugin_enabled: impl FnOnce(&str) -> Result<bool, OrbitError>,
 ) -> Result<Value, OrbitError> {
     let CallbackResolution::Identified(identity) =
-        resolve_plugin_callback_session(rt.env(), &rt.global_root())?
+        resolve_plugin_callback_session(rt.base().env(), &rt.base().global_root())?
     else {
         return Err(refuse(
             Refusal::CallerNotAllowed,
@@ -740,23 +743,24 @@ pub(crate) fn raise_plugin_decision(
     };
     check_opaque("subject", &input.subject)?;
 
-    rt.ensure_coordination_task_write_permitted()
+    rt.stored()
+        .ensure_coordination_task_write_permitted()
         .map_err(|error| refuse(Refusal::HostNotOwner, error.to_string()))?;
-    let workspace_id = rt.workspace_id()?;
+    let workspace_id = rt.base().workspace_id()?;
     if identity.workspace_id.as_deref() != Some(workspace_id.as_str()) {
         return Err(refuse(
             Refusal::CallerNotAllowed,
             "the plugin callback belongs to another workspace",
         ));
     }
-    if !rt.plugin_load().is_active(plugin) || !workspace_plugin_enabled(plugin)? {
+    if !rt.host().plugin_load().is_active(plugin) || !workspace_plugin_enabled(plugin)? {
         return Err(refuse(
             Refusal::PluginUnavailable,
             "the plugin is not enabled in this workspace",
         ));
     }
 
-    let lock = rt.paths().orbit_dir.join("plugin-decision-raise");
+    let lock = rt.base().paths().orbit_dir.join("plugin-decision-raise");
     with_exclusive_file_lock(&lock, "plugin decision raise", || {
         let task = match input.task_id.as_deref() {
             Some(id) => Some(task::get_task(rt.stored(), id)?),
@@ -840,7 +844,7 @@ pub(crate) fn has_open_plugin_decision(rt: &Stored, task: &Task) -> Result<bool,
 }
 
 fn record_plugin_raise(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: Option<Task>,
     raise: Raise,
     workspace_id: &str,
@@ -909,7 +913,7 @@ fn record_plugin_raise(
             })
             .collect::<Vec<_>>();
         append_history.push(request.history_entry(actor));
-        rt.stores().task_records().update(
+        rt.stored().stores().task_records().update(
             &task.id,
             TaskRecordUpdateParams {
                 actor: actor.to_owned(),
@@ -1073,7 +1077,7 @@ fn plugin_decision_holder(rt: &Stored, plugin: &str) -> Result<Option<Task>, Orb
         .find(|task| !task.status.is_terminal() && is_plugin_decision_holder(task, plugin)))
 }
 
-fn create_plugin_decision_holder(rt: &OrbitRuntime, plugin: &str) -> Result<Task, OrbitError> {
+fn create_plugin_decision_holder(rt: &Run, plugin: &str) -> Result<Task, OrbitError> {
     crate::app::task::add_task(
         rt,
         TaskAddParams {

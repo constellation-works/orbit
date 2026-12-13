@@ -224,7 +224,7 @@ impl Workspace {
 
     /// One scheduled sweep: a fresh job run identity, collection, then filing.
     pub(crate) fn sweep(&self) -> (Value, Result<Value, String>) {
-        let job_run = orbit_core::test_support::EngineHost::new(&self.runtime)
+        let job_run = orbit_core::test_support::EngineHost::new(self.runtime.run())
             .insert_job_run(
                 "ci_failure_sweep_pipeline",
                 1,
@@ -234,7 +234,7 @@ impl Workspace {
             )
             .unwrap();
         let collected = orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
             "collect_ci_evidence",
             &json!({}),
             &json!({
@@ -250,7 +250,7 @@ impl Workspace {
         )
         .expect("collect CI evidence");
         let evidence = collected["ci_evidence"].clone();
-        let filed = orbit_core::test_support::EngineHost::new(&self.runtime)
+        let filed = orbit_core::test_support::EngineHost::new(self.runtime.run())
             .run_deterministic(
                 "file_ci_failure_tasks",
                 &json!({}),
@@ -318,7 +318,7 @@ fn admission_archives_repair_only_after_consecutive_passing_base_jobs() {
     workspace.push_job_result(8104, "success");
     workspace.sweep().1.unwrap();
     let admission = |rt: &OrbitRuntime| {
-        orbit_core::test_support::EngineHost::new(rt)
+        orbit_core::test_support::EngineHost::new(rt.run())
             .run_deterministic(
                 "list_backlog_tasks",
                 &json!({}),
@@ -421,7 +421,7 @@ fn newer_ci_evidence_cannot_resolve_backlog_repairs() {
     );
 
     let persist = |evidence: &Value| {
-        let job = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+        let job = orbit_core::test_support::EngineHost::new(workspace.runtime.run())
             .insert_job_run(
                 "ci_failure_sweep_pipeline",
                 1,

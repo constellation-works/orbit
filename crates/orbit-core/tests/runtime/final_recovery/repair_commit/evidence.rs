@@ -22,7 +22,7 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
         disallow_list: spec.tool_disallow_list.unwrap(),
     };
     let other = task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         orbit_core::app::task::TaskAddParams {
             title: "Another task".into(),
             ..Default::default()
@@ -34,7 +34,7 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
     for task in [&fixture.task_id, &other] {
         for tool in ["orbit.task.update", "orbit.task.artifact.put"] {
             let error = HostEnvironment::run_tool_with_context(
-                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+                &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
                 tool,
                 json!({"id": task, "model": "codex"}),
                 ToolContext {
@@ -56,7 +56,7 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
     let run = fixture.input["job_run_id"].as_str().unwrap();
     let persist = |task: &str, value: &Value| {
         Recovery::persist_final_recovery_evidence(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+            &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
             run,
             task,
             &fixture.repo,

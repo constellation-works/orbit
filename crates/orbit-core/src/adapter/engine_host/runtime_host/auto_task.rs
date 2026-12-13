@@ -7,12 +7,12 @@ use orbit_engine::{AutoTaskAdmission, AutoTaskObservation, AutoTaskStepRequest, 
 use orbit_types::workflow::{AutoTaskStepRecord, ParkedWait};
 use serde_json::Value;
 
-use crate::OrbitRuntime;
 use crate::app::auto_task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(super) fn observe_auto_task_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     request: &AutoTaskStepRequest,
 ) -> Result<AutoTaskObservation, DispatchError> {
@@ -31,7 +31,7 @@ pub(super) fn checkpoint_auto_task_step(
 }
 
 pub(super) fn admit_auto_task_step(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run_id: &str,
     step_id: &str,
 ) -> Result<AutoTaskAdmission, DispatchError> {

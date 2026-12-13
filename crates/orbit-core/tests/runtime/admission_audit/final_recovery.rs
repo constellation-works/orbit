@@ -147,7 +147,7 @@ fn fixture_git(path: &Path, args: &[&str]) -> String {
 /// An in-progress task, as a failed run leaves it.
 fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: title.to_string(),
             description: "Exercise the final-recovery applier.".to_string(),
@@ -158,7 +158,7 @@ fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
     )
     .expect("add task");
     task::force_update_task_with_identity(
-        runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -192,7 +192,7 @@ fn apply(
     request: &FinalRecoveryRequest,
     output: Value,
 ) -> FinalRecoveryOutcome {
-    task::apply_final_recovery(runtime, request, Some(&output)).expect("apply decision")
+    task::apply_final_recovery(runtime.run(), request, Some(&output)).expect("apply decision")
 }
 
 /// The one comment the applier wrote for this run's decision.
@@ -415,7 +415,7 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
         assert_eq!(status(&runtime, &task.id), TaskStatus::Backlog);
         // The next run takes the task again and fails again.
         task::force_update_task_with_identity(
-            &runtime,
+            runtime.run(),
             &task.id,
             TaskUpdateParams {
                 status: Some(TaskStatus::InProgress),
@@ -437,7 +437,7 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
     };
     assert!(reason.contains("requeue refused"), "{reason}");
     assert_eq!(status(&runtime, &task.id), TaskStatus::Blocked);
-    let requests = task::get_task_decision_requests(&runtime, &task.id).unwrap();
+    let requests = task::get_task_decision_requests(runtime.run(), &task.id).unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(
         requests[0].act,
@@ -456,7 +456,7 @@ fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
     let task = failed_task(&runtime, "Operator stepped in");
     let observed = request(&runtime, &task, root.path(), FinalRecoveryCompletion::Done);
     task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             comment: Some("Withdrawn: do not retry this.".to_string()),
@@ -481,7 +481,7 @@ fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
 
     let settled = failed_task(&runtime, "Already archived");
     task::force_update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &settled.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Archived),
@@ -535,7 +535,7 @@ fn malformed_output_escalates_and_resume_writes_nothing() {
     ] {
         let task = failed_task(&runtime, label);
         let outcome = task::apply_final_recovery(
-            &runtime,
+            runtime.run(),
             &request(&runtime, &task, root.path(), FinalRecoveryCompletion::Done),
             output.as_ref(),
         )

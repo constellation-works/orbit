@@ -20,11 +20,11 @@ use serde_json::{Value, json};
 
 use super::observe::{contract, observe};
 use super::{Change, RECONCILIATION_AUDIT, next_step, update_reconciliation};
-use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::{EngineHostPort, RetryKey};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Governed tool name; operator-only.
@@ -97,24 +97,25 @@ impl Delivery<'_> {
 /// or `accept_baseline`. Every action is operator-only; a managed agent can
 /// neither produce nor dispose its own evidence.
 pub(crate) fn reconcile_review(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     session_context: &ToolSessionContext,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     if orbit_common::governance::authorization::agent_context_declared(
-        runtime.execution_env_policy().process_env(),
+        runtime.base().execution_env_policy().process_env(),
     ) {
         return Err(OrbitError::CapabilityDenied(
             "managed agents cannot reconcile reviews; an operator must".into(),
         ));
     }
-    let authorizer =
-        runtime.admit_operator_operation(RECONCILE_REVIEW_OPERATION_ID, session_context)?;
+    let authorizer = runtime
+        .stored()
+        .admit_operator_operation(RECONCILE_REVIEW_OPERATION_ID, session_context)?;
     let operator = Operator {
-        actor: authorizer
-            .remote_caller_machine_id
-            .clone()
-            .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?,
+        actor: authorizer.remote_caller_machine_id.clone().map_or_else(
+            || runtime.base().actor().resolve_write_label(None, None),
+            Ok,
+        )?,
         provenance: authorizer.provenance.to_string(),
     };
     let action = required_string(input, &["action"], "action")?;
@@ -127,12 +128,16 @@ pub(crate) fn reconcile_review(
             input.get("reconciliation_id").and_then(Value::as_str),
         ),
         "submit" => {
-            runtime.ensure_coordination_task_write_permitted()?;
+            runtime
+                .stored()
+                .ensure_coordination_task_write_permitted()?;
             let key = required_string(input, &["request_key"], "request_key")?;
             submit(runtime, &operator, &task_id, &key)
         }
         "accept_baseline" => {
-            runtime.ensure_coordination_task_write_permitted()?;
+            runtime
+                .stored()
+                .ensure_coordination_task_write_permitted()?;
             accept_baseline(runtime, &operator, &task_id, input)
         }
         other => Err(OrbitError::InvalidInput(format!(
@@ -142,7 +147,7 @@ pub(crate) fn reconcile_review(
     }
 }
 
-fn inspect(runtime: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
+fn inspect(runtime: &Run, task_id: &str) -> Result<Value, OrbitError> {
     let records = records(runtime.stored(), task_id)?;
     let observation = match observe(runtime, task_id) {
         Ok(observation) => observation,
@@ -196,7 +201,7 @@ fn status(
 }
 
 fn submit(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     operator: &Operator,
     task_id: &str,
     request_key: &str,
@@ -213,8 +218,8 @@ fn submit(
         ));
     }
     let observation = observe(runtime, task_id)?;
-    let workspace_id = runtime.workspace_id()?;
-    let store = runtime.sqlite_store()?;
+    let workspace_id = runtime.base().workspace_id()?;
+    let store = runtime.stored().sqlite_store()?;
     let now = Utc::now();
     let reconciliation_id = format!(
         "rrc-{}",
@@ -263,7 +268,10 @@ fn submit(
     }
     // A new attempt runs under the frozen contract; a crew that no longer
     // resolves would only fail it again.
-    if let Err(error) = runtime.resolve_crew_for_task(Some(&record.contract.review_crew), None) {
+    if let Err(error) = runtime
+        .host()
+        .resolve_crew_for_task(Some(&record.contract.review_crew), None)
+    {
         return Err(OrbitError::InvalidInput(format!(
             "reconciliation {reconciliation_id} reviews on crew '{}', frozen when it was \
              submitted, which cannot be resolved on this host ({error}); restore that crew and \
@@ -372,7 +380,7 @@ fn live_run(runtime: &Stored, record: &ReviewReconciliation) -> Result<Option<St
 }
 
 fn accept_baseline(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     operator: &Operator,
     task_id: &str,
     input: &Value,
@@ -383,8 +391,8 @@ fn accept_baseline(
     let remediation = required_string(input, &["remediation_commit"], "remediation_commit")?;
     let reason = super::safe_reconciliation_text(&required_string(input, &["reason"], "reason")?);
     let refused = |message: String| OrbitError::InvalidInput(message);
-    let workspace_id = runtime.workspace_id()?;
-    let store = runtime.sqlite_store()?;
+    let workspace_id = runtime.base().workspace_id()?;
+    let store = runtime.stored().sqlite_store()?;
     let mut record = store
         .read()
         .and_then(|snapshot| {
@@ -414,15 +422,16 @@ fn accept_baseline(
              <new-key>`), then dispose the new reconciliation's baseline failures"
         )));
     };
-    let repo = &runtime.paths().repo_root;
-    let remediation_commit = review_gate::fetch_landed_commit(runtime.env(), repo, &remediation)
-        .and_then(|()| review_gate::revision(runtime.env(), repo, &remediation))
-        .map_err(|error| {
-            refused(format!(
-                "remediation {remediation} is not readable in the owner checkout ({error})"
-            ))
-        })?
-        .commit;
+    let repo = &runtime.base().paths().repo_root;
+    let remediation_commit =
+        review_gate::fetch_landed_commit(runtime.base().env(), repo, &remediation)
+            .and_then(|()| review_gate::revision(runtime.base().env(), repo, &remediation))
+            .map_err(|error| {
+                refused(format!(
+                    "remediation {remediation} is not readable in the owner checkout ({error})"
+                ))
+            })?
+            .commit;
     if let Some(existing) = record
         .dispositions
         .iter()
@@ -471,7 +480,7 @@ fn accept_baseline(
     let binding_digest = record.binding_digest.clone();
     let head = record.binding.pull_request.merged_head.commit.clone();
     let delivery = Delivery {
-        env: runtime.env(),
+        env: runtime.base().env(),
         repo,
         landing: record.binding.pull_request.landing_branch.clone(),
         number: record.binding.pull_request.number,
@@ -604,7 +613,7 @@ fn accept_baseline(
 /// Refuse once the provider no longer reports the delivery `binding_digest`
 /// was taken from.
 fn ensure_binding_current(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     reconciliation_id: &str,
     binding_digest: &str,
@@ -640,7 +649,7 @@ fn remediation_check_path(
 }
 
 fn run_remediation_command(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     record: &ReviewReconciliation,
     command: &str,
     head: &str,
@@ -661,18 +670,22 @@ fn run_remediation_command(
     let checkout =
         task::create_recovery_checkout(runtime.base(), &checkout_id, remediation_commit)?;
     // Leased like every recovery checkout's host validation target.
-    let run = (!runtime.validation_env_policy().build_output_env.is_empty())
-        .then(|| {
-            review_gate::lease_scratch_host_target(
-                runtime.env(),
-                &checkout,
-                ScratchHostTarget::Recovery,
-            )
-        })
-        .transpose()
-        .and_then(|_lease| {
-            review_gate::run_required_validation(&runtime.engine_host(), &checkout, command)
-        });
+    let run = (!runtime
+        .base()
+        .validation_env_policy()
+        .build_output_env
+        .is_empty())
+    .then(|| {
+        review_gate::lease_scratch_host_target(
+            runtime.base().env(),
+            &checkout,
+            ScratchHostTarget::Recovery,
+        )
+    })
+    .transpose()
+    .and_then(|_lease| {
+        review_gate::run_required_validation(&runtime.engine_host(), &checkout, command)
+    });
     let cleanup = task::remove_recovery_checkout(runtime.base(), &checkout_id);
     let run: RequiredValidationRun = run?;
     cleanup?;

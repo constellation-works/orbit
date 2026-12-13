@@ -14,8 +14,8 @@ use super::{
     LinkedDone, NoticeAudit, NoticeCaller, NoticeCloseResult, NoticeSelector, notice_row,
     parse_notice_row, refuse,
 };
-use crate::OrbitRuntime;
 use crate::app::task::TaskNoticePort;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The longest close reason.
@@ -146,7 +146,7 @@ impl TaskNoticePort for TaskPort<'_> {
 /// Close a notice for `caller`, recording an audit row for the write or
 /// the refusal.
 pub fn close_notice(
-    rt: &OrbitRuntime,
+    rt: &Run,
     caller: &NoticeCaller,
     selector: NoticeSelector,
     reason: &str,
@@ -175,13 +175,13 @@ pub fn close_notice(
 }
 
 fn close_notice_unaudited(
-    rt: &OrbitRuntime,
+    rt: &Run,
     caller: &NoticeCaller,
     selector: NoticeSelector,
     reason: &str,
     audit: &mut NoticeAudit,
 ) -> Result<NoticeCloseResult, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let poster = super::authority::resolve_notice_poster(rt, caller)?;
     audit.poster = Some(poster.class);
     let reason = reason.trim();
@@ -194,8 +194,8 @@ fn close_notice_unaudited(
             format!("`reason` is 1 to {MAX_CLOSE_REASON_CHARS} characters of single-line text"),
         ));
     }
-    let store = rt.sqlite_store()?;
-    let workspace_id = rt.workspace_id()?;
+    let store = rt.stored().sqlite_store()?;
+    let workspace_id = rt.base().workspace_id()?;
     let now = Utc::now();
     let row = match &selector {
         NoticeSelector::Id(id) => store.read()?.notice().get(id)?,

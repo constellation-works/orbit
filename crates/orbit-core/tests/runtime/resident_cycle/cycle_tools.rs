@@ -56,7 +56,7 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
         fx.grant(&mandate, rights);
         let run = fx.cycle_run(&mandate, &format!("cycle-tools-{}", rights.join("-")));
         fx.begin_cycle(&run, Utc::now());
-        let resolved = orbit_core::test_support::EngineHost::new(&fx.runtime)
+        let resolved = orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .resolve_activity_tool_denials(
                 Some(&run),
                 &[],
@@ -101,7 +101,7 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
                 "{read} for {rights:?}: {effective:?}"
             );
         }
-        resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+        resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     }
 }
 
@@ -119,7 +119,7 @@ fn a_cycle_without_a_live_grant_receives_neither_guarded_tool() {
 
     let run = fx.cycle_run(&mandate, "cycle-tools-finished");
     let granted = |activity| {
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .resolve_activity_tool_denials(Some(&run), &[], activity, &cycle_disallow_list())
             .unwrap()
             .resident_tools
@@ -132,7 +132,7 @@ fn a_cycle_without_a_live_grant_receives_neither_guarded_tool() {
         granted("agent_implement").is_empty(),
         "ordinary agent activities receive no resident tools"
     );
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     assert!(granted("resident_cycle").is_empty());
 }
 
@@ -201,7 +201,7 @@ fn each_mapped_action_keeps_the_live_grant_workspace_and_recovery_gates() {
             assert!(error.contains("resident_scope_refused"), "{tool}: {error}");
         }
     });
-    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    resident::finish_resident_cycle(fx.runtime.run(), &run).unwrap();
     fx.as_brokered_cycle(&all, &run, || {
         for (tool, input) in mapped(&workspace) {
             let error = fx.agent_call(tool, input).expect_err(tool);

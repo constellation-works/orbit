@@ -17,9 +17,9 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// One declared panel, as the API reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,7 +110,7 @@ pub(super) fn web_summaries(
 /// so a panel read names the session as an agent rather than requiring the
 /// operator session the dashboard's *mutations* require.
 pub fn read_plugin_panel(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     namespace: &str,
     panel_id: &str,
 ) -> Result<Value, OrbitError> {

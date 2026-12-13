@@ -360,7 +360,7 @@ impl App for AgentApp {
                 timeout_seconds,
             )?),
             Command::Scan => Outcome::Scan(Box::new(api::agent_scan(runtime)?)),
-            Command::TaskTypes => Outcome::TaskTypes(runtime.task_types().to_vec()),
+            Command::TaskTypes => Outcome::TaskTypes(runtime.base().task_types().to_vec()),
             Command::RankSeasons => Outcome::RankSeasons(rank::agent_rank_seasons(runtime.base())?),
             Command::CiFailures(query) => {
                 Outcome::Value(ci_failure::ci_failure_records(runtime.stored(), &query)?)
@@ -368,7 +368,11 @@ impl App for AgentApp {
             Command::CrewDiscovery {
                 workspace_id,
                 owner_machine_id,
-            } => Outcome::CrewDiscovery(runtime.crew_discovery(&workspace_id, owner_machine_id)?),
+            } => Outcome::CrewDiscovery(
+                runtime
+                    .base()
+                    .crew_discovery(&workspace_id, owner_machine_id)?,
+            ),
         })
     }
 }

@@ -24,11 +24,11 @@ use orbit_types::workflow::{
     FORGE_UNAVAILABLE_EXPIRED_EVENT, ForgeUnavailableHold, JobRun, JobRunState,
 };
 
-use crate::OrbitRuntime;
 use crate::app::run::task_ids_from_input;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 use crate::runtime::run::task_coupling::resumed_task_run_id;
 
 /// How long after a lineage's first hold the clock keeps resuming it.
@@ -48,17 +48,21 @@ pub(crate) struct ForgeHoldTick {
 /// Resume each run held for the forge within its retry window; block the
 /// in-progress tasks of one whose window has closed.
 pub(crate) fn auto_resume_forge_held_runs(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
 ) -> Result<ForgeHoldTick, OrbitError> {
     let mut tick = ForgeHoldTick::default();
-    if rt.is_write_free() {
+    if rt.stored().is_write_free() {
         return Ok(tick);
     }
-    let held = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        state: Some(JobRunState::Held),
-        ..JobRunQuery::default()
-    })?;
+    let held = rt
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            state: Some(JobRunState::Held),
+            ..JobRunQuery::default()
+        })?;
     for run in held {
         let Some(state) = crate::app::run::read_run_state(rt.stored(), &run.run_id)? else {
             continue;
@@ -72,6 +76,7 @@ pub(crate) fn auto_resume_forge_held_runs(
         // A retry already resumed this run; that retry is the lineage's
         // current attempt, held again or not.
         if !rt
+            .stored()
             .stores()
             .jobs()
             .job_run_retries(&run.run_id, 1)?
@@ -137,7 +142,7 @@ pub(crate) fn auto_resume_forge_held_runs(
 /// Block the held run's in-progress tasks for a human. Returns the ids
 /// it blocked; a task an operator or another run already moved is left.
 fn expire_forge_hold(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     hold: &ForgeUnavailableHold,
     now: DateTime<Utc>,
@@ -173,7 +178,8 @@ fn expire_forge_hold(
         // Keep the ownership decision and block under the same task lock,
         // including a resume that retained its checkpoint's batch id.
         let mut changed = false;
-        rt.stores()
+        rt.stored()
+            .stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
                 let current = task::get_task(rt.stored(), &task_id)?;
@@ -221,7 +227,8 @@ fn expire_forge_hold(
     // Preserve the hold so `orbit job resume` remains available. Mark it
     // only after task decisions succeeded; partial expiry can retry safely
     // using the per-task history above, without blocking or logging twice.
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .update_run_state(&run.run_id, &mut |_, state| {
             state.pull_drain.forge_hold_expired_at = Some(now);

@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 
 use super::ResumePlan;
 use super::{plan_completion_repair_resume, plan_job_run_resume};
-use crate::OrbitRuntime;
 use crate::app::run::{PipelineInvokeResult, PipelineSubmission, SubmittedDefinition};
 use crate::app::task::{self, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(crate) const MERGE_QUOTA_RECOVERY_EVENT: &str = "pr_merge_quota_recovered";
@@ -206,24 +206,26 @@ impl ResumeSubmissionReceipt {
 /// the new run, so a later retry of that run keeps the same YAML. A
 /// catalog-backed source still resolves its job name from the catalog.
 pub fn submit_resume_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source_run_id: &str,
     actor: Option<&str>,
     claim_token: Option<&str>,
 ) -> Result<PipelineInvokeResult, OrbitError> {
-    rt.require_workspace_claim("orbit.workflow.run.resume", claim_token)?;
+    rt.stored()
+        .require_workspace_claim("orbit.workflow.run.resume", claim_token)?;
     let plan = prepare_checkpoint_resume(plan_job_run_resume(rt, source_run_id)?, None)?;
     submit_planned_resume(rt, &plan, actor)
 }
 
 /// Both drain resume routes use the ordinary claim and retry-lineage gates.
 pub(crate) fn submit_drain_resume(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source_run_id: &str,
     reason: DrainResume<'_>,
     actor: Option<&str>,
 ) -> Result<PipelineInvokeResult, OrbitError> {
-    rt.require_workspace_claim("orbit.workflow.run.resume", None)?;
+    rt.stored()
+        .require_workspace_claim("orbit.workflow.run.resume", None)?;
     let plan = match reason {
         DrainResume::Repair(repair) => plan_completion_repair_resume(rt, source_run_id, repair)?,
         DrainResume::MergeQuota(recovery) => {
@@ -288,7 +290,7 @@ pub(crate) fn merge_quota_recovery_now() -> DateTime<Utc> {
 
 /// Submit a resume `plan` made under the workspace claim.
 pub(super) fn submit_planned_resume(
-    rt: &OrbitRuntime,
+    rt: &Run,
     plan: &ResumePlan,
     actor: Option<&str>,
 ) -> Result<PipelineInvokeResult, OrbitError> {

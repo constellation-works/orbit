@@ -295,7 +295,7 @@ projections_test!(
         let unread_run = "jrun-worktree-unreadable";
         let missing_run = "jrun-worktree-missing";
         for (task, run_id) in [(&unread, unread_run), (&missing, missing_run)] {
-            orbit_core::test_support::EngineHost::new(&fixture.runtime)
+            orbit_core::test_support::EngineHost::new(fixture.runtime.run())
                 .apply_task_automation_update(
                     task,
                     TaskAutomationUpdate {
@@ -362,12 +362,13 @@ fn row_of<'a>(page: &'a Value, id: &str) -> &'a Value {
 
 fn show_task(fixture: &Fixture, id: &str) -> Value {
     let rt = &fixture.runtime;
-    orbit_core::adapter::tool_execution::run_tool(rt, "orbit.task.show", json!({"id": id})).unwrap()
+    orbit_core::adapter::tool_execution::run_tool(rt.run(), "orbit.task.show", json!({"id": id}))
+        .unwrap()
 }
 
 fn listed_tasks(fixture: &Fixture) -> Value {
     let rt = &fixture.runtime;
-    orbit_core::adapter::tool_execution::run_tool(rt, "orbit.task.list", json!({})).unwrap()
+    orbit_core::adapter::tool_execution::run_tool(rt.run(), "orbit.task.list", json!({})).unwrap()
 }
 
 fn tool_row<'a>(listed: &'a Value, id: &str) -> &'a Value {
@@ -410,7 +411,7 @@ fn seed_auto_task(
         status: TaskStatus::Backlog,
     };
     orbit_core::app::auto_task::auto_task_add(
-        &fixture.runtime,
+        fixture.runtime.run(),
         AutoTaskAddParams {
             name: name.into(),
             description: description.into(),
@@ -445,7 +446,7 @@ fn record_pilot_receipt(
         json!({"assessment": assessment})
     ));
     task::update_task_as_human(
-        &fixture.runtime,
+        fixture.runtime.run(),
         id,
         TaskUpdateParams {
             comment,
@@ -482,7 +483,7 @@ fn assert_pilot_warnings(fixture: &Fixture, server: &Server, id: &str, expected:
     check_eq!(&row_of(&task_page(server), id)["pilot_warnings"] => expected; "list pilot_warnings for {id}");
     let rt = &fixture.runtime;
     let shown = orbit_core::adapter::tool_execution::run_tool(
-        rt,
+        rt.run(),
         "orbit.task.show",
         json!({"id": id, "fields": ["pilot_warnings"]}),
     )
@@ -578,7 +579,7 @@ fn add_status_task(fixture: &Fixture, title: &str, status: TaskStatus) -> orbit_
 }
 
 fn add_task(fixture: &Fixture, params: TaskAddParams) -> orbit_types::task::Task {
-    task::add_task(&fixture.runtime, params).unwrap()
+    task::add_task(fixture.runtime.run(), params).unwrap()
 }
 
 fn send_ok(server: &Server, method: &str, path: &str, body: Value) -> Value {
@@ -1036,7 +1037,8 @@ projections_test!(
         ] {
             seed_schedule_task(&fixture, name, schedule);
         }
-        orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, "disabled", false).unwrap();
+        orbit_core::app::auto_task::auto_task_toggle(fixture.runtime.run(), "disabled", false)
+            .unwrap();
         let baseline = Utc::now()
             .with_second(0)
             .unwrap()
@@ -1471,7 +1473,7 @@ projections_test!(
         let source = fixture.runtime.paths().repo_root.join("parity.txt");
         fs::write(&source, "parity artifact\n").unwrap();
         orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.task.artifact",
             json!({
                 "action": "put", "id": id, "source_path": source,
@@ -1550,7 +1552,7 @@ fn block_with_final_recovery(
         job_run_id: Some(run_id.into()),
         ..failure
     };
-    orbit_core::test_support::EngineHost::new(runtime)
+    orbit_core::test_support::EngineHost::new(runtime.run())
         .apply_task_automation_update(id, update)
         .unwrap();
     let task = task::get_task(runtime.stored(), id).unwrap();
@@ -1565,7 +1567,7 @@ fn block_with_final_recovery(
         requeue_bound: Default::default(),
     };
     let decision = json!({"decision": "escalate", "diagnosis": "the failure needs an operator", "human_action": "move the task back to backlog after fixing the cause"});
-    let outcome = task::apply_final_recovery(runtime, &request, Some(&decision)).unwrap();
+    let outcome = task::apply_final_recovery(runtime.run(), &request, Some(&decision)).unwrap();
     check_eq!(outcome => FinalRecoveryOutcome::Escalated { reason: None }; "final recovery outcome for {id}");
 }
 
@@ -1718,9 +1720,14 @@ projections_test!(
         );
         let rt = &fixture.runtime;
         orbit_core::app::run::write_run_state(rt.stored(), &drain.run_id, &state).unwrap();
-        let readiness =
-            orbit_core::unit::workspace_auto::workspace_auto_readiness(rt, &[], None, 500, &[])
-                .unwrap();
+        let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+            rt.run(),
+            &[],
+            None,
+            500,
+            &[],
+        )
+        .unwrap();
         let held_rows = readiness["approvals"]["held"].as_array().unwrap();
         let held = find_row(held_rows, "task_id", &id);
         check_eq!(held["findings"] => expected; "CLI readiness reads the task's latest pilot source");

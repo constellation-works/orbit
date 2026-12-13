@@ -2,7 +2,7 @@
 //! pipeline audit event.
 //!
 //! Both are plain store writes, so the free functions take the backend they
-//! write through rather than a runtime. [`OrbitRuntime`] and the pipeline's
+//! write through rather than a runtime. The runtime flows and the pipeline's
 //! worker supervisor share these implementations instead of keeping two
 //! copies of the row shape. The run owns the audit trail, so `app/run/record` sits
 //! below `app/run/pipeline`: the pipeline imports these writers, never the

@@ -215,7 +215,7 @@ fn a_mandate_without_a_floor_gets_its_heartbeat_as_floor() {
     }
     let fx = fixture();
     let mandate = unwatched_mandate(&fx, json!({"heartbeat_minutes": 20}));
-    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    let shown = resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap();
     assert_eq!(shown["state"], "active", "{shown}");
     assert_eq!(
         shown["mandate"]["cadence"],
@@ -295,11 +295,11 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
         .next_back()
         .unwrap();
     assert_eq!(checkpoint.outcome, "unchanged");
-    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    let shown = resident::show_resident_mandate(fx.runtime.run(), &mandate).unwrap();
     assert_eq!(shown["stalled"], false, "{shown}");
     fx.stop_run(&skip, JobRunState::Success);
     let request = orbit_core::adapter::tool_execution::run_tool(
-        &fx.runtime,
+        fx.runtime.run(),
         "orbit.decision.raise",
         json!({
             "task_id": acted, "model": "codex", "question": "Which next step?",
@@ -392,7 +392,7 @@ fn a_sweep_due_alone_starts_a_model_when_nothing_changed() {
         &fx,
         json!({"floor_minutes": 5, "heartbeat_minutes": 300, "sweep_minutes": 90}),
     );
-    let shown = resident::show_resident_mandate(&fx.runtime, &swept).unwrap();
+    let shown = resident::show_resident_mandate(fx.runtime.run(), &swept).unwrap();
     assert_eq!(
         shown["mandate"]["cadence"],
         json!({"floor_minutes": 5, "heartbeat_minutes": 300, "sweep_minutes": 90}),
@@ -626,7 +626,7 @@ fn the_unchanged_skip_guards_still_hold_for_a_coinciding_sweep() {
 
     // An open request on a task the resident acted on keeps the cycle.
     orbit_core::adapter::tool_execution::run_tool(
-        &fx.runtime,
+        fx.runtime.run(),
         "orbit.decision.raise",
         json!({
             "task_id": subject, "model": "codex", "question": "Which next step?",
@@ -702,7 +702,7 @@ fn a_mandate_without_a_sweep_never_starts_a_model_on_an_unchanged_heartbeat() {
         &fx,
         json!({"floor_minutes": 10, "heartbeat_minutes": 20, "sweep_minutes": 5}),
     );
-    let shown = resident::show_resident_mandate(&fx.runtime, &low).unwrap();
+    let shown = resident::show_resident_mandate(fx.runtime.run(), &low).unwrap();
     assert_eq!(shown["state"], "invalid", "{shown}");
 }
 
@@ -815,7 +815,7 @@ fn a_coinciding_sweep_does_not_skip_when_attention_is_degraded_and_skips_once_co
     fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
     let other_runtime = orbit_core::runtime::with_workspace_catalog(other_raw, catalog);
     let other_task = task::add_task(
-        &other_runtime,
+        other_runtime.run(),
         TaskAddParams {
             title: "Task in covered workspace".into(),
             description: "Keeps a task id handy for recovery.".into(),

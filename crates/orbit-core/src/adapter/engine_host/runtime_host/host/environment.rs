@@ -33,6 +33,7 @@ impl HostEnvironment for EngineHost<'_> {
         final_pass: bool,
     ) -> Result<Option<orbit_types::workflow::ObservedEvidence>, OrbitError> {
         self.runtime
+            .host()
             .task_pr_forge()
             .hosted_bubblewrap_tests(repo, number, head, final_pass)
     }
@@ -87,7 +88,9 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn agent_subprocess_environment(&self, required_env_vars: &[&str]) -> Vec<(String, String)> {
-        self.runtime.agent_session_environment(required_env_vars)
+        self.runtime
+            .base()
+            .agent_session_environment(required_env_vars)
     }
 
     fn crew_agent_subprocess_environment(
@@ -96,11 +99,12 @@ impl HostEnvironment for EngineHost<'_> {
         required_env_vars: &[&str],
     ) -> Vec<(String, String)> {
         self.runtime
+            .base()
             .crew_agent_session_environment(crew_env, required_env_vars)
     }
 
     fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment {
-        self.runtime.validation_environment()
+        self.runtime.base().validation_environment()
     }
 
     fn refresh_persistence_after_cli_provider(&self) -> Result<(), OrbitError> {
@@ -108,7 +112,7 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn record_event(&self, event: OrbitEvent) -> Result<(), OrbitError> {
-        crate::runtime::RuntimeKernel::record_event(self.runtime, event)
+        self.runtime.base().record_event(event)
     }
 
     fn list_job_runs_for_gc(&self) -> Result<Vec<JobRun>, OrbitError> {

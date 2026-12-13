@@ -31,7 +31,7 @@ fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, Path
         ActorIdentity::human("human"),
     );
     task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: format!("{name} task"),
             description: "seed".to_string(),
@@ -184,11 +184,11 @@ fn stale_build_during_rebind_never_republishes_as_current() {
         );
         // The old build serves the old checkout; current serves the new one.
         assert!(
-            runtime_task_titles(fixture_runtime(&old_runtime)).contains(&"alpha task".to_string()),
+            runtime_task_titles(&fixture_runtime(&old_runtime)).contains(&"alpha task".to_string()),
             "old build binds the original checkout"
         );
         assert!(
-            runtime_task_titles(fixture_runtime(&current)).contains(&"alpha_v2 task".to_string()),
+            runtime_task_titles(&fixture_runtime(&current)).contains(&"alpha_v2 task".to_string()),
             "current binds the rebound checkout"
         );
         new_runtime
@@ -204,7 +204,7 @@ fn stale_build_during_rebind_never_republishes_as_current() {
         "open_runtimes surfaces only the current-binding runtime"
     );
     assert!(
-        runtime_task_titles(fixture_runtime(&alpha_open[0].1))
+        runtime_task_titles(&fixture_runtime(&alpha_open[0].1))
             .contains(&"alpha_v2 task".to_string()),
         "the open runtime is never tagged as the wrong (old) checkout"
     );

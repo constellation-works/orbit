@@ -47,7 +47,7 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
             .filter(|(name, _)| !matches!(*name, "GH_HOST" | "GH_TOKEN" | "GITHUB_TOKEN")),
     );
     f.runtime = orbit_core::test_support::with_runtime_env(f.runtime.clone(), env.clone());
-    let host = orbit_core::test_support::EngineHost::new(&f.runtime);
+    let host = orbit_core::test_support::EngineHost::new(f.runtime.run());
     let account = orbit_tools::github_quota::inherited_account_key(&env);
     let now = u64::try_from(Utc::now().timestamp()).unwrap();
     let refusal;
@@ -171,7 +171,7 @@ fn resident_call(f: &Fixture, label: &str, rights: &[&str], replay: bool) -> Res
 
     let workspace = f.runtime.workspace_id().unwrap();
     let mandate = task::add_task(
-        &f.runtime,
+        f.runtime.run(),
         TaskAddParams {
             title: format!("Recover unchanged completion ({label})"),
             tags: vec!["resident".into()],
@@ -181,7 +181,7 @@ fn resident_call(f: &Fixture, label: &str, rights: &[&str], replay: bool) -> Res
     .unwrap()
     .id;
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &mandate,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -220,7 +220,7 @@ fn resident_call(f: &Fixture, label: &str, rights: &[&str], replay: bool) -> Res
     else {
         panic!("expected a new resident cycle");
     };
-    resident::begin_resident_cycle(&f.runtime, &run.run_id, Utc::now()).unwrap();
+    resident::begin_resident_cycle(f.runtime.run(), &run.run_id, Utc::now()).unwrap();
     let broker = crate::resident_cycle::resident_test_broker(&f.runtime, &mandate, &run.run_id);
     let input = json!({
         "id": f.task, "run_id": f.source.run_id, "workspace": workspace,
@@ -247,7 +247,7 @@ fn resident_call(f: &Fixture, label: &str, rights: &[&str], replay: bool) -> Res
         let refusal = call().unwrap_err();
         assert!(refusal.contains("resident_recovery_limit"), "{refusal}");
     }
-    resident::finish_resident_cycle(&f.runtime, &run.run_id).unwrap();
+    resident::finish_resident_cycle(f.runtime.run(), &run.run_id).unwrap();
     result
 }
 
@@ -400,7 +400,7 @@ fn drain_pass(f: &Fixture, now: chrono::DateTime<Utc>) -> Value {
     jobs.mark_job_run_running(&drain, Utc::now(), std::process::id())
         .unwrap();
     orbit_core::test_support::with_merge_quota_recovery_time(now, || {
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .run_deterministic(
                 "adopt_orphaned_deliveries",
                 &json!({}),

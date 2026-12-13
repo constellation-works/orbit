@@ -18,9 +18,9 @@ use std::collections::BTreeSet;
 
 use super::completion::contract_admission_hold;
 use super::job_step::{bound_task, parse_frozen_job, resolve_target};
-use crate::OrbitRuntime;
 use crate::app::automation::condition::{evaluate_guard, facts};
 use crate::runtime::Base;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// The observation cadence while a frozen step waits.
@@ -269,7 +269,7 @@ fn locate_step<'a>(steps: &'a [JobV2Step], id: &str) -> Option<LocatedStep<'a>> 
 }
 
 pub(super) fn observe_with(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     now: DateTime<Utc>,
 ) -> Result<AutoTaskObservation, OrbitError> {
@@ -366,7 +366,7 @@ pub(super) fn step_input_digest(
 /// file: authority and enablement are current even though the execution
 /// mints from its frozen copy.
 fn definition_hold(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     resolved: bool,
     now: DateTime<Utc>,
@@ -408,7 +408,7 @@ fn definition_hold(
 }
 
 fn wait_facts(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     now: DateTime<Utc>,
 ) -> Result<JobWaitFacts, OrbitError> {
@@ -463,7 +463,7 @@ fn wait_facts(
 /// definition with none is missing, never unreadable, and an unreadable
 /// history never reads as missing.
 pub(super) fn reuse_verdict(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     step: &StepContext,
     now: DateTime<Utc>,
 ) -> Result<ReuseVerdict, OrbitError> {

@@ -25,14 +25,14 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::projection::job_run_task_ids;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 
 /// Keep the uncommitted repair of the review `run` stopped inside, if
 /// any; `carry` also pushes it to `origin`. Best effort: a run is
 /// stopped whether or not its repair could be kept.
-pub(super) fn keep_interrupted_review(rt: &OrbitRuntime, run: &JobRun, carry: bool) {
+pub(super) fn keep_interrupted_review(rt: &Run, run: &JobRun, carry: bool) {
     if let Err(error) = try_keep_interrupted_review(rt, run, carry) {
         tracing::warn!(
             target: "orbit.core.job_run",
@@ -43,11 +43,7 @@ pub(super) fn keep_interrupted_review(rt: &OrbitRuntime, run: &JobRun, carry: bo
     }
 }
 
-fn try_keep_interrupted_review(
-    rt: &OrbitRuntime,
-    run: &JobRun,
-    carry: bool,
-) -> Result<(), OrbitError> {
+fn try_keep_interrupted_review(rt: &Run, run: &JobRun, carry: bool) -> Result<(), OrbitError> {
     let Some(state) = super::action::read_run_state(rt.stored(), &run.run_id)? else {
         return Ok(());
     };
@@ -93,7 +89,7 @@ fn try_keep_interrupted_review(
         .map(|task| workflow::CommitType::for_task_type(task.task_type))
         .unwrap_or(workflow::CommitType::Chore);
     match preserve_interrupted_review(
-        rt.env(),
+        rt.base().env(),
         workspace,
         task_id,
         commit_type,
@@ -114,7 +110,8 @@ fn try_keep_interrupted_review(
         }
         Err(error) => record["failure"] = json!(error.to_string()),
     }
-    rt.stores()
+    rt.stored()
+        .stores()
         .jobs()
         .update_run_state(&run.run_id, &mut |_, state| {
             if let Some(pipeline) = state.pipeline.as_object_mut() {

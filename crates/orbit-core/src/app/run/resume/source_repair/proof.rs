@@ -6,6 +6,7 @@ use super::observation::{
 use super::*;
 use crate::app::task;
 use crate::app::task::NativePublicationIdentity;
+use crate::runtime::Run;
 
 /// The flags a publication-chain read takes: the explicit operator path, the
 /// held retry lineage, preloaded history, and whether the read observes.
@@ -51,14 +52,12 @@ impl From<NativePublicationProof> for NativePublicationIdentity {
 /// Once a checkpoint claims a publication, failure to authenticate it
 /// must not fall back to the author and branch-name heuristic.
 pub(crate) fn stopped_native_settlement_proof(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<Option<NativePublicationProof>, OrbitError> {
-    let Some(machine) = task
-        .job_run_machine
-        .as_ref()
-        .filter(|machine| rt.automation_machine_identity() == Some(machine.machine_id.as_str()))
-    else {
+    let Some(machine) = task.job_run_machine.as_ref().filter(|machine| {
+        rt.stored().automation_machine_identity() == Some(machine.machine_id.as_str())
+    }) else {
         return Ok(None);
     };
     let Some(run_id) = task.job_run_id.as_deref() else {
@@ -78,7 +77,12 @@ pub(crate) fn stopped_native_settlement_proof(
                 || input["claimed"] == true
                 || carried_task_ids(input) != BTreeSet::from([task.id.clone()])
         })
-        || rt.stores().jobs().local_pull_for_run(run_id)?.is_some()
+        || rt
+            .stored()
+            .stores()
+            .jobs()
+            .local_pull_for_run(run_id)?
+            .is_some()
     {
         return Ok(None);
     }
@@ -111,6 +115,7 @@ pub(crate) fn stopped_native_settlement_proof(
                 if retry.input.as_ref().is_some_and(|input| {
                     (backlog || input["completion"] == "done") && input["claimed"] != true
                 }) && rt
+                    .stored()
                     .stores()
                     .jobs()
                     .local_pull_for_run(&retry.run_id)?
@@ -144,13 +149,13 @@ pub(crate) fn stopped_native_settlement_proof(
         .as_deref()
         .ok_or_else(|| refuse("publication PR URL missing"))?;
     task_pr_association(task, &proof.number, url)?;
-    let rules = crate::runtime::RuntimeKernel::completion_hold_rules(rt);
+    let rules = rt.base().completion_hold_rules();
     if !rules.is_empty()
         && let Some(hold) = orbit_engine::candidate_commit_completion_hold(
-            rt.env(),
+            rt.base().env(),
             rules,
             task,
-            &rt.paths().repo_root,
+            &rt.base().paths().repo_root,
             &proof.base_sha,
             &proof.head,
             run_id,
@@ -164,7 +169,7 @@ pub(crate) fn stopped_native_settlement_proof(
 /// Observe only the exact native execution the task names. A local row
 /// with a foreign run's id never grants publication authority.
 pub(crate) fn desktop_native_publication_proof(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
 ) -> Result<NativePublicationProof, OrbitError> {
     let run_id = task
@@ -175,7 +180,7 @@ pub(crate) fn desktop_native_publication_proof(
         .job_run_machine
         .as_ref()
         .ok_or_else(|| refuse("native machine binding missing"))?;
-    if rt.automation_machine_identity() != Some(machine.machine_id.as_str()) {
+    if rt.stored().automation_machine_identity() != Some(machine.machine_id.as_str()) {
         return Err(refuse("native machine binding disagrees"));
     }
     let source = crate::app::run::show_job_run_observed(rt.stored(), run_id)?;
@@ -191,7 +196,12 @@ pub(crate) fn desktop_native_publication_proof(
             .input
             .as_ref()
             .is_some_and(|input| input["claimed"] == true)
-        || rt.stores().jobs().local_pull_for_run(run_id)?.is_some()
+        || rt
+            .stored()
+            .stores()
+            .jobs()
+            .local_pull_for_run(run_id)?
+            .is_some()
         || !source
             .input
             .as_ref()
@@ -237,7 +247,7 @@ pub(crate) fn desktop_native_publication_proof(
 }
 
 pub(super) fn authenticate_publication_chain(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: &JobRun,
     task: &Task,
     state: &PipelineState,
@@ -261,7 +271,7 @@ pub(super) fn authenticate_publication_chain(
 }
 
 pub(super) fn authenticate_publication_chain_with(
-    rt: &OrbitRuntime,
+    rt: &Run,
     source: &JobRun,
     task: &Task,
     state: &PipelineState,
@@ -360,7 +370,7 @@ pub(super) fn authenticate_publication_chain_with(
                 .gates
                 .required_validation_commands,
         ),
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
     )?;
     let base_branch = field(sync, "base")?;
     let number = match pr {
@@ -396,7 +406,7 @@ pub(super) fn authenticate_publication_chain_with(
         (source_id, task),
         branch,
         head,
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
     )?
     .unwrap_or(head);
     let prepared_base = field(prepared, "base_sha")?;
@@ -405,7 +415,7 @@ pub(super) fn authenticate_publication_chain_with(
             recovery["target_base_sha"] == prepared_base
                 && recovery["head_sha_before"] == prepared["head_sha"]
                 && completion::certified_sync_recovery(
-                    &rt.global_root(),
+                    &rt.base().global_root(),
                     source_id,
                     task_id,
                     recovery,
@@ -480,7 +490,13 @@ pub(super) fn authenticate_publication_chain_with(
                     },
                 )?
                 .head;
-                require_republished_over(state, prepared, &parent, before, &rt.paths().repo_root)?;
+                require_republished_over(
+                    state,
+                    prepared,
+                    &parent,
+                    before,
+                    &rt.base().paths().repo_root,
+                )?;
                 Some(parent)
             } else {
                 None
@@ -503,7 +519,7 @@ pub(super) fn authenticate_publication_chain_with(
         .as_deref()
         .or(commit.head_sha.as_deref())
         .ok_or_else(|| refuse("commit head missing"))?;
-    let repo = &rt.paths().repo_root;
+    let repo = &rt.base().paths().repo_root;
     for sha in [synced, pushed, head, base_sha, committed] {
         if !observation::is_exact_sha(sha) || !observation::resolves_to_commit(repo, sha)? {
             return Err(refuse(
@@ -536,14 +552,14 @@ pub(super) fn authenticate_publication_chain_with(
         branch,
         base_branch,
         head,
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
     )?;
     let preserved_review_tip = publication::preserved_landing_review_head(
         job,
         state,
         (source_id, task),
         head,
-        &rt.paths().repo_root,
+        &rt.base().paths().repo_root,
     )?;
     Ok(NativePublicationProof {
         branch: branch.into(),

@@ -18,29 +18,31 @@ use super::classify::templated_u64;
 use super::drains::{
     DEFAULT_MAX_ACTIVE_LEAF_RUNS, drain_run_id, live_admissions_stop, live_worker_limit,
 };
-use crate::OrbitRuntime;
 use crate::app::run::AdoptionAuthority;
+use crate::runtime::Run;
 
 pub(crate) fn adopt_orphaned_deliveries(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: &str,
     input: &Value,
 ) -> Result<Value, DispatchError> {
     let mut output = adoption_pass(runtime, action, input)?;
     if let Some(run_id) = drain_run_id(input)
-        && !runtime.is_write_free()
+        && !runtime.stored().is_write_free()
     {
         output["observed_at"] = json!(Utc::now());
         // This is a loop-body step: the enclosing loop may not checkpoint
         // until the drain ends. Save this pass now for run show and readiness,
         // using the transactional update that preserves operator controls.
-        if let Err(error) = runtime
-            .stores()
-            .jobs()
-            .update_run_state(run_id, &mut |_, state| {
-                state.record_pipeline_output("adopt_orphans", output.clone());
-                Ok(())
-            })
+        if let Err(error) =
+            runtime
+                .stored()
+                .stores()
+                .jobs()
+                .update_run_state(run_id, &mut |_, state| {
+                    state.record_pipeline_output("adopt_orphans", output.clone());
+                    Ok(())
+                })
         {
             if !error.is_lock_busy() {
                 return Err(DispatchError::JobExecution(format!(
@@ -56,18 +58,14 @@ pub(crate) fn adopt_orphaned_deliveries(
     Ok(output)
 }
 
-fn adoption_pass(
-    runtime: &OrbitRuntime,
-    action: &str,
-    input: &Value,
-) -> Result<Value, DispatchError> {
+fn adoption_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, DispatchError> {
     let Some(drain_run_id) = drain_run_id(input) else {
         return Ok(json!({ "adopted": [], "skipped": [] }));
     };
     // A stopped drain or a host about to shut down starts nothing, as for
     // admission.
     if live_admissions_stop(runtime.stored(), input).is_some()
-        || runtime.host_shutdown_admission_hold().is_some()
+        || runtime.host().host_shutdown_admission_hold().is_some()
     {
         return Ok(json!({ "adopted": [], "skipped": [] }));
     }
@@ -82,6 +80,7 @@ fn adoption_pass(
     // Adoption is a side step of the pass: an unreadable store skips it for
     // this pass rather than ending the drain.
     let occupied = match runtime
+        .stored()
         .stores()
         .jobs()
         .drain_leaf_occupancy_for_run(drain_run_id)

@@ -85,10 +85,8 @@ pub(crate) struct CachedPolicy {
 }
 
 impl RuntimeKernel {
-    /// `resident.seats`, `resident.shift_start`, and `resident.keeper.enabled`
-    /// from the current config. Off until a config load succeeds.
     pub fn current_resident_seats(&self) -> ResidentSeatSettings {
-        self.refresh_workflow_policy().resident_seats.clone()
+        self.host().current_resident_seats()
     }
 
     pub fn mid_run_steering(&self) -> MidRunSteeringSettings {
@@ -103,14 +101,6 @@ impl RuntimeKernel {
         self.host().current_standing_drain()
     }
 
-    /// Pin both policies for this pass so all decisions use one config version.
-    pub fn admission_policy_snapshot(&self) -> Self {
-        let mut runtime = self.clone();
-        runtime.host_mut().admission_policy_snapshot = Some(self.current_admission_policy());
-        runtime.host_mut().executor_host_os_snapshot = Some(Arc::new(std::sync::OnceLock::new()));
-        runtime
-    }
-
     pub fn provider_limit_policy(&self) -> ProviderLimitPolicy {
         self.host().provider_limit_policy()
     }
@@ -121,14 +111,6 @@ impl RuntimeKernel {
 
     pub fn admission_crew_settings(&self) -> Arc<AdmissionCrewSettings> {
         self.host().admission_crew_settings()
-    }
-
-    fn current_admission_policy(&self) -> Arc<AdmissionPolicy> {
-        self.host().current_admission_policy()
-    }
-
-    fn refresh_workflow_policy(&self) -> Arc<AdmissionPolicy> {
-        self.host().refresh_workflow_policy()
     }
 }
 
@@ -169,11 +151,17 @@ impl Host {
         self.current_admission_policy().crew_settings.clone()
     }
 
-    fn current_admission_policy(&self) -> Arc<AdmissionPolicy> {
+    pub(crate) fn current_admission_policy(&self) -> Arc<AdmissionPolicy> {
         if let Some(policy) = &self.admission_policy_snapshot {
             return policy.clone();
         }
         self.refresh_workflow_policy()
+    }
+
+    /// `resident.seats`, `resident.shift_start`, and `resident.keeper.enabled`
+    /// from the current config. Off until a config load succeeds.
+    pub fn current_resident_seats(&self) -> ResidentSeatSettings {
+        self.refresh_workflow_policy().resident_seats.clone()
     }
 
     fn refresh_workflow_policy(&self) -> Arc<AdmissionPolicy> {

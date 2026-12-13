@@ -82,12 +82,15 @@ impl ActCouncils<'_> {
     /// crew that cannot be dispatched.
     pub(crate) fn seat(&self, run_id: &str, task_id: &str) -> Result<Value, OrbitError> {
         let rt = self.0;
-        rt.ensure_coordination_task_write_permitted()?;
+        rt.stored().ensure_coordination_task_write_permitted()?;
         let mut seated = None;
-        rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-            seated = Some(self.seat_locked(run_id, task_id)?);
-            Ok(())
-        })?;
+        rt.stored()
+            .stores()
+            .tasks()
+            .with_task_write_lock(task_id, &mut || {
+                seated = Some(self.seat_locked(run_id, task_id)?);
+                Ok(())
+            })?;
         let (request, council) = match seated {
             Some(Ok(seating)) => seating,
             Some(Err(reason)) => return Ok(not_seated(&reason)),
@@ -195,6 +198,7 @@ impl ActCouncils<'_> {
                 return Ok(Ok((request, council)));
             }
             let live = rt
+                .stored()
                 .stores()
                 .jobs()
                 .get_job_run_state(&council.run_id)?
@@ -221,7 +225,7 @@ impl ActCouncils<'_> {
         )
         .with_note(serde_json::to_string(&council).ok())
         .with_operation_id(Some(request.id.clone()));
-        rt.stores().task_records().update(
+        rt.stored().stores().task_records().update(
             task_id,
             TaskRecordUpdateParams {
                 actor: ACT_COUNCIL_ACTOR.to_string(),

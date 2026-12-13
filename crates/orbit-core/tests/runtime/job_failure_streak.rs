@@ -46,7 +46,7 @@ impl Fixture {
     }
 
     fn streak(&self) -> Option<orbit_core::app::run::JobFailureStreak> {
-        orbit_core::app::run::job_failure_streaks(&self.runtime, &[JOB.to_string()])
+        orbit_core::app::run::job_failure_streaks(self.runtime.run(), &[JOB.to_string()])
             .unwrap()
             .into_iter()
             .next()

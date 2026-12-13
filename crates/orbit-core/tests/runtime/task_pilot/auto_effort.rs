@@ -25,7 +25,7 @@ const CONFIG: &str = "\
 
 fn filed_low_task(workspace: &Workspace) -> Task {
     task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "auto effort subject".into(),
             description: "Prepare the auto effort subject.".into(),
@@ -145,7 +145,7 @@ fn pilot(workspace: &Workspace, task: &Task) -> String {
         &PipelineState::new(run.run_id.clone(), "task_pilot_pipeline".into(), json!({})),
     )
     .unwrap();
-    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &run.run_id)
+    orbit_core::app::run::execute_pipeline_run_worker(workspace.runtime.run(), &run.run_id)
         .unwrap_or_else(|error| panic!("the pilot run must finish: {error}"));
     run.run_id
 }
@@ -175,7 +175,7 @@ fn a_raised_tier_is_repiloted_once_at_its_higher_effort() {
 
         let run_id = pilot(&workspace, &task);
 
-        let run = orbit_core::app::run::show_job_run(&workspace.runtime, &run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(workspace.runtime.run(), &run_id).unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
         assert_eq!(
             efforts(&calls),
@@ -218,7 +218,7 @@ fn a_doubtful_pilot_is_repiloted_at_the_highest_band_effort() {
 
         let run_id = pilot(&workspace, &task);
 
-        let run = orbit_core::app::run::show_job_run(&workspace.runtime, &run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(workspace.runtime.run(), &run_id).unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
         assert_eq!(
             efforts(&calls),
@@ -236,7 +236,7 @@ fn a_confident_pilot_at_its_filed_tier_applies_without_escalation() {
 
         let run_id = pilot(&workspace, &task);
 
-        let run = orbit_core::app::run::show_job_run(&workspace.runtime, &run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(workspace.runtime.run(), &run_id).unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
         assert_eq!(efforts(&calls), ["low"]);
         let pipeline = orbit_core::app::run::read_run_state(workspace.runtime.stored(), &run_id)

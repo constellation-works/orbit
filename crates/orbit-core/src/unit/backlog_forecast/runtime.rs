@@ -7,8 +7,8 @@ use serde_json::Value;
 use super::options;
 use super::options::BacklogForecastHistory;
 use super::persistence::STORE_INTERVAL_MINUTES;
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Forecast this workspace's backlog and score earlier stored forecasts.
@@ -21,7 +21,7 @@ use crate::runtime::Stored;
 /// invalid inputs.
 #[cfg(feature = "test-support")]
 pub fn backlog_forecast(
-    rt: &OrbitRuntime,
+    rt: &Run,
     history: BacklogForecastHistory,
     concurrency: Option<u32>,
     arrivals: Option<&str>,
@@ -49,7 +49,7 @@ pub fn backlog_forecast(
 /// stores its forecast only when no stored forecast is newer than one store
 /// interval (60 minutes).
 pub fn serve_backlog_forecast(
-    rt: &OrbitRuntime,
+    rt: &Run,
     history: BacklogForecastHistory,
     concurrency: Option<u32>,
     arrivals: Option<&str>,
@@ -70,7 +70,7 @@ pub fn serve_backlog_forecast(
 /// an endpoint read. The transaction remains the authority if a read races
 /// this early check. Recent slots skip history reads and simulation.
 pub(crate) fn record_scheduled_backlog_forecast(
-    rt: &OrbitRuntime,
+    rt: &Run,
     now: DateTime<Utc>,
 ) -> Result<(), OrbitError> {
     if rt.stored().task().writer().is_err() {

@@ -40,13 +40,13 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::screened::ScreenedTaskWrite;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
     PullRequestLinks, TaskAutomationPort, TaskOsReadout, TaskRow, TaskRunReadPort,
     task_record_json, task_show_field_json_with_row,
 };
 use crate::app::task::{task_status_transition_allowed, task_status_transition_required_field};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const STATUS_ORDER: [TaskStatus; 9] = [
@@ -221,7 +221,7 @@ pub struct DashboardPageReads<'a> {
 /// Build a task write's response: `task` projected under `policy`,
 /// with `metadata` inserted under its rules.
 pub fn task_write_response_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     policy: &TaskWriteResponsePolicy,
     metadata: &TaskWriteMetadata,
@@ -232,7 +232,7 @@ pub fn task_write_response_json(
 /// [`task_write_response_json`] using `row` for a full record when the write
 /// already holds that bundle. `None` reads the sidecars, as before.
 pub(crate) fn task_write_response_from_row(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     row: Option<&TaskRow>,
     policy: &TaskWriteResponsePolicy,
@@ -263,7 +263,7 @@ pub(crate) fn task_write_response_from_row(
                 crate::app::port::TaskAutomation(runtime).task_pilot_state(),
             );
             TaskOsReadout::new(runtime.host())?.insert_into(task, &mut object);
-            runtime.task_crew_read(task).insert_into(&mut object);
+            runtime.host().task_crew_read(task).insert_into(&mut object);
             Value::Object(object)
         }
         TaskWriteResponsePolicy::Projected(projection) => {
@@ -290,7 +290,7 @@ pub(crate) fn task_write_response_from_row(
 /// A screened write's response under `policy`, with the write's own
 /// warnings and unverified selectors as its metadata.
 pub fn screened_task_write_response_json(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     written: &ScreenedTaskWrite,
     policy: &TaskWriteResponsePolicy,
 ) -> Result<Value, OrbitError> {
@@ -309,7 +309,7 @@ pub fn screened_task_write_response_json(
 /// the metadata beside the document so the caller can render it
 /// for a human (the CLI's stderr warnings).
 pub fn task_write_response_from_tool_answer(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     answer: &Value,
 ) -> Result<(Value, Task, TaskWriteMetadata), OrbitError> {
     let id = answer.get("id").and_then(Value::as_str).ok_or_else(|| {
@@ -334,7 +334,7 @@ pub fn task_write_response_from_tool_answer(
 /// once for the whole projection, not per field. With no row, sidecars are
 /// read from the store exactly as the unhydrated projection reads them.
 pub(crate) fn task_fields_response_json_projected_hydrated(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     row: Option<&TaskRow>,
     fields: &[String],
@@ -397,7 +397,7 @@ pub(crate) fn task_reference_status_index(
 /// the shared task record; the dashboard detail and its write
 /// responses add them, no other profile does.
 pub fn with_dashboard_extras(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     object: Map<String, Value>,
 ) -> Result<Value, OrbitError> {
@@ -405,7 +405,7 @@ pub fn with_dashboard_extras(
 }
 
 fn with_dashboard_extras_from(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     mut object: Map<String, Value>,
     page: &DashboardPageReads<'_>,
@@ -426,7 +426,7 @@ fn with_dashboard_extras_from(
     object.insert(
         "job_run_navigable".to_string(),
         Value::Bool(job_run_is_locally_navigable(
-            runtime.automation_machine_identity(),
+            runtime.stored().automation_machine_identity(),
             task,
         )),
     );
@@ -479,7 +479,7 @@ pub fn job_run_is_locally_navigable(local_machine_id: Option<&str>, task: &Task)
 /// to be settled by that run, so the dashboard shows them as preparing. The
 /// flag is decoration on a read: a job store that cannot be read leaves every
 /// task unmarked rather than failing the task read.
-pub fn tasks_in_pilot_preparation(runtime: &OrbitRuntime) -> BTreeSet<String> {
+pub fn tasks_in_pilot_preparation(runtime: &Run) -> BTreeSet<String> {
     crate::app::port::TaskAutomation(runtime)
         .pilot_preparation_holders()
         .map(|holders| holders.into_keys().collect())
@@ -500,10 +500,8 @@ pub fn tasks_in_pilot_preparation(runtime: &OrbitRuntime) -> BTreeSet<String> {
 /// The binding is decoration: when an active run's pipeline state cannot be
 /// read, this logs a warning and returns no bindings rather than failing the
 /// task read or the write that rendered it.
-pub fn active_task_triage_map(
-    runtime: &OrbitRuntime,
-) -> Result<BTreeMap<String, Value>, OrbitError> {
-    let workspace = match runtime.paths().repo_root.canonicalize() {
+pub fn active_task_triage_map(runtime: &Run) -> Result<BTreeMap<String, Value>, OrbitError> {
+    let workspace = match runtime.base().paths().repo_root.canonicalize() {
         Ok(path) => path,
         Err(error) => {
             tracing::warn!(%error, "task triage: workspace path unreadable");
@@ -518,6 +516,7 @@ pub fn active_task_triage_map(
         JobRunState::Retrying,
     ] {
         match runtime
+            .stored()
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {
@@ -650,7 +649,7 @@ fn governed_status_targets(task: &Task) -> impl Iterator<Item = TaskStatus> {
     })
 }
 
-fn dashboard_status_transitions(runtime: &OrbitRuntime, task: &Task) -> Result<Value, OrbitError> {
+fn dashboard_status_transitions(runtime: &Run, task: &Task) -> Result<Value, OrbitError> {
     governed_status_targets(task)
         .map(|target| {
             Ok(json!({
@@ -682,7 +681,7 @@ pub fn summary_status_transitions(task: &Task) -> Value {
 /// [`DashboardPageReads`]). Board details defer decision options; an ordinary
 /// standalone detail keeps the locally stored task-show options.
 pub fn task_detail_with_dashboard_extras(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
     page: &DashboardPageReads<'_>,

@@ -41,7 +41,7 @@ use serde_json::json;
 
 use super::act::operator_session;
 use super::approval::{council_release, host_acts};
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 pub(crate) use ballot::CouncilCaller;
@@ -67,7 +67,7 @@ impl CouncilPlan {
 
 /// The act council's flows over one runtime: seating, ballots, the
 /// approval they come to, and the report.
-pub(crate) struct ActCouncils<'rt>(pub(crate) &'rt OrbitRuntime);
+pub(crate) struct ActCouncils<'rt>(pub(crate) &'rt Run);
 
 impl ActCouncils<'_> {
     /// The council `request` gets as the host's table reads now, or why it is

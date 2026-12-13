@@ -98,7 +98,7 @@ impl Workspace {
         let file = format!("{title}.md");
         self.commit_file(&file, "fixture\n", title);
         task::add_task(
-            &self.runtime,
+            self.runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: format!("Ship {title}."),
@@ -140,7 +140,7 @@ impl Workspace {
     }
 
     pub(super) fn run(&self, run_id: &str) -> orbit_types::workflow::JobRun {
-        orbit_core::app::run::show_job_run(&self.runtime, run_id).unwrap()
+        orbit_core::app::run::show_job_run(self.runtime.run(), run_id).unwrap()
     }
 
     pub(super) fn live(&self, run_id: &str) -> bool {
@@ -153,7 +153,7 @@ impl Workspace {
     /// it again: that duplicate never runs, so it holds the drain's only slot
     /// until its substitute worker gives up.
     pub(super) fn settle_leaf(&self, leaf: &str, task: &Task) {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 &task.id,
                 orbit_engine::TaskAutomationUpdate {
@@ -182,7 +182,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     let eligible = workspace.backlog_task("eligible");
 
     let drain = orbit_core::app::run::submit_pipeline_run(
-        &workspace.runtime,
+        workspace.runtime.run(),
         "workspace_auto_pipeline",
         json!({
             "for_seconds": 3600,
@@ -202,7 +202,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
         let runtime = workspace.runtime.clone();
         let drain = drain.clone();
         std::thread::spawn(move || {
-            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &drain)
+            orbit_core::app::run::execute_pipeline_run_worker(runtime.run(), &drain)
         })
     };
 
@@ -263,7 +263,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     // Admissions close with that pilot still live: the loop ends, and the
     // drain stays open for it.
     orbit_core::app::run::stop_workspace_auto_admissions(
-        &workspace.runtime,
+        workspace.runtime.run(),
         DrainAdmissionsStopRequest {
             actor: "operator",
             source: "fixture",

@@ -444,7 +444,7 @@ fn known_proposed_fix_only_suppresses_rework_in_the_approved_scenario() {
             measured_history(&fixture, Duration::hours(1), false);
             let origin = backlog_task(&fixture, "Origin", &["file:risky.rs"], &[], &[]);
             task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 orbit_core::app::task::TaskAddParams {
                     title: "Known proposed fix".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
@@ -611,7 +611,7 @@ fn unsupported_fix_footprints_do_not_make_the_bundle_cheaper() {
             // A completed fix with no measured delivery.
             let origin = fixes[2].relations[0].target.to_string();
             task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 orbit_core::app::task::TaskAddParams {
                     title: "Unmeasured fix".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
@@ -671,7 +671,7 @@ fn origin_completion_gaps_stay_unsupported_and_non_simulating_links_are_excluded
             let fixture = Fixture::new();
             measured_history(&fixture, Duration::hours(1), false);
             let rejected = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 orbit_core::app::task::TaskAddParams {
                     title: "Never completed".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
@@ -846,7 +846,7 @@ fn missing_regression_evidence_is_not_free_work() {
             // Its only fix names work that never completed: no legitimate
             // regression history, which is unknown rework, not zero.
             let rejected = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 orbit_core::app::task::TaskAddParams {
                     title: "Never completed".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
@@ -1084,7 +1084,7 @@ fn unmeasured_fix(fixture: &Fixture, origin: &str, tags: &[&str], spawned: bool)
         });
     }
     task::add_task(
-        &fixture.runtime,
+        fixture.runtime.run(),
         orbit_core::app::task::TaskAddParams {
             title: "Unmeasured fix".into(),
             complexity: orbit_types::task::TaskComplexity::Medium,

@@ -94,7 +94,7 @@ fn shared_file_tasks<const N: usize>(fixture: &Fixture, titles: [&str; N]) -> [S
 
 /// Run the `orbit.codebase` tool with `input` and unwrap its payload.
 fn codebase_tool(fixture: &Fixture, input: Value) -> Value {
-    orbit_core::adapter::tool_execution::run_tool(&fixture.runtime, "orbit.codebase", input)
+    orbit_core::adapter::tool_execution::run_tool(fixture.runtime.run(), "orbit.codebase", input)
         .unwrap()
 }
 
@@ -295,12 +295,12 @@ analytics_test!(
         }
         assert_eq!(request(&leaver)["reserved"], false);
         orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.task.update",
             json!({"id": leaver, "status": "archived"}),
         )
         .unwrap();
-        orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        orbit_core::test_support::EngineHost::new(fixture.runtime.run())
             .run_deterministic(
                 "release_locks",
                 &json!({}),
@@ -323,7 +323,7 @@ analytics_test!(
         let waiter_denials = denied_at(&waiter);
         assert_eq!(waiter_denials.len(), 3);
         let locks = orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.task.locks",
             json!({}),
         )
@@ -1138,7 +1138,7 @@ analytics_test!(
             TaskStatus::Blocked,
         );
         task::update_task_as_human(
-            &fixture.runtime,
+            fixture.runtime.run(),
             &rejected,
             TaskUpdateParams {
                 status: Some(TaskStatus::Backlog),
@@ -1338,7 +1338,7 @@ analytics_test!(
         );
         assert_eq!(by_dir["path"], "src/");
         let unknown = orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.codebase",
             json!({"action": "show", "path": "src/absent.rs", "min_support": 1 }),
         );
@@ -1361,7 +1361,7 @@ analytics_test!(
             ],
         );
         let screened = task::add_task_screened(
-            &fixture.runtime,
+            fixture.runtime.run(),
             TaskAddParams {
                 title: "Fix the root directory culprit".into(),
                 description: "codebase analytics fixture".into(),
@@ -1706,7 +1706,7 @@ prefixes = ["crates/orbit-store/"]
                 query["layer"] = json!(layer);
             }
             let detail = orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.codebase.show",
                 query.clone(),
             )
@@ -1738,7 +1738,7 @@ prefixes = ["crates/orbit-store/"]
             );
             query.as_object_mut().unwrap().remove("path");
             let analytics = orbit_core::adapter::tool_execution::run_tool(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 "orbit.codebase.analytics",
                 query,
             )
@@ -1908,7 +1908,7 @@ prefixes = ["crates/orbit-store/"]
             assert_eq!(bad.status(), 400, "an unknown layer is refused");
         }
         let bad = orbit_core::adapter::tool_execution::run_tool(
-            &fixture.runtime,
+            fixture.runtime.run(),
             "orbit.codebase",
             json!({"action": "analytics", "escape": "missed" }),
         );

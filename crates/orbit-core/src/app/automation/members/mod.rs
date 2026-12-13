@@ -11,16 +11,16 @@ use orbit_types::workflow::automation::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use crate::OrbitRuntime;
 use crate::app::automation::PinOwner;
 use crate::app::automation::preparation::InstructionSnapshot;
+use crate::runtime::Run;
 
 pub(crate) use claim::{bundle_crews, claim, require_claim_owner};
 pub(crate) use host::{evaluate, evaluate_with_cache};
 pub(crate) use stale::stale_tasks;
 
 pub(crate) struct Host<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     /// The state routine this consumer serves; admitted runs name it as their
     /// trigger [ORB-13016].
     routine: &'a str,

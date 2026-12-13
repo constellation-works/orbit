@@ -71,12 +71,16 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
         merged: Mutex::new(None),
     });
     fx.runtime = orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), forge.clone());
-    assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
+    assert!(
+        task::recheck_blocked_tasks(fx.runtime.run())
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(fx.status(&task), "blocked");
 
     // The operator merges the PR outside Orbit.
     *forge.merged.lock().unwrap() = Some(merged_delivery(&task, "main"));
-    let settled = task::recheck_blocked_tasks(&fx.runtime).unwrap();
+    let settled = task::recheck_blocked_tasks(fx.runtime.run()).unwrap();
     assert_eq!(settled.len(), 1, "{settled:?}");
     assert_eq!(settled[0].task_id, task);
     assert_eq!(settled[0].kind, RecheckKind::ExternalMerge);
@@ -101,7 +105,11 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
     );
 
     // Nothing is left to settle.
-    assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
+    assert!(
+        task::recheck_blocked_tasks(fx.runtime.run())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -178,7 +186,7 @@ fn record_base_red(fx: &Fixture, task: &str, head: &str, storage: BaseRedStorage
         BaseRedStorage::LegacyMinimal => (json!({"failed_head": head, "reason": "base_red"}), None),
     };
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
         task,
         TaskAutomationUpdate {
             append_history: vec![TaskHistoryEntry {
@@ -208,7 +216,7 @@ fn run_blocks(fx: &Fixture, task: &str, base_red_head: Option<&str>, storage: Ba
         record_base_red(fx, task, head, storage);
     }
     RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+        &orbit_core::test_support::EngineHost::new(fx.runtime.run()),
         task,
         blocked_workflow_failure_update(
             "task_delivery_pipeline",
@@ -249,7 +257,7 @@ fn a_base_red_block_on_the_current_head_requeues_once_the_checks_pass() {
             HEAD,
             "{storage:?}"
         );
-        let settled = task::recheck_blocked_tasks(&fx.runtime).unwrap();
+        let settled = task::recheck_blocked_tasks(fx.runtime.run()).unwrap();
         assert_eq!(settled.len(), 1, "{settled:?}");
         assert_eq!(settled[0].kind, RecheckKind::ChecksGreen);
         assert_eq!(fx.status(&task), "backlog");
@@ -303,7 +311,11 @@ fn a_block_that_base_red_history_did_not_cause_stays_blocked_with_green_checks()
         fx.update(json!({"id": escalated, "status": "backlog"}));
         fx.escalate(&escalated);
 
-        assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
+        assert!(
+            task::recheck_blocked_tasks(fx.runtime.run())
+                .unwrap()
+                .is_empty()
+        );
         for task in [&earlier, &moved, &escalated] {
             assert_eq!(fx.status(task), "blocked", "{task}");
         }
@@ -337,7 +349,7 @@ backend = "cli"
         let batch_id = format!("batch-{case}");
         let key = attempt_action_key(&batch_id, 1);
         let (old, _) = task::add_task_with_options(
-            &fx.runtime,
+            fx.runtime.run(),
             TaskAddParams {
                 title: "Delivery automation attempt".into(),
                 tags: vec!["auto-task:fixture".into()],
@@ -429,7 +441,7 @@ backend = "cli"
         let retry_id = if case == "receipt" {
             let key2 = attempt_action_key(&batch_id, 2);
             let (retry, _) = task::add_task_with_options(
-                &fx.runtime,
+                fx.runtime.run(),
                 TaskAddParams {
                     title: "Retry".into(),
                     system_created: true,
@@ -484,12 +496,12 @@ backend = "cli"
             })
             .unwrap();
         let settled = if case == "backoff" {
-            let tick = task::run_blocked_task_recovery_tick(&fx.runtime, now).unwrap();
+            let tick = task::run_blocked_task_recovery_tick(fx.runtime.run(), now).unwrap();
             assert!(tick.skipped.is_none());
             assert!(tick.dispatched.is_empty());
             tick.rechecked
         } else {
-            task::recheck_blocked_tasks(&fx.runtime).unwrap()
+            task::recheck_blocked_tasks(fx.runtime.run()).unwrap()
         };
         if current {
             assert_eq!(fx.status(&old.id), "blocked", "{case}");

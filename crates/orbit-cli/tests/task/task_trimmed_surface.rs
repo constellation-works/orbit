@@ -1254,7 +1254,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
             status
         };
         let id = core_task::add_task(
-            &runtime,
+            runtime.run(),
             core_task::TaskAddParams {
                 title: title.into(),
                 description: "CLI requeue parity fixture".into(),
@@ -1265,7 +1265,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
         .expect("seed task")
         .id;
         if status == TaskStatus::Archived {
-            core_task::archive_task_as_operator(&runtime, &id, false).expect("archive task");
+            core_task::archive_task_as_operator(runtime.run(), &id, false).expect("archive task");
         }
         id
     };
@@ -1310,7 +1310,7 @@ fn requeue_discard_candidate_shares_operator_admission() {
         core_run::write_run_state(runtime.stored(), &run.run_id, &pipeline)
             .expect("write pipeline state");
         if let Some(pr) = pr_number {
-            orbit_core::test_support::EngineHost::new(&runtime)
+            orbit_core::test_support::EngineHost::new(runtime.run())
                 .apply_task_automation_update(
                     id,
                     TaskAutomationUpdate {
@@ -1501,7 +1501,7 @@ esac
     assert_eq!(fs::read_to_string(&closed_pr).unwrap().trim(), "17");
     let task_after = core_task::get_task(runtime.stored(), &review_id).unwrap();
     assert_eq!(task_after.status, TaskStatus::Backlog);
-    assert!(!core_task::task_has_discardable_candidate(&runtime, &task_after).unwrap());
+    assert!(!core_task::task_has_discardable_candidate(runtime.run(), &task_after).unwrap());
     let history_after = core_task::get_task_history(runtime.stored(), &review_id).unwrap();
     assert!(
         history_after

@@ -15,6 +15,7 @@ use super::*;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 
 enum CompletionAdmission<'a> {
@@ -85,11 +86,11 @@ pub(super) fn certified_sync_recovery(
 }
 
 pub(crate) fn published_completion_policy(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_ids: &[String],
 ) -> Result<Option<String>, OrbitError> {
-    if rt.role().is_worker() {
+    if rt.base().role().is_worker() {
         return Ok(None);
     }
     let Some(run) = crate::app::run::get_job_run_backend(rt.stored(), run_id)? else {
@@ -114,9 +115,9 @@ pub(crate) fn published_completion_policy(
         "tasks": task_ids, "meanings": meanings,
         "definition": source_repair_definition(rt.host(), &run)?,
         "gates": crate::app::run::host_validation_gates(rt).gates,
-        "review": rt.operation_policy(),
-        "crews": rt.settings().crews(),
-        "validation_policy": format!("{:?}", rt.settings().validation_env()),
+        "review": rt.base().operation_policy(),
+        "crews": rt.base().settings().crews(),
+        "validation_policy": format!("{:?}", rt.base().settings().validation_env()),
         "environment": format!("{environment:?}"),
     });
     // Set only when configured, so a capture from before the setting existed,
@@ -130,7 +131,7 @@ pub(crate) fn published_completion_policy(
         material["post_sync_check_commands"] = json!(post_sync);
     }
     let strict = digest(&material)?;
-    material["review"] = json!({"version": rt.operation_policy().version});
+    material["review"] = json!({"version": rt.base().operation_policy().version});
     // Baseline replays belong to review, not native validation. Their
     // candidate obligations are compared separately with the admission.
     material["gates"]["baseline_commands"] = json!([]);
@@ -145,7 +146,7 @@ pub(crate) fn published_completion_policy(
 }
 
 pub(crate) fn authenticate_published_completion(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -155,7 +156,7 @@ pub(crate) fn authenticate_published_completion(
 }
 
 pub(crate) fn classify_published_completion(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -170,7 +171,7 @@ pub(crate) fn classify_published_completion(
 }
 
 pub(super) fn authenticate_quota_completion(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -187,7 +188,7 @@ pub(super) fn authenticate_quota_completion(
 }
 
 fn classify_completion(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     task_id: &str,
     step_id: &str,
@@ -303,7 +304,7 @@ fn classify_completion(
             let worktree =
                 observation::authenticated_checkpoint(&job, state, "worktree", "worktree_setup")?;
             certified_sync_recovery(
-                &rt.global_root(),
+                &rt.base().global_root(),
                 run_id,
                 task_id,
                 checkpoint,
@@ -454,8 +455,8 @@ fn classify_completion(
         return Err(refuse("quota recovery requires settled exact-head review"));
     }
     let policy_change = if timing.is_none() {
-        (rt.operation_policy().review_before_pr.value
-            || rt.operation_policy().review_before_landing.value)
+        (rt.base().operation_policy().review_before_pr.value
+            || rt.base().operation_policy().review_before_landing.value)
             .then(|| "review policy has no captured admission for the newly required gate".into())
     } else if observation {
         crate::app::port::JobReview(rt.stored()).completion_review_mismatch(&source)

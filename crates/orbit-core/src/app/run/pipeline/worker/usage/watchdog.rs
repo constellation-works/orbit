@@ -18,9 +18,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::tree::TreeSampler;
-use crate::OrbitRuntime;
 use crate::app::run::pipeline::V2RunFinalizationOptions;
 use crate::app::run::pipeline::worker::scope::WORKER_RESOURCE_LIMIT_ERROR_CODE;
+use crate::runtime::Run;
 
 // Separate from the five-second profile/host sampler: reduce overshoot without
 // changing profile accounting or scanning continuously on a shared host.
@@ -43,11 +43,11 @@ impl Drop for WorkerWatchdog {
 }
 
 pub(in crate::app::run::pipeline::worker) fn start_worker_watchdog(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     read_tree: impl FnMut() -> Option<Vec<ProcessTreeProcess>> + Send + 'static,
 ) -> Result<Option<WorkerWatchdog>, OrbitError> {
-    let settings = rt.settings().worker_containment();
+    let settings = rt.base().settings().worker_containment();
     if !settings.is_enabled() {
         return Ok(None);
     }
@@ -55,8 +55,8 @@ pub(in crate::app::run::pipeline::worker) fn start_worker_watchdog(
     let tasks_max = settings.tasks_max;
     // Resolve store prerequisites before executing any job activity. A
     // missing watchdog must fail the launch, never silently degrade.
-    let store = rt.sqlite_store()?;
-    let workspace_id = rt.workspace_id()?;
+    let store = rt.stored().sqlite_store()?;
+    let workspace_id = rt.base().workspace_id()?;
     let runtime = rt.clone();
     let run = run.clone();
     let (stop, stopped) = mpsc::sync_channel::<()>(1);
@@ -91,7 +91,7 @@ pub(in crate::app::run::pipeline::worker) fn start_worker_watchdog(
                     }
                     let started_at = run.started_at.unwrap_or(run.scheduled_at);
                     if let Err(error) = crate::app::run::watchdog_diagnostic_step(
-                        runtime.stores().jobs(),
+                        runtime.stored().stores().jobs(),
                         &run,
                         started_at,
                         Utc::now(),

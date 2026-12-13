@@ -18,10 +18,10 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::TaskFieldWriter;
 use crate::app::task::TaskUpdateParams;
+use crate::runtime::Run;
 
 /// The tag an operator adds to dispatch a task without a new pilot.
 const NO_PILOT_TAG: &str = "no-pilot";
@@ -43,10 +43,7 @@ struct PilotSkipTarget {
 
 /// The pilot state `no-pilot` would bypass on `task`, or `None` when no
 /// pilot has assessed or is preparing it.
-fn pilot_skip_target(
-    rt: &OrbitRuntime,
-    task: &Task,
-) -> Result<Option<PilotSkipTarget>, OrbitError> {
+fn pilot_skip_target(rt: &Run, task: &Task) -> Result<Option<PilotSkipTarget>, OrbitError> {
     let comments = crate::app::task::pilot::get_task_pilot_comments(rt.stored(), &task.id)?;
     let latest = super::pilot_receipts(&comments).next();
     let receipt = latest.map(|(_, receipt)| receipt.operation_id.to_string());
@@ -74,7 +71,7 @@ fn pilot_skip_target(
 /// normalized `tags` it would store) to a task a pilot has assessed or is
 /// preparing.
 pub(crate) fn refuse_unauthorized_pilot_skip(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     tags: &[String],
     writer: TaskFieldWriter,
@@ -98,7 +95,7 @@ pub(crate) fn refuse_unauthorized_pilot_skip(
 /// requirements digest this write leaves, which dispatch proceeds on
 /// without assessment.
 pub(crate) fn pilot_skip_history(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task: &Task,
     params: &TaskUpdateParams,
     actor: &str,

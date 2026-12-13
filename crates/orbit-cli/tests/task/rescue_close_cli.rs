@@ -30,7 +30,7 @@ fn operator_closes_rescued_blocked_task_without_force_while_another_run_claims_i
     );
     let add = |title: &str, status| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.to_string(),
                 description: format!("Fixture task: {title}"),

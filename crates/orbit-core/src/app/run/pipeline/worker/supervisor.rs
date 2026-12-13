@@ -13,7 +13,7 @@
 //! audit stores, workspace paths, the session event log, the worker command
 //! configuration, and a [`PipelineRunHost`] for the run-lifecycle decisions it
 //! must not own — so its failure paths can be exercised against a store alone.
-//! [`OrbitRuntime`] keeps its worker methods as thin delegations.
+//! [`Run`] keeps its worker methods as thin delegations.
 
 /// A rendezvous on the startup observer's thread around reaping and the
 /// durable exit record, for deterministic teardown and reconciliation races.
@@ -76,6 +76,7 @@ use crate::app::run::active_cancellation_request;
 use crate::app::run::pipeline::wait::announce_worker_exit;
 use crate::app::run::{PipelineAuditRow, SupervisedRuns, diagnostic_step, pipeline_audit};
 use crate::app::run::{WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WorkerExit};
+use crate::runtime::Run;
 use crate::runtime::event_bus::EventLog;
 
 /// Whether a failed launch could already have executed the worker.
@@ -105,7 +106,7 @@ impl From<OrbitError> for WorkerLaunchError {
 ///
 /// Terminalizing a run releases the run's task reservations and blocks the
 /// tasks coupled to it, and a reconciled read repairs stale run records:
-/// task-domain and reconciliation work that belongs to [`OrbitRuntime`], not
+/// task-domain and reconciliation work that belongs to [`Run`], not
 /// to a process supervisor. Provider liveness uses the same guard as orphan
 /// reconciliation. Keeping these decisions behind this seam
 /// is what lets the rest of supervision run without a runtime.
@@ -140,13 +141,13 @@ pub(crate) trait PipelineRunHost: Send + Sync {
     ) -> Result<bool, OrbitError>;
 }
 
-impl PipelineRunHost for OrbitRuntime {
+impl PipelineRunHost for Run {
     fn worker_bound(&self) -> bool {
-        self.role().is_worker()
+        self.base().role().is_worker()
     }
 
     fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
-        crate::runtime::RuntimeKernel::register_worker_process(self, pid)
+        self.base().register_worker_process(pid)
     }
 
     fn reconciled_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {

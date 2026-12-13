@@ -57,7 +57,7 @@ fn automatic_pilot_archive_reports_the_status_actor_without_rewriting_history() 
     assert!(output.status.success(), "{output:?}");
     let first = file(&runtime, vec![failure(DOWNLOAD, 0, &commits[0])]);
     let owner = first["filed"][0]["task_id"].as_str().unwrap();
-    let prepared = orbit_core::test_support::EngineHost::new(&runtime)
+    let prepared = orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic(
             "prepare_task_pilot",
             &json!({}),
@@ -75,7 +75,7 @@ fn automatic_pilot_archive_reports_the_status_actor_without_rewriting_history() 
         .unwrap();
     assert!(tree.status.success());
     let evidence = format!("The registry finding is resolved by commit {}.", commits[2]);
-    let applied = orbit_core::test_support::EngineHost::new(&runtime)
+    let applied = orbit_core::test_support::EngineHost::new(runtime.run())
         .run_deterministic("apply_task_pilot_results", &json!({}), &json!({
         "workspace_path": repo, "prepared": prepared,
         "ci_sweep_filing": first["filed"][0], "promotion_authorized": true,
@@ -162,7 +162,7 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                 }
             };
             let historical = task::add_task(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: task.title,
                     description,
@@ -204,7 +204,7 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                 // the shared deduper's inbound supersedes relation either.
                 let superseding = add_titled(&runtime, "Download owner");
                 task::update_task_as_human(
-                    &runtime,
+                    runtime.run(),
                     &superseding.id,
                     TaskUpdateParams {
                         relations: Some(vec![orbit_types::task::TaskRelation {

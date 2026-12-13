@@ -235,16 +235,18 @@ pub(super) fn configure_job(fixture: &Fixture, tick_mib: u64, step_mib: Option<u
 
 /// Run a dispatched run's worker in process, then release its substitute.
 pub(super) fn execute(fixture: &Fixture, run_id: &str) {
-    let executed = orbit_core::app::run::execute_pipeline_run_worker(&fixture.runtime, run_id);
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(fixture.runtime.run(), run_id);
     std::fs::write(fixture._root.path().join(format!("ran-{run_id}")), "").unwrap();
     executed.unwrap();
 }
 
 /// Dispatch through the tick, then run the dispatched worker in process.
 pub(super) fn fulfil_once(fixture: &Fixture) -> (String, Value) {
-    let tick =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
-            .unwrap();
+    let tick = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+        fixture.runtime.run(),
+        Utc::now(),
+    )
+    .unwrap();
     assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
     let (task_id, run_id) = tick.dispatched[0].clone();
     assert_eq!(task_id, fixture.task_id);
@@ -342,7 +344,7 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
             &probe.detail,
         );
         let deferred = orbit_core::app::review::run_review_evidence_fulfilment_tick(
-            &fixture.runtime,
+            fixture.runtime.run(),
             Utc::now(),
         )
         .unwrap();
@@ -358,14 +360,18 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
         return;
     }
 
-    let tick =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
-            .unwrap();
+    let tick = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+        fixture.runtime.run(),
+        Utc::now(),
+    )
+    .unwrap();
     assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
     let run_id = tick.dispatched[0].1.clone();
-    let busy =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
-            .unwrap();
+    let busy = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+        fixture.runtime.run(),
+        Utc::now(),
+    )
+    .unwrap();
     assert!(
         busy.dispatched.is_empty(),
         "one fulfilment runs at a time: {busy:?}"
@@ -373,7 +379,7 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
     execute(&fixture, &run_id);
 
     assert_eq!(
-        orbit_core::app::run::show_job_run(&fixture.runtime, &run_id)
+        orbit_core::app::run::show_job_run(fixture.runtime.run(), &run_id)
             .unwrap()
             .state,
         JobRunState::Success
@@ -430,9 +436,11 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
         "the scratch checkout is removed"
     );
 
-    let after =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
-            .unwrap();
+    let after = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+        fixture.runtime.run(),
+        Utc::now(),
+    )
+    .unwrap();
     assert!(after.dispatched.is_empty(), "{after:?}");
 }
 
@@ -466,7 +474,7 @@ fn an_incomplete_failed_or_unadmitted_run_leaves_the_hold_with_a_typed_reason() 
         assert_eq!(rows[0].0, AuditEventStatus::Failure, "{reason}");
         assert_eq!(rows[0].1["reason"], reason);
         let again = orbit_core::app::review::run_review_evidence_fulfilment_tick(
-            &fixture.runtime,
+            fixture.runtime.run(),
             Utc::now(),
         )
         .unwrap();
@@ -572,25 +580,27 @@ fn a_codeql_finding_is_attached_and_routes_the_kept_candidate_to_repair() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].0, AuditEventStatus::Failure);
     assert_eq!(rows[0].1["requeued"], true);
-    let again =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
-            .unwrap();
+    let again = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+        fixture.runtime.run(),
+        Utc::now(),
+    )
+    .unwrap();
     assert!(again.dispatched.is_empty(), "{again:?}");
 
     // The task's next run resumes the held candidate for its implementer,
     // with the findings as the repair's output.
-    let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let next = orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .insert_job_run(
             "task_pr_pipeline",
             1,
             Utc::now(),
-            orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id)
+            orbit_core::app::run::show_job_run(fixture.runtime.run(), &hold.run_id)
                 .unwrap()
                 .input,
             None,
         )
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    orbit_core::test_support::EngineHost::new(fixture.runtime.run())
         .apply_task_automation_update(
             &fixture.task_id,
             orbit_engine::TaskAutomationUpdate {
@@ -604,7 +614,7 @@ fn a_codeql_finding_is_attached_and_routes_the_kept_candidate_to_repair() {
     git(&fixture, &["checkout", "--quiet", "--detach", "main"]);
     let base_sha = git(&fixture, &["rev-parse", "HEAD"]);
     let resumed = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         "candidate_resume",
         &json!({}),
         &json!({
@@ -672,7 +682,7 @@ fn owner_fulfilment_refuses_reserved_aliases_in_a_persisted_hold_without_overwri
             // Unlike a tick, this boundary check also runs on Linux hosts
             // where user namespaces are unavailable.
             let run = orbit_core::app::run::submit_pipeline_run(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 REVIEW_EVIDENCE_FULFILMENT_JOB,
                 json!({
                     "task_id": fixture.task_id,
@@ -740,7 +750,7 @@ fn owner_fulfilment_refuses_colliding_persisted_paths_before_running() {
         other.artifact = second.into();
         hold.requirements.push(other);
         seed_persisted_hold(&fixture, &hold);
-        let run = orbit_core::app::run::submit_pipeline_run(&fixture.runtime,
+        let run = orbit_core::app::run::submit_pipeline_run(fixture.runtime.run(),
             REVIEW_EVIDENCE_FULFILMENT_JOB,
             json!({"task_id": fixture.task_id, "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit)}),
             None, Some("system"),
@@ -773,9 +783,11 @@ fn fulfilment_waits_for_disk_and_retries_a_disk_refusal_a_bounded_number_of_time
     let (fixture, _) = held(Stub::Clean, CODEQL);
 
     configure_job(&fixture, UNREACHABLE_MIB, None);
-    let deferred =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
-            .unwrap();
+    let deferred = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+        fixture.runtime.run(),
+        Utc::now(),
+    )
+    .unwrap();
     assert!(deferred.dispatched.is_empty(), "{deferred:?}");
     assert!(deferred.skipped.is_some(), "{deferred:?}");
 
@@ -789,9 +801,11 @@ fn fulfilment_waits_for_disk_and_retries_a_disk_refusal_a_bounded_number_of_time
         );
         assert_eq!(output["retryable"], true, "{output}");
     }
-    let exhausted =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
-            .unwrap();
+    let exhausted = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+        fixture.runtime.run(),
+        Utc::now(),
+    )
+    .unwrap();
     assert!(exhausted.dispatched.is_empty(), "{exhausted:?}");
     assert!(
         stub_runs(&fixture).is_empty(),
@@ -945,7 +959,7 @@ fn a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_revi
             &probe.detail,
         );
         let deferred = orbit_core::app::review::run_review_evidence_fulfilment_tick(
-            &fixture.runtime,
+            fixture.runtime.run(),
             Utc::now(),
         )
         .unwrap();
@@ -955,7 +969,7 @@ fn a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_revi
         // owner pipeline even here: `-- probe` must reach that gate rather
         // than being refused as an argument, without running a host test.
         let run = orbit_core::app::run::submit_pipeline_run(
-            &fixture.runtime,
+            fixture.runtime.run(),
             REVIEW_EVIDENCE_FULFILMENT_JOB,
             json!({
                 "task_id": fixture.task_id,
@@ -1035,7 +1049,7 @@ fn a_fixture_owned_host_invocation_signal_survives_checkout_cleanup() {
     let (fixture, hold, bin) = held_host(PASSING_PROBE, HOST_TEST);
     let command = orbit_types::workflow::HostSandboxCommand::admit(HOST_TEST, &[]).unwrap();
     let run = orbit_engine::review_gate::run_host_sandbox_test(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &fixture.repo,
         &hold.candidate,
         &command,
@@ -1105,7 +1119,7 @@ fn a_held_host_sandbox_test_outside_its_allowlist_is_refused_without_running() {
         // Submit the owner workflow directly: unlike a tick, it reaches
         // admission on a host without namespaces too.
         let run = orbit_core::app::run::submit_pipeline_run(
-            &fixture.runtime,
+            fixture.runtime.run(),
             REVIEW_EVIDENCE_FULFILMENT_JOB,
             json!({
                 "task_id": fixture.task_id,
@@ -1160,7 +1174,7 @@ fn a_custom_codeql_command_is_refused_with_the_published_script() {
     let (fixture, hold) = held(Stub::Clean, command);
     configure_job(&fixture, 1, None);
     let run = orbit_core::app::run::submit_pipeline_run(
-        &fixture.runtime,
+        fixture.runtime.run(),
         REVIEW_EVIDENCE_FULFILMENT_JOB,
         json!({
             "task_id": fixture.task_id,

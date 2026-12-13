@@ -150,7 +150,7 @@ impl Drop for Convoy {
 fn ci_retry_journal_read_passes_a_queued_admission() {
     let fixture = Fixture::new();
     task::update_task_with_identity(
-        &fixture.runtime,
+        fixture.runtime.run(),
         &fixture.task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(JOURNAL, JOURNAL_CONTENT)],
@@ -167,7 +167,7 @@ fn ci_retry_journal_read_passes_a_queued_admission() {
     let ordinary =
         orbit_core::test_support::with_task_commit_lock_timeout(Duration::from_millis(500), || {
             RunLifecycle::get_task_artifact(
-                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+                &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
                 &fixture.task_id,
                 JOURNAL,
             )
@@ -180,7 +180,7 @@ fn ci_retry_journal_read_passes_a_queued_admission() {
     let (observed, lock_wait_ms) = orbit_common::fs::lock_wait::measure(|| {
         orbit_core::test_support::with_task_commit_lock_timeout(Duration::from_secs(2), || {
             RunLifecycle::observe_task_artifact(
-                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+                &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
                 &fixture.task_id,
                 JOURNAL,
             )
@@ -195,7 +195,7 @@ fn ci_retry_journal_read_passes_a_queued_admission() {
         "journal read waited {lock_wait_ms} ms behind a queued admission"
     );
     let missing = RunLifecycle::observe_task_artifact(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &fixture.task_id,
         "ci-rerun/other/diagnostics.json",
     )
@@ -206,7 +206,7 @@ fn ci_retry_journal_read_passes_a_queued_admission() {
     // the same journal.
     convoy.release();
     let ordinary = RunLifecycle::get_task_artifact(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &orbit_core::test_support::EngineHost::new(fixture.runtime.run()),
         &fixture.task_id,
         JOURNAL,
     )

@@ -194,22 +194,8 @@ impl RuntimeKernel {
         self.stored().host_os_fleet_note(wanted)
     }
 
-    /// Whether this host's headless browser kit is verified now: installed,
-    /// with the smoke test `orbit config browser-kit verify` recorded against the
-    /// Playwright version and browser revision it holds. Only then may a `ui`
-    /// task start here, and only then does a pull drain declare the kit to
-    /// its owner. Filesystem reads only, made on every call, so a kit
-    /// installed mid-window counts at the next admission pass.
     pub fn browser_kit_verified(&self) -> bool {
-        use orbit_exec::browser_kit::{KitInspection, KitLayout};
-        let layout = match &self.host().browser_kit_home {
-            Some(home) => KitLayout::for_home(home),
-            None => match KitLayout::current_user(self.execution_env_policy().process_env()) {
-                Ok(layout) => layout,
-                Err(_) => return false,
-            },
-        };
-        layout.root().is_dir() && KitInspection::inspect(&layout).is_verified()
+        self.host().browser_kit_verified()
     }
 
     pub fn host_shutdown_hold_minutes(&self) -> u32 {
@@ -236,9 +222,8 @@ impl RuntimeKernel {
         self.host().host_shutdown_admission_hold_at(now)
     }
 
-    /// Shared sampler/evaluator; fresh runtimes recover recent host history too.
     pub fn host_resource_monitor(&self) -> Arc<HostResourceMonitor> {
-        Arc::clone(&self.host().host_resources)
+        self.host().host_resource_monitor()
     }
 
     /// Resource verdict for the host and filesystems used by this workspace.
@@ -257,21 +242,8 @@ impl RuntimeKernel {
         self.host().resource_profiles()
     }
 
-    /// [`Self::resource_profiles`] over the last `window` deliveries of each
-    /// key instead of the fixed 50-delivery window, built fresh and never cached, so a
-    /// reader comparing windows leaves admission's profiles alone.
     pub fn resource_profiles_over(&self, window: usize) -> Result<Arc<ProfileSet>, OrbitError> {
-        let store = self.sqlite_store()?;
-        let tasks = self.stores().tasks();
-        let mut bounds = ProfileBounds::from(&self.auto_concurrency_settings());
-        bounds.window = window.max(1);
-        Ok(Arc::new(build_uncached(
-            &store,
-            &|task_ids| tasks.observe_task_ids_with_tag(NO_DIFF_EXPECTED_TAG, task_ids),
-            self.crew_models(),
-            bounds,
-            Utc::now(),
-        )?))
+        self.host().resource_profiles_over(window)
     }
 
     pub fn host_capacity(&self) -> Option<HostCapacity> {
@@ -330,10 +302,6 @@ impl RuntimeKernel {
         remove: &[(&str, &str)],
     ) -> Result<(), OrbitError> {
         self.stored().release_admission_reservations(remove)
-    }
-
-    fn crew_models(&self) -> std::collections::BTreeMap<String, String> {
-        self.base().crew_models()
     }
 
     fn host_resource_paths(&self) -> Vec<PathBuf> {
@@ -482,6 +450,47 @@ impl Host {
             }
             Ok(decision.outcome)
         })
+    }
+
+    /// Whether this host's headless browser kit is verified now: installed,
+    /// with the smoke test `orbit config browser-kit verify` recorded against the
+    /// Playwright version and browser revision it holds. Only then may a `ui`
+    /// task start here, and only then does a pull drain declare the kit to
+    /// its owner. Filesystem reads only, made on every call, so a kit
+    /// installed mid-window counts at the next admission pass.
+    pub fn browser_kit_verified(&self) -> bool {
+        use orbit_exec::browser_kit::{KitInspection, KitLayout};
+        let layout = match &self.browser_kit_home {
+            Some(home) => KitLayout::for_home(home),
+            None => match KitLayout::current_user(self.base().execution_env_policy().process_env())
+            {
+                Ok(layout) => layout,
+                Err(_) => return false,
+            },
+        };
+        layout.root().is_dir() && KitInspection::inspect(&layout).is_verified()
+    }
+
+    /// Shared sampler/evaluator; fresh runtimes recover recent host history too.
+    pub fn host_resource_monitor(&self) -> Arc<HostResourceMonitor> {
+        Arc::clone(&self.host_resources)
+    }
+
+    /// [`Self::resource_profiles`] over the last `window` deliveries of each
+    /// key instead of the fixed 50-delivery window, built fresh and never cached, so a
+    /// reader comparing windows leaves admission's profiles alone.
+    pub fn resource_profiles_over(&self, window: usize) -> Result<Arc<ProfileSet>, OrbitError> {
+        let store = self.stored().sqlite_store()?;
+        let tasks = self.stored().stores().tasks();
+        let mut bounds = ProfileBounds::from(&self.auto_concurrency_settings());
+        bounds.window = window.max(1);
+        Ok(Arc::new(build_uncached(
+            &store,
+            &|task_ids| tasks.observe_task_ids_with_tag(NO_DIFF_EXPECTED_TAG, task_ids),
+            self.base().crew_models(),
+            bounds,
+            Utc::now(),
+        )?))
     }
 }
 

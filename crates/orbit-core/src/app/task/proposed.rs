@@ -7,9 +7,10 @@ use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use serde::{Deserialize, Serialize};
 
 use super::TaskAddParams;
+use crate::ActorIdentity;
 use crate::app::task;
 use crate::app::task::TaskWriteScreen;
-use crate::{ActorIdentity, OrbitRuntime};
+use crate::runtime::Run;
 
 /// Strict input for a retryable human proposal. Authority is supplied by the
 /// surface, never by these fields. `binding` identifies its frozen destination.
@@ -31,11 +32,8 @@ pub struct ProposedTaskInput {
 /// Capture a human proposal after the surface has checked current access
 /// and the exact destination binding. Returns only the immutable task ID;
 /// mutable projections and sidecars cannot change the creation receipt.
-pub fn create_proposed_task(
-    rt: &OrbitRuntime,
-    mut input: ProposedTaskInput,
-) -> Result<String, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+pub fn create_proposed_task(rt: &Run, mut input: ProposedTaskInput) -> Result<String, OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
     input
         .complexity
         .require_assessed()
@@ -75,15 +73,17 @@ pub fn create_proposed_task(
     let digest = sha256_hex(&payload);
     let key = format!("dashboard-create:{}", input.request_id);
     if let Some(id) = rt
+        .stored()
         .stores()
         .tasks()
         .lookup_committed_creation_id(&key, &digest)?
     {
         return Ok(id);
     }
-    let human = crate::runtime::with_actor(rt.clone(), ActorIdentity::human("human"));
+    let human = crate::runtime::from_run(rt.clone());
+    let human = crate::runtime::with_actor(human, ActorIdentity::human("human"));
     match task::add_task_screened_guarded(
-        &human,
+        human.run(),
         TaskAddParams {
             title: input.title,
             description: input.description,

@@ -66,7 +66,7 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
     }
     let (_root, runtime) = test_runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "A review finding".into(),
             description: "The review claims a defect.".into(),

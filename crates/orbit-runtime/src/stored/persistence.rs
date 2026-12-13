@@ -29,6 +29,12 @@ impl Base {
         }
         workspace_id_for_orbit_dir(&self.paths().orbit_dir)
     }
+
+    /// Check write readiness at the configured path without recreating or
+    /// migrating the database, independently of cached runtime connections.
+    pub fn check_sqlite_store_writable(&self) -> Result<(), OrbitError> {
+        Store::check_path_writable(&self.persistence().audit_db)
+    }
 }
 
 impl RuntimeKernel {
@@ -45,10 +51,8 @@ impl RuntimeKernel {
             .record_audit_event_with_invocation(params, invocation)
     }
 
-    /// Check write readiness at the configured path without recreating or
-    /// migrating the database, independently of cached runtime connections.
     pub fn check_sqlite_store_writable(&self) -> Result<(), OrbitError> {
-        Store::check_path_writable(&self.base().persistence().audit_db)
+        self.base().check_sqlite_store_writable()
     }
 
     pub fn ensure_persistence_ready(&self) -> Result<(), OrbitError> {

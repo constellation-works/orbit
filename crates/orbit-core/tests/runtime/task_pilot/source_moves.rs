@@ -17,7 +17,7 @@ fn disjoint_tasks(workspace: &Workspace) -> (Task, Task) {
     workspace.commit_file("b.rs", "fn b() {}\n", "add b");
     let task = |title: &str, selector: &str| {
         task::add_task(
-            &workspace.runtime,
+            workspace.runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
@@ -61,7 +61,7 @@ pub(super) fn claimed(
         }),
         ..ToolContext::default()
     };
-    orbit_core::test_support::EngineHost::new(&workspace.runtime)
+    orbit_core::test_support::EngineHost::new(workspace.runtime.run())
         .run_deterministic(action, &json!({}), &input, context)
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
@@ -143,7 +143,7 @@ fn a_state_pilot_persists_findings_from_origin_while_the_primary_branch_lags() {
     let (local, origin) = origin_ahead(&workspace);
     let primary_content = std::fs::read_to_string(workspace.repo.join("a.rs")).unwrap();
     let primary_index = workspace.git(&["write-tree"]);
-    evaluate_routine(&workspace.runtime, &pilot_routine(), false, Utc::now()).unwrap();
+    evaluate_routine(workspace.runtime.run(), &pilot_routine(), false, Utc::now()).unwrap();
     let attempt = workspace.admitted(&task, 2);
     assert_eq!(attempt.member.source.commit, origin);
     assert_eq!(workspace.object("refs/remotes/origin/main"), origin);
@@ -197,7 +197,7 @@ fn a_failed_state_pilot_fetch_prepares_the_local_head_even_with_a_stale_tracking
             .to_str()
             .unwrap(),
     ]);
-    evaluate_routine(&workspace.runtime, &pilot_routine(), false, Utc::now()).unwrap();
+    evaluate_routine(workspace.runtime.run(), &pilot_routine(), false, Utc::now()).unwrap();
     let attempt = workspace.admitted(&task, 2);
     assert_eq!(attempt.member.source.commit, local);
     assert_eq!(workspace.object("refs/remotes/origin/main"), origin);
@@ -278,7 +278,7 @@ fn a_head_move_supersedes_the_overlapping_task_and_reclaims_it_at_the_head() {
     let (overlapping, disjoint) = disjoint_tasks(&workspace);
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let attempt = workspace.admitted_batch(&[&overlapping, &disjoint], 2);
     let at_a = head(&workspace);
     assert_eq!(attempt.member.source.commit, at_a);
@@ -308,14 +308,14 @@ fn a_head_move_supersedes_the_overlapping_task_and_reclaims_it_at_the_head() {
     );
     // Settle inside the debounce window, so this pass admits nothing.
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(1),
     )
     .unwrap();
     let run = orbit_core::app::run::show_job_run(
-        &workspace.runtime,
+        workspace.runtime.run(),
         attempt.action_id.as_deref().unwrap(),
     )
     .unwrap();
@@ -334,7 +334,7 @@ fn a_head_move_supersedes_the_overlapping_task_and_reclaims_it_at_the_head() {
 
     // Pending and due again with no edit, at the head.
     let due = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         true,
         now + Duration::minutes(3),
@@ -362,7 +362,7 @@ fn a_run_stopped_after_a_head_move_settles_superseded_without_spending_its_retry
     let (overlapping, disjoint) = disjoint_tasks(&workspace);
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let attempt = workspace.admitted_batch(&[&overlapping, &disjoint], 2);
     workspace.commit_file("a.rs", "fn a() { changed() }\n", "touch a");
     let at_b = head(&workspace);
@@ -391,7 +391,7 @@ fn a_run_stopped_after_a_head_move_settles_superseded_without_spending_its_retry
         )
         .unwrap();
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(1),
@@ -405,7 +405,7 @@ fn a_run_stopped_after_a_head_move_settles_superseded_without_spending_its_retry
         assert_eq!(members.pending[&task.id].source.commit, at_b);
     }
     let due = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         true,
         now + Duration::minutes(3),
@@ -423,11 +423,11 @@ fn editing_one_claimed_task_before_prepare_pilots_its_siblings_and_reclaims_it()
         .collect::<Vec<_>>();
     let routine = pilot_routine();
     let now = Utc::now();
-    evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     let attempt = workspace.admitted_batch(&tasks.iter().collect::<Vec<_>>(), 2);
     let edited = &tasks[2];
     task::update_task_as_human(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &edited.id,
         TaskUpdateParams {
             description: Some("Prepare the edited scope.".into()),
@@ -466,7 +466,7 @@ fn editing_one_claimed_task_before_prepare_pilots_its_siblings_and_reclaims_it()
         &[("prepare", &prepared), ("apply", &output)],
     );
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(1),
@@ -493,7 +493,7 @@ fn editing_one_claimed_task_before_prepare_pilots_its_siblings_and_reclaims_it()
     );
 
     let due = evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         true,
         now + Duration::minutes(3),
@@ -531,7 +531,7 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
         )
         .unwrap();
         let now = Utc::now();
-        evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+        evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
         let attempt = workspace.admitted_batch(&[&edited, &sibling], 2);
         let prepared = claimed(
             &workspace,
@@ -555,7 +555,7 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
             "superseded_by_source"
         } else {
             task::update_task_as_human(
-                &workspace.runtime,
+                workspace.runtime.run(),
                 &edited.id,
                 TaskUpdateParams {
                     context_files: Some(vec!["file:README.md".into()]),
@@ -596,14 +596,14 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
             &[("prepare", &prepared), ("apply", &output)],
         );
         evaluate_routine(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &routine,
             false,
             now + Duration::minutes(1),
         )
         .unwrap();
         let run = orbit_core::app::run::show_job_run(
-            &workspace.runtime,
+            workspace.runtime.run(),
             attempt.action_id.as_deref().unwrap(),
         )
         .unwrap();
@@ -622,7 +622,7 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
             );
         }
         let due = evaluate_routine(
-            &workspace.runtime,
+            workspace.runtime.run(),
             &routine,
             true,
             now + Duration::minutes(3),
@@ -661,7 +661,7 @@ fn an_instruction_edit_off_every_selector_path_is_ignored_by_default() {
     workspace.install_pilot_job();
     workspace.commit_file("src/a.rs", "fn a() {}\n", "add a");
     let task = task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "nested".into(),
             description: "Prepare nested.".into(),
@@ -674,7 +674,7 @@ fn an_instruction_edit_off_every_selector_path_is_ignored_by_default() {
     )
     .unwrap();
     let routine = pilot_routine();
-    evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, Utc::now()).unwrap();
     let attempt = workspace.admitted(&task, 2);
     let prepared = prepare_claim(&workspace, &attempt);
     workspace.commit_file("docs/AGENTS.md", "# Docs agents\n", "docs instructions");
@@ -686,7 +686,7 @@ fn an_instruction_edit_off_every_selector_path_is_ignored_by_default() {
 
     // An instruction file on the selector's path governs it.
     let task = task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "governed".into(),
             description: "Prepare governed.".into(),
@@ -703,7 +703,7 @@ fn an_instruction_edit_off_every_selector_path_is_ignored_by_default() {
         &attempt,
         &[("prepare", &prepared), ("apply", &output)],
     );
-    evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, Utc::now()).unwrap();
     let attempt = workspace.admitted(&task, 2);
     let prepared = prepare_claim(&workspace, &attempt);
     workspace.commit_file("src/AGENTS.md", "# Source agents\n", "src instructions");
@@ -735,7 +735,7 @@ fn deleting_a_pending_pilot_task_does_not_block_its_successor() {
     let deleted = workspace.task("deleted during debounce");
     let routine = pilot_routine();
     let now = Utc::now();
-    let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
+    let observed = evaluate_routine(workspace.runtime.run(), &routine, false, now).unwrap();
     assert!(
         observed
             .state
@@ -748,7 +748,7 @@ fn deleting_a_pending_pilot_task_does_not_block_its_successor() {
 
     let successor = workspace.task("next eligible task");
     evaluate_routine(
-        &workspace.runtime,
+        workspace.runtime.run(),
         &routine,
         false,
         now + Duration::minutes(1),
@@ -757,7 +757,7 @@ fn deleting_a_pending_pilot_task_does_not_block_its_successor() {
     task::delete_task_guarded(workspace.runtime.stored(), &deleted.id, false).unwrap();
 
     let due = now + Duration::minutes(3);
-    let preview = evaluate_routine(&workspace.runtime, &routine, true, due).unwrap();
+    let preview = evaluate_routine(workspace.runtime.run(), &routine, true, due).unwrap();
     assert_eq!(preview.reason, "would_fire", "{preview:?}");
     assert_eq!(preview.batch.len(), 1);
     assert_eq!(
@@ -783,7 +783,7 @@ fn deleting_a_pending_pilot_task_does_not_block_its_successor() {
         "a dry run must leave retirement for the real evaluation"
     );
 
-    let admitted = evaluate_routine(&workspace.runtime, &routine, false, due).unwrap();
+    let admitted = evaluate_routine(workspace.runtime.run(), &routine, false, due).unwrap();
     assert_eq!(admitted.reason, "fired", "{admitted:?}");
     assert_eq!(admitted.batch.len(), 1);
     assert_eq!(
@@ -817,7 +817,7 @@ fn a_leading_whitespace_prepared_path_is_stale_while_disjoint_siblings_apply() {
     workspace.commit_file("unrelated.rs", "fn unrelated() {}\n", "add unrelated");
     let task = |title: &str, selector: &str| {
         task::add_task(
-            &workspace.runtime,
+            workspace.runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
@@ -839,7 +839,7 @@ fn a_leading_whitespace_prepared_path_is_stale_while_disjoint_siblings_apply() {
         "the selector preserves the leading space"
     );
     let routine = pilot_routine();
-    evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, Utc::now()).unwrap();
     let attempt = workspace.admitted_batch(&[&whitespace, &ordinary, &disjoint], 2);
     let prepared = prepare_claim(&workspace, &attempt);
     assert_eq!(prepared["superseded_by_source"], json!([]), "{prepared}");
@@ -875,7 +875,7 @@ fn a_leading_whitespace_prepared_path_is_stale_while_disjoint_siblings_apply() {
     workspace.commit_file("other.rs", "fn other() {}\n", "add other");
     let task = |title: &str, selector: &str| {
         task::add_task(
-            &workspace.runtime,
+            workspace.runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
@@ -908,7 +908,7 @@ fn a_leading_whitespace_prepared_path_is_stale_while_disjoint_siblings_apply() {
         serde_yaml::to_string(&routine).unwrap(),
     )
     .unwrap();
-    evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
+    evaluate_routine(workspace.runtime.run(), &routine, false, Utc::now()).unwrap();
     let attempt = workspace.admitted_batch(&[&first, &second], 2);
     let prepared = prepare_claim(&workspace, &attempt);
     assert_eq!(prepared["superseded_by_source"], json!([]), "{prepared}");

@@ -8,15 +8,15 @@ use super::LandingDispatch;
 use super::context;
 use super::dispatch;
 use super::retry;
-use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 
 // Count all attempts, including explicit retries, so neither restarts nor
 // alternating stop reasons replenish the automatic budget for this handoff.
 const MAX_AUTOMATIC_LANDING_ATTEMPTS: u32 = 4;
 
 pub(super) fn retry_waiting_landing(
-    rt: &OrbitRuntime,
+    rt: &Run,
     attempt: &LandingAttempt,
     now: DateTime<Utc>,
 ) -> Result<Option<LandingDispatch>, OrbitError> {
@@ -61,5 +61,6 @@ pub(super) fn retry_waiting_landing(
         ),
         request_key: format!("owner-waiting-gate:{}", attempt.attempt),
     };
-    retry::reserve_landing_retry(rt, &rt.workspace_id()?, &request, "owner-landing").map(Some)
+    retry::reserve_landing_retry(rt, &rt.base().workspace_id()?, &request, "owner-landing")
+        .map(Some)
 }

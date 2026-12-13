@@ -13,7 +13,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule};
 
-use crate::OrbitRuntime;
+use crate::runtime::Run;
 
 /// How a schedule is checked before it writes.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,7 +85,7 @@ impl From<AutoTaskScheduleError> for OrbitError {
 
 /// Replace a definition's schedule under `profile`.
 pub fn auto_task_schedule_command(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     schedule: AutoTaskSchedule,
     profile: AutoTaskScheduleProfile,
@@ -95,7 +95,8 @@ pub fn auto_task_schedule_command(
         AutoTaskScheduleProfile::Observed { expected_schedule } => {
             // Refuse an unpermitted write before any comparison, and
             // compare against the checkout-local catalog the write edits.
-            rt.ensure_coordination_task_write_permitted()
+            rt.stored()
+                .ensure_coordination_task_write_permitted()
                 .map_err(AutoTaskScheduleError::Write)?;
             let Some(current) = super::crud::find_validated_auto_task(rt.base(), name)
                 .map_err(AutoTaskScheduleError::Read)?
@@ -121,12 +122,12 @@ pub fn auto_task_schedule_command(
 /// Replace the schedule while holding the scheduler cursor lock, first
 /// comparing the stored schedule with `expected` when one is given.
 fn write_auto_task_schedule(
-    rt: &OrbitRuntime,
+    rt: &Run,
     name: &str,
     expected: Option<&AutoTaskSchedule>,
     schedule: AutoTaskSchedule,
 ) -> Result<AutoTaskDefinition, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     admit_schedule(&schedule)?;
     super::crud::try_edit_auto_task(rt, name, |definition| {
         stage_schedule(definition, expected, schedule)

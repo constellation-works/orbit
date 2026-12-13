@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::RuntimeKernel;
+use crate::host::Host;
 use crate::run::run_input::{non_empty, singular_task_id_from_input};
 use crate::stored::Stored;
 
@@ -24,6 +25,19 @@ pub const TASK_PILOT_JOB: &str = "task_pilot_pipeline";
 const CLAIMED_TASK_INPUT_KEY: &str = "claimed_task";
 
 impl RuntimeKernel {
+    pub fn job_definition_dispatches_agent(&self, yaml_path: &Path) -> bool {
+        self.host().job_definition_dispatches_agent(yaml_path)
+    }
+
+    pub fn implementer_identity_for_activity_input(
+        &self,
+        input: &Value,
+    ) -> Result<(Option<String>, Option<String>), OrbitError> {
+        self.stored().implementer_identity_for_activity_input(input)
+    }
+}
+
+impl Host {
     /// Whether the job at `yaml_path` can dispatch an agent. A definition that
     /// does not load or resolve counts as agent-bearing: the run's own load
     /// reports that failure, and the crew is recorded as before.
@@ -36,13 +50,6 @@ impl RuntimeKernel {
             Some(job)
         })();
         resolved.is_none_or(|job| job_dispatches_agent(&job))
-    }
-
-    pub fn implementer_identity_for_activity_input(
-        &self,
-        input: &Value,
-    ) -> Result<(Option<String>, Option<String>), OrbitError> {
-        self.stored().implementer_identity_for_activity_input(input)
     }
 }
 

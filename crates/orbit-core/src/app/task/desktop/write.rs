@@ -13,7 +13,6 @@ use super::authorization::{desktop_completion_allowed, desktop_status_allowed};
 use super::review::{desktop_observe_pr_head, desktop_validate_verdict};
 use super::snapshot::desktop_task_snapshot;
 use super::validation::{bounded_text, criteria, invalid};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecords;
 use crate::app::task::{
@@ -21,6 +20,7 @@ use crate::app::task::{
     pending_resolves_history,
 };
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Task history event recording that the PR closure of a desktop request's
@@ -34,13 +34,13 @@ thread_local! {
 }
 
 pub fn desktop_task_write(
-    rt: &OrbitRuntime,
+    rt: &Run,
     mut request: DesktopTaskRequest,
     agent: Option<String>,
     model: Option<String>,
     session: &ToolSessionContext,
 ) -> Result<DesktopTaskWriteResult, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     if request.request_id.is_empty()
         || request.request_id.len() > 128
         || !request
@@ -101,9 +101,11 @@ pub fn desktop_task_write(
         return Err(invalid("desktop request exceeds 256 KiB"));
     }
     let digest = sha256_hex(&payload);
-    let (agent, model) =
-        rt.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
-    let actor = effective_actor_label(&rt.actor().label, agent.as_deref(), model.as_deref())?;
+    let (agent, model) = rt
+        .base()
+        .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
+    let actor =
+        effective_actor_label(&rt.base().actor().label, agent.as_deref(), model.as_deref())?;
     if let DesktopTaskOperation::Create {
         title,
         description,
@@ -116,7 +118,12 @@ pub fn desktop_task_write(
         bounded_text(&description, false)?;
         criteria(&acceptance_criteria)?;
         let key = format!("desktop-create:{}", request.request_id);
-        if let Some(task) = rt.stores().tasks().lookup_desktop_creation(&key, &digest)? {
+        if let Some(task) = rt
+            .stored()
+            .stores()
+            .tasks()
+            .lookup_desktop_creation(&key, &digest)?
+        {
             return desktop_write_result(rt, &task.id, true, None, session);
         }
         let (task, _) = task::add_task_with_options(
@@ -178,176 +185,180 @@ pub fn desktop_task_write(
     };
     let head = pull_request.as_ref().map(|pr| pr.head.clone());
     let mut outcome = None;
-    rt.stores().tasks().with_task_write_lock(&id, &mut || {
-        for entry in task::get_task_history(rt.stored(), &id)?
-            .iter()
-            .filter(|h| h.event == "desktop_mutation")
-        {
-            if let Some(receipt) = DesktopMutationReceipt::from_entry(entry, &request.request_id)
-                .map_err(|e| invalid(&e.to_string()))?
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(&id, &mut || {
+            for entry in task::get_task_history(rt.stored(), &id)?
+                .iter()
+                .filter(|h| h.event == "desktop_mutation")
             {
-                if receipt.payload_digest != digest {
-                    return Err(invalid("request identity reused with a different payload"));
-                }
-                outcome = Some(AtomicTaskMutationOutcome::AlreadyApplied);
-                return Ok(());
-            }
-        }
-        if let Some(error) = resident_redaction_error.take() {
-            return Err(error);
-        }
-        if rt.stores().tasks().desktop_task_revision(&id)? != expected_revision {
-            return Err(OrbitError::TaskRevisionConflict {
-                task_id: id.clone(),
-            });
-        }
-        let task = task::get_task(rt.stored(), &id)?;
-        let mut fields = DesktopTaskFields::default();
-        let mut crew_source = None;
-        let mut comment = None;
-        let mut status = None;
-        let mut append_history = Vec::new();
-        match &request.operation {
-            DesktopTaskOperation::Edit { fields: f, .. } => {
-                if matches!(task.status, TaskStatus::Done | TaskStatus::Archived) {
-                    return Err(invalid("terminal tasks cannot be edited through desktop"));
-                }
-                if let Some(target) = f.status {
-                    desktop_status_allowed(rt, &task, target, session)?;
-                    if task.status == TaskStatus::Proposed
-                        && target == TaskStatus::Backlog
-                        && (f.title.is_some()
-                            || f.description.is_some()
-                            || f.acceptance_criteria.is_some()
-                            || f.priority.is_some()
-                            || f.crew.is_some())
-                    {
-                        return Err(invalid(
-                            "proposal approval cannot be combined with field edits",
-                        ));
+                if let Some(receipt) =
+                    DesktopMutationReceipt::from_entry(entry, &request.request_id)
+                        .map_err(|e| invalid(&e.to_string()))?
+                {
+                    if receipt.payload_digest != digest {
+                        return Err(invalid("request identity reused with a different payload"));
                     }
-                    status = Some(target);
+                    outcome = Some(AtomicTaskMutationOutcome::AlreadyApplied);
+                    return Ok(());
                 }
-                if let Some(v) = &f.title {
-                    bounded_text(v, true)?;
-                }
-                if let Some(v) = &f.description {
-                    bounded_text(v, false)?;
-                }
-                if let Some(v) = &f.acceptance_criteria {
-                    criteria(v)?;
-                }
-                // Desktop edits carry no operator-decision grant. An
-                // attributed agent identity is still refused if a later
-                // edit adds a light-delivery tag [ORB-16872].
-                let writer = crate::app::task::task_field_writer(
-                    false,
-                    agent.as_deref(),
-                    model.as_deref(),
-                    &actor,
-                );
-                let validated = task::validate_and_normalize_task_field_edits(
-                    rt,
-                    &id,
-                    &task,
-                    TaskUpdateParams {
-                        title: f.title.clone(),
-                        description: f.description.clone(),
-                        acceptance_criteria: f.acceptance_criteria.clone(),
-                        priority: f.priority,
-                        crew: f.crew.clone().map(Some),
-                        ..Default::default()
-                    },
-                    writer,
-                )?;
-                crew_source = validated.crew_source;
-                let v = validated.params;
-                if let Some(edit) = crate::app::task::pilot::pilot_requirement_edit_history(
-                    rt.stored(),
-                    &task,
-                    &v,
-                    &actor,
-                )? {
-                    append_history.push(edit);
-                }
-                fields = DesktopTaskFields {
-                    status: None,
-                    title: v.title,
-                    description: v.description,
-                    acceptance_criteria: v.acceptance_criteria,
-                    priority: v.priority,
-                    crew: v.crew.map(|crew| crew.unwrap_or_default()),
-                };
             }
-            DesktopTaskOperation::Comment { comment: c, .. } => {
-                bounded_text(c, true)?;
-                // Desktop writes carry no operator-decision grant, so the
-                // resident human-writer exemption never applies here.
-                crate::app::port::TaskResident(rt).admit_locked_resident_comment(
-                    &task,
-                    Some(c.as_str()),
-                    false,
-                )?;
-                comment = Some(c.clone());
+            if let Some(error) = resident_redaction_error.take() {
+                return Err(error);
             }
-            DesktopTaskOperation::Review {
-                verdict, complete, ..
-            } => {
-                desktop_validate_verdict(rt.stored(), &task, verdict, pull_request.as_ref())?;
-                if *complete {
-                    if verdict.decision != DesktopReviewDecision::Accept {
-                        return Err(invalid("changes requested cannot complete a task"));
-                    }
-                    desktop_completion_allowed(rt, &task, session)?;
-                    if verdict.expected_head != head {
-                        return Err(invalid("reviewed PR head changed or cannot be verified"));
-                    }
-                    if let Some(reason) = pull_request
-                        .as_ref()
-                        .and_then(|pr| pr.completion_refusal.as_deref())
-                    {
-                        return Err(invalid(reason));
-                    }
-                    status = Some(TaskStatus::Done);
-                    // Committed with the receipt, so a replay retries
-                    // targets the first call never reached.
-                    append_history = pending_resolves_history(&task);
-                }
-                // The audit names where the reviewed run executed and
-                // which pull request the verdict observed.
-                let mut audit = format!(
-                    "desktop_review_verdict={}\nreviewed_revision={}\nrequest_id={}",
-                    serde_json::to_string(verdict).map_err(|e| invalid(&e.to_string()))?,
-                    expected_revision,
-                    request.request_id
-                );
-                if let Some(location) = &task.job_run_machine {
-                    audit.push_str(&format!("\nexecution_machine={}", location.machine_id));
-                }
-                if let Some(url) = pull_request.as_ref().and_then(|pr| pr.url.as_deref()) {
-                    audit.push_str(&format!("\npull_request={url}"));
-                }
-                comment = Some(audit);
+            if rt.stored().stores().tasks().desktop_task_revision(&id)? != expected_revision {
+                return Err(OrbitError::TaskRevisionConflict {
+                    task_id: id.clone(),
+                });
             }
-            DesktopTaskOperation::Create { .. } => unreachable!(),
-        }
-        outcome = Some(rt.stores().tasks().apply_desktop_task_mutation(
-            &id,
-            &DesktopTaskMutationParams {
-                actor: actor.clone(),
-                request_id: request.request_id.clone(),
-                payload_digest: digest.clone(),
-                expected_revision: expected_revision.clone(),
-                fields,
-                crew_source,
-                comment,
-                status,
-                append_history,
-                write_provenance: crate::app::task::current_task_write_provenance(),
-            },
-        )?);
-        Ok(())
-    })?;
+            let task = task::get_task(rt.stored(), &id)?;
+            let mut fields = DesktopTaskFields::default();
+            let mut crew_source = None;
+            let mut comment = None;
+            let mut status = None;
+            let mut append_history = Vec::new();
+            match &request.operation {
+                DesktopTaskOperation::Edit { fields: f, .. } => {
+                    if matches!(task.status, TaskStatus::Done | TaskStatus::Archived) {
+                        return Err(invalid("terminal tasks cannot be edited through desktop"));
+                    }
+                    if let Some(target) = f.status {
+                        desktop_status_allowed(rt, &task, target, session)?;
+                        if task.status == TaskStatus::Proposed
+                            && target == TaskStatus::Backlog
+                            && (f.title.is_some()
+                                || f.description.is_some()
+                                || f.acceptance_criteria.is_some()
+                                || f.priority.is_some()
+                                || f.crew.is_some())
+                        {
+                            return Err(invalid(
+                                "proposal approval cannot be combined with field edits",
+                            ));
+                        }
+                        status = Some(target);
+                    }
+                    if let Some(v) = &f.title {
+                        bounded_text(v, true)?;
+                    }
+                    if let Some(v) = &f.description {
+                        bounded_text(v, false)?;
+                    }
+                    if let Some(v) = &f.acceptance_criteria {
+                        criteria(v)?;
+                    }
+                    // Desktop edits carry no operator-decision grant. An
+                    // attributed agent identity is still refused if a later
+                    // edit adds a light-delivery tag [ORB-16872].
+                    let writer = crate::app::task::task_field_writer(
+                        false,
+                        agent.as_deref(),
+                        model.as_deref(),
+                        &actor,
+                    );
+                    let validated = task::validate_and_normalize_task_field_edits(
+                        rt,
+                        &id,
+                        &task,
+                        TaskUpdateParams {
+                            title: f.title.clone(),
+                            description: f.description.clone(),
+                            acceptance_criteria: f.acceptance_criteria.clone(),
+                            priority: f.priority,
+                            crew: f.crew.clone().map(Some),
+                            ..Default::default()
+                        },
+                        writer,
+                    )?;
+                    crew_source = validated.crew_source;
+                    let v = validated.params;
+                    if let Some(edit) = crate::app::task::pilot::pilot_requirement_edit_history(
+                        rt.stored(),
+                        &task,
+                        &v,
+                        &actor,
+                    )? {
+                        append_history.push(edit);
+                    }
+                    fields = DesktopTaskFields {
+                        status: None,
+                        title: v.title,
+                        description: v.description,
+                        acceptance_criteria: v.acceptance_criteria,
+                        priority: v.priority,
+                        crew: v.crew.map(|crew| crew.unwrap_or_default()),
+                    };
+                }
+                DesktopTaskOperation::Comment { comment: c, .. } => {
+                    bounded_text(c, true)?;
+                    // Desktop writes carry no operator-decision grant, so the
+                    // resident human-writer exemption never applies here.
+                    crate::app::port::TaskResident(rt).admit_locked_resident_comment(
+                        &task,
+                        Some(c.as_str()),
+                        false,
+                    )?;
+                    comment = Some(c.clone());
+                }
+                DesktopTaskOperation::Review {
+                    verdict, complete, ..
+                } => {
+                    desktop_validate_verdict(rt.stored(), &task, verdict, pull_request.as_ref())?;
+                    if *complete {
+                        if verdict.decision != DesktopReviewDecision::Accept {
+                            return Err(invalid("changes requested cannot complete a task"));
+                        }
+                        desktop_completion_allowed(rt, &task, session)?;
+                        if verdict.expected_head != head {
+                            return Err(invalid("reviewed PR head changed or cannot be verified"));
+                        }
+                        if let Some(reason) = pull_request
+                            .as_ref()
+                            .and_then(|pr| pr.completion_refusal.as_deref())
+                        {
+                            return Err(invalid(reason));
+                        }
+                        status = Some(TaskStatus::Done);
+                        // Committed with the receipt, so a replay retries
+                        // targets the first call never reached.
+                        append_history = pending_resolves_history(&task);
+                    }
+                    // The audit names where the reviewed run executed and
+                    // which pull request the verdict observed.
+                    let mut audit = format!(
+                        "desktop_review_verdict={}\nreviewed_revision={}\nrequest_id={}",
+                        serde_json::to_string(verdict).map_err(|e| invalid(&e.to_string()))?,
+                        expected_revision,
+                        request.request_id
+                    );
+                    if let Some(location) = &task.job_run_machine {
+                        audit.push_str(&format!("\nexecution_machine={}", location.machine_id));
+                    }
+                    if let Some(url) = pull_request.as_ref().and_then(|pr| pr.url.as_deref()) {
+                        audit.push_str(&format!("\npull_request={url}"));
+                    }
+                    comment = Some(audit);
+                }
+                DesktopTaskOperation::Create { .. } => unreachable!(),
+            }
+            outcome = Some(rt.stored().stores().tasks().apply_desktop_task_mutation(
+                &id,
+                &DesktopTaskMutationParams {
+                    actor: actor.clone(),
+                    request_id: request.request_id.clone(),
+                    payload_digest: digest.clone(),
+                    expected_revision: expected_revision.clone(),
+                    fields,
+                    crew_source,
+                    comment,
+                    status,
+                    append_history,
+                    write_provenance: crate::app::task::current_task_write_provenance(),
+                },
+            )?);
+            Ok(())
+        })?;
     if outcome == Some(AtomicTaskMutationOutcome::Stale) {
         return Err(OrbitError::TaskRevisionConflict {
             task_id: id.clone(),
@@ -367,7 +378,7 @@ pub fn desktop_task_write(
 /// finishing only what the task's history records as unfinished, so a
 /// replay completes what a failed first call left behind.
 pub(in crate::app::task) fn desktop_write_result(
-    rt: &OrbitRuntime,
+    rt: &Run,
     id: &str,
     replayed: bool,
     request_id: Option<&str>,
@@ -375,7 +386,7 @@ pub(in crate::app::task) fn desktop_write_result(
 ) -> Result<DesktopTaskWriteResult, OrbitError> {
     let refresh = || {
         let task = desktop_side_effect_task(rt.stored(), id)?;
-        rt.stores().task_records().index_task(&task);
+        rt.stored().stores().task_records().index_task(&task);
         if let Some(request_id) = request_id {
             desktop_close_transition_prs(rt.host(), request_id, &task);
         }

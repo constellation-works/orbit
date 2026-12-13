@@ -20,8 +20,8 @@ use orbit_types::workflow::{
 };
 use std::path::Path;
 
-use crate::OrbitRuntime;
 use crate::app::task::EngineHostPort;
+use crate::runtime::Run;
 use crate::unit::pull_drain::candidate::{
     SYNC_BASE_STEP, candidate_note, first_incomplete_step, preserved_candidate_with_carry,
 };
@@ -673,7 +673,7 @@ fn baseline_red_release(
 /// a settlement must not wait on a build, and a moved tip nobody checked
 /// keeps the hold, which the owner's hold refresh checks without a leaf.
 pub(crate) fn recorded_base_no_longer_red(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     repo: &Path,
     hold: &BaselineRedHold,
 ) -> Option<String> {

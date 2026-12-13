@@ -20,10 +20,11 @@ use super::{
 use super::{DashboardWrite, DashboardWritten, Listing, operation};
 use crate::app::exec::{DashboardOrigin, DashboardRow, Operation};
 use crate::app::task;
-use crate::{Core, OrbitRuntime, Task};
+use crate::runtime::Run;
+use crate::{Core, Task};
 
 pub(super) fn listing(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     include_inactive_plugins: bool,
 ) -> Result<Listing, OrbitError> {
     let now = Utc::now();

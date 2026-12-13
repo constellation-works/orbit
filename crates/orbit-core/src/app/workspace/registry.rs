@@ -28,7 +28,7 @@ pub(super) fn list(
     core: &Core,
     include_replicas: bool,
 ) -> Result<Vec<WorkspaceListRow>, OrbitError> {
-    let registry_path = workspace_registry::registry_path_for(&core.runtime().global_root());
+    let registry_path = workspace_registry::registry_path_for(&core.runtime().base().global_root());
     let selection = WorkspaceListSelection::Catalog { include_replicas };
     Ok(super::list_host_workspaces(&registry_path, selection)?.rows)
 }
@@ -36,7 +36,7 @@ pub(super) fn list(
 pub(super) fn show(core: &Core) -> Result<Shown, OrbitError> {
     let runtime = core.runtime();
     let data_root = crate::runtime::data_root(runtime.base());
-    let global_root = runtime.global_root();
+    let global_root = runtime.base().global_root();
     let registered = match bound_registration(core)? {
         Some((workspace, checkout)) => {
             let seeding = seeding(&global_root, &checkout.orbit_dir)?;
@@ -60,12 +60,13 @@ pub(super) fn bound_registration(
     core: &Core,
 ) -> Result<Option<(Workspace, WorkspaceCheckout)>, OrbitError> {
     let runtime = core.runtime();
-    let registry_path = workspace_registry::registry_path_for(&runtime.global_root());
+    let registry_path = workspace_registry::registry_path_for(&runtime.base().global_root());
     let registry = workspace_registry::load_registry_from(&registry_path)?;
     // The runtime factory resolves the current checkout from cwd (or an
     // explicit --workspace selector). `orbit_dir` is not checkout identity:
     // every checkout under an explicit shared root has the same value.
     let repo_root = runtime
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.repo_root.as_path());
     Ok(registered_workspace_for_repo_root(&registry, repo_root)
@@ -102,7 +103,7 @@ fn registered_workspace_for_repo_root<'a>(
 pub(super) fn source_remote(core: &Core) -> Result<Workspace, OrbitError> {
     let workspace_id = selected_workspace_id(core)?;
     let registry = workspace_registry::load_registry_from(&workspace_registry::registry_path_for(
-        &core.runtime().global_root(),
+        &core.runtime().base().global_root(),
     ))?;
     workspace_registry::find_workspace_by_id(&registry, &workspace_id)
         .cloned()
@@ -116,7 +117,7 @@ pub(super) fn rebind_source_remote(
 ) -> Result<WorkspaceSourceRemoteRebind, OrbitError> {
     let runtime = core.runtime();
     let workspace_id = selected_workspace_id(core)?;
-    let global_root = runtime.global_root();
+    let global_root = runtime.base().global_root();
     let local_machine_id = load_machine_identity(&global_root)?.id;
     let task_workspace_id = selected_task_workspace_id(core)?;
     let registry_path = workspace_registry::registry_path_for(&global_root);
@@ -153,7 +154,7 @@ pub(super) fn rebind_source_remote(
 
 pub(super) fn ship_mode(core: &Core) -> Result<(String, ShipMode), OrbitError> {
     let workspace_id = registered_workspace_id(core)?;
-    let registry_path = workspace_registry::registry_path_for(&core.runtime().global_root());
+    let registry_path = workspace_registry::registry_path_for(&core.runtime().base().global_root());
     let registry = workspace_registry::load_registry_from(&registry_path)?;
     let workspace = workspace_registry::find_workspace_by_id(&registry, &workspace_id)
         .ok_or_else(|| OrbitError::WorkspaceError(format!("unknown workspace '{workspace_id}'")))?;
@@ -166,7 +167,7 @@ pub(super) fn rebind_ship_mode(
     mode: ShipMode,
 ) -> Result<WorkspaceShipModeRebind, OrbitError> {
     let workspace_id = registered_workspace_id(core)?;
-    let registry_path = workspace_registry::registry_path_for(&core.runtime().global_root());
+    let registry_path = workspace_registry::registry_path_for(&core.runtime().base().global_root());
     workspace_registry::with_registry_lock(&registry_path, || {
         let mut registry = workspace_registry::load_registry_from(&registry_path)?;
         let outcome =
@@ -182,6 +183,7 @@ pub(super) fn rebind_ship_mode(
 /// requires to be registered.
 fn registered_workspace_id(core: &Core) -> Result<String, OrbitError> {
     core.runtime()
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.clone())
         .ok_or_else(|| {
@@ -200,7 +202,7 @@ pub(super) fn assign_role(
     role: WorkspaceCheckoutRole,
     owner: Option<&str>,
 ) -> Result<RoleAssignment, OrbitError> {
-    let global_root = core.runtime().global_root();
+    let global_root = core.runtime().base().global_root();
     let local_machine_id = match inspect_machine_identity(&global_root)? {
         MachineIdentityState::Present(identity) => Some(identity.id),
         MachineIdentityState::Absent => None,
@@ -243,7 +245,7 @@ pub(super) fn bind_publication(
     let runtime = core.runtime();
     let workspace_id = selected_workspace_id(core)?;
     let task_workspace_id = selected_task_workspace_id(core)?;
-    let global_root = runtime.global_root();
+    let global_root = runtime.base().global_root();
     let machine_id = load_machine_identity(&global_root)?.id;
     let registry_path = workspace_registry::registry_path_for(&global_root);
     workspace_registry::with_registry_lock(&registry_path, || {
@@ -283,7 +285,7 @@ pub(super) fn publication(
 ) -> Result<(String, Option<WorkspacePublicationBinding>), OrbitError> {
     let workspace_id = selected_workspace_id(core)?;
     let registry = workspace_registry::load_registry_from(&workspace_registry::registry_path_for(
-        &core.runtime().global_root(),
+        &core.runtime().base().global_root(),
     ))?;
     let binding =
         workspace_registry::find_publication_binding_by_id(&registry, &workspace_id).cloned();
@@ -292,7 +294,7 @@ pub(super) fn publication(
 
 pub(super) fn unbind_publication(core: &Core) -> Result<WorkspacePublicationBinding, OrbitError> {
     let workspace_id = selected_workspace_id(core)?;
-    let global_root = core.runtime().global_root();
+    let global_root = core.runtime().base().global_root();
     let machine_id = load_machine_identity(&global_root)?.id;
     let registry_path = workspace_registry::registry_path_for(&global_root);
     workspace_registry::with_registry_lock(&registry_path, || {
@@ -321,7 +323,7 @@ pub(super) fn rename(
     new_name: &str,
 ) -> Result<WorkspaceRename, OrbitError> {
     let runtime = core.runtime();
-    let global_root = runtime.global_root();
+    let global_root = runtime.base().global_root();
     let registry_path = workspace_registry::registry_path_for(&global_root);
     // Serialize publication and state migration with other workspace renames.
     let outcome = workspace_registry::with_registry_lock(&registry_path, || {
@@ -333,6 +335,7 @@ pub(super) fn rename(
             // `workspace init --force` and publication exports observe the new
             // slug; this never touches any task, comment, event, or artifact row.
             let partition_id = runtime
+                .base()
                 .workspace_runtime_binding()
                 .filter(|binding| binding.logical_workspace_id == outcome.workspace_id)
                 .map(|binding| binding.task_partition_id.clone())
@@ -353,7 +356,7 @@ pub(super) fn rename(
         // them on every rename, including a same-name retry after a failed
         // migration. Keep the updates in one transaction under the registry
         // lock so a later rename cannot overtake them.
-        if let Ok(store) = runtime.sqlite_store()
+        if let Ok(store) = runtime.stored().sqlite_store()
             && let Err(error) = store.write(|tx| {
                 for source in outcome
                     .retired_names
@@ -396,7 +399,7 @@ pub(super) fn rename(
                 tool_name: Some("workspace.renamed"),
                 target_type: "workspace",
                 target_id: Some(&outcome.workspace_id),
-                role: runtime.actor().audit_role(),
+                role: runtime.base().actor().audit_role(),
                 status: AuditEventStatus::Success,
                 arguments_json: payload.to_string(),
                 error_message: None,
@@ -420,16 +423,18 @@ pub(super) fn rename(
 fn selected_workspace_id(core: &Core) -> Result<String, OrbitError> {
     let runtime = core.runtime();
     runtime
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.logical_workspace_id.clone())
-        .map_or_else(|| runtime.workspace_id(), Ok)
+        .map_or_else(|| runtime.base().workspace_id(), Ok)
 }
 
 /// The bound checkout's task partition, or the runtime's own workspace id.
 fn selected_task_workspace_id(core: &Core) -> Result<String, OrbitError> {
     let runtime = core.runtime();
     runtime
+        .base()
         .workspace_runtime_binding()
         .map(|binding| binding.task_partition_id.clone())
-        .map_or_else(|| runtime.workspace_id(), Ok)
+        .map_or_else(|| runtime.base().workspace_id(), Ok)
 }

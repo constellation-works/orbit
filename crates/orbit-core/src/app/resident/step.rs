@@ -25,12 +25,12 @@ use super::cycle::live_cycle_from_history;
 use super::due::{checkpoints, cycle_grant, started_cycles};
 use super::guard::action_rows;
 use super::{ResidentDue, ResidentEffectiveAuthority, ResidentMandateState};
-use crate::OrbitRuntime;
 use crate::app::notice::resident_cycle_mandate_of_run;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// How long a cycle's lease lasts: the agent step's budget plus margin.
@@ -68,11 +68,11 @@ fn record_resident_cycle_run_crew(
 /// why it does not (`cycle_count: 0`). A dead predecessor first gets its
 /// synthesized `incomplete` checkpoint, and this cycle recovers it.
 pub fn begin_resident_cycle(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Value, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let task_id = resident_cycle_mandate_of_run(rt.stored(), run_id)?;
     // Finish a committed seat resume or pause before the mandate history is
     // read. When the seat publication still cannot land, this returns the
@@ -162,7 +162,7 @@ fn discard_other_cycle_worktree(
 }
 
 fn skip_inactive_resident_mandate(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     state: ResidentMandateState,
     history: &[TaskHistoryEntry],
@@ -195,7 +195,7 @@ fn skip_inactive_resident_mandate(
 }
 
 fn try_skip_resident_cycle_before_start(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     run_id: &str,
     live: Option<&ResidentLiveCycle>,
@@ -253,7 +253,7 @@ fn heartbeat_wake(reasons: &[String]) -> bool {
 }
 
 fn may_skip_unchanged_heartbeat(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     mandate: &ResidentMandate,
     due: &ResidentDue,
@@ -294,7 +294,7 @@ fn may_skip_unchanged_heartbeat(
 }
 
 fn recover_dead_resident_cycle(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     run_id: &str,
     dead: Option<&ResidentLiveCycle>,
@@ -313,7 +313,7 @@ fn recover_dead_resident_cycle(
 }
 
 fn publish_and_grant_resident_cycle(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     run_id: &str,
     effective: &ResidentEffectiveAuthority,
@@ -390,7 +390,7 @@ fn publish_and_grant_resident_cycle(
 }
 
 fn record_unchanged_heartbeat_skip(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     run_id: &str,
     mandate: &ResidentMandate,
@@ -439,7 +439,7 @@ fn record_unchanged_heartbeat_skip(
 }
 
 fn launch_resident_cycle_brief(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     run_id: &str,
     mandate: &ResidentMandate,
@@ -496,7 +496,7 @@ pub(crate) fn crew_supports_continuity(rt: &Host, crew_name: &str) -> bool {
 
 /// Record either a provider launch or a continuity rebuild for a resident run.
 pub fn record_resident_cycle_event_for_run(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     event: ResidentCycleEvent,
 ) -> Result<(), OrbitError> {
@@ -593,7 +593,7 @@ pub(super) fn synthesized_cycles(
 
 /// The brief a cycle's agent reads, in the checkpoint contract's order.
 fn resident_brief(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     mandate: &orbit_types::workflow::ResidentMandate,
     grant: &ResidentCycleGrant,
@@ -752,7 +752,7 @@ fn resident_brief(
         "workspace_path": worktree.map(|path| path.display().to_string()),
         "cycle": grant.cycle,
         "seat": mandate.seat,
-        "seats": rt.current_resident_seats().seats.into_keys().collect::<Vec<_>>(),
+        "seats": rt.host().current_resident_seats().seats.into_keys().collect::<Vec<_>>(),
         "crew": mandate.crew,
         "continuity": continuity,
         "conversation_ref": conversation_ref,
@@ -788,7 +788,7 @@ fn resident_brief(
 }
 
 pub(super) fn resident_open_requests(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     mandate: &orbit_types::workflow::ResidentMandate,
     last_checkpoint: Option<&ResidentCheckpoint>,
@@ -918,8 +918,8 @@ pub(super) fn resident_open_requests(
 /// checkpoint moves the assignment to review, as does a stop while the
 /// cycle ran. A run that holds no live cycle (it skipped, or a newer cycle
 /// replaced it) changes nothing.
-pub fn finish_resident_cycle(rt: &OrbitRuntime, run_id: &str) -> Result<Value, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+pub fn finish_resident_cycle(rt: &Run, run_id: &str) -> Result<Value, OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let task_id = resident_cycle_mandate_of_run(rt.stored(), run_id)?;
     let history = task::get_task_history(rt.stored(), &task_id)?;
     let Some(live) = live_cycle_from_history(&history)?.filter(|live| live.run_id == run_id) else {
@@ -1099,7 +1099,7 @@ fn legacy_extract_audit_refusal_field(text: &str) -> Option<String> {
 /// live-cycle admission ordinary checkpoint writes need. Returns whether
 /// it wrote one.
 pub(crate) fn synthesize_resident_checkpoint(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     cycle: &ResidentLiveCycle,
     error: &str,
@@ -1108,77 +1108,80 @@ pub(crate) fn synthesize_resident_checkpoint(
     let now = now.unwrap_or_else(Utc::now);
     let resolved_error = resolve_synthesized_checkpoint_error(rt.stored(), cycle, error);
     let mut wrote = false;
-    rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let comments = task::get_task_comments(rt.stored(), task_id)?;
-        if checkpoints(task_id, &comments)
-            .iter()
-            .any(|checkpoint| checkpoint.cycle == cycle.cycle)
-        {
-            return Ok(());
-        }
-        let history = task::get_task_history(rt.stored(), task_id)?;
-        let grant = cycle_grant(&history, &cycle.cycle);
-        let mandate = super::resident_mandate_from_artifact(rt, task_id)?
-            .map_err(OrbitError::InvalidInput)?;
-        let actions = action_rows(&history, &cycle.cycle)
-            .into_iter()
-            .take(50)
-            .map(|row| ResidentCheckpointAction {
-                kind: row.tool,
-                subject: row.subject.unwrap_or_else(|| task_id.to_string()),
-                // A call that started and never reported is in doubt:
-                // recorded failed, and refused if retried.
-                result: row.phase.result().unwrap_or("failed").to_string(),
-                reference: row.reference,
-                key: row.key,
-            })
-            .collect();
-        let digest = grant.as_ref().map_or_else(
-            || format!("sha256:{}", "0".repeat(64)),
-            |grant| grant.digest.clone(),
-        );
-        let record = ResidentCheckpoint {
-            schema: 1,
-            mandate: task_id.to_string(),
-            cycle: cycle.cycle.clone(),
-            run_id: cycle.run_id.clone(),
-            crew: mandate.crew.clone(),
-            recovery_of: grant.as_ref().and_then(|grant| grant.recovery_of.clone()),
-            wake: ResidentCheckpointWake {
-                reasons: grant
-                    .as_ref()
-                    .map(|grant| grant.reasons.clone())
-                    .filter(|reasons| !reasons.is_empty())
-                    .unwrap_or_else(|| vec!["unknown".into()]),
-                digest,
-            },
-            authority: ResidentCheckpointAuthority {
-                rights: grant.as_ref().map(|g| g.rights.clone()).unwrap_or_default(),
-                observe_only: grant.as_ref().is_none_or(|g| g.observe_only),
-                narrowed_by: grant.as_ref().and_then(|g| g.narrowed_by.clone()),
-            },
-            actions,
-            decisions: Vec::new(),
-            consensus_decisions: super::ConsensusReader(rt)
-                .decisions_for_checkpoint(task_id, &cycle.cycle)?,
-            requests: Vec::new(),
-            costs: Vec::new(),
-            notes: String::new(),
-            next_wake: ResidentNextWake {
-                reason: "recovery".into(),
-                not_before: now,
-            },
-            continuity: "off".into(),
-            continuity_reason: None,
-            outcome: "incomplete".into(),
-            probe: mandate.probe,
-            error: Some(resolved_error.clone()),
-            conversation_ref: None,
-        };
-        append_system_resident_checkpoint(rt.stored(), task_id, record, now)?;
-        wrote = true;
-        Ok(())
-    })?;
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(task_id, &mut || {
+            let comments = task::get_task_comments(rt.stored(), task_id)?;
+            if checkpoints(task_id, &comments)
+                .iter()
+                .any(|checkpoint| checkpoint.cycle == cycle.cycle)
+            {
+                return Ok(());
+            }
+            let history = task::get_task_history(rt.stored(), task_id)?;
+            let grant = cycle_grant(&history, &cycle.cycle);
+            let mandate = super::resident_mandate_from_artifact(rt, task_id)?
+                .map_err(OrbitError::InvalidInput)?;
+            let actions = action_rows(&history, &cycle.cycle)
+                .into_iter()
+                .take(50)
+                .map(|row| ResidentCheckpointAction {
+                    kind: row.tool,
+                    subject: row.subject.unwrap_or_else(|| task_id.to_string()),
+                    // A call that started and never reported is in doubt:
+                    // recorded failed, and refused if retried.
+                    result: row.phase.result().unwrap_or("failed").to_string(),
+                    reference: row.reference,
+                    key: row.key,
+                })
+                .collect();
+            let digest = grant.as_ref().map_or_else(
+                || format!("sha256:{}", "0".repeat(64)),
+                |grant| grant.digest.clone(),
+            );
+            let record = ResidentCheckpoint {
+                schema: 1,
+                mandate: task_id.to_string(),
+                cycle: cycle.cycle.clone(),
+                run_id: cycle.run_id.clone(),
+                crew: mandate.crew.clone(),
+                recovery_of: grant.as_ref().and_then(|grant| grant.recovery_of.clone()),
+                wake: ResidentCheckpointWake {
+                    reasons: grant
+                        .as_ref()
+                        .map(|grant| grant.reasons.clone())
+                        .filter(|reasons| !reasons.is_empty())
+                        .unwrap_or_else(|| vec!["unknown".into()]),
+                    digest,
+                },
+                authority: ResidentCheckpointAuthority {
+                    rights: grant.as_ref().map(|g| g.rights.clone()).unwrap_or_default(),
+                    observe_only: grant.as_ref().is_none_or(|g| g.observe_only),
+                    narrowed_by: grant.as_ref().and_then(|g| g.narrowed_by.clone()),
+                },
+                actions,
+                decisions: Vec::new(),
+                consensus_decisions: super::ConsensusReader(rt)
+                    .decisions_for_checkpoint(task_id, &cycle.cycle)?,
+                requests: Vec::new(),
+                costs: Vec::new(),
+                notes: String::new(),
+                next_wake: ResidentNextWake {
+                    reason: "recovery".into(),
+                    not_before: now,
+                },
+                continuity: "off".into(),
+                continuity_reason: None,
+                outcome: "incomplete".into(),
+                probe: mandate.probe,
+                error: Some(resolved_error.clone()),
+                conversation_ref: None,
+            };
+            append_system_resident_checkpoint(rt.stored(), task_id, record, now)?;
+            wrote = true;
+            Ok(())
+        })?;
     Ok(wrote)
 }
 

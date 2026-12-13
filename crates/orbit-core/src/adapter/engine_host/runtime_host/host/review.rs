@@ -122,6 +122,7 @@ impl ReviewGate for EngineHost<'_> {
 
     fn local_machine_id(&self) -> Option<String> {
         self.runtime
+            .stored()
             .automation_machine_identity()
             .map(str::to_string)
     }

@@ -53,9 +53,9 @@ pub(super) fn read_parked_locks(
             message,
         ));
     };
-    let workspace_root = runtime.paths().repo_root.as_path();
-    let unlocked = runtime.unlocked_context_paths();
-    let lock_modes = runtime.footprint_lock_modes();
+    let workspace_root = runtime.base().paths().repo_root.as_path();
+    let unlocked = runtime.base().unlocked_context_paths();
+    let lock_modes = runtime.base().footprint_lock_modes();
     // Only a parked task can be an item, so only its surface is expanded;
     // with none parked the listing costs nothing more.
     let holders = active_task_lock_holders(

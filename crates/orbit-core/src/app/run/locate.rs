@@ -9,9 +9,10 @@ use super::detail::{job_run_detail_to_json, recorded_run_detail_to_json};
 use super::{Command, Operation};
 use crate::app::exec::Session;
 use crate::app::run::{JobRunCancelResult, JobRunHolder, RecordedJobRun};
+use crate::runtime::Run;
 use crate::runtime::audit::run_events::{RunEventsPage, RunEventsPageResult};
 use crate::runtime::audit::run_logs::RunCliInvocationProfile;
-use crate::{Core, JobRun, NotFoundKind, OrbitError, OrbitRuntime, PipelineInvokeResult};
+use crate::{Core, JobRun, NotFoundKind, OrbitError, PipelineInvokeResult};
 
 pub struct RunLookup<'a> {
     pub id: &'a str,
@@ -25,7 +26,7 @@ pub struct RunLookup<'a> {
 impl RunLookup<'_> {
     fn locate(&self, reader: &Core, settle: bool) -> Result<Located, LookupError> {
         let reader = reader.runtime();
-        let read = |rt: &OrbitRuntime| {
+        let read = |rt: &Run| {
             if settle {
                 crate::app::run::show_job_run(rt, self.id)
             } else {
@@ -82,12 +83,12 @@ impl From<OrbitError> for LookupError {
 }
 
 enum Located {
-    Registered(OrbitRuntime, Box<JobRun>),
-    Recorded(OrbitRuntime, Box<RecordedJobRun>),
+    Registered(Run, Box<JobRun>),
+    Recorded(Run, Box<RecordedJobRun>),
 }
 
 impl Located {
-    fn writable(self) -> Result<OrbitRuntime, LookupError> {
+    fn writable(self) -> Result<Run, LookupError> {
         match self {
             Self::Registered(rt, _) => Ok(rt),
             Self::Recorded(_, recorded) => Err(LookupError::Unregistered(recorded.workspace_id)),
@@ -119,8 +120,8 @@ impl<'a> Command<'a, Result<RunEventsPageResult, LookupError>> {
             Ok((|| {
                 let located = lookup.locate(core, true)?;
                 Ok(match located {
-                    Located::Registered(rt, run) => rt.run_events_page(&run, page)?,
-                    Located::Recorded(rt, record) => rt.run_events_page_in_workspace(
+                    Located::Registered(rt, run) => rt.stored().run_events_page(&run, page)?,
+                    Located::Recorded(rt, record) => rt.stored().run_events_page_in_workspace(
                         &record.workspace_id,
                         &record.run.run_id,
                         page,
@@ -139,6 +140,7 @@ impl<'a> Command<'a, Result<Vec<Value>, LookupError>> {
                 let located = lookup.locate(core, true)?;
                 Ok(match located {
                     Located::Registered(rt, run) => rt
+                        .stored()
                         .collect_run_cli_invocations_bounded(
                             &run.run_id,
                             Some(limit),

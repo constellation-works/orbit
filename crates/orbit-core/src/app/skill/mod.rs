@@ -98,10 +98,12 @@ impl App for SkillApp {
                 }
                 Outcome::Diagnosed(rows)
             }
-            Command::Link => Outcome::Linked(discovery_link::link_skills(&runtime.global_root())?),
-            Command::Unlink => {
-                Outcome::Unlinked(discovery_link::unlink_skills(&runtime.global_root())?)
+            Command::Link => {
+                Outcome::Linked(discovery_link::link_skills(&runtime.base().global_root())?)
             }
+            Command::Unlink => Outcome::Unlinked(discovery_link::unlink_skills(
+                &runtime.base().global_root(),
+            )?),
         })
     }
 }

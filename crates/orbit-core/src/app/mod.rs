@@ -15,8 +15,8 @@
 //! `update` open no workspace, so they have no `exec` and their surfaces call
 //! them directly. `drain` builds run commands, which surfaces pass to `run::exec`.
 //! Every other subject is a unit under `unit/`, shared subsystems that apps
-//! call through the exports of their `mod.rs`. Operations take
-//! `rt: &OrbitRuntime` as a parameter; `OrbitRuntime` has no inherent methods.
+//! call through the exports of their `mod.rs`. Operations take the lowest
+//! runtime layer they reach as `rt`; `OrbitRuntime` has no inherent methods.
 
 pub mod agent;
 pub mod attention;

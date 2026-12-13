@@ -191,7 +191,7 @@ impl Fixture {
     /// A backlog task with a plan, so it can enter every status.
     fn add_task(&self, title: &str) -> String {
         let task = orbit_core::adapter::tool_execution::run_tool(
-            &self.runtime,
+            self.runtime.run(),
             "orbit.task.add",
             json!({
                 "title": title,
@@ -211,13 +211,17 @@ impl Fixture {
     }
 
     fn update(&self, input: Value) -> Value {
-        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
-            .expect("update task")
+        orbit_core::adapter::tool_execution::run_tool(
+            self.runtime.run(),
+            "orbit.task.update",
+            input,
+        )
+        .expect("update task")
     }
 
     /// Record PRs on the task the way delivery automation does.
     fn record_prs(&self, task_id: &str, numbers: &[u64]) {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 task_id,
                 TaskAutomationUpdate {
@@ -287,7 +291,7 @@ fn landing_through_a_pr_closes_the_tasks_other_orbit_prs_naming_the_landing() {
     fx.record_prs(&task_id, &[11, 13, 12]);
     fx.move_to_review(&task_id);
 
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -401,7 +405,7 @@ fn archiving_closes_the_tasks_orbit_prs_naming_the_state() {
     fx.seed_forge(&task_id, &other);
     fx.record_prs(&task_id, &[13]);
 
-    task::archive_task_as_operator(&fx.runtime, &task_id, false).expect("archive the task");
+    task::archive_task_as_operator(fx.runtime.run(), &task_id, false).expect("archive the task");
 
     assert_eq!(fx.forge.closed_numbers(), vec![11, 13]);
     assert!(fx.forge.comment_for(11).contains("archived"));
@@ -420,10 +424,10 @@ fn archiving_a_done_task_keeps_the_pr_its_approval_left_open() {
     fx.seed_forge(&task_id, &other);
     fx.record_prs(&task_id, &[13, 11]);
     fx.move_to_review(&task_id);
-    task::approve_task(&fx.runtime, &task_id, None, None).expect("approve the review");
+    task::approve_task(fx.runtime.run(), &task_id, None, None).expect("approve the review");
     assert_eq!(fx.forge.closed_numbers(), vec![13]);
 
-    task::archive_task_as_operator(&fx.runtime, &task_id, false).expect("archive the task");
+    task::archive_task_as_operator(fx.runtime.run(), &task_id, false).expect("archive the task");
 
     assert_eq!(
         task::get_task(fx.runtime.stored(), &task_id)
@@ -453,7 +457,7 @@ fn a_new_run_leaves_blocked_prs_open() {
     fx.seed_forge(&task_id, &other);
     fx.record_prs(&task_id, &[13]);
     fx.update(json!({ "id": task_id, "status": "in_progress", "model": "codex" }));
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -465,7 +469,7 @@ fn a_new_run_leaves_blocked_prs_open() {
         .expect("block the task");
     fx.update(json!({ "id": task_id, "status": "backlog", "model": "codex" }));
 
-    task::start_task(&fx.runtime, &task_id, None, None).expect("start a new run");
+    task::start_task(fx.runtime.run(), &task_id, None, None).expect("start a new run");
 
     assert_eq!(
         task::get_task(fx.runtime.stored(), &task_id)
@@ -497,7 +501,7 @@ fn forge_errors_are_warnings_and_never_fail_the_transition() {
     fx.record_prs(&closing, &[11, 13]);
 
     fx.forge.state().fail_list = true;
-    task::archive_task_as_operator(&fx.runtime, &listed, false)
+    task::archive_task_as_operator(fx.runtime.run(), &listed, false)
         .expect("a failed PR lookup does not fail the archive");
     assert_eq!(
         task::get_task(fx.runtime.stored(), &listed).unwrap().status,
@@ -550,7 +554,7 @@ fn pr_closure_warnings_name_the_requeue_or_terminal_decision() {
             "note": "try again",
             "model": "codex"
         }));
-        task::archive_task_as_operator(&fx.runtime, &terminal, false)
+        task::archive_task_as_operator(fx.runtime.run(), &terminal, false)
             .expect("a failed PR lookup does not fail the archive");
     });
 
@@ -584,7 +588,7 @@ fn configured_delivery_authors_replace_the_forge_login() {
     fx.record_prs(&task_id, &[13]);
     fx.forge.state().fail_login = true;
 
-    task::archive_task_as_operator(&fx.runtime, &task_id, false).expect("archive the task");
+    task::archive_task_as_operator(fx.runtime.run(), &task_id, false).expect("archive the task");
 
     assert_eq!(fx.forge.closed_numbers(), vec![11, 13]);
     assert_eq!(fx.forge.state().login_lookups, 0);
@@ -643,7 +647,7 @@ fn leaving_blocked_keeps_the_failure_handoff_pr_until_its_candidate_is_discarded
     fx.record_prs(&task_id, &[13]);
     let block = |fx: &Fixture| {
         fx.update(json!({ "id": task_id, "status": "in_progress", "model": "codex" }));
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .apply_task_automation_update(
                 &task_id,
                 TaskAutomationUpdate {
@@ -664,7 +668,7 @@ fn leaving_blocked_keeps_the_failure_handoff_pr_until_its_candidate_is_discarded
 
     block(&fx);
     task::update_task_with_identity(
-        &fx.runtime,
+        fx.runtime.run(),
         &task_id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -694,7 +698,7 @@ fn automation_requeues_close_nothing() {
     fx.record_prs(&task_id, &[11]);
     fx.update(json!({ "id": task_id, "status": "in_progress", "model": "codex" }));
 
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -728,7 +732,7 @@ fn a_shelved_failure_handoff_pr_stays_open_across_later_shelf_moves() {
     fx.seed_forge(&task_id, &other);
     fx.record_prs(&task_id, &[13]);
     fx.update(json!({ "id": task_id, "status": "in_progress", "model": "codex" }));
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -777,7 +781,7 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
         .unwrap();
     jobs.mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -796,7 +800,7 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
     let before = task::get_task(fx.runtime.stored(), &task_id).unwrap();
     let history = task::get_task_history(fx.runtime.stored(), &task_id).unwrap();
     task::force_update_task_with_identity(
-        &operator,
+        operator.run(),
         &task_id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -815,7 +819,7 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
         history
     );
     task::force_update_task_with_identity(
-        &operator,
+        operator.run(),
         &task_id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -869,7 +873,7 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
         .unwrap(),
         "the source run the task stays bound to is terminal"
     );
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -911,7 +915,7 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
     let before = task::get_task(fx.runtime.stored(), &task_id).unwrap();
     let history = task::get_task_history(fx.runtime.stored(), &task_id).unwrap();
     task::force_update_task_with_identity(
-        &operator,
+        operator.run(),
         &task_id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -930,7 +934,7 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
         history
     );
     task::force_update_task_with_identity(
-        &operator,
+        operator.run(),
         &task_id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
@@ -971,11 +975,11 @@ fn leaving_a_terminal_status_or_unshelving_closes_nothing() {
     fx.seed_forge(&task_id, &other);
     fx.record_prs(&task_id, &[13, 11]);
     fx.move_to_review(&task_id);
-    task::approve_task(&fx.runtime, &task_id, None, None).expect("approve the review");
+    task::approve_task(fx.runtime.run(), &task_id, None, None).expect("approve the review");
     assert_eq!(fx.forge.closed_numbers(), vec![13], "the landing #11 stays");
 
     task::force_update_task_with_identity(
-        &fx.runtime,
+        fx.runtime.run(),
         &task_id,
         orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),

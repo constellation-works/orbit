@@ -2,6 +2,7 @@ use crate::app::run::pipeline::*;
 use crate::app::run::{JobAutoConcurrencyPort, JobDrainPort, ReviewAdmissionHook};
 use crate::app::task::TaskAutomationPort;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// Default `max_active_leaf_runs` ceiling when neither the run input nor the
 /// drain job definition's `default_input` records one.
@@ -222,7 +223,7 @@ impl AutoDrainSubmissionReceipt {
 /// [`SubmissionNotices`] for an accepted `auto` drain submission, then
 /// return the shared receipt ready for `profile` projection.
 pub fn auto_drain_submission_receipt(
-    rt: &OrbitRuntime,
+    rt: &Run,
     invoke: &PipelineInvokeResult,
     source: AutoDrainSubmissionSource<'_>,
     profile: AutoDrainSubmissionProfile,

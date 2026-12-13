@@ -42,11 +42,11 @@ use std::collections::BTreeSet;
 use super::cycle::live_cycle_from_history;
 use super::due::cycle_grant;
 use super::shortfall::ACCEPT_SHORTFALL_FIELD;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::pilot::auto_approval_opted_out;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
@@ -124,7 +124,7 @@ pub(super) struct ResidentCall<'a> {
 
 /// One admitted write's ledger entry.
 pub(crate) struct ResidentActionTicket {
-    ledger_runtime: Option<Box<OrbitRuntime>>,
+    ledger_runtime: Option<Box<Run>>,
     task_id: String,
     row: ResidentActionRow,
     update_grant: Option<Box<ResidentCycleGrant>>,
@@ -132,7 +132,7 @@ pub(crate) struct ResidentActionTicket {
 
 impl ResidentActionTicket {
     pub(super) fn new(
-        ledger_runtime: Option<Box<OrbitRuntime>>,
+        ledger_runtime: Option<Box<Run>>,
         task_id: String,
         row: ResidentActionRow,
         update_grant: Option<Box<ResidentCycleGrant>>,
@@ -184,12 +184,12 @@ impl std::fmt::Debug for ResidentActionTicket {
 /// Route a brokered write to the named, covered owner on this host.
 /// Check the home grant before opening any other workspace.
 pub(crate) fn resident_write_workspace(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     tool: &str,
     right: ResidentRight,
     input: &Value,
-) -> Result<OrbitRuntime, OrbitError> {
+) -> Result<Run, OrbitError> {
     let Some(selector) = orbit_common::protocol::tool_input::optional_string(input, "workspace")?
     else {
         return Ok(rt.clone());
@@ -204,6 +204,7 @@ pub(crate) fn resident_write_workspace(
         return Ok(rt.clone());
     }
     let catalog = rt
+        .stored()
         .workspace_catalog()
         .ok_or_else(|| refused("resident_scope_refused", "no registered workspace catalog"))?;
     let targets = catalog.resolve_scope(&WorkspaceScope::Selectors(vec![selector.clone()]))?;
@@ -219,11 +220,8 @@ pub(crate) fn resident_write_workspace(
             format!("workspace `{selector}` is outside the resident mandate's authority"),
         ));
     }
-    let runtime = crate::runtime::from_kernel(catalog.open(target)?);
-    Ok(crate::runtime::with_workspace_catalog(
-        runtime,
-        catalog.clone(),
-    ))
+    let kernel = catalog.open(target)?;
+    Ok(kernel.with_workspace_catalog(catalog.clone()).into_run())
 }
 
 /// Locate the registered workspace holding `run_id` as a
@@ -334,7 +332,7 @@ pub(crate) fn live_cycle_home_grant(
         }) => {
             let catalog = rt.workspace_catalog()?;
             let target = resident_cycle_home_target(rt, run_id)?;
-            let foreign = crate::runtime::from_kernel(catalog.open_observational(&target).ok()?);
+            let foreign = catalog.open_observational(&target).ok()?.into_run();
             let (mut home_ids, grant) = live_cycle_home_grant_local(foreign.stored(), run_id)?;
             home_ids.insert(target.workspace_id);
             Some((home_ids, grant))
@@ -414,7 +412,7 @@ pub(crate) fn resident_cycle_attention_scope(
 /// Admit the call before dispatch. Only the authenticated resident broker may
 /// substitute a cycle's grant for operator authority.
 pub(crate) fn admit_resident_cycle_call(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: Option<&str>,
     brokered_resident: bool,
     tool: &str,
@@ -458,7 +456,7 @@ pub(crate) fn admit_resident_cycle_call(
 }
 
 fn check_resident_cycle_grant(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: Option<&str>,
     brokered_resident: bool,
     class: ResidentCallClass,
@@ -498,6 +496,7 @@ fn check_resident_cycle_grant(
                     ));
                 }
                 let mut home = rt
+                    .stored()
                     .workspace_catalog()
                     .ok_or_else(|| {
                         refused(
@@ -506,18 +505,18 @@ fn check_resident_cycle_grant(
                         )
                     })?
                     .open(&target)
-                    .map(crate::runtime::from_kernel)
                     .map_err(|error| {
                         refused(
                             "resident_lookup_refused",
                             format!("could not verify the resident cycle run `{run_id}`: {error}"),
                         )
                     })?;
-                if home.workspace_catalog().is_none()
-                    && let Some(catalog) = rt.workspace_catalog()
+                if home.stored().workspace_catalog().is_none()
+                    && let Some(catalog) = rt.stored().workspace_catalog()
                 {
-                    home = crate::runtime::with_workspace_catalog(home, catalog.clone());
+                    home = home.with_workspace_catalog(catalog.clone());
                 }
+                let home = home.into_run();
                 return check_resident_cycle_grant_for(&home, rt, run_id, class, call, true);
             }
             if class == ResidentCallClass::Read {
@@ -548,8 +547,8 @@ fn check_resident_cycle_grant(
 }
 
 fn check_resident_cycle_grant_for(
-    rt: &OrbitRuntime,
-    target: &OrbitRuntime,
+    rt: &Run,
+    target: &Run,
     run_id: &str,
     class: ResidentCallClass,
     call: ResidentCall<'_>,
@@ -572,7 +571,7 @@ fn check_resident_cycle_grant_for(
     if cross_workspace {
         let target_ids = canonical_workspace_ids(target.base())?;
         if target_ids.is_disjoint(&allowed) {
-            let target_label = target.workspace_label();
+            let target_label = target.base().workspace_label();
             return Err(refused(
                 "resident_scope_refused",
                 format!("workspace `{target_label}` is outside the resident mandate's authority"),
@@ -712,8 +711,12 @@ fn check_resident_cycle_grant_for(
     {
         derived.push(("gate", request.gate.as_str().to_string()));
     }
-    let consensus =
-        super::classify::classify_resident_write(rt.consensus_settings(), tool, input, &derived);
+    let consensus = super::classify::classify_resident_write(
+        rt.base().consensus_settings(),
+        tool,
+        input,
+        &derived,
+    );
     if reader_answer
         && consensus
             .as_ref()
@@ -844,7 +847,7 @@ fn ensure_named_workspaces_in_scope(
 /// Key and record a write before it runs, or answer it from the dead
 /// cycle's ledger.
 fn open_resident_action(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
     grant: &ResidentCycleGrant,
     call: ResidentCall<'_>,
@@ -925,18 +928,23 @@ fn open_resident_action(
         consensus,
     };
     // Number under the assignment lock so concurrent calls get distinct keys.
-    rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let rows = action_rows(&task::get_task_history(rt.stored(), task_id)?, &grant.cycle);
-        if tool == TaskVerb::ResumeDelivery.tool_name() && rows.iter().any(|row| row.tool == tool) {
-            return Err(refused(
-                "resident_recovery_limit",
-                "this cycle already attempted delivery recovery",
-            ));
-        }
-        let next = rows.len() + 1;
-        row.key = format!("resident:{task_id}:{}:{next}", grant.cycle);
-        append_resident_action_row(rt.stored(), task_id, &row)
-    })?;
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(task_id, &mut || {
+            let rows = action_rows(&task::get_task_history(rt.stored(), task_id)?, &grant.cycle);
+            if tool == TaskVerb::ResumeDelivery.tool_name()
+                && rows.iter().any(|row| row.tool == tool)
+            {
+                return Err(refused(
+                    "resident_recovery_limit",
+                    "this cycle already attempted delivery recovery",
+                ));
+            }
+            let next = rows.len() + 1;
+            row.key = format!("resident:{task_id}:{}:{next}", grant.cycle);
+            append_resident_action_row(rt.stored(), task_id, &row)
+        })?;
     Ok(ResidentCallAdmission::Ledgered(ResidentActionTicket {
         ledger_runtime: cross_workspace.then(|| Box::new(rt.clone())),
         task_id: task_id.to_string(),
@@ -960,7 +968,7 @@ pub(super) fn append_resident_action_row(
 /// checkpoint. Other error variants — and a failed terminal ledger write —
 /// stash their key for the broker or CLI JSON error `action_key`.
 pub(crate) fn close_resident_action(
-    rt: &OrbitRuntime,
+    rt: &Run,
     ticket: ResidentActionTicket,
     result: &mut Result<Value, OrbitError>,
 ) -> Result<(), OrbitError> {

@@ -457,7 +457,7 @@ fn zero_timeout_is_refused_before_the_command_runs() {
 /// Call a tool through the audited MCP dispatch, as an operator session.
 fn audited_exec_refusal(runtime: &OrbitRuntime, input: Value) -> String {
     let error = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        runtime,
+        runtime.run(),
         "orbit.command.exec",
         input,
         None,
@@ -767,7 +767,7 @@ fn tool_run_refuses_a_family_action_name_with_the_family_call() {
     };
     let dispatch = |runtime: &OrbitRuntime, name: &str| {
         orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-            runtime,
+            runtime.run(),
             name,
             json!({}),
             None,
@@ -813,7 +813,7 @@ fn tool_run_refuses_a_family_action_name_with_the_family_call() {
         .expect("an operator observes the stored run through the family call");
     assert_eq!(observed["run_id"], json!(run.run_id), "{observed}");
     let error = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-        &runtime,
+        runtime.run(),
         "orbit.run",
         observe_input(),
         None,
@@ -862,7 +862,7 @@ fn tool_run_keeps_the_generic_refusal_for_unknown_names() {
     for name in ["orbit.run:bogus", "orbit.nonexistent:list"] {
         let error =
             orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
-                &runtime,
+                runtime.run(),
                 name,
                 json!({}),
                 None,

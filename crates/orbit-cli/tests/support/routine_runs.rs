@@ -157,8 +157,8 @@ fn settle_run(runtime: &OrbitRuntime, id: &str) -> Result<JobRun, String> {
     let deadline = Instant::now() + test_env::FIXTURE_STEP_DEADLINE;
     let mut cancelled = false;
     loop {
-        let run =
-            orbit_core::app::run::show_job_run(runtime, id).map_err(|error| error.to_string())?;
+        let run = orbit_core::app::run::show_job_run(runtime.run(), id)
+            .map_err(|error| error.to_string())?;
         let exited = run.pid.is_none_or(|pid| {
             probe_process_liveness(pid, run.pid_start_time.as_deref()) == ProcessLiveness::Exited
         });
@@ -172,7 +172,8 @@ fn settle_run(runtime: &OrbitRuntime, id: &str) -> Result<JobRun, String> {
                     test_env::host_load()
                 ));
             }
-            orbit_core::app::run::cancel_job_run(runtime, id).map_err(|error| error.to_string())?;
+            orbit_core::app::run::cancel_job_run(runtime.run(), id)
+                .map_err(|error| error.to_string())?;
             cancelled = true;
         }
         // After cancellation, allow its confirmed process termination to be

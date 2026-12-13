@@ -73,7 +73,7 @@ impl Fixture {
 
     fn add_task(&self, title: &str, description: &str, criterion: &str) -> String {
         let task = orbit_core::adapter::tool_execution::run_tool(
-            &self.runtime,
+            self.runtime.run(),
             "orbit.task.add",
             json!({
                 "title": title,
@@ -113,8 +113,12 @@ impl Fixture {
 
     fn update(&self, mut input: Value) {
         input["model"] = json!("codex");
-        orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
-            .unwrap();
+        orbit_core::adapter::tool_execution::run_tool(
+            self.runtime.run(),
+            "orbit.task.update",
+            input,
+        )
+        .unwrap();
     }
 
     fn escalate(&self, task: &str) {
@@ -126,7 +130,7 @@ impl Fixture {
         .unwrap();
         self.runs.set(self.runs.get() + 1);
         task::apply_final_recovery(
-            &self.runtime,
+            self.runtime.run(),
             &FinalRecoveryRequest {
                 task_id: task.to_string(),
                 run_id: format!("jrun-channel-{}", self.runs.get()),
@@ -157,7 +161,7 @@ impl Fixture {
     }
 
     fn mint(&self, request: &DecisionRequest) -> String {
-        task::mint_decision_token(&self.runtime, CHANNEL, &request.id).unwrap()
+        task::mint_decision_token(self.runtime.run(), CHANNEL, &request.id).unwrap()
     }
 
     /// A blocked task with one open block-triage request and its token.
@@ -194,7 +198,7 @@ impl Fixture {
             chrono::Utc::now(),
         );
         request.expires_at = expires_at.unwrap_or(request.expires_at);
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -205,7 +209,7 @@ impl Fixture {
             .unwrap();
         // The proposal comment that raised the request carries the option's
         // target and replacement, which an answer applies.
-        task::force_update_task_with_identity(&self.runtime,
+        task::force_update_task_with_identity(self.runtime.run(),
                 &task,
                 TaskUpdateParams {
                     comment: Some(
@@ -270,7 +274,10 @@ impl Fixture {
         answer: &str,
         token: &str,
     ) -> Result<DecisionRequest, OrbitError> {
-        task::submit_decision_via_channel(&self.runtime, plugin_submission(request, answer, token))
+        task::submit_decision_via_channel(
+            self.runtime.run(),
+            plugin_submission(request, answer, token),
+        )
     }
 
     /// Submits `answer` for `b` with the token minted for it.
@@ -295,7 +302,7 @@ impl Fixture {
     ) -> Result<DecisionRequest, OrbitError> {
         let mut params = plugin_submission(&b.request, "1", &b.token);
         params.raw_message = raw_message;
-        task::submit_decision_via_channel_with_resolver(&self.runtime, params, resolver)
+        task::submit_decision_via_channel_with_resolver(self.runtime.run(), params, resolver)
     }
 
     /// `submit` is refused with `code`, and the blocked task gains no comment.
@@ -351,7 +358,7 @@ impl Fixture {
             },
             "already_landed": null,
         }});
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 task,
                 TaskAutomationUpdate {
@@ -369,11 +376,11 @@ impl Fixture {
     }
 
     fn digest(&self, caller: DecisionSubmitCaller) -> Result<DecisionDigest, OrbitError> {
-        task::decision_digest(&self.runtime, CHANNEL, caller)
+        task::decision_digest(self.runtime.run(), CHANNEL, caller)
     }
 
     fn requests(&self, task: &str) -> Vec<DecisionRequest> {
-        task::get_task_decision_requests(&self.runtime, task).unwrap()
+        task::get_task_decision_requests(self.runtime.run(), task).unwrap()
     }
 
     fn state_of(&self, task: &str, request: &str) -> DecisionRequestState {
@@ -435,7 +442,7 @@ impl Fixture {
             surface: None,
             caller: None,
         };
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        orbit_core::test_support::EngineHost::new(self.runtime.run())
             .apply_task_automation_update(
                 task,
                 TaskAutomationUpdate {
@@ -617,7 +624,7 @@ fn a_slow_decision_task_report_does_not_hold_the_channel_store_lock() {
         tracing::subscriber::with_default(subscriber, || {
             orbit_store::test_support::with_task_commit_write_hold(
                 Duration::from_millis(2_100),
-                || task::submit_decision_via_channel(&runtime, params),
+                || task::submit_decision_via_channel(runtime.run(), params),
             )
         })
     });
@@ -742,7 +749,10 @@ fn every_refusal_applies_nothing() {
     for (index, (want, tweak)) in cases.iter().enumerate() {
         let mut params = plugin_submission(&b.request, "1", &b.token);
         tweak(&mut params);
-        refusal(task::submit_decision_via_channel(&fx.runtime, params), want);
+        refusal(
+            task::submit_decision_via_channel(fx.runtime.run(), params),
+            want,
+        );
         assert_eq!(fx.status(&b.task), TaskStatus::Blocked, "case {index}");
         assert_eq!(
             fx.comments(&b.task),
@@ -775,7 +785,7 @@ fn every_refusal_applies_nothing() {
     // Superseded: a human answered on another surface first.
     let superseded = fx.blocked();
     task::answer_decision_request_as_human(
-        &fx.human(),
+        fx.human().run(),
         &superseded.request.id,
         "dismiss",
         None,
@@ -892,7 +902,7 @@ fn an_operator_caller_may_test_a_channel() {
         sender: None,
         ..plugin_submission(&b.request, "dismiss", &b.token)
     };
-    let answered = task::submit_decision_via_channel(&fx.runtime, params).unwrap();
+    let answered = task::submit_decision_via_channel(fx.runtime.run(), params).unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(answered.resolution.unwrap().answered_by, HUMAN);
     assert_eq!(fx.status(&b.task), TaskStatus::Blocked);
@@ -908,7 +918,7 @@ fn an_empty_plugin_sender_is_refused_with_or_without_an_allowlist() {
             let mut params = plugin_submission(&b.request, "1", &b.token);
             params.sender = Some(sender.to_string());
             fx.assert_refused_untouched(&b, "sender_not_allowed", || {
-                task::submit_decision_via_channel(&fx.runtime, params)
+                task::submit_decision_via_channel(fx.runtime.run(), params)
             });
             fx.assert_state(&b.task, &b.request.id, DecisionRequestState::Open);
         }
@@ -1041,7 +1051,7 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
             )],
             ..Default::default()
         };
-        task::update_task_with_identity(&fx.runtime, id, update, None, Some("codex".into()))
+        task::update_task_with_identity(fx.runtime.run(), id, update, None, Some("codex".into()))
             .unwrap();
         let file = task::get_task_artifact_manifest(fx.runtime.stored(), id)
             .unwrap()
@@ -1053,12 +1063,12 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
         std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();
     }
     let decisions = orbit_core::adapter::tool_execution::run_tool(
-        &fx.runtime,
+        fx.runtime.run(),
         "orbit.decision.list",
         json!({}),
     );
     let tasks = orbit_core::adapter::tool_execution::run_tool(
-        &fx.runtime,
+        fx.runtime.run(),
         "orbit.task.list",
         json!({"fields": ["id", "title", "open_decisions"], "limit": 10}),
     );
@@ -1103,9 +1113,9 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
     assert_eq!(digest.warnings.len(), 2, "{digest:?}");
     for error in [
         task::get_task(fx.runtime.stored(), &damaged).unwrap_err(),
-        task::get_decision_request(&fx.runtime, &damaged_request.id).unwrap_err(),
+        task::get_decision_request(fx.runtime.run(), &damaged_request.id).unwrap_err(),
         task::answer_decision_request_as_human(
-            &fx.human(),
+            fx.human().run(),
             &damaged_request.id,
             "reject",
             None,
@@ -1114,7 +1124,7 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
         )
         .unwrap_err(),
         orbit_core::adapter::tool_execution::run_tool(
-            &fx.runtime,
+            fx.runtime.run(),
             "orbit.decision.list",
             json!({"task_id": damaged}),
         )
@@ -1364,7 +1374,7 @@ fn an_approve_through_the_channel_lands_like_a_screened_approval() {
     assert_eq!(answered.resolution.unwrap().answered_by, HUMAN);
 
     // The screened approval a CLI approve runs lands the same way.
-    task::approve_task_screened(&fx.runtime, &direct, None, None, None, None).unwrap();
+    task::approve_task_screened(fx.runtime.run(), &direct, None, None, None, None).unwrap();
     assert_eq!(fx.status(&decided), fx.status(&direct));
     assert_eq!(fx.status(&decided), TaskStatus::Backlog);
 
@@ -1388,7 +1398,7 @@ fn an_edit_between_an_answers_lookup_and_its_apply_supersedes_the_answer() {
     let refused = orbit_core::test_support::with_decision_answer_checkpoint(
         move || {
             orbit_core::adapter::tool_execution::run_tool(
-                &editor,
+                editor.run(),
                 "orbit.task.update",
                 json!({
                     "id": edited,
@@ -1452,7 +1462,7 @@ fn a_digest_approve_is_refused_while_the_pilot_holds_or_no_footprint_is_prepared
     // No footprint, with the supported no-diff disposition.
     let no_diff = fx.proposed_task("No diff expected");
     task::update_task_as_human(
-        &fx.human(),
+        fx.human().run(),
         &no_diff,
         TaskUpdateParams {
             tags: Some(vec!["no-diff-expected".to_string()]),
@@ -1747,25 +1757,26 @@ fn simple_body_signature_survives_governed_submit() {
         let submit = |raw_message: &str| {
             if through_tool {
                 with_decision_dkim_resolver(FixtureResolver, || {
-                    orbit_core::test_support::EngineHost::new(&fx.runtime).run_tool_with_context(
-                        "orbit.decision.submit",
-                        json!({
-                            "id": b.request.id,
-                            "channel": CHANNEL,
-                            "answer": "1",
-                            "token": b.token,
-                            "sender": SENDER,
-                            "auth_results": AUTH_PASS,
-                            "raw_message": raw_message,
-                        }),
-                        ToolContext {
-                            session_context: ToolSessionContext {
-                                effective_capabilities: [McpCapability::Operator].into(),
+                    orbit_core::test_support::EngineHost::new(fx.runtime.run())
+                        .run_tool_with_context(
+                            "orbit.decision.submit",
+                            json!({
+                                "id": b.request.id,
+                                "channel": CHANNEL,
+                                "answer": "1",
+                                "token": b.token,
+                                "sender": SENDER,
+                                "auth_results": AUTH_PASS,
+                                "raw_message": raw_message,
+                            }),
+                            ToolContext {
+                                session_context: ToolSessionContext {
+                                    effective_capabilities: [McpCapability::Operator].into(),
+                                    ..Default::default()
+                                },
                                 ..Default::default()
                             },
-                            ..Default::default()
-                        },
-                    )
+                        )
                 })
             } else {
                 fx.submit_dkim(&b, Some(raw_message.to_string()), &FixtureResolver)
@@ -1901,7 +1912,7 @@ fn a_masked_decision_channel_store_refuses_instead_of_reading_as_empty() {
         MASKED,
     );
     refusal(
-        task::mint_decision_token(&fx.runtime, CHANNEL, &b.request.id),
+        task::mint_decision_token(fx.runtime.run(), CHANNEL, &b.request.id),
         MASKED,
     );
     refusal(fx.digest(Fixture::plugin_caller()), MASKED);

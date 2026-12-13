@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use super::task::{enter_isolated_child, test_runtime};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::app::task::batch_prepare::{
@@ -26,7 +25,7 @@ fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {
     let (_root, runtime) = test_runtime();
     let add = |title: &str| {
         task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 title: title.into(),
                 description: "A candidate.".into(),
@@ -50,7 +49,7 @@ fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {
     std::fs::remove_file(bundle.join(TASK_DESCRIPTION_FILE_NAME)).expect("drop the later body");
 
     let output = prepare_batch(
-        &runtime,
+        runtime.run(),
         "test.prepare",
         &json!({"max_tasks": 1}),
         None,
@@ -68,7 +67,7 @@ fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {
             before_task_count: Vec::new(),
         },
         BatchHooks {
-            held: |_: &OrbitRuntime| Ok(Default::default()),
+            held: |_: &crate::runtime::Run| Ok(Default::default()),
             keep_automatic: |_: &Task| true,
             qualify: |_task: &Task, _: &HeldRuns, _: bool| Ok(Qualification::Selected(())),
             draw: |task: &Task, ()| Ok((json!({"task_id": task.id}), "implementer".to_string())),

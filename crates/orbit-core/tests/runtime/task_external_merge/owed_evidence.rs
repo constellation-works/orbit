@@ -107,9 +107,9 @@ fn land_requires_exact_head_coverage_for_each_bubblewrap_criterion() {
         }
         if case == "auto" {
             auto_landing::observe_passed(&fx, &task);
-            task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+            task::land_completion_authorized_tasks(fx.runtime.run()).unwrap();
         } else {
-            let result = task::land_task_pull_request(&fx.runtime, &task, Some("operator"));
+            let result = task::land_task_pull_request(fx.runtime.run(), &task, Some("operator"));
             assert_eq!(result.is_ok(), case == "green", "{case}: {result:?}");
         }
         if matches!(case, "green" | "auto") {
@@ -172,7 +172,7 @@ fn land_merges_a_task_whose_only_partial_is_owed_to_required_checks() {
     // decides and no report holds.
     auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
     report_owed(&fx, &task, Some("required_checks"));
-    let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+    let landed = task::land_task_pull_request(fx.runtime.run(), &task, Some("operator"))
         .expect("a partial owed to the required checks lands");
     assert_eq!(landed.status, TaskStatus::Done, "{landed:?}");
     assert!(landed.settlement_pending.is_none(), "{landed:?}");
@@ -192,7 +192,7 @@ fn land_still_refuses_a_partial_with_no_evidence_kind_before_merging() {
         let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
         auto_landing::delivery_run(&fx, &task, "done", JobRunState::Held, None);
         report_owed(&fx, &task, owed_to);
-        let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+        let error = task::land_task_pull_request(fx.runtime.run(), &task, Some("operator"))
             .expect_err("an unobservable partial still refuses")
             .to_string();
         assert!(
@@ -243,12 +243,13 @@ fn landing_refuses_an_open_pr_when_a_sibling_criterion_is_not_owed_to_the_landin
                     .to_string(),
                 );
                 if auto_land {
-                    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+                    let landed = task::land_completion_authorized_tasks(fx.runtime.run()).unwrap();
                     assert!(landed.is_empty(), "{case}: {landed:?}");
                 } else {
-                    let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
-                        .expect_err("a sibling that nothing proves refuses")
-                        .to_string();
+                    let error =
+                        task::land_task_pull_request(fx.runtime.run(), &task, Some("operator"))
+                            .expect_err("a sibling that nothing proves refuses")
+                            .to_string();
                     assert!(
                         error.contains("task_landing_refused") && error.contains("criterion 2"),
                         "{case}: {error}"
@@ -267,7 +268,7 @@ fn auto_landing_merges_and_settles_a_partial_owed_to_required_checks() {
     auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
     auto_landing::observe_passed(&fx, &task);
     report_owed(&fx, &task, Some("required_checks"));
-    let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+    let landed = task::land_completion_authorized_tasks(fx.runtime.run()).unwrap();
     assert_eq!(landed.len(), 1, "{landed:?}");
     assert_eq!(forge.merges().len(), 1);
     fx.assert_done(&task, "the owner's landing settles the task");
@@ -390,7 +391,7 @@ fn a_verified_merge_records_its_criterion_beside_a_manual_one_once() {
 }
 
 fn append_met_history(fx: &Fixture, task: &str, by: &str, criteria: Value) {
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -532,7 +533,7 @@ fn actor_attributed_settlement_writes_met_by_pipeline_as_system_for_current_hold
     fx.merge(761, &task, BOT, &fx.base.clone());
     auto_landing::delivery_run(&fx, &task, "done", JobRunState::Success, None);
     report_merge_and_manual(&fx, &task);
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -604,10 +605,10 @@ fn actor_attributed_settlement_writes_met_by_pipeline_as_system_for_current_hold
         }
         report_owed(&fx, &task, Some("required_checks"));
         if auto_land {
-            let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+            let landed = task::land_completion_authorized_tasks(fx.runtime.run()).unwrap();
             assert_eq!(landed.len(), 1);
         } else {
-            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            let landed = task::land_task_pull_request(fx.runtime.run(), &task, Some("operator"))
                 .expect("lands and settles");
             assert_eq!(landed.status, TaskStatus::Done);
         }
@@ -701,12 +702,12 @@ fn land_binds_settlement_and_check_evidence_to_the_merged_pr_head() {
         );
 
         if auto_land {
-            let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+            let landed = task::land_completion_authorized_tasks(fx.runtime.run()).unwrap();
             assert_eq!(landed.len(), 1, "{case}: {landed:?}");
             assert_eq!(landed[0].pull_request, LAND_PR, "{case}");
             assert_eq!(landed[0].merge_commit, MERGE_COMMIT, "{case}");
         } else {
-            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            let landed = task::land_task_pull_request(fx.runtime.run(), &task, Some("operator"))
                 .expect("workflow land settles the PR it merged");
             assert_eq!(landed.status, TaskStatus::Done, "{case}: {landed:?}");
             assert!(landed.settlement_pending.is_none(), "{case}: {landed:?}");
@@ -792,7 +793,7 @@ fn land_holds_when_merged_pr_identity_disagrees_with_checked_head() {
         }
         fx.forge.0.lock().unwrap().older.insert(LAND_PR, altered);
 
-        let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+        let landed = task::land_task_pull_request(fx.runtime.run(), &task, Some("operator"))
             .expect("the forge merge itself succeeded");
         assert_eq!(landed.status, TaskStatus::Review, "{mismatch}: {landed:?}");
         assert!(
@@ -830,10 +831,10 @@ fn a_retry_settles_a_native_merge_whose_first_settlement_read_failed() {
         // The forge merges, then its first read of the merged pull request fails.
         forge.fail_merged_reads(1);
         if auto_land {
-            let landed = task::land_completion_authorized_tasks(&fx.runtime).unwrap();
+            let landed = task::land_completion_authorized_tasks(fx.runtime.run()).unwrap();
             assert_eq!(landed.len(), 1, "{case}: {landed:?}");
         } else {
-            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            let landed = task::land_task_pull_request(fx.runtime.run(), &task, Some("operator"))
                 .expect("the forge merge itself succeeded");
             assert_eq!(landed.status, TaskStatus::Review, "{case}: {landed:?}");
             assert!(landed.settlement_pending.is_some(), "{case}: {landed:?}");
@@ -853,7 +854,7 @@ fn a_retry_settles_a_native_merge_whose_first_settlement_read_failed() {
             assert_eq!(settled.len(), 1, "{case}: {settled:?}");
             assert_eq!(settled[0].merge_commit, MERGE_COMMIT, "{case}");
         } else {
-            let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            let landed = task::land_task_pull_request(fx.runtime.run(), &task, Some("operator"))
                 .expect("the retry settles the merge");
             assert_eq!(landed.status, TaskStatus::Done, "{case}: {landed:?}");
             assert_eq!(landed.merge_commit, MERGE_COMMIT, "{case}");
@@ -902,7 +903,7 @@ fn inconclusive_required_checks_do_not_prove_a_native_merge() {
         if retry {
             forge.fail_merged_reads(1);
         }
-        let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+        let landed = task::land_task_pull_request(fx.runtime.run(), &task, Some("operator"))
             .expect("the branch-protection-passing merge succeeds");
         assert_eq!(landed.status, TaskStatus::Review);
         assert!(landed.settlement_pending.is_some());

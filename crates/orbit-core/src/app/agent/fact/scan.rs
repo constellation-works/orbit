@@ -11,7 +11,6 @@ use super::launches::AgentLaunchFacts;
 use super::model::{AgentFacts, RegressionLink, Runner, SCAN_DAYS};
 use super::review::judge_rejects;
 use super::stored::StoredFacts;
-use crate::OrbitRuntime;
 use crate::app::agent::attribution;
 use crate::app::agent::candidate::Candidates;
 use crate::app::agent::role::pilots::grade_all;
@@ -20,6 +19,7 @@ use crate::app::codebase::{
     landed_task_lines_changed, pilot_evidence,
 };
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Scan the workspace once. A task whose history or comments cannot be read
@@ -56,7 +56,7 @@ fn horizon_telemetry(
     }
 }
 
-pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, OrbitError> {
+pub(in crate::app::agent) fn scan(runtime: &Run) -> Result<AgentFacts, OrbitError> {
     let computed_at = Utc::now();
     let horizon = computed_at - Duration::days(SCAN_DAYS);
     // The task list is the scan's longest single read; the horizon
@@ -140,7 +140,7 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
         }
         // A human crew's task is operator work: its outcome scores no agent
         // crew, ranking or usage row.
-        if runtime.is_human_crew(task.crew.as_deref()) {
+        if runtime.host().is_human_crew(task.crew.as_deref()) {
             continue;
         }
         let id = task.id.to_string();
@@ -198,8 +198,8 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
             tracing::warn!(%error, "agent scorecards: landed diff sizes unavailable");
             BTreeMap::new()
         });
-    let workspace_id = runtime.stores().jobs().workspace_id().to_string();
-    let snapshot = runtime.stores().host_store().read()?;
+    let workspace_id = runtime.stored().stores().jobs().workspace_id().to_string();
+    let snapshot = runtime.stored().stores().host_store().read()?;
     let invocation_repo = snapshot.invocation();
     let invocations = invocation_repo.list_accounting_facts(
         &orbit_store::contract::InvocationAccountingQuery {
@@ -239,7 +239,7 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
         credits,
         regressions,
         landed_lines,
-        performance_types: runtime.task_types().to_vec(),
+        performance_types: runtime.base().task_types().to_vec(),
         pilots,
     })
 }
@@ -251,7 +251,7 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
 /// their history `stamps` for its own scan, so the codebase scan reuses
 /// both instead of listing and stamping again.
 pub(super) fn pilot_scan(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     runs: &mut Option<PilotRuns>,
     tasks: Vec<orbit_types::task::Task>,
     stamps: std::collections::BTreeMap<String, String>,

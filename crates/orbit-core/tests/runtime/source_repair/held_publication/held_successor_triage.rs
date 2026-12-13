@@ -102,7 +102,7 @@ fn orb_33362_shape_fixture(decide_output: Value, red_checks: bool) -> HeldSucces
     );
 
     // Insert the out-of-run auto-fix successor S with retry_source_run_id = B.
-    let mut successor = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let mut successor = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .insert_job_run(
             "task_pr_pipeline",
             2,
@@ -184,7 +184,7 @@ fn orb_33362_shape_fixture(decide_output: Value, red_checks: bool) -> HeldSucces
     let task_before = task::get_task(f.runtime.stored(), &f.task).unwrap();
     let observed = task::final_recovery_revision(f.runtime.stored(), &task_before).unwrap();
     task::apply_final_recovery(
-        &f.runtime,
+        f.runtime.run(),
         &FinalRecoveryRequest {
             task_id: f.task.clone(),
             run_id: successor.run_id.clone(),
@@ -205,7 +205,7 @@ fn orb_33362_shape_fixture(decide_output: Value, red_checks: bool) -> HeldSucces
     successor.finished_at = Some(Utc::now() + chrono::Duration::seconds(2));
     published_owner::save_run(&f, &successor);
     assert!(
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        orbit_core::test_support::EngineHost::new(f.runtime.run())
             .complete_job_run_step(
                 &successor.run_id,
                 &JobRunStepParams {
@@ -243,7 +243,7 @@ fn orb_33362_shape_fixture(decide_output: Value, red_checks: bool) -> HeldSucces
         "task stays bound to publisher B while held auto-fix S is newest"
     );
 
-    let request = task::get_task_decision_requests(&f.runtime, &f.task)
+    let request = task::get_task_decision_requests(f.runtime.run(), &f.task)
         .unwrap()
         .into_iter()
         .find(|req| req.state == DecisionRequestState::Open)
@@ -265,7 +265,7 @@ fn resident_triage_broker(
 
     let workspace = f.runtime.workspace_id().unwrap();
     let mandate = task::add_task(
-        &f.runtime,
+        f.runtime.run(),
         TaskAddParams {
             title: "[orchestration]: answer triage for held auto-fix successor".into(),
             tags: vec!["resident".into()],
@@ -275,7 +275,7 @@ fn resident_triage_broker(
     .unwrap()
     .id;
     task::update_task_as_human(
-        &f.runtime,
+        f.runtime.run(),
         &mandate,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -303,7 +303,7 @@ fn resident_triage_broker(
         McpCapability::Operator,
     )
     .unwrap();
-    let run = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let run = orbit_core::test_support::EngineHost::new(f.runtime.run())
         .insert_job_run(
             "resident_cycle_pipeline",
             1,
@@ -312,7 +312,7 @@ fn resident_triage_broker(
             None,
         )
         .unwrap();
-    resident::begin_resident_cycle(&f.runtime, &run.run_id, Utc::now()).unwrap();
+    resident::begin_resident_cycle(f.runtime.run(), &run.run_id, Utc::now()).unwrap();
     let broker = resident_test_broker(&f.runtime, &mandate, &run.run_id);
     (workspace, broker)
 }
@@ -415,7 +415,7 @@ fn held_auto_fix_successor_decide_rewrite_applies_without_ambiguity() {
         let task = task::get_task(fx.f.runtime.stored(), &fx.f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Backlog);
         assert_eq!(
-            task::get_decision_request(&fx.f.runtime, &fx.request.id)
+            task::get_decision_request(fx.f.runtime.run(), &fx.request.id)
                 .unwrap()
                 .unwrap()
                 .state,
@@ -515,7 +515,7 @@ fn held_auto_fix_successor_requeue_carries_local_repair_or_names_it_on_red_check
             TaskStatus::Blocked
         );
         assert_eq!(
-            task::get_decision_request(&fx.f.runtime, &fx.request.id)
+            task::get_decision_request(fx.f.runtime.run(), &fx.request.id)
                 .unwrap()
                 .unwrap()
                 .state,
@@ -534,7 +534,7 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
 
     // 1. Targeting bound run B refuses naming held successor S, local repair R, and source_repair.
     let bound_err = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &fx.f.runtime,
+        fx.f.runtime.run(),
         "orbit.workflow.run.resume",
         handback_request(&fx.f, &fx.f.source.run_id, "inspect"),
     )
@@ -561,7 +561,7 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
         orbit_core::app::run::write_run_state(fx.f.runtime.stored(), &fx.successor.run_id, &bad)
             .unwrap();
         let err = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fx.f.runtime,
+            fx.f.runtime.run(),
             "orbit.workflow.run.resume",
             handback_request(&fx.f, &fx.successor.run_id, "inspect"),
         )
@@ -583,7 +583,7 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
         )
         .unwrap();
         let err = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fx.f.runtime,
+            fx.f.runtime.run(),
             "orbit.workflow.run.resume",
             handback_request(&fx.f, &fx.successor.run_id, "inspect"),
         )
@@ -604,7 +604,7 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
         )
         .unwrap();
         let err = orbit_core::adapter::tool_execution::run_tool_as_human(
-            &fx.f.runtime,
+            fx.f.runtime.run(),
             "orbit.workflow.run.resume",
             handback_request(&fx.f, &fx.successor.run_id, "inspect"),
         )
@@ -622,7 +622,7 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
 
     // 3. Targeting held successor S succeeds, binds candidate_head_sha = R, and carries R forward.
     let inspected = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &fx.f.runtime,
+        fx.f.runtime.run(),
         "orbit.workflow.run.resume",
         handback_request(&fx.f, &fx.successor.run_id, "inspect"),
     )
@@ -640,7 +640,7 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
     submit["source_repair"]["diagnosis"] =
         json!("Carry the fixture fix forward and resolve the layering finding.");
     let admitted = orbit_core::adapter::tool_execution::run_tool_as_human(
-        &fx.f.runtime,
+        fx.f.runtime.run(),
         "orbit.workflow.run.resume",
         submit,
     )
@@ -648,7 +648,7 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
     let repair_id = admitted["run_id"].as_str().unwrap();
     assert_eq!(admitted["retry_source_run_id"], fx.successor.run_id);
     assert_eq!(
-        task::get_decision_request(&fx.f.runtime, &fx.request.id)
+        task::get_decision_request(fx.f.runtime.run(), &fx.request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -700,7 +700,7 @@ fn unapplicable_held_successor_strips_refused_options_and_names_command() {
         let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
         let observed = task::final_recovery_revision(f.runtime.stored(), &current).unwrap();
         task::apply_final_recovery(
-            &f.runtime,
+            f.runtime.run(),
             &FinalRecoveryRequest {
                 task_id: f.task.clone(),
                 run_id: handback.run_id.clone(),
@@ -729,7 +729,7 @@ fn unapplicable_held_successor_strips_refused_options_and_names_command() {
             })),
         )
         .unwrap();
-        let request = task::get_task_decision_requests(&f.runtime, &f.task)
+        let request = task::get_task_decision_requests(f.runtime.run(), &f.task)
             .unwrap()
             .into_iter()
             .find(|req| req.state == DecisionRequestState::Open)
@@ -769,7 +769,7 @@ fn unapplicable_held_successor_strips_refused_options_and_names_command() {
         let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
         let observed = task::final_recovery_revision(f.runtime.stored(), &current).unwrap();
         task::apply_final_recovery(
-            &f.runtime,
+            f.runtime.run(),
             &FinalRecoveryRequest {
                 task_id: f.task.clone(),
                 run_id: held.run_id.clone(),
@@ -798,7 +798,7 @@ fn unapplicable_held_successor_strips_refused_options_and_names_command() {
             })),
         )
         .unwrap();
-        let request = task::get_task_decision_requests(&f.runtime, &f.task)
+        let request = task::get_task_decision_requests(f.runtime.run(), &f.task)
             .unwrap()
             .into_iter()
             .find(|req| req.state == DecisionRequestState::Open)

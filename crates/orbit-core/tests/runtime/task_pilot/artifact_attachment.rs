@@ -51,7 +51,7 @@ fn install_real_implement_activity(workspace: &Workspace) {
 
 fn ui_task(workspace: &Workspace, criteria: Vec<String>) -> Task {
     orbit_core::app::task::add_task(
-        &workspace.runtime,
+        workspace.runtime.run(),
         TaskAddParams {
             title: "Show drain approval findings".into(),
             description: "The dashboard approval hold should name each pilot warning.".into(),

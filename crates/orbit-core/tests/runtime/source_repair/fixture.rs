@@ -397,7 +397,7 @@ impl Fixture {
             }),
         );
         let task = task::add_task(
-            &runtime,
+            runtime.run(),
             TaskAddParams {
                 external_refs: refs,
                 title: "Published repair".into(),
@@ -446,7 +446,7 @@ impl Fixture {
             head,
             ..
         } = (*checkout).clone();
-        let mut source = orbit_core::test_support::EngineHost::new(&runtime)
+        let mut source = orbit_core::test_support::EngineHost::new(runtime.run())
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
@@ -497,7 +497,7 @@ impl Fixture {
         ] {
             state.record_step(index, JobRunState::Success, Some(output.clone()), None);
             state.record_pipeline_output(id, output);
-            orbit_core::test_support::EngineHost::new(&runtime)
+            orbit_core::test_support::EngineHost::new(runtime.run())
                 .complete_job_run_step(
                     &source.run_id,
                     &JobRunStepParams {
@@ -527,7 +527,7 @@ impl Fixture {
             })
             .unwrap();
         orbit_core::app::run::write_run_state(runtime.stored(), &source.run_id, &state).unwrap();
-        orbit_core::test_support::EngineHost::new(&runtime)
+        orbit_core::test_support::EngineHost::new(runtime.run())
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -589,7 +589,7 @@ impl Fixture {
     /// The refusal a deterministic action returns instead of a result.
     pub(super) fn action_error(&self, name: &str, input: Value) -> String {
         execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &orbit_core::test_support::EngineHost::new(self.runtime.run()),
             name,
             &json!({}),
             &input,
@@ -760,7 +760,7 @@ impl Fixture {
             if let Some(output) = self.state.pipeline.get(id).cloned() {
                 self.state
                     .record_step(index as u32, JobRunState::Success, Some(output), None);
-                orbit_core::test_support::EngineHost::new(&self.runtime)
+                orbit_core::test_support::EngineHost::new(self.runtime.run())
                     .complete_job_run_step(
                         &self.source.run_id,
                         &JobRunStepParams {
@@ -797,7 +797,7 @@ impl Fixture {
 
     pub(super) fn inspect(&self) -> Value {
         orbit_core::adapter::tool_execution::run_tool_as_human(
-            &self.runtime,
+            self.runtime.run(),
             "orbit.workflow.run.resume",
             self.request("inspect"),
         )
@@ -817,7 +817,7 @@ impl Fixture {
 
     pub(super) fn wait(&self, id: &str) {
         let waited = orbit_core::app::run::wait_pipeline_runs(
-            &self.runtime,
+            self.runtime.run(),
             &[id.into()],
             10,
             1,
@@ -864,12 +864,12 @@ impl Fixture {
 
     pub(super) fn action(&self, name: &str, input: Value) -> Value {
         if name.starts_with("review_gate_") {
-            orbit_core::test_support::EngineHost::new(&self.runtime)
+            orbit_core::test_support::EngineHost::new(self.runtime.run())
                 .run_deterministic(name, &json!({}), &input, Default::default())
                 .unwrap()
         } else {
             execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(&self.runtime),
+                &orbit_core::test_support::EngineHost::new(self.runtime.run()),
                 name,
                 &json!({}),
                 &input,

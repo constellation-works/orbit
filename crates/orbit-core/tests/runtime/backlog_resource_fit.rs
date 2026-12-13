@@ -56,7 +56,7 @@ impl Fixture {
         }
         for path in ["a", "b", "c", "d"] {
             task::add_task(
-                &runtime,
+                runtime.run(),
                 TaskAddParams {
                     title: format!("Pending {path}"),
                     status: Some(TaskStatus::Backlog),
@@ -103,7 +103,7 @@ impl Fixture {
 
     fn forecast(&self, mode: &str) -> Value {
         let mut forecast =
-            backlog_forecast(&self.runtime(mode), Default::default(), Some(4), None).unwrap();
+            backlog_forecast(self.runtime(mode).run(), Default::default(), Some(4), None).unwrap();
         // This fixture isolates resource fit, without regression-fix history.
         let predictions = forecast["forecast"]["task_predictions"].take();
         forecast["forecast"] = forecast["forecast"]["pre_regression_baseline"].take();
@@ -170,7 +170,7 @@ fn profile_delivery(runtime: &OrbitRuntime, cores: f64) {
 /// A done medium task with one hour of recorded agent work.
 fn delivery(runtime: &OrbitRuntime) {
     let task = task::add_task(
-        runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Observed delivery".into(),
             status: Some(TaskStatus::Done),

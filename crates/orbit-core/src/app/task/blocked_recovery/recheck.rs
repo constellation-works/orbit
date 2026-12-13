@@ -25,7 +25,6 @@ use orbit_common::OrbitError;
 use orbit_types::task::{TaskComment, TaskHistoryEntry, TaskStatus};
 use serde::Serialize;
 
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskAutomationPort;
@@ -36,6 +35,7 @@ use crate::app::task::final_recovery::{
     FINAL_RECOVERY_REQUEUED_EVENT, base_red_block_episode, base_red_owner, operator_only_requeue,
 };
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// History event a recheck settlement appends, naming its kind and why.
@@ -80,10 +80,8 @@ pub struct BlockedRecheckSettlement {
 
 /// Settle every blocked task whose block cleared by itself, without an
 /// agent. Stands down off the coordination owner, like every task write.
-pub fn recheck_blocked_tasks(
-    rt: &OrbitRuntime,
-) -> Result<Vec<BlockedRecheckSettlement>, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
+pub fn recheck_blocked_tasks(rt: &Run) -> Result<Vec<BlockedRecheckSettlement>, OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
     let mut settled = Vec::new();
     let blocked = task::list_tasks_filtered(
         rt.stored(),
@@ -202,7 +200,7 @@ fn settle_superseded_attempt(
 }
 
 fn settle_external_merge_of(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_id: &str,
 ) -> Result<Option<BlockedRecheckSettlement>, OrbitError> {
     // A task that cannot settle is refused with its reason; that is the

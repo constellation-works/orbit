@@ -24,8 +24,8 @@ use super::owner::{
     stale_pending_run_message,
 };
 use super::worker_exit::{self, reconciled_worker_exit_clause, recorded_host_manager_stop};
-use crate::OrbitRuntime;
 use crate::app::run::log_best_effort;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::audit::run::RunTrailBody;
 use crate::runtime::run::task_coupling::StaleTaskReservation;
@@ -87,7 +87,7 @@ enum ProviderFinalizationGuard {
 /// [ORB-10070] The same scan finalizes orphaned `pending` runs (claimed
 /// worker conclusively gone, or never claimed past the grace window) so a
 /// terminal parent's queued children cannot stay `pending` forever.
-pub(crate) fn reconcile_stale_job_runs_on_open(rt: &OrbitRuntime) {
+pub(crate) fn reconcile_stale_job_runs_on_open(rt: &Run) {
     match reconcile_stale_job_runs(rt, None) {
         Ok(0) => {}
         Ok(reconciled) => {
@@ -177,11 +177,12 @@ pub fn release_stale_task_reservations(rt: &Stored) -> Result<usize, OrbitError>
 /// on them whose owner run is absent, terminal, or found stale and
 /// reconciled here.
 pub fn reconcile_stale_owned_reservations_for_files(
-    rt: &OrbitRuntime,
+    rt: &Run,
     requested_files: &[String],
     limit: usize,
 ) -> Result<Vec<ReleasedTaskReservation>, OrbitError> {
     let candidates = rt
+        .stored()
         .stores()
         .task_reservations()
         .list_owned_task_reservation_conflicts(TaskReservationOwnedConflictsParams {
@@ -202,23 +203,23 @@ pub fn reconcile_stale_owned_reservations_for_files(
             continue;
         }
 
-        match rt.stores().jobs().get_job_run(owner_run_id)? {
+        match rt.stored().stores().jobs().get_job_run(owner_run_id)? {
             Some(run) if run.state.is_terminal() => {
-                released.extend(rt.release_task_reservations_for_owner_run_id(
+                released.extend(rt.stored().release_task_reservations_for_owner_run_id(
                     owner_run_id,
                     TaskReservationReleaseReason::StaleRunReconciled,
                 )?);
             }
             Some(run) => {
                 if reconcile_stale_job_run(rt, &run)? {
-                    released.extend(rt.release_task_reservations_for_owner_run_id(
+                    released.extend(rt.stored().release_task_reservations_for_owner_run_id(
                         owner_run_id,
                         TaskReservationReleaseReason::StaleRunReconciled,
                     )?);
                 }
             }
             None => {
-                released.extend(rt.release_task_reservations_for_owner_run_id(
+                released.extend(rt.stored().release_task_reservations_for_owner_run_id(
                     owner_run_id,
                     TaskReservationReleaseReason::StaleRunReconciled,
                 )?);
@@ -231,7 +232,7 @@ pub fn reconcile_stale_owned_reservations_for_files(
 /// Grant a lock request the kernel prepared, after releasing the stale
 /// owners on the surface it is about to judge.
 pub(crate) fn grant_after_stale_owner_reconcile<T>(
-    rt: &OrbitRuntime,
+    rt: &Run,
     prepared: PreparedGrant<'_, T>,
 ) -> Result<T, OrbitError> {
     if let Some(files) = prepared.stale_owner_surface() {
@@ -242,7 +243,7 @@ pub(crate) fn grant_after_stale_owner_reconcile<T>(
 
 /// Reserve task locks for the caller.
 pub fn reserve_task_locks(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -254,7 +255,7 @@ pub fn reserve_task_locks(
 
 /// Request a lease for the caller.
 pub fn request_lease(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -265,7 +266,7 @@ pub fn request_lease(
 
 /// Request a lease under a lease token's grant.
 pub fn request_lease_with_token(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: Value,
     grant: &LeaseTokenGrant,
 ) -> Result<Value, OrbitError> {
@@ -275,7 +276,7 @@ pub fn request_lease_with_token(
 
 /// Expand a lease the caller holds.
 pub fn expand_lease(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: Value,
     agent: Option<String>,
     model: Option<String>,
@@ -286,7 +287,7 @@ pub fn expand_lease(
 
 /// Expand a lease under a lease token's grant.
 pub(crate) fn expand_lease_with_token(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: Value,
     grant: &LeaseTokenGrant,
 ) -> Result<Value, OrbitError> {
@@ -306,14 +307,14 @@ fn job_run_is_parked(rt: &Stored, run: &JobRun) -> bool {
 }
 
 pub(crate) fn reconcile_stale_job_runs(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_id: Option<&str>,
 ) -> Result<usize, OrbitError> {
     reconcile_stale_job_runs_with_pass(rt, job_id, &mut ReconcilePass::default())
 }
 
 pub(super) fn reconcile_stale_job_runs_with_pass(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_id: Option<&str>,
     pass: &mut ReconcilePass,
 ) -> Result<usize, OrbitError> {
@@ -324,11 +325,15 @@ pub(super) fn reconcile_stale_job_runs_with_pass(
     )
     .entered();
     let runs = if let Some(job_id) = job_id {
-        rt.stores()
+        rt.stored()
+            .stores()
             .jobs()
             .list_pending_or_running_job_runs(job_id)?
     } else {
-        rt.stores().jobs().list_all_pending_or_running_runs()?
+        rt.stored()
+            .stores()
+            .jobs()
+            .list_all_pending_or_running_runs()?
     };
 
     let mut reconciled = 0usize;
@@ -340,12 +345,12 @@ pub(super) fn reconcile_stale_job_runs_with_pass(
     Ok(reconciled)
 }
 
-pub(crate) fn reconcile_stale_job_run(rt: &OrbitRuntime, run: &JobRun) -> Result<bool, OrbitError> {
+pub(crate) fn reconcile_stale_job_run(rt: &Run, run: &JobRun) -> Result<bool, OrbitError> {
     reconcile_stale_job_run_with_pass(rt, run, &mut ReconcilePass::default())
 }
 
 fn reconcile_stale_job_run_with_pass(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     pass: &mut ReconcilePass,
 ) -> Result<bool, OrbitError> {
@@ -353,7 +358,7 @@ fn reconcile_stale_job_run_with_pass(
 }
 
 fn reconcile_stale_job_run_before_revalidation<F>(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     pass: &mut ReconcilePass,
     before_revalidation: F,
@@ -371,7 +376,7 @@ where
 }
 
 fn reconcile_stale_job_run_before_revalidation_with_provider_probe<F, P>(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run: &JobRun,
     pass: &mut ReconcilePass,
     provider_probe: P,
@@ -384,7 +389,7 @@ where
     // Reconciliation finalizes orphans and repairs timing: it writes. A
     // write-free process can only read what the run record already says,
     // and attempting the write would fail the whole read command.
-    if rt.is_write_free() {
+    if rt.stored().is_write_free() {
         return Ok(false);
     }
     if terminal_run_timing_is_incomplete(run) {
@@ -417,7 +422,7 @@ where
 /// host manager sent the terminating signal is `held` under
 /// `operator_stopped` instead, and is not a failure.
 fn finalize_orphaned_job_run_with_provider_probe<P>(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     provider_probe: &P,
 ) -> Result<bool, OrbitError>
@@ -474,9 +479,9 @@ where
     // sender afterwards and cannot change the terminal state; a settled run
     // is never reclassified.
     let (state, error_code, message) = orphan_settlement(
-        rt.stores().host_store(),
+        rt.stored().stores().host_store(),
         &current,
-        &rt.paths().logs_dir,
+        &rt.base().paths().logs_dir,
         error_code,
         message,
     );
@@ -487,7 +492,11 @@ where
     // evidence now: enriching only the later step cannot amend the outbox.
     let settlement_message = append_run_clauses(
         &message,
-        reconciled_worker_exit_clause(rt.stores().host_store(), &current, &rt.paths().logs_dir),
+        reconciled_worker_exit_clause(
+            rt.stored().stores().host_store(),
+            &current,
+            &rt.base().paths().logs_dir,
+        ),
         rescue_clause.as_deref(),
     );
     let changed = super::conflict::finalize_job_run_with_reservation_cleanup_and_diagnostic(
@@ -514,7 +523,11 @@ where
     // exit the worker's supervisor recorded meanwhile is still named.
     let message = append_run_clauses(
         &message,
-        reconciled_worker_exit_clause(rt.stores().host_store(), &current, &rt.paths().logs_dir),
+        reconciled_worker_exit_clause(
+            rt.stored().stores().host_store(),
+            &current,
+            &rt.base().paths().logs_dir,
+        ),
         rescue_clause.as_deref(),
     );
     let step_started_at = current.started_at.unwrap_or(current.scheduled_at);
@@ -660,7 +673,7 @@ fn orphaned_worker_exit_at(rt: &Stored, run: &JobRun) -> Option<DateTime<Utc>> {
 }
 
 pub(super) fn reconcile_job_run_records_with_pass(
-    rt: &OrbitRuntime,
+    rt: &Run,
     runs: &[JobRun],
     pass: &mut ReconcilePass,
 ) -> Result<usize, OrbitError> {
@@ -674,7 +687,7 @@ pub(super) fn reconcile_job_run_records_with_pass(
 }
 
 pub(super) fn list_reconciled_job_history_backend(
-    rt: &OrbitRuntime,
+    rt: &Run,
     job_id: &str,
     pass: &mut ReconcilePass,
 ) -> Result<Vec<JobRun>, OrbitError> {

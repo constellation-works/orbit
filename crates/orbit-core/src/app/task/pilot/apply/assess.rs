@@ -46,8 +46,7 @@ pub(super) fn assess_with(
     crate::app::task::pilot::note::settle_notes(&mut assessment, context.pilot_notes);
     // A clean model assessment still holds when the text relies on a rejected
     // or archived task. The activity prompt asks for the same entry. The
-    // lookup stays in this function: a new function taking `&OrbitRuntime`
-    // would raise the architecture ratchet.
+    // lookup stays in this function, beside the hold it decides.
     if let Some(current) = pre_current {
         named_step::attach_rejected_named_steps(&mut assessment, current, &|id| {
             let task = match task::get_task(context.runtime.stored(), id) {
@@ -101,7 +100,7 @@ pub(super) fn assess_with(
         task_id,
         &assessment,
         criteria,
-        context.runtime.automation_execution_location(),
+        context.runtime.stored().automation_execution_location(),
     )
     .map_err(refused(task_id, "invalid"))?;
     let post_deploy = post_deploy(
@@ -120,7 +119,7 @@ pub(super) fn assess_with(
         criteria: &current.acceptance_criteria,
         machine: native_machine.as_ref(),
         post_deploy: &post_deploy,
-        owner: context.runtime.automation_execution_location(),
+        owner: context.runtime.stored().automation_execution_location(),
     })
     .map_err(refused(task_id, "invalid"))?;
     let user_facing_ui =

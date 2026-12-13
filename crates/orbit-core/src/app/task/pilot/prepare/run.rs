@@ -9,7 +9,6 @@ use std::path::PathBuf;
 
 use super::exclusion::ExcludedEvidence;
 use super::{exclusion, repilot};
-use crate::OrbitRuntime;
 use crate::app::task::PilotTaskReservation;
 use crate::app::task::pilot::feasibility::FEASIBILITY_RULES;
 use crate::app::task::pilot::input::{bounded_usize, requested_workspace_root, string_array};
@@ -23,6 +22,7 @@ use crate::app::task::pilot::{
     requested_base_branch,
 };
 use crate::app::task::{TaskAutomationPort, TaskDispatchPort};
+use crate::runtime::Run;
 
 const DEFAULT_MAX_PARTITION_SIZE: usize = 5;
 
@@ -71,7 +71,7 @@ type CrewKey = (Option<String>, Option<String>, Option<TaskComplexity>);
 
 /// The call's runtime, action name and input.
 pub(super) struct Request<'a> {
-    pub(super) runtime: &'a OrbitRuntime,
+    pub(super) runtime: &'a Run,
     pub(super) action: &'a str,
     pub(super) input: &'a Value,
 }
@@ -79,7 +79,7 @@ pub(super) struct Request<'a> {
 /// What every phase reads: the request, its claim and source, and the
 /// workspace state read before any selection.
 pub(super) struct Prep<'a> {
-    pub(super) runtime: &'a OrbitRuntime,
+    pub(super) runtime: &'a Run,
     pub(super) action: &'a str,
     pub(super) input: &'a Value,
     pub(super) workspace_root: PathBuf,
@@ -194,7 +194,7 @@ impl<'a> Prep<'a> {
             active_preparations,
             // Shared with delivery admission: the workspace's own ship mode
             // decides whether a task would take the PR route.
-            ship_mode: runtime.automatic_delivery_ship_mode(),
+            ship_mode: runtime.base().automatic_delivery_ship_mode(),
             forge: PrForge::default(),
         })
     }
@@ -305,7 +305,7 @@ impl<'a> Prep<'a> {
             "mode": selection.mode,
             "workspace_path": self.workspace_root,
             // The only machine a `required_machine` finding may name.
-            "owner_machine": self.runtime.automation_execution_location(),
+            "owner_machine": self.runtime.stored().automation_execution_location(),
             // Callable tools of the activity that will implement the task, plus
             // both artifact-attachment paths. Null when that activity cannot be read.
             "implementation_lane": lane.prompt_input(),
@@ -381,11 +381,7 @@ pub(super) struct Reserved {
     pub(super) deferred: Option<Value>,
 }
 
-pub(crate) fn prepare(
-    runtime: &OrbitRuntime,
-    action: &str,
-    input: &Value,
-) -> Result<Value, DispatchError> {
+pub(crate) fn prepare(runtime: &Run, action: &str, input: &Value) -> Result<Value, DispatchError> {
     let prep = Prep::open(Request {
         runtime,
         action,

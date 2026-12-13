@@ -90,7 +90,7 @@ fn kind(notice: &Value) -> &str {
 
 fn set_status(fixture: &Fixture, id: &str, status: TaskStatus) {
     task::update_task_as_human(
-        &fixture.runtime,
+        fixture.runtime.run(),
         id,
         TaskUpdateParams {
             status: Some(status),
@@ -138,7 +138,7 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
         || {
             let fixture = Fixture::new();
             let task = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Watched task".into(),
                     description: "Changes from outside the server.".into(),
@@ -337,7 +337,7 @@ fn active_triage_scan_reads_run_state_once_and_skips_a_bad_checkpoint() {
         || {
             let fixture = Fixture::new();
             let task = task::add_task(
-                &fixture.runtime,
+                fixture.runtime.run(),
                 TaskAddParams {
                     title: "Watched task".into(),
                     description: "Triage reads are batched.".into(),

@@ -16,10 +16,10 @@ use super::candidate::{
 };
 use super::draw::{complexity_crews_key, draw_crew_pool, permitted_candidates, sole_candidate};
 use super::purpose::{activity_fallback_tier, purpose_pool_candidates};
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::CrewCandidate;
 use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
@@ -40,7 +40,7 @@ use crate::unit::crew_pool::HostProviderHold;
 /// the limits have since changed; the caller's allowlist gate still
 /// applies to the frozen crew.
 pub(crate) fn final_recovery_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
 ) -> Result<Crew, OrbitError> {
@@ -89,7 +89,7 @@ pub(crate) fn final_recovery_crew(
 /// [`inspection_activity_candidates`], and its source names the
 /// filter. Any other activity draws from the whole pool.
 pub(crate) fn complexity_pool_activity_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     complexity: TaskComplexity,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
@@ -127,7 +127,7 @@ pub(crate) fn complexity_pool_activity_crew(
 /// that pool. A run that froze its draw under that complexity key before
 /// the purpose existed keeps that crew on resume.
 pub(crate) fn purpose_activity_crew(
-    rt: &OrbitRuntime,
+    rt: &Run,
     input: &Value,
     purpose: CrewPurpose,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
@@ -360,10 +360,7 @@ fn provider_unlimited_candidates(
 /// allowlist. An unreadable pool is not a hold: the draw reports that
 /// configuration problem itself. A pool that still has a crew the hold
 /// does not cover returns `None`, and the draw skips the held crews.
-pub(crate) fn task_pilot_provider_withhold(
-    rt: &OrbitRuntime,
-    now: DateTime<Utc>,
-) -> Option<String> {
+pub(crate) fn task_pilot_provider_withhold(rt: &Run, now: DateTime<Utc>) -> Option<String> {
     let holds = crate::app::port::JobDrain(rt).host_provider_holds(now);
     if holds.is_empty() {
         return None;

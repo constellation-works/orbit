@@ -81,12 +81,13 @@ mod outcomes {
             crate::dispatch_admission::PressureProbe::calm(),
         );
         let crews: Vec<_> = cases.iter().map(|(crew, _)| crew.to_string()).collect();
-        let report = orbit_core::app::agent::vision_probe(&runtime, &crews, 60).unwrap();
+        let report = orbit_core::app::agent::vision_probe(runtime.run(), &crews, 60).unwrap();
         // Reap every substitute before inspecting results or dropping its roots.
         let deadline = Instant::now() + Duration::from_secs(60);
         for row in &report.rows {
-            let run = orbit_core::app::run::show_job_run(&runtime, row.run_id.as_deref().unwrap())
-                .unwrap();
+            let run =
+                orbit_core::app::run::show_job_run(runtime.run(), row.run_id.as_deref().unwrap())
+                    .unwrap();
             while !pipeline_worker_observer_completed(
                 &runtime.paths().repo_root,
                 &run.run_id,
@@ -366,7 +367,7 @@ fn explicit_able_then_incapable_crew_submits_no_probe_run() {
         let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
 
         let error = orbit_core::app::agent::vision_probe(
-            &runtime,
+            runtime.run(),
             &["able".to_string(), "blind".to_string()],
             1,
         )
@@ -380,8 +381,8 @@ fn explicit_able_then_incapable_crew_submits_no_probe_run() {
             "refusal should name the incapable executor and its reason: {message}"
         );
 
-        let runs =
-            orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default()).unwrap();
+        let runs = orbit_core::app::run::list_job_runs(runtime.run(), JobRunListParams::default())
+            .unwrap();
         assert!(
             runs.is_empty(),
             "refused probe submitted {} pipeline run(s) before failing",

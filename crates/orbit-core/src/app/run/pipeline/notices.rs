@@ -13,9 +13,9 @@ use orbit_types::task::TaskPilotState;
 use orbit_types::workflow::ResourceThrottle;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
 use crate::app::run::{JobAutomationPort, JobDrainPort};
 use crate::app::task;
+use crate::runtime::Run;
 
 /// The one line a multi-slot local drain prints at start while the task
 /// pilot is off.
@@ -133,14 +133,14 @@ impl SubmissionNotices {
 }
 
 /// The notices for a submission of `kind` this runtime just accepted.
-pub fn submission_notices(rt: &OrbitRuntime, kind: SubmissionKind) -> SubmissionNotices {
+pub fn submission_notices(rt: &Run, kind: SubmissionKind) -> SubmissionNotices {
     let throttled = match kind {
         SubmissionKind::Ship { explicit } => explicit,
         SubmissionKind::Drain | SubmissionKind::PullDrain => true,
     };
     let on_macos = crate::runtime::host_os(rt.base()) == Some(orbit_types::task::HostOs::Macos);
     let worker_containment_note = on_macos.then(|| {
-        if rt.settings().worker_containment().is_enabled() {
+        if rt.base().settings().worker_containment().is_enabled() {
             "Worker containment: watchdog (1s polling), without kernel enforcement; strict requires kernel containment."
                 .to_string()
         } else {
@@ -152,11 +152,11 @@ pub fn submission_notices(rt: &OrbitRuntime, kind: SubmissionKind) -> Submission
         resource_throttle: throttled
             .then(|| crate::app::port::JobDrain(rt).admission_throttle())
             .flatten(),
-        validation_env_warning: rt.validation_env_preflight_warning(),
+        validation_env_warning: rt.base().validation_env_preflight_warning(),
         host_os_backlog_warning: (kind == SubmissionKind::Drain)
             .then(|| task::host_os_backlog_warning(rt))
             .flatten(),
-        unset_env_pass_warning: rt.unset_env_pass_warning(),
+        unset_env_pass_warning: rt.base().unset_env_pass_warning(),
         unset_crew_env_warning: super::claude_credential::unset_crew_env_warning(rt),
         claude_worker_credential_warning: kind
             .is_drain()
@@ -167,7 +167,7 @@ pub fn submission_notices(rt: &OrbitRuntime, kind: SubmissionKind) -> Submission
             .flatten(),
         required_validation_note: kind
             .is_drain()
-            .then(|| rt.required_validation_note())
+            .then(|| rt.base().required_validation_note())
             .flatten(),
         worker_containment_note,
         task_pilot_off_note: None,

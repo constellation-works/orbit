@@ -30,8 +30,8 @@ use orbit_types::workflow::{
 use serde_json::{Map, Value, json};
 
 use super::owner::{self, GET, PUT, TASK_SHOW, require_claimed_task};
-use crate::OrbitRuntime;
 use crate::app::run::ClaimedLeaf;
+use crate::runtime::Run;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
 /// The before-PR gate's artifacts a claimed leaf's final recovery reads: the
@@ -55,7 +55,7 @@ pub(super) fn is_final_recovery(run: &orbit_engine::PluginBrokerRun) -> bool {
 /// The claimed leaf whose final recovery this run is, while that recovery
 /// is live, or the host's reason why not.
 fn recovering_leaf(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &orbit_engine::PluginBrokerRun,
 ) -> Result<ClaimedLeaf, String> {
     let job_run_id = run
@@ -66,10 +66,7 @@ fn recovering_leaf(
 }
 
 /// The claimed leaf this run belongs to, while it holds its claim.
-fn live_leaf(
-    runtime: &OrbitRuntime,
-    run: &orbit_engine::PluginBrokerRun,
-) -> Result<ClaimedLeaf, String> {
+fn live_leaf(runtime: &Run, run: &orbit_engine::PluginBrokerRun) -> Result<ClaimedLeaf, String> {
     let job_run_id = run
         .job_run_id
         .as_deref()
@@ -90,7 +87,7 @@ fn reason(error: OrbitError) -> String {
 /// so a name that only normalises to a gate artifact is refused rather than
 /// read.
 pub(super) fn execute_review_read(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &orbit_engine::PluginBrokerRun,
     binding: &WorkerInvocation,
     tool: &str,
@@ -114,7 +111,11 @@ pub(super) fn execute_review_read(
             RECOVERY_REVIEW_READS.join("`, `")
         )));
     }
-    runtime.authorize_tool_operation(GET, &session, CapabilityEnforcement::McpSessionOnly)?;
+    runtime.host().authorize_tool_operation(
+        GET,
+        &session,
+        CapabilityEnforcement::McpSessionOnly,
+    )?;
     let mut input = json!({"id": leaf.claim.task_id, "path": path});
     if let Some(model) = object.get("model") {
         input["model"] = model.clone();
@@ -171,7 +172,7 @@ pub(super) fn require_leaf_delivery_run(
 /// so the view is never forwarded. Only the leaf run is readable, named or
 /// defaulted; a final recovery reads it only while that recovery is live.
 pub(super) fn delivery(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     run: &orbit_engine::PluginBrokerRun,
     binding: &WorkerInvocation,
     object: &Map<String, Value>,
@@ -189,7 +190,11 @@ pub(super) fn delivery(
         live_leaf(runtime, run)
     }
     .map_err(|why| super::owner::denied(&why))?;
-    runtime.authorize_tool_operation(TASK_SHOW, &session, CapabilityEnforcement::McpSessionOnly)?;
+    runtime.host().authorize_tool_operation(
+        TASK_SHOW,
+        &session,
+        CapabilityEnforcement::McpSessionOnly,
+    )?;
     let observation = crate::app::run::observe_claimed_leaf_delivery(runtime, &leaf)?;
     serde_json::to_value(observation)
         .map_err(|error| OrbitError::Execution(format!("serialize task delivery: {error}")))

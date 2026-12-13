@@ -10,17 +10,17 @@ use super::report::{
     ExplainSubject, ExplainSubjects, ExplainedDefinition,
 };
 use super::subjects::{Report, SubjectState, subject_tree};
-use crate::OrbitRuntime;
 use crate::app::automation::condition::facts;
 use crate::app::automation::condition::{
     Host, condition_consumer, condition_definition_for, condition_status,
 };
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Explain `definition`: `job:<name>` reports that job's auto-task
 /// steps, anything else one condition definition. Read-only.
 pub fn explain_automation(
-    rt: &OrbitRuntime,
+    rt: &Run,
     definition: &str,
     subject: Option<&str>,
 ) -> Result<AutomationExplain, OrbitError> {
@@ -46,7 +46,7 @@ pub fn explain_automation(
 /// name, or `routine:<name>` / `auto-task:<name>`; `subject` picks the
 /// clause tree's subject. Read-only.
 fn explain_automation_condition(
-    rt: &OrbitRuntime,
+    rt: &Run,
     definition: &str,
     subject: Option<&str>,
 ) -> Result<ConditionExplain, OrbitError> {
@@ -64,6 +64,7 @@ fn explain_automation_condition(
     let now = Utc::now();
     let consumer = condition_consumer(rt.stored(), found.carrier, &found.name)?;
     let state = rt
+        .stored()
         .sqlite_store()?
         .read()
         .and_then(|snapshot| snapshot.condition().state(&consumer))?;

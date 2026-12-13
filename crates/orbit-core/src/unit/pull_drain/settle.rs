@@ -63,9 +63,9 @@ use super::drain::{
     attach_leaf_attribution, leaf_failure_settlement, operator_cancel_release,
     recorded_base_no_longer_red,
 };
-use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::run::{PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::distributed::{PendingPullSettlements, is_owner_transport_failure};
 
@@ -91,11 +91,11 @@ const LEAF_SETTLEMENT_RETRY_DELAYS: [Duration; 3] = [
 /// `Created` admission is left alone: its bind may not have reached the
 /// owner, and the pass that settles it binds first.
 pub(super) fn record_claimed_leaf_settlement(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     diagnostic: Option<(&str, &str)>,
 ) -> Result<Option<LocalPullAdmission>, OrbitError> {
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     let Some(record) = jobs.local_pull_for_run(run_id)? else {
         return Ok(None);
     };
@@ -114,7 +114,7 @@ pub(super) fn record_claimed_leaf_settlement(
         return Ok(Some(record));
     }
     let state = jobs.read_run_state(run_id)?;
-    let repo = &rt.paths().repo_root;
+    let repo = &rt.base().paths().repo_root;
     let settlement = leaf_failure_settlement(&record, &run, diagnostic, state.as_ref(), &|hold| {
         recorded_base_no_longer_red(rt, repo, hold)
     });
@@ -148,7 +148,7 @@ pub(super) fn record_claimed_leaf_settlement(
 /// while a workspace opens and must not wait on the owner, and a cancel
 /// delivers from its own entry point.
 pub(super) fn best_effort_settle_terminal_claimed_leaf(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
     diagnostic: Option<(&str, &str)>,
 ) {
@@ -166,7 +166,7 @@ pub(super) fn best_effort_settle_terminal_claimed_leaf(
             return;
         }
     }
-    if rt.role().claimed_run() == Some(run_id) {
+    if rt.base().role().claimed_run() == Some(run_id) {
         deliver_claimed_leaf_settlement(rt, run_id);
     }
 }
@@ -179,13 +179,13 @@ pub(super) fn best_effort_settle_terminal_claimed_leaf(
 /// Whatever is still pending afterwards stays in the outbox. A settlement
 /// the owner refused is not the worker's to wait on: the owner answered,
 /// and its backoff belongs to the drain and the clock sweep.
-pub(super) fn retry_own_claimed_leaf_settlement(rt: &OrbitRuntime, run_id: &str) {
-    if rt.role().claimed_run() != Some(run_id) {
+pub(super) fn retry_own_claimed_leaf_settlement(rt: &Run, run_id: &str) {
+    if rt.base().role().claimed_run() != Some(run_id) {
         return;
     }
     for delay in LEAF_SETTLEMENT_RETRY_DELAYS {
         let undelivered = matches!(
-            rt.stores().jobs().local_pull_for_run(run_id),
+            rt.stored().stores().jobs().local_pull_for_run(run_id),
             Ok(Some(record)) if record.phase == LocalPullPhase::Settling
                 && record.settlement_refusal.is_none()
         );
@@ -257,12 +257,12 @@ pub(super) fn record_forced_leaf_release(
 /// on whose worker died, so a drain pass records — and then delivers —
 /// their failure instead of waiting on a run nothing will finish. A leaf
 /// whose owner is alive, or cannot be judged, is left alone.
-pub(super) fn reconcile_orphaned_claimed_leaves(rt: &OrbitRuntime, destination: &PullDestination) {
+pub(super) fn reconcile_orphaned_claimed_leaves(rt: &Run, destination: &PullDestination) {
     // Before any admission read, so a cancel persisted on this call is
     // visible to the refill's post-reconciliation read.
     #[cfg(any(test, feature = "test-support"))]
     rt.run_orphan_reconcile_hook();
-    let jobs = rt.stores().jobs();
+    let jobs = rt.stored().stores().jobs();
     let records = match jobs.unsettled_local_pull_admissions() {
         Ok(records) => records,
         Err(error) => {
@@ -308,10 +308,10 @@ pub(super) fn reconcile_orphaned_claimed_leaves(rt: &OrbitRuntime, destination: 
 /// Deliver one leaf's recorded settlement. `None` when the run is not a
 /// claimed leaf or its admission no longer holds a slot.
 pub(super) fn deliver_claimed_leaf_settlement(
-    rt: &OrbitRuntime,
+    rt: &Run,
     run_id: &str,
 ) -> Option<PullSettlementEntry> {
-    let record = match rt.stores().jobs().local_pull_for_run(run_id) {
+    let record = match rt.stored().stores().jobs().local_pull_for_run(run_id) {
         Ok(Some(record)) if record.holds_capacity() => record,
         Ok(_) => return None,
         Err(error) => {
@@ -347,8 +347,13 @@ pub(super) fn deliver_claimed_leaf_settlement(
 ///
 /// Only an operator runs this pass, so a settlement the owner refused is
 /// delivered again at once rather than when its backoff elapses.
-pub(super) fn settle_pending_pulls(rt: &OrbitRuntime) -> Vec<PullSettlementEntry> {
-    match rt.stores().jobs().unsettled_local_pull_admissions() {
+pub(super) fn settle_pending_pulls(rt: &Run) -> Vec<PullSettlementEntry> {
+    match rt
+        .stored()
+        .stores()
+        .jobs()
+        .unsettled_local_pull_admissions()
+    {
         Ok(records) => carry_settlements_for(rt, records, DRAIN_ENDED_CAUSE),
         Err(error) => {
             tracing::warn!(
@@ -373,11 +378,16 @@ pub(super) fn settle_pending_pulls(rt: &OrbitRuntime) -> Vec<PullSettlementEntry
 /// sweep that would deliver the recorded failures runs under the same user
 /// manager whose death took the workers with it. A refused settlement
 /// still waits out its backoff.
-pub fn settle_orphaned_pulls(rt: &OrbitRuntime) -> Vec<PullSettlementEntry> {
-    if rt.is_write_free() {
+pub fn settle_orphaned_pulls(rt: &Run) -> Vec<PullSettlementEntry> {
+    if rt.stored().is_write_free() {
         return Vec::new();
     }
-    let records = match rt.stores().jobs().unsettled_local_pull_admissions() {
+    let records = match rt
+        .stored()
+        .stores()
+        .jobs()
+        .unsettled_local_pull_admissions()
+    {
         Ok(records) => records,
         Err(error) => {
             tracing::warn!(
@@ -456,8 +466,13 @@ pub fn pending_pull_settlements(rt: &Stored) -> Result<PendingPullSettlements, O
 /// drain are gone, such as a forced release the owner was down for, or
 /// the failure of a leaf whose worker died. A workspace that never
 /// pulled reads one empty table.
-pub fn deliver_recorded_pull_settlements(rt: &OrbitRuntime) -> Vec<PullSettlementEntry> {
-    match rt.stores().jobs().unsettled_local_pull_admissions() {
+pub fn deliver_recorded_pull_settlements(rt: &Run) -> Vec<PullSettlementEntry> {
+    match rt
+        .stored()
+        .stores()
+        .jobs()
+        .unsettled_local_pull_admissions()
+    {
         Ok(records) => carry_settlements_scoped(rt, records, "", false, RefusedDelivery::WhenDue),
         Err(error) => {
             tracing::warn!(
@@ -475,7 +490,7 @@ pub fn deliver_recorded_pull_settlements(rt: &OrbitRuntime) -> Vec<PullSettlemen
 /// belong to a drain that is no longer live, or nothing unlaunched is
 /// released. A settlement the owner refused is delivered again at once.
 pub(super) fn carry_settlements_for(
-    rt: &OrbitRuntime,
+    rt: &Run,
     records: Vec<LocalPullAdmission>,
     cause: &str,
 ) -> Vec<PullSettlementEntry> {
@@ -487,7 +502,7 @@ pub(super) fn carry_settlements_for(
 /// `refused_delivery` says whether a refused settlement waits out its
 /// backoff.
 fn carry_settlements_scoped(
-    rt: &OrbitRuntime,
+    rt: &Run,
     records: Vec<LocalPullAdmission>,
     cause: &str,
     may_abandon: bool,
@@ -517,7 +532,7 @@ fn carry_settlements_scoped(
     let claimed_review =
         |run_id: &str| crate::unit::distributed::claimed_review_carry(rt.stored(), run_id);
     let drain = PullDrain {
-        jobs: rt.stores().jobs(),
+        jobs: rt.stored().stores().jobs(),
         peer: peer.as_ref(),
         launcher: launcher.as_ref(),
         refused_delivery,
@@ -599,11 +614,8 @@ fn carry_settlements_scoped(
 /// that either reclaims it or records that there was nothing to reclaim.
 /// `settled_before` names the leaves already settled before this pass
 /// reconciled; only those may be marked clear.
-pub(super) fn reclaim_settled_leaf_build_output(
-    rt: &OrbitRuntime,
-    settled_before: &[String],
-) -> u64 {
-    let jobs = rt.stores().jobs();
+pub(super) fn reclaim_settled_leaf_build_output(rt: &Run, settled_before: &[String]) -> u64 {
+    let jobs = rt.stored().stores().jobs();
     let pending = match jobs.settled_leaf_run_ids_pending_build_reclaim() {
         Ok(pending) => pending,
         Err(error) => {
@@ -623,8 +635,8 @@ pub(super) fn reclaim_settled_leaf_build_output(
         .map(String::as_str)
         .collect::<BTreeSet<_>>();
     // Skip settled history with no output before paying for Git queries.
-    let patterns = rt.settings().worktree_reclaim();
-    let repo_root = &rt.paths().repo_root;
+    let patterns = rt.base().settings().worktree_reclaim();
+    let repo_root = &rt.base().paths().repo_root;
     let mut leaves = Vec::new();
     for leaf in pending {
         let Some(run) = jobs.get_job_run(&leaf).ok().flatten() else {
@@ -633,7 +645,7 @@ pub(super) fn reclaim_settled_leaf_build_output(
         if !run.state.is_terminal() {
             continue;
         }
-        if run_worktree_has_reclaim_output(rt.env(), repo_root, &run, patterns) {
+        if run_worktree_has_reclaim_output(rt.base().env(), repo_root, &run, patterns) {
             leaves.push(leaf);
             continue;
         }

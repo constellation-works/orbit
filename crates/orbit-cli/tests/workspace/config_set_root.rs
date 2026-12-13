@@ -618,7 +618,7 @@ fn config_set_refusals_match_shared_admission_without_writes() {
             orbit_config::ConfigScope::Global
         };
         let expected = orbit_core::app::config::set_key(
-            &runtime,
+            runtime.run(),
             key,
             &typed,
             scope,

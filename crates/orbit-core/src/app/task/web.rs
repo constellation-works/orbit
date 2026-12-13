@@ -11,7 +11,6 @@ use super::{
     DashboardAction, DashboardWrite, Outcome, PageRead, PageSelection, Read, RowRead, RowsRead,
     ScreenedWrite, TaskPageRunReads, TaskPages, TaskRunReadPort,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRiskinessEstimator;
 use crate::app::task::TaskUpdateParams;
@@ -19,6 +18,7 @@ use crate::app::task::{
     DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteResponsePolicy,
     TaskWriteScreen, screened_task_write_response_json, with_task_write_provenance,
 };
+use crate::runtime::Run;
 
 /// What one dashboard write produced, before its answer is rendered.
 enum Applied {
@@ -39,7 +39,7 @@ struct PageRender<'a> {
 /// `Core`'s session holds the operator capability; only an act request's
 /// approval reads it.
 pub(super) fn write(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     write: DashboardWrite,
     operator_session: bool,
 ) -> Result<Outcome, OrbitError> {
@@ -51,7 +51,7 @@ pub(super) fn write(
     } = write;
     let mut provenance = TaskWriteProvenance::new(Some(TaskWriteSurface::Web), caller);
     if !matches!(&action, DashboardAction::Propose(_)) {
-        provenance.actor = Some(Box::new(runtime.local_record_actor()));
+        provenance.actor = Some(Box::new(runtime.host().local_record_actor()));
     }
     let applied = with_task_write_provenance(provenance, || {
         apply(runtime, action, model, operator_session)
@@ -69,7 +69,11 @@ pub(super) fn write(
                 .as_ref()
                 .ok()
                 .and_then(Value::as_object)
-                .and_then(|task| runtime.human_crew(task.get("crew").and_then(Value::as_str)));
+                .and_then(|task| {
+                    runtime
+                        .host()
+                        .human_crew(task.get("crew").and_then(Value::as_str))
+                });
             Outcome::Screened(Box::new(ScreenedWrite {
                 written: *written,
                 document,
@@ -80,7 +84,7 @@ pub(super) fn write(
 }
 
 fn apply(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     action: DashboardAction,
     model: Option<String>,
     operator_session: bool,
@@ -222,7 +226,7 @@ fn apply(
 }
 
 /// One read model of the dashboard.
-pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitError> {
+pub(super) fn read(runtime: &Run, read: Read) -> Result<Outcome, OrbitError> {
     match read {
         Read::Pages {
             select,
@@ -230,7 +234,7 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
             riskiness,
             detail_candidate,
         } => {
-            let workspace_id = runtime.workspace_id()?;
+            let workspace_id = runtime.base().workspace_id()?;
             let selection = (select.0)(&workspace_id)?;
             let render = PageRender {
                 detail: detail.as_deref(),
@@ -289,9 +293,10 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                     Default::default()
                 } else {
                     runtime
+                        .stored()
                         .stores()
                         .tasks()
-                        .observe_task_status_index_for(&runtime.workspace_id()?, &targets)?
+                        .observe_task_status_index_for(&runtime.base().workspace_id()?, &targets)?
                 };
             task::satisfy_completed_archived_dependencies(
                 runtime.stored(),
@@ -311,7 +316,7 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                 .collect::<Result<Vec<_>, _>>()
                 .map(Outcome::Rows)
         }
-        Read::Locks => runtime.task_locks_snapshot().map(Outcome::Answer),
+        Read::Locks => runtime.stored().task_locks_snapshot().map(Outcome::Answer),
         Read::CompletionByComplexity => {
             task::task_completion_by_complexity(runtime.stored()).map(Outcome::Completion)
         }
@@ -326,7 +331,7 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
 
 /// The selected pages, each rendered with what its rows show beside the task.
 fn pages(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     selection: PageSelection,
     render: &PageRender<'_>,
 ) -> Result<Vec<PageRead>, OrbitError> {

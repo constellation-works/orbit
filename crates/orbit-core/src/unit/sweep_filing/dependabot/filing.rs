@@ -24,9 +24,9 @@ use super::duplicates::{
     CodeScanningDeferralChecker, CompletedRepairEnv, code_duplicate_candidate,
     dependabot_duplicate_candidate, duplicate_lookup_error, secret_duplicate_candidate,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{SourceGit, TaskAddParams, TaskAutomationPort};
+use crate::runtime::Run;
 use crate::unit::crew_pool::DEPENDABOT_TAG;
 use crate::unit::sweep_filing::duplicate_tasks::{
     DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
@@ -80,7 +80,7 @@ struct PlannedBundleHold {
 }
 
 struct RuntimeRepairEnv<'a> {
-    runtime: &'a OrbitRuntime,
+    runtime: &'a Run,
     source: Box<dyn SourceGit + 'a>,
 }
 
@@ -125,14 +125,14 @@ impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
 }
 
 pub(crate) fn file_dependabot_alert_tasks(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     file_dependabot_alert_tasks_with_lookup(runtime, input, runtime)
 }
 
 fn file_dependabot_alert_tasks_with_lookup<L>(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     input: &Value,
     lookup: &L,
 ) -> Result<Value, OrbitError>
@@ -270,7 +270,7 @@ where
             // widening still add the real repair site on top of this seed.
             let context_files = seeded_file_selectors(
                 dependabot_seed_paths(&manifest_path, &cluster_alerts),
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
             );
             let params = TaskAddParams {
                 title: dependabot_task_title(&package, &manifest_path),
@@ -420,7 +420,7 @@ where
             snapshot,
             group,
             covered_siblings,
-            repo_root: &runtime.paths().repo_root,
+            repo_root: &runtime.base().paths().repo_root,
         });
         let mut result = json!({
             "family": "code_scanning", "key": group.cause_key,

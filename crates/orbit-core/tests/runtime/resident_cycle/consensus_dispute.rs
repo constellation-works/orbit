@@ -369,7 +369,7 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         let mut election_answer = answer_note;
         election_answer["request_id"] = json!(election_fixture_id);
         fx.append_history(&swing, DECISION_REQUESTED_EVENT, kept_election.to_string());
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        orbit_core::test_support::EngineHost::new(fx.runtime.run())
             .apply_task_automation_update(
                 &swing,
                 orbit_engine::TaskAutomationUpdate {
@@ -438,7 +438,7 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         let history_before = task::get_task_history(peers[1].stored(), &task_id)
             .unwrap()
             .len();
-        let refused = task::reverse_decision_answer(&operator, id, "human:fixture")
+        let refused = task::reverse_decision_answer(operator.run(), id, "human:fixture")
             .unwrap_err()
             .to_string();
         assert!(refused.contains("nothing was changed"), "{refused}");
@@ -486,7 +486,7 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
             .with_operation_id(Some(won.clone()))
             .with_note(Some(note.to_string()))
     };
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &requester,
             orbit_engine::TaskAutomationUpdate {
@@ -565,7 +565,7 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
     // operator can retry once a nameable seat is chosen.
     select_workspace(&mut fx, peers[0].clone());
     let mut lapsed =
-        resident::show_resident_mandate(&fx.runtime, &requester).unwrap()["mandate"].clone();
+        resident::show_resident_mandate(fx.runtime.run(), &requester).unwrap()["mandate"].clone();
     lapsed["deadline"] = json!(Utc::now() - Duration::minutes(1));
     fx.update_task(
         &requester,
@@ -798,7 +798,7 @@ fn action_word_seat_names_are_reachable_on_election_ballots() {
             panel: None,
         }),
     };
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &dispute_mandate,
             orbit_engine::TaskAutomationUpdate {
@@ -1312,7 +1312,7 @@ fn operator_naming_fences_elections_opened_during_naming() {
             .with_operation_id(Some(interrupted.clone()))
             .with_note(Some(note.to_string()))
     };
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    orbit_core::test_support::EngineHost::new(fx.runtime.run())
         .apply_task_automation_update(
             &resting,
             orbit_engine::TaskAutomationUpdate {
@@ -1582,14 +1582,14 @@ fn operator_naming_keeps_elections_when_the_shift_lapses_before_commit() {
 
     // The resting seat's deadline passes between preflight and the lease.
     let mut lapsed =
-        resident::show_resident_mandate(&peers[2], &resting).unwrap()["mandate"].clone();
+        resident::show_resident_mandate(peers[2].run(), &resting).unwrap()["mandate"].clone();
     lapsed["deadline"] = json!(Utc::now() - Duration::seconds(1));
     let (rt, task_id) = (peers[2].clone(), resting.clone());
     refused_lead(
         "resting",
         Box::new(move || {
             task::update_task_as_human(
-                &rt,
+                rt.run(),
                 &task_id,
                 TaskUpdateParams {
                     upsert_artifacts: vec![TaskArtifact::from_text(

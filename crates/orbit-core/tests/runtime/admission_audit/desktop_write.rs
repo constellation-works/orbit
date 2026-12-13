@@ -39,7 +39,7 @@ fn rewrite_receipt(
 fn desktop_redacts_before_receipt_and_preserves_retries() {
     let (_root, runtime) = test_runtime();
     let session = session(false);
-    let snapshot = task::desktop_task_write(&runtime, create("create"), None, None, &session)
+    let snapshot = task::desktop_task_write(runtime.run(), create("create"), None, None, &session)
         .unwrap()
         .snapshot;
     let secret = "abc123def456ghi789SECRETTOKEN";
@@ -51,8 +51,9 @@ fn desktop_redacts_before_receipt_and_preserves_retries() {
             comment: format!("Authorization: Bearer {secret}"),
         },
     };
-    let once = task::desktop_task_write(&runtime, request.clone(), None, None, &session).unwrap();
-    let twice = task::desktop_task_write(&runtime, request, None, None, &session).unwrap();
+    let once =
+        task::desktop_task_write(runtime.run(), request.clone(), None, None, &session).unwrap();
+    let twice = task::desktop_task_write(runtime.run(), request, None, None, &session).unwrap();
     assert!(twice.replayed);
     assert_eq!(once.snapshot.revision, twice.snapshot.revision);
     assert!(
@@ -67,9 +68,10 @@ fn desktop_redacts_before_receipt_and_preserves_retries() {
 fn desktop_legacy_edit_receipt_survives_status_contract_extension() {
     let (_root, runtime) = test_runtime();
     let agent = session(false);
-    let snapshot = task::desktop_task_write(&runtime, create("legacy-create"), None, None, &agent)
-        .unwrap()
-        .snapshot;
+    let snapshot =
+        task::desktop_task_write(runtime.run(), create("legacy-create"), None, None, &agent)
+            .unwrap()
+            .snapshot;
     let old_payload = format!(
         r#"{{"request_id":"legacy-edit","operation":{{"kind":"edit","id":{},"expected_revision":{},"fields":{{"title":"Before upgrade","description":null,"acceptance_criteria":null,"priority":null,"crew":null}}}}}}"#,
         serde_json::to_string(&snapshot.task.id).unwrap(),
@@ -99,9 +101,9 @@ fn desktop_legacy_edit_receipt_survives_status_contract_extension() {
     rewrite_receipt(&runtime, &snapshot.task.id, |row| {
         row.as_object_mut().unwrap().remove("decision");
     });
-    let committed = task::desktop_task_snapshot(&runtime, &snapshot.task.id, &agent).unwrap();
+    let committed = task::desktop_task_snapshot(runtime.run(), &snapshot.task.id, &agent).unwrap();
     let result = task::desktop_task_write(
-        &runtime,
+        runtime.run(),
         DesktopTaskRequest {
             request_id: "legacy-edit".into(),
             operation: DesktopTaskOperation::Edit {
@@ -128,9 +130,10 @@ fn desktop_legacy_edit_receipt_survives_status_contract_extension() {
 fn desktop_typed_receipts_control_runtime_and_store_replay() {
     let (_root, runtime) = test_runtime();
     let agent = session(false);
-    let snapshot = task::desktop_task_write(&runtime, create("typed-create"), None, None, &agent)
-        .unwrap()
-        .snapshot;
+    let snapshot =
+        task::desktop_task_write(runtime.run(), create("typed-create"), None, None, &agent)
+            .unwrap()
+            .snapshot;
     let request = DesktopTaskRequest {
         request_id: "typed-edit".into(),
         operation: DesktopTaskOperation::Edit {
@@ -159,7 +162,7 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
         status: None,
         append_history: Vec::new(),
     };
-    task::desktop_task_write(&runtime, request.clone(), None, None, &agent).unwrap();
+    task::desktop_task_write(runtime.run(), request.clone(), None, None, &agent).unwrap();
     let history = task::get_task_history(runtime.stored(), &snapshot.task.id).unwrap();
     let entry = history
         .iter()
@@ -211,8 +214,9 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
                 _ => unreachable!(),
             }
         });
-        let before = task::desktop_task_snapshot(&runtime, &snapshot.task.id, &agent).unwrap();
-        let core_result = task::desktop_task_write(&runtime, request.clone(), None, None, &agent);
+        let before = task::desktop_task_snapshot(runtime.run(), &snapshot.task.id, &agent).unwrap();
+        let core_result =
+            task::desktop_task_write(runtime.run(), request.clone(), None, None, &agent);
         let store_result = store.apply_desktop_task_mutation(&snapshot.task.id, &params);
         match shape {
             "typed" | "legacy" => {
@@ -253,7 +257,7 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
             }
         }
         assert_eq!(
-            task::desktop_task_snapshot(&runtime, &snapshot.task.id, &agent)
+            task::desktop_task_snapshot(runtime.run(), &snapshot.task.id, &agent)
                 .unwrap()
                 .revision,
             before.revision,
@@ -269,7 +273,7 @@ fn desktop_refuses_resident_records_that_need_redaction() {
     let (_root, runtime) = test_runtime();
     let session = session(false);
     let snapshot = task::desktop_task_write(
-        &runtime,
+        runtime.run(),
         create("resident-redaction-create"),
         None,
         None,
@@ -286,7 +290,7 @@ fn desktop_refuses_resident_records_that_need_redaction() {
     let quote = format!("Authorization: Bearer {secret}");
     let record = json!({"kind": "resident.answer", "quote": quote}).to_string();
     let error = match task::desktop_task_write(
-        &runtime,
+        runtime.run(),
         DesktopTaskRequest {
             request_id: "resident-redaction".into(),
             operation: DesktopTaskOperation::Comment {
@@ -313,7 +317,7 @@ fn desktop_refuses_resident_records_that_need_redaction() {
         comments_before
     );
     assert_eq!(
-        task::desktop_task_snapshot(&runtime, &id, &session)
+        task::desktop_task_snapshot(runtime.run(), &id, &session)
             .unwrap()
             .revision,
         snapshot.revision,
@@ -325,7 +329,7 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
     let (_root, runtime) = test_runtime();
     let agent = session(false);
     let snapshot = task::desktop_task_write(
-        &runtime,
+        runtime.run(),
         create("legacy-resident-create"),
         None,
         None,
@@ -373,8 +377,9 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
         .unwrap();
     let comments = task::get_task_comments(runtime.stored(), &id).unwrap();
     let history = task::get_task_history(runtime.stored(), &id).unwrap();
-    let committed = task::desktop_task_snapshot(&runtime, &id, &agent).unwrap();
-    let replay = task::desktop_task_write(&runtime, request.clone(), None, None, &agent).unwrap();
+    let committed = task::desktop_task_snapshot(runtime.run(), &id, &agent).unwrap();
+    let replay =
+        task::desktop_task_write(runtime.run(), request.clone(), None, None, &agent).unwrap();
     assert!(replay.replayed);
     assert_eq!(replay.snapshot.revision, committed.revision);
     assert_eq!(comments.len(), 1);
@@ -386,7 +391,7 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
         *comment = json!({"kind": "resident.answer", "quote": format!("different Authorization: Bearer {secret}")}).to_string();
     }
     assert!(
-        task::desktop_task_write(&runtime, conflict, None, None, &agent)
+        task::desktop_task_write(runtime.run(), conflict, None, None, &agent)
             .unwrap_err()
             .to_string()
             .contains("different payload")
@@ -394,7 +399,7 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
     let mut fresh = request;
     fresh.request_id = "fresh-resident".into();
     assert!(
-        task::desktop_task_write(&runtime, fresh, None, None, &agent)
+        task::desktop_task_write(runtime.run(), fresh, None, None, &agent)
             .unwrap_err()
             .to_string()
             .contains("sensitive text")
@@ -410,7 +415,7 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
         history.len()
     );
     assert_eq!(
-        task::desktop_task_snapshot(&runtime, &id, &agent)
+        task::desktop_task_snapshot(runtime.run(), &id, &agent)
             .unwrap()
             .revision,
         committed.revision
@@ -430,7 +435,7 @@ fn desktop_tool_write_audit_records_target_task() {
     let (_root, runtime) = test_runtime();
     let workspace = runtime.paths().repo_root.display().to_string();
     let call = |name: &str, input: Value| {
-        orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
+        orbit_core::test_support::EngineHost::new(runtime.run()).run_tool_with_context(
             name,
             input,
             ToolContext {

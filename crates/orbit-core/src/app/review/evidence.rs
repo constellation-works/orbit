@@ -25,11 +25,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::cargo_target::CargoOwners;
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort};
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Repository-owned scheduling wrapper prefixes that execute their trailing
@@ -976,10 +976,7 @@ pub(crate) fn hold_is_current(
 /// This schedules another review; it never converts incomplete into accept.
 /// A blocked owner-question hold requeues only once that decision is answered
 /// and the host evidence is recorded [ORB-29978].
-pub(crate) fn resume_evidence_hold(
-    runtime: &OrbitRuntime,
-    task_id: &str,
-) -> Result<(), OrbitError> {
+pub(crate) fn resume_evidence_hold(runtime: &Run, task_id: &str) -> Result<(), OrbitError> {
     let task = task::get_task(runtime.stored(), task_id)?;
     if task.status == TaskStatus::Blocked {
         // Evidence that arrives while the decision is open leaves the task
@@ -1031,8 +1028,8 @@ pub(crate) fn resume_evidence_hold(
         let Some(hold) = evidence_hold(runtime.stored(), task_id)? else {
             return Ok(());
         };
-        runtime.with_mutation(|| {
-            let updated = runtime.stores().task_records().update(
+        runtime.base().with_mutation(|| {
+            let updated = runtime.stored().stores().task_records().update(
                 task_id,
                 TaskRecordUpdateParams {
                     actor: "system".into(),
@@ -1071,7 +1068,7 @@ pub(crate) fn resume_evidence_hold(
             &certificate,
             &hold.requirements,
             &CargoOwners::at(
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
                 &certificate.final_candidate.tree,
             ),
         )
@@ -1093,8 +1090,8 @@ pub(crate) fn resume_evidence_hold(
     } else {
         "queued for fresh review"
     };
-    runtime.with_mutation(|| {
-        let updated = runtime.stores().task_records().update(
+    runtime.base().with_mutation(|| {
+        let updated = runtime.stored().stores().task_records().update(
             task_id,
             TaskRecordUpdateParams {
                 actor: "system".into(),

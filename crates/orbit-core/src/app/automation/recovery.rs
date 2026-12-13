@@ -14,8 +14,8 @@ use orbit_types::workflow::AutoTaskDefinition;
 use orbit_types::workflow::automation::recovery::{RecoveryPreview, RecoveryRequest};
 
 use super::ownership;
-use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::runtime::Run;
 
 /// Preview or apply a recovery for one delivery auto-task.
 ///
@@ -23,7 +23,7 @@ use crate::app::automation::source::Source;
 /// commits exactly one audited checkpoint. Either way the returned document
 /// reports the stalled identity, the retained debt and the frozen obligations.
 pub(crate) fn recover_auto_task(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     request: &RecoveryRequest,
     now: DateTime<Utc>,
@@ -34,16 +34,16 @@ pub(crate) fn recover_auto_task(
     // The repository the debt was observed in is a compatibility fact, so it is
     // read from the configured branch rather than the executor's HEAD.
     let source = Source::new(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().execution_env_policy().process_env(),
     );
     let (repository, _) = source
         .head(&trigger.branch)
         .map_err(automation_error_to_orbit)?;
 
     let consumer = super::consumer_key(runtime.stored(), "auto-task", &definition.name)?;
-    let by = runtime.actor().resolve_write_label(None, None)?;
-    let store = runtime.sqlite_store()?;
+    let by = runtime.base().actor().resolve_write_label(None, None)?;
+    let store = runtime.stored().sqlite_store()?;
     let state = store
         .read()
         .and_then(|snapshot| snapshot.automation().state(&consumer))?;
@@ -105,7 +105,9 @@ pub(crate) fn recover_auto_task(
         return recovery::preview(&store, &operation).map_err(automation_error_to_orbit);
     }
 
-    runtime.ensure_coordination_task_write_permitted()?;
+    runtime
+        .stored()
+        .ensure_coordination_task_write_permitted()?;
 
     if let Some(replay) = &operation.replay {
         ensure_replay_head(&source, &trigger.branch, &replay.record.captured_head)?;

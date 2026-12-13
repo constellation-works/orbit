@@ -257,7 +257,8 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     )
     .unwrap();
     let now = Utc::now();
-    let baseline = run_auto_task_scheduler_at(&runtime, now, SchedulerOptions::default()).unwrap();
+    let baseline =
+        run_auto_task_scheduler_at(runtime.run(), now, SchedulerOptions::default()).unwrap();
     assert!(baseline.errors.is_empty(), "{baseline:?}");
     assert_eq!(baseline.reports.len(), 1);
     assert_eq!(baseline.reports[0].action, "baselined");
@@ -269,7 +270,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     );
 
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Full QA decision".into(),
             task_type: Some(TaskType::Chore),
@@ -289,7 +290,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
         Some(task.id.clone())
     );
     task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -308,10 +309,10 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     // Later completed coordinator and area chores have no cursor. If either
     // shadows the roll-up, the probe becomes unknown and would mint again.
     let coordinator =
-        orbit_core::app::auto_task::auto_task_mint(&runtime, &definition.name).unwrap();
+        orbit_core::app::auto_task::auto_task_mint(runtime.run(), &definition.name).unwrap();
     complete(&runtime, &coordinator.id);
     let area = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Synthetic QA area".into(),
             task_type: Some(TaskType::Chore),
@@ -325,7 +326,8 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
         area.created_at > task.created_at,
         "the shadowing control must be newer"
     );
-    let outcome = run_auto_task_scheduler_at(&runtime, due, SchedulerOptions::default()).unwrap();
+    let outcome =
+        run_auto_task_scheduler_at(runtime.run(), due, SchedulerOptions::default()).unwrap();
     assert!(outcome.errors.is_empty(), "{outcome:?}");
     assert_eq!(outcome.reports.len(), 1);
     assert_eq!(outcome.reports[0].action, "skipped", "{outcome:?}");
@@ -365,7 +367,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     // A symbolic cursor can resolve to the current tip just like the valid
     // SHA above. It must be treated as inconclusive so the next tick mints.
     let symbolic_cursor = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Sweep with a symbolic cursor".into(),
             task_type: Some(TaskType::Chore),
@@ -375,7 +377,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     )
     .unwrap();
     task::update_task_with_identity(
-        &runtime,
+        runtime.run(),
         &symbolic_cursor.id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -396,7 +398,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     complete(&runtime, &symbolic_cursor.id);
 
     let next_tick = run_auto_task_scheduler_at(
-        &runtime,
+        runtime.run(),
         due + Duration::minutes(1),
         SchedulerOptions::default(),
     )
@@ -447,7 +449,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 fn complete(runtime: &OrbitRuntime, id: &str) {
     task::force_update_task_with_identity(
-        runtime,
+        runtime.run(),
         id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
@@ -464,7 +466,7 @@ fn scheduler_report(
     now: chrono::DateTime<Utc>,
 ) -> orbit_core::app::auto_task::AutoTaskFireReport {
     let mut outcome =
-        run_auto_task_scheduler_at(runtime, now, SchedulerOptions { dry_run: true }).unwrap();
+        run_auto_task_scheduler_at(runtime.run(), now, SchedulerOptions { dry_run: true }).unwrap();
     assert!(outcome.errors.is_empty(), "{outcome:?}");
     assert_eq!(outcome.reports.len(), 1, "{outcome:?}");
     outcome.reports.remove(0)
@@ -477,7 +479,7 @@ fn ac_specificity_messages(criteria: &[String]) -> Vec<String> {
     let runtime = orbit_core::composition::in_memory()
         .unwrap_or_else(|error| panic!("build in-memory runtime: {error}"));
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Lint a shipped auto-task template".into(),
             acceptance_criteria: criteria.to_vec(),

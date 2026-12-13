@@ -37,7 +37,11 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
         ));
     }
     let runtime = core.runtime();
-    let cpu_source = runtime.resource_throttle_settings().cpu_source.to_string();
+    let cpu_source = runtime
+        .base()
+        .resource_throttle_settings()
+        .cpu_source
+        .to_string();
     let mut run = |requested: bool,
                    repair: &dyn Fn() -> Result<Repaired, OrbitError>|
      -> Result<(), OrbitError> {
@@ -55,21 +59,24 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
             .map(Repaired::StateDirectoryPermissions)
     })?;
     run(repairs.stale_locks, &|| {
-        super::remove_stale_lock_files(runtime.paths()).map(Repaired::StaleLocks)
+        super::remove_stale_lock_files(runtime.base().paths()).map(Repaired::StaleLocks)
     })?;
     run(repairs.stale_task_locks, &|| {
         crate::app::run::release_stale_task_reservations(runtime.stored())
             .map(Repaired::StaleTaskLocks)
     })?;
     run(repairs.graph, &|| {
-        super::remove_retired_graph_state(&runtime.local_root(), &runtime.shared_root())
-            .map(Repaired::Graph)
+        super::remove_retired_graph_state(
+            &runtime.base().local_root(),
+            &runtime.base().shared_root(),
+        )
+        .map(Repaired::Graph)
     })?;
     run(repairs.stale_artifacts, &|| {
         super::remove_stale_definition_artifacts(runtime.base()).map(Repaired::StaleArtifacts)
     })?;
     run(repairs.orphan_task_stores, &|| {
-        host.remove_unclaimed_task_stores(&runtime.global_root())
+        host.remove_unclaimed_task_stores(&runtime.base().global_root())
             .map(Repaired::OrphanTaskStores)
     })?;
     run(repairs.automation_pins, &|| {
@@ -108,7 +115,7 @@ pub(super) fn admission_receipts(core: &Core, compact: bool) -> Result<Outcome, 
 /// fresh Bubblewrap probe when any uses it, and the provider-limit rows.
 pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
     let runtime = core.runtime();
-    let defs = runtime.list_executor_defs()?;
+    let defs = runtime.stored().list_executor_defs()?;
     // One fresh user-scoped probe for this diagnostic. The configured executor
     // mode alone does not establish that the host can create the namespace.
     let linux_probe = defs
@@ -127,7 +134,7 @@ pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
             let launcher = def
                 .command
                 .as_deref()
-                .and_then(|program| runtime.locate_provider_launcher(program));
+                .and_then(|program| runtime.base().locate_provider_launcher(program));
             let telemetry = super::provider_telemetry::classify_tool_telemetry(&def);
             (def, launcher, telemetry)
         })
@@ -143,6 +150,7 @@ pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
 pub(super) fn fs_access(core: &Core, profile: &str, path: &str) -> Result<Outcome, OrbitError> {
     let def = core
         .runtime()
+        .stored()
         .get_policy_def(DEFAULT_POLICY_NAME)?
         .ok_or_else(|| {
             OrbitError::InvalidInput(format!("policy not found: {DEFAULT_POLICY_NAME}"))

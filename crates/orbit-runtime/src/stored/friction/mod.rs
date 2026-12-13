@@ -8,10 +8,14 @@ mod workspace;
 use chrono::Utc;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::RegisteredTaskResolution;
+use orbit_store::contract::TaskChangeStamp;
 use orbit_store::contract::{FrictionRehomeOutcome, FrictionRehomeParams, FrictionUpdateParams};
 use orbit_store::migrate::friction::prepare_workspace_frictions;
 use orbit_types::record::FrictionStatus;
+use orbit_types::task::Task;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use crate::RuntimeKernel;
 use crate::base::Base;
@@ -25,14 +29,37 @@ pub use reference::{
 };
 pub use workspace::WorkspaceFrictions;
 
+/// The completed tasks the friction rates were last computed from, with the
+/// change stamps that say whether they still hold.
+pub struct TaskSnapshot {
+    /// Every task's change stamp as the index last returned them.
+    pub raw_stamps: Arc<Vec<TaskChangeStamp>>,
+    /// The stamps of the completed tasks, ordered by id.
+    pub stamps: Vec<TaskChangeStamp>,
+    /// The completed tasks' metadata.
+    pub tasks: Arc<Vec<Task>>,
+    /// Completed tasks counted by family.
+    pub tasks_done_by_family: Arc<BTreeMap<String, u64>>,
+}
+
+/// Where a long-lived server keeps its [`TaskSnapshot`] between reads. Clones
+/// of one runtime share it.
+pub type TaskSnapshotCache = Arc<Mutex<Option<TaskSnapshot>>>;
+
 impl RuntimeKernel {
+    /// Keep the friction rates' completed-task snapshot between reads, as a
+    /// long-lived server does.
+    pub fn with_friction_task_cache(mut self) -> Self {
+        self.stored_mut().keep_friction_task_cache();
+        self
+    }
+
     pub fn ensure_local_friction_resolution_permitted(&self, id: &str) -> Result<(), OrbitError> {
         self.stored().ensure_local_friction_resolution_permitted(id)
     }
 
-    /// Workspace tag names and descriptions used to advertise friction inputs.
     pub fn friction_tag_taxonomy(&self) -> Result<Vec<(String, String)>, OrbitError> {
-        store_for(self.stored())?.tag_taxonomy()
+        self.stored().friction_tag_taxonomy()
     }
 
     pub fn ensure_friction_task_exists(&self, task_id: &str) -> Result<(), OrbitError> {
@@ -130,6 +157,11 @@ impl Stored {
             store.update_with_applicability(id, edits, applicability)?;
         }
         store.rehome(id, params)
+    }
+
+    /// Workspace tag names and descriptions used to advertise friction inputs.
+    pub fn friction_tag_taxonomy(&self) -> Result<Vec<(String, String)>, OrbitError> {
+        store_for(self)?.tag_taxonomy()
     }
 
     /// Resolve the workspace a friction moves into, refusing a target this

@@ -310,7 +310,10 @@ impl App for ToolApp {
                 session,
             } => Outcome::DryRun(
                 crate::adapter::command::run_tool_dry_run_with_session_context(
-                    runtime, &name, &input, session,
+                    runtime.host(),
+                    &name,
+                    &input,
+                    session,
                 )?,
             ),
             Command::Run {
@@ -367,36 +370,33 @@ pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
 
 fn cli_workspace_binding(core: &Core) -> CliWorkspaceBinding {
     let runtime = core.runtime();
-    let (machine_id, machine_name) = match runtime.automation_execution_location() {
+    let (machine_id, machine_name) = match runtime.stored().automation_execution_location() {
         Some(location) => (location.machine_id.clone(), location.machine_name.clone()),
         None => (LOCAL_MACHINE_ID_FALLBACK.to_string(), None),
     };
-    let registered_workspace = match runtime.opened_registered_workspace() {
+    let registered_workspace = match runtime.base().opened_registered_workspace() {
         Some(opened) => opened.map(|(id, name)| (id.to_owned(), name.to_owned())),
         None => orbit_registry::workspace_registry::load_registry_from(
-            &orbit_registry::workspace_registry::registry_path_for(&runtime.global_root()),
+            &orbit_registry::workspace_registry::registry_path_for(&runtime.base().global_root()),
         )
         .ok()
         .and_then(|registry| {
             orbit_registry::workspace_registry::find_workspace_by_path(
                 &registry,
-                &runtime.paths().repo_root,
+                &runtime.base().paths().repo_root,
             )
             .map(|workspace| (workspace.id.clone(), workspace.name.clone()))
         }),
     };
     CliWorkspaceBinding {
-        global_root: runtime.global_root(),
-        repo_root: runtime.paths().repo_root.clone(),
-        workspace_id: runtime.workspace_id(),
+        global_root: runtime.base().global_root(),
+        repo_root: runtime.base().paths().repo_root.clone(),
+        workspace_id: runtime.base().workspace_id(),
         machine_id,
         machine_name,
-        is_remote_claimed_owner: runtime
-            .run()
-            .claim_owner()
-            .is_some_and(|owner| owner.is_remote()),
+        is_remote_claimed_owner: runtime.claim_owner().is_some_and(|owner| owner.is_remote()),
         registered_workspace,
-        composition_snapshot: runtime.composition_snapshot_arc(),
+        composition_snapshot: runtime.base().composition_snapshot_arc(),
     }
 }
 

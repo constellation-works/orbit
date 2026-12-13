@@ -24,7 +24,7 @@ fn an_unreadable_requeue_count_refuses_the_requeue_and_records_nothing() {
     }
     let (root, runtime) = test_runtime();
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Requeue under an unreadable count".to_string(),
             description: "Exercise the requeue bound.".to_string(),
@@ -35,7 +35,7 @@ fn an_unreadable_requeue_count_refuses_the_requeue_and_records_nothing() {
     )
     .expect("add task");
     let task = task::update_task(
-        &runtime,
+        runtime.run(),
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
@@ -59,7 +59,7 @@ fn an_unreadable_requeue_count_refuses_the_requeue_and_records_nothing() {
     crate::app::task::final_recovery::requeue_count::FAIL_REQUEUE_COUNT_READ
         .with(|fail| fail.set(true));
     let error = apply_final_recovery(
-        &runtime,
+        runtime.run(),
         &request,
         Some(&json!({"decision": "requeue", "reason": "the host is back"})),
     )

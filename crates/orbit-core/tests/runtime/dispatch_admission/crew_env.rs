@@ -36,7 +36,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     );
     let (_root, mut runtime, _) = configured_runtime(&config, &["src/fixture.rs"]);
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Crew env readiness fixture".into(),
             description: "Reproduce the unset-source admission incident".into(),
@@ -208,7 +208,7 @@ hard_complexity_crews = ["sol"]
     );
     let (_root, runtime, _) = configured_runtime(&config, &["src/fixture.rs"]);
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Same-family unset crew fixture".into(),
             description: "Two pool members share one unset crew family".into(),
@@ -288,7 +288,7 @@ model = "fixture-credits"
     };
     let (_root, runtime, _) = configured_runtime(&config(""), &["src/fixture.rs"]);
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Refreshed crew env fixture".into(),
             description: "Crew env requirements change while the runtime stays open".into(),
@@ -354,7 +354,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     );
     let (_root, mut runtime, _) = configured_runtime(&config, &["src/fixture.rs"]);
     let task = task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Different readiness launcher".into(),
             description: "Observer holds a source the live drain lacks".into(),
@@ -426,7 +426,7 @@ impl orbit_tools::DrainOwnerTransport for CredentialOwnerProbe {
     fn call(&self, _selector: &str, name: &str, input: Value) -> Result<Value, OrbitError> {
         assert_eq!(name, "orbit.drain.probe");
         self.calls.fetch_add(1, Ordering::SeqCst);
-        orbit_core::test_support::EngineHost::new(&self.owner).run_tool_with_context(
+        orbit_core::test_support::EngineHost::new(self.owner.run()).run_tool_with_context(
             name,
             input,
             ToolContext {
@@ -501,7 +501,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         let submit = |runtime: &OrbitRuntime, names: &[String], pull: bool| {
             if pull {
                 orbit_core::unit::distributed::submit_workspace_pull_run(
-                    runtime,
+                    runtime.run(),
                     orbit_core::unit::distributed::WorkspacePullRequest {
                         selector: "credential-owner/ws_review_option",
                         for_seconds: Some(60),
@@ -512,7 +512,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
                 )
             } else {
                 orbit_core::app::run::submit_workspace_auto_run(
-                    runtime,
+                    runtime.run(),
                     orbit_core::app::run::AutoDrainRequest {
                         for_seconds: Some(60),
                         max_active_leaf_runs: Some(1),
@@ -536,7 +536,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
             assert!(error.to_string().contains(SOURCE), "{error}");
             assert!(
-                orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default())
+                orbit_core::app::run::list_job_runs(runtime.run(), JobRunListParams::default())
                     .unwrap()
                     .is_empty()
             );
@@ -565,7 +565,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
                     other => panic!("expected admission without launching a worker: {other:?}"),
                 }
                 let runs = orbit_core::app::run::list_job_runs(
-                    runtime,
+                    runtime.run(),
                     JobRunListParams {
                         job_id: Some(
                             if pull {
@@ -660,7 +660,7 @@ model = "fixture-beta"
     )
     .unwrap();
     task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Quota window exclusion fixture".into(),
             description: "Reproduce a provider quota window excluding pool crews".into(),
@@ -746,7 +746,7 @@ model = "fixture-beta"
 "#;
     let (_root, runtime, _) = configured_runtime(config, &["src/fixture.rs"]);
     task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Operator allowlist restriction fixture".into(),
             description: "Reproduce an operator --allow-crew window leaving pool crews out".into(),
@@ -852,7 +852,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     );
     let (_root, runtime, _) = configured_runtime(&config, &["src/fixture.rs"]);
     task::add_task(
-        &runtime,
+        runtime.run(),
         TaskAddParams {
             title: "Missing credential under an allowlist window fixture".into(),
             description: "Reproduce a missing source on a permitted crew beside an operator window"

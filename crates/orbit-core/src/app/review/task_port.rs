@@ -17,17 +17,17 @@ use super::{
     recover_claim_as_operator, resident_recovery_target, revoke_handoff_as_operator,
     task_review_projection,
 };
-use crate::OrbitRuntime;
 use crate::app::port::ReviewLandingDispatch;
 use crate::app::task;
 use crate::app::task::{
     HandoffLandingReview, OwnerQuestionEvidence, TaskReviewPort, ToolCall, ToolCaller,
 };
 use crate::app::task::{HandoffPullRequest, parse_task_status};
+use crate::runtime::Run;
 
 /// Review's implementation of the task-owned [`TaskReviewPort`], bound in
 /// `app::port`.
-pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+pub(crate) struct TaskPort<'a>(pub(crate) &'a Run);
 
 impl TaskReviewPort for TaskPort<'_> {
     fn reset_review(&self, input: &Value) -> Result<Value, OrbitError> {
@@ -83,13 +83,16 @@ impl TaskReviewPort for TaskPort<'_> {
             let reason = input.required_string("reason")?;
             let request_key = input.required_string("request_key")?;
             resident_recovery_target(status)?;
-            runtime.ensure_coordination_task_write_permitted()?;
+            runtime
+                .stored()
+                .ensure_coordination_task_write_permitted()?;
             let claim =
                 current_claim(task::resolve_execution_claims(runtime.stored())?, &claim_id)?;
-            let host =
-                ClaimingHostRun::of(&claim, runtime.automation_machine_identity(), |run_id| {
-                    runtime.stores().jobs().get_job_run(run_id)
-                })?;
+            let host = ClaimingHostRun::of(
+                &claim,
+                runtime.stored().automation_machine_identity(),
+                |run_id| runtime.stored().stores().jobs().get_job_run(run_id),
+            )?;
             let liveness = abandoned_claim_evidence(&claim, host, chrono::Utc::now())?;
             // The liveness verdict holds for this snapshot only: the store
             // refuses the recovery if the claim recorded an event since.
@@ -107,17 +110,19 @@ impl TaskReviewPort for TaskPort<'_> {
             Ok((response, Some(claim.claim.task_id)))
         } else {
             if orbit_common::governance::authorization::agent_context_declared(
-                runtime.execution_env_policy().process_env(),
+                runtime.base().execution_env_policy().process_env(),
             ) {
                 return Err(OrbitError::CapabilityDenied(
                     "managed agents cannot recover claims".into(),
                 ));
             }
             let authority = runtime
+                .stored()
                 .admit_operator_operation("orbit.task.recover_claim", caller.session_context)?;
-            let actor = authority
-                .remote_caller_machine_id
-                .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
+            let actor = authority.remote_caller_machine_id.map_or_else(
+                || runtime.base().actor().resolve_write_label(None, None),
+                Ok,
+            )?;
             let claim_id = input.required_string("claim_id")?;
             let expected_phase = input.required_string("expected_phase")?;
             let status_raw = input.required_string("status")?;
@@ -151,19 +156,21 @@ impl TaskReviewPort for TaskPort<'_> {
     ) -> Result<(Value, Option<String>), OrbitError> {
         let runtime = self.0;
         if orbit_common::governance::authorization::agent_context_declared(
-            runtime.execution_env_policy().process_env(),
+            runtime.base().execution_env_policy().process_env(),
         ) {
             return Err(OrbitError::CapabilityDenied(
                 "managed agents cannot retry owner handoffs".into(),
             ));
         }
-        let authority =
-            runtime.admit_operator_operation("orbit.task.retry_handoff", caller.session_context)?;
-        let actor = authority
-            .remote_caller_machine_id
-            .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
+        let authority = runtime
+            .stored()
+            .admit_operator_operation("orbit.task.retry_handoff", caller.session_context)?;
+        let actor = authority.remote_caller_machine_id.map_or_else(
+            || runtime.base().actor().resolve_write_label(None, None),
+            Ok,
+        )?;
         let workspace = input.required_string("workspace")?;
-        let owner = runtime.workspace_id()?;
+        let owner = runtime.base().workspace_id()?;
         // The host adapter has selected the runtime. Direct runtime tool
         // callers must also explicitly name this partition or checkout.
         if workspace != owner
@@ -171,7 +178,7 @@ impl TaskReviewPort for TaskPort<'_> {
                 .canonicalize()
                 .ok()
                 .as_deref()
-                != Some(runtime.paths().repo_root.as_path())
+                != Some(runtime.base().paths().repo_root.as_path())
         {
             return Err(OrbitError::CapabilityDenied(
                 "retry must name this owner workspace explicitly".into(),
@@ -195,17 +202,19 @@ impl TaskReviewPort for TaskPort<'_> {
     ) -> Result<(Value, Option<String>), OrbitError> {
         let runtime = self.0;
         if orbit_common::governance::authorization::agent_context_declared(
-            runtime.execution_env_policy().process_env(),
+            runtime.base().execution_env_policy().process_env(),
         ) {
             return Err(OrbitError::CapabilityDenied(
                 "managed agents cannot revoke handoff authority".into(),
             ));
         }
         let authority = runtime
+            .stored()
             .admit_operator_operation("orbit.task.revoke_handoff", caller.session_context)?;
-        let actor = authority
-            .remote_caller_machine_id
-            .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
+        let actor = authority.remote_caller_machine_id.map_or_else(
+            || runtime.base().actor().resolve_write_label(None, None),
+            Ok,
+        )?;
         let handoff_id = input.required_string("handoff_id")?;
         let expected = ExpectedCandidate {
             candidate_commit: input.required_string("expected_candidate_commit")?,
@@ -375,7 +384,7 @@ impl TaskReviewPort for TaskPort<'_> {
         }
         if let Some(owner) = task.job_run_id.as_deref()
             && owner != hold.run_id
-            && (!self.0.task_run_is_local(&task)
+            && (!self.0.stored().task_run_is_local(&task)
                 || !super::resumes_owner(self.0.stored(), &hold.run_id, owner)?)
         {
             return Ok(OwnerQuestionEvidence::Absent);

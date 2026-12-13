@@ -13,10 +13,10 @@ use orbit_types::workflow::{AutoTaskDefinition, JobRunState};
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
-use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
 use crate::app::task;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::run_input::recorded_task_ids;
 
@@ -27,7 +27,7 @@ const REVIEW_WITHOUT_EXECUTION_SUMMARY: &str = "review_closed_without_execution_
 const RECEIPT_LIMIT: usize = 100;
 
 pub(crate) fn mint(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     definition: &AutoTaskDefinition,
     attempt: &BatchAttempt,
 ) -> Result<String, OrbitError> {
@@ -86,7 +86,7 @@ pub(crate) fn mint(
 
 /// The admitted task's outcome as settlement sees it.
 pub(crate) fn outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &Source<'_>,
     attempt: &BatchAttempt,
 ) -> Result<ActionOutcome, AutomationError> {
@@ -97,7 +97,7 @@ pub(crate) fn outcome(
 /// this is the evidence alone, which lets delivery derive a summary from
 /// coverage the batch would otherwise accept.
 fn task_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &Source<'_>,
     attempt: &BatchAttempt,
     settling: bool,
@@ -239,15 +239,15 @@ pub(crate) fn blocked_by_failed_run(history: &[TaskHistoryEntry], run_id: &str) 
 /// requires the agent's own execution summary, which this does not, so a
 /// summary derived from this evidence still leaves the batch owed.
 pub(crate) fn accepted_action_coverage(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<CoverageEvidence>, OrbitError> {
-    let Some(machine) = runtime.automation_machine_identity() else {
+    let Some(machine) = runtime.stored().automation_machine_identity() else {
         return Ok(None);
     };
-    let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
-    let store = runtime.sqlite_store()?;
+    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
+    let store = runtime.stored().sqlite_store()?;
     let result = crate::app::automation::for_each_workspace_consumer_state(
         &prefix,
         |after, limit| {
@@ -288,13 +288,13 @@ pub(crate) fn accepted_action_coverage(
 /// Bytes settlement would accept for `attempt` now. Unverifiable evidence is
 /// not acceptance, so a deferral here is `None`, never an error.
 fn validated_evidence(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     attempt: &BatchAttempt,
     now: DateTime<Utc>,
 ) -> Result<Option<Vec<u8>>, OrbitError> {
     let source = Source::read_only(
-        &runtime.paths().repo_root,
-        runtime.execution_env_policy().process_env(),
+        &runtime.base().paths().repo_root,
+        runtime.base().execution_env_policy().process_env(),
     );
     let facts = match task_outcome(runtime, &source, attempt, false) {
         Ok(ActionOutcome::Evidence(facts)) => facts,
@@ -330,7 +330,7 @@ pub(crate) fn action_id(
 }
 
 pub(crate) fn job_outcome(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     source: &Source<'_>,
     attempt: &BatchAttempt,
 ) -> Result<ActionOutcome, AutomationError> {
@@ -431,7 +431,7 @@ fn agent_summary_missing(task: &Task) -> bool {
 /// Store-authored witness proves, or `None` when the witness does not bind
 /// those bytes to this task's assigned run.
 fn evidence_owner(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     artifact_digest: &str,
 ) -> Result<Option<String>, AutomationError> {
@@ -456,7 +456,7 @@ fn evidence_owner(
     }
 
     // A follower's run is not in this store; only a claimed witness proves it.
-    if !runtime.task_run_is_local(task) {
+    if !runtime.stored().task_run_is_local(task) {
         return Ok(None);
     }
     let run = crate::app::run::show_job_run(runtime, &submission.run_id)?;
@@ -632,14 +632,14 @@ pub(crate) fn superseded_delivery_attempt(
 /// authenticates it: `task.job_run_id` names `run_id`, the run is local to this
 /// store, and its recorded input names `task.id`.
 pub(crate) fn is_task_own_orbit_run(
-    runtime: &OrbitRuntime,
+    runtime: &Run,
     task: &Task,
     run_id: Option<&str>,
 ) -> Result<bool, OrbitError> {
     let Some(run_id) = run_id.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(false);
     };
-    if task.job_run_id.as_deref() != Some(run_id) || !runtime.task_run_is_local(task) {
+    if task.job_run_id.as_deref() != Some(run_id) || !runtime.stored().task_run_is_local(task) {
         return Ok(false);
     }
     let run = match crate::app::run::show_job_run(runtime, run_id) {

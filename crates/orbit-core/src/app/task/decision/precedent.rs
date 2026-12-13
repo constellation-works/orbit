@@ -21,13 +21,13 @@ use super::rules::{
     corpus_content_digest, decision_document_slug, match_auto_decision_rule, parse_decision_rules,
     set_rule_auto_in_markdown,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::base_revision::{list_blob_paths_at, read_blob_at};
 use crate::runtime::Base;
+use crate::runtime::Run;
 
 const CORPUS_REL: &str = "docs/agents/corpus";
 
@@ -39,7 +39,7 @@ const CORPUS_REL: &str = "docs/agents/corpus";
 /// integration revision (see `workspace_base_revision`). An uncommitted
 /// or unmerged rule cannot answer a request.
 pub(crate) fn auto_answer_from_precedent(
-    rt: &OrbitRuntime,
+    rt: &Run,
     task_status: TaskStatus,
     request: &DecisionRequest,
 ) -> Result<DecisionRequest, OrbitError> {
@@ -133,7 +133,7 @@ pub(crate) fn auto_answer_from_precedent(
     let entry = TaskHistoryEntry::new(now, PRECEDENT_ACTOR, DECISION_ANSWERED_EVENT)
         .with_note(serde_json::to_string(&resolution).ok())
         .with_operation_id(Some(request.id.clone()));
-    rt.stores().task_records().update(
+    rt.stored().stores().task_records().update(
         &request.task_id,
         TaskRecordUpdateParams {
             actor: PRECEDENT_ACTOR.to_string(),
@@ -159,7 +159,7 @@ pub(crate) fn auto_answer_from_precedent(
 /// incumbent when it split or timed out is refused too: nothing was
 /// answered, so nothing is written.
 pub fn reverse_decision_answer(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request_id: &str,
     actor_label: &str,
 ) -> Result<DecisionRequest, OrbitError> {
@@ -173,7 +173,8 @@ pub fn reverse_decision_answer(
     let located = super::listing::get_decision_request(rt, request_id)?.ok_or_else(not_found)?;
     let task_id = located.task_id.clone();
     let mut reopened = None;
-    rt.stores()
+    rt.stored()
+        .stores()
         .tasks()
         .with_task_write_lock(&task_id, &mut || {
             let request = super::query::get_task_decision_requests(rt, &task_id)?
@@ -200,7 +201,7 @@ pub fn reverse_decision_answer(
 /// restore the status it recorded and append the re-open event as
 /// `actor_label`. The caller holds the task write lock.
 pub(super) fn reopen_automation_answer(
-    rt: &OrbitRuntime,
+    rt: &Run,
     request: &DecisionRequest,
     actor_label: &str,
 ) -> Result<(), OrbitError> {
@@ -281,7 +282,7 @@ pub(super) fn reopen_automation_answer(
     )
     .with_note(Some(json!({"request_id": request_id}).to_string()))
     .with_operation_id(Some(request_id.to_string()));
-    rt.stores().task_records().update(
+    rt.stored().stores().task_records().update(
         task_id,
         TaskRecordUpdateParams {
             actor: actor_label.to_string(),
