@@ -147,12 +147,19 @@ pub(super) fn undelivered_reasons(
 
 pub(super) fn verdict(
     horizon_reached: bool,
+    concluded: bool,
     mismatch: bool,
     undelivered: &[String],
     started: bool,
     primary: Option<&ReadoutMetric>,
     guardrails: &[GuardrailReadout],
 ) -> Verdict {
+    // Conclusion ends enrollment permanently, so a concluded experiment is
+    // judged on its collected sample even when neither the sample nor the
+    // time horizon was reached. The reported horizon covers conclusion, and
+    // an early conclusion is named in the verdict reasons.
+    let concluded_early = concluded && !horizon_reached;
+    let horizon_reached = horizon_reached || concluded;
     let make =
         |state: &'static str, arm: Option<String>, label: String, reasons: Vec<String>| Verdict {
             state,
@@ -180,7 +187,7 @@ pub(super) fn verdict(
     if !undelivered.is_empty() {
         return make("withheld", None, "no verdict".into(), undelivered.to_vec());
     }
-    if !started || !horizon_reached {
+    if (!started && !concluded) || !horizon_reached {
         return make(
             "collecting",
             None,
@@ -188,12 +195,22 @@ pub(super) fn verdict(
             vec!["not every arm has reached min_sample and max_days has not passed".into()],
         );
     }
+    let early_conclusion = concluded_early.then(|| {
+        "the experiment concluded before every arm reached min_sample and before max_days passed; the verdict is read on the collected sample"
+            .to_string()
+    });
+    let with_early = |mut reasons: Vec<String>| {
+        if let Some(reason) = &early_conclusion {
+            reasons.insert(0, reason.clone());
+        }
+        reasons
+    };
     let Some(primary) = primary else {
         return make(
             "inconclusive",
             None,
             "inconclusive".into(),
-            vec!["the primary metric is not measured".into()],
+            with_early(vec!["the primary metric is not measured".into()]),
         );
     };
     let higher = primary.better == "higher";
@@ -250,12 +267,22 @@ pub(super) fn verdict(
             "winner",
             Some((*arm).to_string()),
             format!("winner {arm}"),
-            reasons,
+            with_early(reasons),
         );
     }
     if inconclusive {
-        make("inconclusive", None, "inconclusive".into(), reasons)
+        make(
+            "inconclusive",
+            None,
+            "inconclusive".into(),
+            with_early(reasons),
+        )
     } else {
-        make("no_difference", None, "no difference".into(), reasons)
+        make(
+            "no_difference",
+            None,
+            "no difference".into(),
+            with_early(reasons),
+        )
     }
 }

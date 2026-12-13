@@ -408,8 +408,12 @@ fn build_readout(
             });
         }
     }
+    let concluded = record.experiment.status == "concluded";
     let horizon_reached = verdict::horizon_reached(record, primary, horizon_at, now);
-    let undelivered = verdict::undelivered_reasons(&arms, min_delivered_rate, horizon_reached);
+    // Conclusion ends enrollment permanently: judge the collected sample
+    // even when neither the sample nor the time horizon was reached.
+    let effective_horizon = horizon_reached || concluded;
+    let undelivered = verdict::undelivered_reasons(&arms, min_delivered_rate, effective_horizon);
     for reason in &undelivered {
         warnings.push(ReadoutWarning {
             kind: "undelivered",
@@ -420,6 +424,7 @@ fn build_readout(
     }
     let verdict = verdict::verdict(
         horizon_reached,
+        concluded,
         sample_ratio.mismatch,
         &undelivered,
         started_at.is_some(),

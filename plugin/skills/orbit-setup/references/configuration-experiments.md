@@ -170,6 +170,7 @@ Verify with `orbit experiment list [--status <status>]`, `orbit experiment show
 <id-or-name>` (arms and event log) and `orbit experiment readout <id-or-name>
 [--metric <name>]` (per-arm outcomes and intervals throughout, computed from
 recorded assignments and work records; verdict `collecting` until the horizon,
+except a concluded experiment, which is judged on its collected sample,
 `withheld` when a sample-ratio or treatment-delivery check fails).
 
 The dashboard's **Analytics › Experiments** page lists experiments with per-arm
