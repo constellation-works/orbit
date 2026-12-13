@@ -395,3 +395,123 @@ fn a_changed_explicit_expiry_on_a_repost_applies_and_an_unchanged_repeat_stays_s
         );
     }
 }
+
+/// A decision whose application failed makes reconciliation replace the warn's
+/// body with intervention guidance. A later cycle that repeats the same ask and
+/// expiry stays suppressed, so the guidance, expiry, revision and reports
+/// stand; a changed expiry still applies.
+#[test]
+fn a_repeat_after_a_failed_application_intervention_stays_suppressed() {
+    use orbit_types::task::{
+        DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding,
+        DecisionGate, DecisionRequest,
+    };
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::warn_recheck::a_repeat_after_a_failed_application_intervention_stays_suppressed",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (context, mandate) = fx.watched_mandate("Recover a held delivery");
+    let holder = fx.task("Review delivery failed");
+    let mut answer = DecisionAnswer::plain("1", "Proceed", "Requeue delivery");
+    answer.acts.push(
+        serde_json::from_value(json!({
+            "kind":"orbit", "tool":"orbit.task.recover", "input":{"id":context},
+            "reason":"Requeue delivery", "digest":"digest"
+        }))
+        .unwrap(),
+    );
+    let request = DecisionRequest::new(
+        holder.clone(),
+        DecisionGate::ActRequest,
+        vec![answer],
+        DecisionBinding::for_task(&task::get_task(fx.runtime.stored(), &holder).unwrap(), None),
+        "agent_request".into(),
+        Utc::now(),
+    );
+    fx.append_history(
+        &holder,
+        DECISION_REQUESTED_EVENT,
+        serde_json::to_string(&request).unwrap(),
+    );
+    let key = format!("{}warn:failed", resident_notice_key_prefix(&mandate));
+    let title = "Review delivery failed";
+    let start = Utc::now();
+    let post = |hours: i64, expiry: Value| {
+        let mut input = json!({
+            "kind": "warn", "title": title, "dedupe_key": key,
+            "body": "Requeue the delivery.",
+            "evidence": [
+                {"type": "decision", "value": request.id},
+                {"type": "task", "value": context}
+            ]
+        });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(expiry.as_object().unwrap().clone());
+        orbit_core::test_support::with_notice_post_time(start + Duration::hours(hours), || {
+            fx.agent_call("orbit.notice.post", input).unwrap()
+        })
+    };
+    let mut first = None;
+    cycle(&fx, &mandate, 1, |_| {
+        first = Some(post(0, json!({"expires_in_hours": 12})));
+        vec![(key.clone(), title.to_string())]
+    });
+    let first = first.unwrap();
+    let id = first["notice"]["id"].clone();
+    fx.operator_call(
+        "orbit.resident.control",
+        json!({"task_id":mandate,"action":"pause","reason":"Operator handoff"}),
+    );
+    fx.append_history(
+        &holder,
+        DECISION_ANSWERED_EVENT,
+        json!({"request_id":request.id, "answer_id":"1", "answered_by":"human",
+            "answered_at":Utc::now(),
+            "act_apply":{"rows":[{"tool":"orbit.task.recover","digest":"digest",
+                "state":"failed","finished_at":Utc::now()}]}})
+        .to_string(),
+    );
+    orbit_core::app::notice::run_notice_closure_tick(&fx.runtime).unwrap();
+    let shown = fx.operator_call("orbit.notice.show", json!({"id":id}));
+    let intervened = shown["notice"].clone();
+    assert_eq!(intervened["revision"], 2, "{shown}");
+    let guidance = intervened["body"].as_str().unwrap().to_string();
+    assert!(guidance.contains("failed"), "{shown}");
+    fx.operator_call(
+        "orbit.resident.control",
+        json!({"task_id": mandate, "action": "resume", "reason": "Inspect remaining asks"}),
+    );
+
+    // A new cycle an hour later repeats the original ask and expiry.
+    let mut repeat = None;
+    cycle(&fx, &mandate, 2, |_| {
+        repeat = Some(post(1, json!({"expires_in_hours": 12})));
+        vec![(key.clone(), title.to_string())]
+    });
+    let repeat = repeat.unwrap();
+    let notice = &repeat["notice"];
+    assert_eq!(notice["body"], json!(guidance), "{repeat}");
+    assert_eq!(notice["revision"], intervened["revision"], "{repeat}");
+    assert_eq!(notice["reports"], intervened["reports"], "{repeat}");
+    assert_eq!(notice["expires_at"], intervened["expires_at"], "{repeat}");
+    assert_eq!(notice["updated_at"], intervened["updated_at"], "{repeat}");
+
+    // A changed expiry still applies afterwards.
+    let mut changed = None;
+    cycle(&fx, &mandate, 3, |_| {
+        changed = Some(post(2, json!({"expires_in_hours": 3})));
+        vec![(key.clone(), title.to_string())]
+    });
+    let changed = changed.unwrap();
+    let expires: DateTime<Utc> =
+        serde_json::from_value(changed["notice"]["expires_at"].clone()).unwrap();
+    let wanted = start + Duration::hours(5);
+    assert!(
+        (expires - wanted).num_milliseconds().abs() < 1000,
+        "expires {expires}, wanted {wanted}: {changed}"
+    );
+}

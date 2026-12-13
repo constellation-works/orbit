@@ -176,6 +176,19 @@ fn record_intervention(
         update.body = body;
         update.updated_at = at;
         update.revision = update.revision.saturating_add(1);
+        // The event keeps the standing post's request fingerprint and expiry
+        // request: a later repeat of that ask is judged against them, so the
+        // intervention must not read as a changed expiry.
+        let mut event_detail = notices
+            .list_latest_events(&row.workspace_id)?
+            .into_iter()
+            .find(|event| event.notice_id == row.id)
+            .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.detail_json).ok())
+            .filter(serde_json::Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        event_detail["revision"] = update.revision.into();
+        event_detail["decision"] = detail["decision"].clone();
+        event_detail["application"] = detail["application"].clone();
         if !notices.replace_open(&notice_row(&update)?, row.revision)? {
             return Ok(false);
         }
@@ -187,7 +200,7 @@ fn record_intervention(
             poster_class: AuthorClass::System.as_str().into(),
             poster_crew: None,
             poster_task_id: None,
-            detail_json: detail.to_string(),
+            detail_json: event_detail.to_string(),
         })?;
         Ok(true)
     })?;
