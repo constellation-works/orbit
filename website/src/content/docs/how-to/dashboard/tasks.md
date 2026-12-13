@@ -179,7 +179,7 @@ A decision whose options carry commands for Orbit to run shows each one whole be
 
 An open decision on a task is a card with a note field and one button per option, listing the recommended option first. Clicking an option shows its consequence, asks you to confirm, and records the answer with your note, like `orbit decision answer`. A refused answer changes nothing and shows the code and message across refreshes until dismissed or expired.
 
-Open revision-bound decisions on `proposed` or `review` tasks appear as their own card in task detail. A blocked task's [final-recovery decision](/how-to/continuous-delivery/#7-recover-from-a-failed-delivery) sits in its block callout, and a pilot-warning decision sits in the pilot-hold callout unless a revision-bound card is present. Every other open decision lists under **Decision needed**; see [Decision channels](/how-to/decision-channels/#decisions-an-agent-raises-on-a-human-task).
+Open revision-bound decisions on `proposed` or `review` tasks appear as their own card in task detail. A blocked task's [final-recovery decision](/how-to/continuous-delivery/#7-recover-from-a-failed-delivery) sits in its block callout, and a pilot-warning decision sits in the pilot-hold callout unless a revision-bound card is present. Every other open decision lists under **Decision needed**; see [Decision channels](/how-to/decision-channels/#decisions-and-acts-an-agent-raises).
 
 ### If a task action is refused
 
