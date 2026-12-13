@@ -4,14 +4,19 @@
 use chrono::{DateTime, Utc};
 use orbit_store::contract::{AgentExecutionRecord, InvocationAccountingFact};
 use orbit_types::identity::ReasoningEffort;
-use orbit_types::task::{TaskComplexity, TaskStatus};
+use orbit_types::task::{
+    DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,
+    TaskComplexity, TaskStatus,
+};
 use orbit_types::telemetry::AgentExecutionIdentity;
 use orbit_types::workflow::ReviewVerdict;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use crate::app::agent::fact::{Attempt, Finding, FindingState, RejectOutcome, Review, TaskFacts};
+use crate::app::agent::fact::{
+    Attempt, Finding, FindingState, RegressionLink, RejectOutcome, Review, TaskFacts,
+};
 use crate::app::agent::role::pilots::{Graded, grade_all};
 use crate::app::agent::{
     AgentFacts, AgentQuery, AgentRole, ExecutionMode, agent_scorecard, attribution,
@@ -592,6 +597,70 @@ fn reviewer_ranks_are_dense_over_ranked_rows() {
     let small = model_row(&payload, "r-small");
     assert!(small["rank"].is_null(), "below-support rows stay unranked");
     assert_eq!(small["below_support"], json!(true));
+}
+
+#[test]
+fn reviewer_miss_lookback_leaves_settled_reviews_in_a_30d_window() {
+    let now = Utc::now();
+    let settled_at = now - chrono::Duration::days(20);
+    let recent_at = now - chrono::Duration::days(2);
+    let mut settled = minimal_task("settled-review", settled_at);
+    let mut settled_review = review_of("settled-review", None, settled_at, ReviewVerdict::Accept);
+    settled_review.reviewer.crew = Some("review-crew".into());
+    settled_review.reviewer.model = Some("review-model".into());
+    settled.reviews.push(settled_review);
+
+    let mut recent = minimal_task("recent-review", recent_at);
+    let mut recent_review = review_of("recent-review", None, recent_at, ReviewVerdict::Accept);
+    recent_review.reviewer.crew = Some("review-crew".into());
+    recent_review.reviewer.model = Some("review-model".into());
+    recent.reviews.push(recent_review);
+
+    let regression = RegressionLink {
+        culprit: "recent-review".into(),
+        regressing: "reviewer-lookback-regression".into(),
+        at: now - chrono::Duration::hours(12),
+        classification: RegressionClassification {
+            nature: RegressionNature::BrokeExisting,
+            escape: RegressionEscape::ReviewMissed,
+            severity: DefectSeverity::Medium,
+            severity_source: SeveritySource::Filer,
+            sites: Vec::new(),
+        },
+    };
+    let mut facts = scan_tasks(now, vec![settled, recent]);
+    let (charges, _) = attribution::attribute(&facts.tasks, std::slice::from_ref(&regression), &[]);
+    facts.charges = charges;
+    facts.regressions.push(regression);
+
+    let scorecard_30d = agent_scorecard(
+        &facts,
+        AgentRole::Reviewers,
+        &AgentQuery::parse(Some("30d"), Some(1)).unwrap(),
+        Duration::ZERO,
+    );
+    let mixed = model_row(&scorecard_30d, "review-model");
+    assert_eq!(mixed["units"], json!(2), "{scorecard_30d}");
+    assert_eq!(mixed["provisional"], json!(1), "{scorecard_30d}");
+    assert!(mixed["counts"]["missed_regressions"].as_f64().unwrap() > 0.0);
+    assert!(mixed["per_100"]["missed_regressions"].is_number());
+
+    let scorecard_7d = agent_scorecard(
+        &facts,
+        AgentRole::Reviewers,
+        &AgentQuery::parse(Some("7d"), Some(1)).unwrap(),
+        Duration::ZERO,
+    );
+    let all_provisional = model_row(&scorecard_7d, "review-model");
+    assert_eq!(all_provisional["units"], json!(1), "{scorecard_7d}");
+    assert_eq!(all_provisional["provisional"], json!(1), "{scorecard_7d}");
+    assert!(
+        all_provisional["counts"]["missed_regressions"]
+            .as_f64()
+            .unwrap()
+            > 0.0
+    );
+    assert!(all_provisional["per_100"]["missed_regressions"].is_number());
 }
 
 fn pilot_run(run_id: &str, model: &str, activity_id: &str) -> PilotRun {
