@@ -27,6 +27,7 @@ import { fetchTurns, isCurrentTurnsPayload, turnsModel, turnsQuery, turnsTools, 
 import { diffModel, diffQuery, diffTools, diffView, fetchDiff, isCurrentDiffPayload } from './metrics-diff.js';
 import { fetchFriction, frictionModel, frictionQuery, frictionTools, frictionView, isCurrentFrictionPayload } from './metrics-friction.js';
 import { metricsPanelRows } from './metrics-panels.js';
+import { recordRoutedHref } from './router.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -403,7 +404,8 @@ function activeCountView() {
 function pickCountView(mode) {
   view.countViews[view.trend] = mode;
   view.hover = null;
-  window.history.replaceState(null, "", countViewHash(window.location.hash, view.trend, mode));
+  window.history.replaceState(window.history.state, "", countViewHash(window.location.hash, view.trend, mode));
+  recordRoutedHref();
   rerender();
 }
 

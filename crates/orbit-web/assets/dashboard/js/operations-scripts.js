@@ -17,10 +17,14 @@ const STATE_LABELS = {
 const short = digest => (digest ? String(digest).slice(0, 12) : "-");
 const scriptDiffOpen = new Map();
 const scriptDiffScroll = new Map();
-// Disclosure state and the rail count belong to the workspace that was read.
+const pendingGrants = new Set();
+let lastScriptsPayload = null;
+// Disclosure state, pending grants and the rail count belong to the workspace that was read.
 registerOperationsReset(() => {
   scriptDiffOpen.clear();
   scriptDiffScroll.clear();
+  pendingGrants.clear();
+  lastScriptsPayload = null;
   setRailSubtabCount("rail-count-ops-scripts", "");
 });
 
@@ -66,33 +70,39 @@ function diffBlock(script) {
 
 function grantButton(payload, script) {
   if (script.state === "granted" || !script.current_digest || script.state === "orphaned") return null;
+  const grantKey = `${script.name}:${script.current_digest}`;
   const button = el("button", { class: "operation-button", type: "button", text: `Grant ${short(script.current_digest)}` });
   const reason = actionReason(payload, "grant");
   if (reason) {
     button.disabled = true;
     return explainUnavailable(button, reason);
   }
+  if (pendingGrants.has(grantKey)) button.disabled = true;
   button.addEventListener("click", async () => {
-    button.disabled = true;
+    if (pendingGrants.has(grantKey)) return;
     // Pin the host and workspace the operator reviewed: the request stays
     // bound to this visit even when the operator switches scope mid-flight,
     // and a late reply never paints or refreshes another visit (A→B→A is a
     // new visit, so returning to the same id is still stale).
     const visit = captureWorkspaceVisit();
+    pendingGrants.add(grantKey);
+    button.disabled = true;
     const grantPath = `/api/scripts/${encodeURIComponent(script.name)}/grant`;
     const grantBody = { digest: script.current_digest };
     try {
       await requestJson(grantPath, "POST", grantBody, visit);
     } catch (error) {
+      if (visit.isCurrent()) pendingGrants.delete(grantKey);
       if (!visit.isCurrent() || error?.code === "stale_workspace_visit") return;
-      button.disabled = false;
+      if (button.isConnected) button.disabled = false;
+      else if (lastScriptsPayload) renderScripts(lastScriptsPayload);
       feedback("script-operation-feedback", "error", `Grant refused: ${error.message || error}`);
       return;
     }
     if (!visit.isCurrent()) return;
     feedback("script-operation-feedback", "success", `Granted ${script.name} at ${short(script.current_digest)}.`);
     try {
-      await fetchAndRenderScripts();
+      await fetchAndRenderScripts({ beforeRender: () => { if (visit.isCurrent()) pendingGrants.delete(grantKey); } });
     } catch (error) {
       // A successful grant followed by a failed readback keeps the grant
       // outcome: the refresh failure is a separate warning, not a refusal,
@@ -143,6 +153,7 @@ function renderScripts(payload) {
   const body = document.getElementById("scripts-body");
   const count = document.getElementById("scripts-count");
   if (!body) return;
+  lastScriptsPayload = payload;
   const scripts = payload?.scripts || [];
   const pending = scripts.filter(script => script.state !== "granted").length;
   if (count) count.textContent = String(scripts.length);
@@ -155,6 +166,9 @@ function renderScripts(payload) {
   for (const script of scripts) body.append(scriptCard(payload, script));
 }
 
-export async function fetchAndRenderScripts() {
-  await requestPanel("scripts-body", "scripts", () => fetchJson("/api/scripts"), renderScripts, "scripts-count");
+export async function fetchAndRenderScripts({ beforeRender = null } = {}) {
+  await requestPanel("scripts-body", "scripts", () => fetchJson("/api/scripts"), payload => {
+    beforeRender?.();
+    renderScripts(payload);
+  }, "scripts-count");
 }

@@ -852,7 +852,10 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
     const token = ++operationsState.aggregateFleetToken;
     const revision = getWorkspaceRevision();
     const guard = () => generation === drainScopeGeneration && token === operationsState.aggregateFleetToken && revision === getWorkspaceRevision() && !selectedWorkspace();
-    return requestPanel("auto-drain-body", `aggregate:${aggregateDrainHost || "owner"}:${aggregateDrainWorkspace || "none"}`, async () => {
+    // Key the panel by drainScopeGeneration rather than the lazily-resolved
+    // default host/workspace, so resolving defaults on the first paint does
+    // not look like a scope change and blank the card on the next 30 s poll.
+    return requestPanel("auto-drain-body", `aggregate:${generation}`, async () => {
       const fleet = await loadFleetSnapshot({ refreshWhenStale: true });
       if (!guard()) return null;
       const options = aggregateWorkspaceOptions(fleet);

@@ -180,7 +180,7 @@ function autoDrainDurationControl(payload, form) {
       const label = valid ? `${hours}h` : autoDrainHostForm().duration;
       form.start.textContent = `${payload.capacity?.drain_phase === "draining" ? "Start another" : "Start"} ${label} window`;
     }
-    if (form.start) form.start.disabled = autoDrainStartBlocked(payload);
+    if (form.start) form.start.disabled = autoDrainStartBlocked(payload, form);
   };
   // Store the raw text so a readiness repaint between keystrokes restores
   // what was typed ("1" on the way to "15"), not a normalized "<n>h" form.
@@ -253,18 +253,24 @@ function autoDrainConcurrencyControl(payload, form) {
   problem.setAttribute("role", "alert");
   problem.hidden = true;
   form.problem = problem;
+  form.concurrencyInput = input;
   input.setAttribute("aria-describedby", problem.id);
   // Typing does not rebuild the card (that would drop the caret), so the field,
   // its message and the Start button are brought in line by hand.
   form.syncConcurrency = () => {
-    const valid = autoDrainConcurrencyValid();
+    const valid = !input.validity?.badInput && autoDrainConcurrencyValid();
     input.setAttribute("aria-invalid", valid ? "false" : "true");
     problem.textContent = valid ? "" : AUTO_DRAIN_CONCURRENCY_PROBLEM;
     problem.hidden = valid;
-    if (form.start) form.start.disabled = autoDrainStartBlocked(payload);
+    if (form.start) form.start.disabled = autoDrainStartBlocked(payload, form);
   };
   input.addEventListener("input", () => {
-    autoDrainHostForm().concurrency = input.value.trim();
+    // Invalid text in <input type="number"> (such as "--" or "e") reports
+    // value === "" with validity.badInput === true; keep the stored value
+    // intact so it does not validate as blank/default.
+    if (!input.validity?.badInput) {
+      autoDrainHostForm().concurrency = input.value.trim();
+    }
     form.syncConcurrency();
   });
   const step = (delta, name) => {
@@ -406,13 +412,14 @@ function autoDrainStartRefusal(payload) {
 
 // Why Start is off, in one place so typing in the concurrency field can
 // re-evaluate it without a rebuild.
-function autoDrainStartBlocked(payload) {
+function autoDrainStartBlocked(payload, form = null) {
   const reasons = autoDrainControlReasons(payload);
   return autoDrainControlScope(payload)?.isCurrent() === false
     || Boolean(reasons.submit || autoDrainStartRefusal(payload))
     || pendingOperations.has(autoDrainOperationKey(payload, "start"))
     || !autoDrainDurationValid()
     || !autoDrainConcurrencyValid()
+    || Boolean(form?.concurrencyInput?.validity?.badInput)
     || (autoDrainHostForm().complete && Boolean(reasons.complete))
     || (autoDrainHostForm().approveProposed && Boolean(reasons.approve))
     || (autoDrainHostForm().autoFix && Boolean(reasons.autoFix))
@@ -432,13 +439,13 @@ function autoDrainStartButton(payload, form) {
   });
   button.type = "button";
   button.dataset.drainFocus = "start";
-  button.disabled = autoDrainStartBlocked(payload);
+  button.disabled = autoDrainStartBlocked(payload, form);
   form.start = button;
   form.syncDuration?.();
   form.syncConcurrency?.();
   button.addEventListener("click", async () => {
     const visit = autoDrainControlVisit(payload);
-    if (!visit.isCurrent() || autoDrainStartBlocked(payload)) return;
+    if (!visit.isCurrent() || autoDrainStartBlocked(payload, form)) return;
     const workspace = autoDrainControlWorkspace(payload);
     const checkout = drainCheckout(payload, workspace?.id);
     const counts = autoDrainCounts(payload);

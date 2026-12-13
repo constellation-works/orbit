@@ -431,6 +431,7 @@ function autoTaskDeleteConfirm(definition) {
       try {
         await fetchAndRenderAutoTasks();
       } catch (refreshError) {
+        if (!selection.current()) return;
         feedback("auto-task-operation-feedback", "error", `${result.message || "Deleted."} Refresh failed: ${refreshError.message}`);
         if (operationsState.lastAutoTasks) renderAutoTasks(operationsState.lastAutoTasks, { force: true });
       }

@@ -364,7 +364,7 @@ async function enableFromDiagnostic(plugin, scope, button) {
   let failure = null;
   try {
     await postJson(`/api/plugins/${encodeURIComponent(plugin.name)}/enable`, { scope });
-    onRefreshRequested();
+    if (enableOriginates(request)) await onRefreshRequested();
   } catch (error) {
     failure = error?.message || String(error);
   }

@@ -4,7 +4,7 @@
 // painted by friction-detail.js.
 
 import {
-  el, enableRovingRows, fetchJson, formatAge, formatBigInt, formatDateTime, getClockZone,
+  captureWorkspaceVisit, el, enableRovingRows, fetchJson, formatAge, formatBigInt, formatDateTime, getClockZone,
   getHost, getWorkspace, getWorkspaceRevision, hostWriteRefusal, isAggregateView, makeRowDisclosure, onWorkspaceChange,
   onWorkspaceNamesChange, positiveIntParam, renderPanelPlaceholder, requestPanel, syncNodes, truncate,
   workspaceCatalogEntries, workspaceDisplayName,
@@ -54,6 +54,9 @@ let frictionAddressNote = "";
 // friction that does not exist; the next selection or filter change lifts it.
 let pendingFrictionId = null;
 let frictionNoDefault = false;
+// Bumped on every address change, visit reset, and fetch start so an older
+// same-workspace fetch cannot settle or clear a newer navigation's pending id.
+let frictionFetchSeq = 0;
 
 // Supplied by app.js through initFrictions:
 //   isKnowledgeTab()    the Knowledge tab is on screen
@@ -180,6 +183,7 @@ function frictionIsAddressed(item) {
 
 /// Select the friction an address names. An unusable id selects nothing.
 export function setFrictionSelection(value) {
+  frictionFetchSeq += 1;
   const id = parseFrictionId(value);
   pendingFrictionId = id;
   addressedFrictionId = id;
@@ -239,17 +243,17 @@ function frictionVisitCurrent(id, revision) {
 // matches several visible reports, leaves nothing selected and says why.
 // A reply for a visit that has ended is dropped: it must not set the addressed
 // record, or the note, on the visit now on screen.
-async function resolveAddressedFriction() {
-  if (!addressedFrictionId || isAggregateView()) return;
+async function resolveAddressedFriction(visit, fetchSeq) {
+  if (!addressedFrictionId || !visit.isCurrent() || isAggregateView()) return;
   const id = addressedFrictionId;
-  const revision = getWorkspaceRevision();
+  const current = () => frictionVisitCurrent(id, visit.revision) && fetchSeq === frictionFetchSeq;
   try {
-    const record = await fetchJson(`/api/frictions/${encodeURIComponent(id)}`);
-    if (!frictionVisitCurrent(id, revision)) return;
+    const record = await fetchJson(`/api/frictions/${encodeURIComponent(id)}`, { visit });
+    if (!current()) return;
     addressedFriction = record && typeof record === "object" ? record : null;
     frictionAddressNote = "";
   } catch (error) {
-    if (!frictionVisitCurrent(id, revision)) return;
+    if (!current()) return;
     addressedFriction = null;
     frictionAddressNote = error?.message || "";
   }
@@ -627,6 +631,7 @@ function resetFrictionsForVisit() {
   frictionSeenWorkspace = workspace;
   if (!hostChanged && !workspaceChanged) return;
 
+  frictionFetchSeq += 1;
   const dropAddress = frictionVisitStarted;
   frictionOrigin = "";
   frictionAppliesTo = "";
@@ -689,12 +694,14 @@ function showFrictionAggregate() {
 
 // Fetch each status in bounded batches, retaining the exact filtered list for
 // both the total and local paging. The endpoint does not return a filtered total.
-async function fetchFrictionBatches(params) {
+async function fetchFrictionBatches(params, visit, stillCurrent) {
   const items = [];
   const tags = new Set();
   while (true) {
+    if (!visit.isCurrent() || isAggregateView() || !stillCurrent()) break;
     params.set("offset", String(items.length));
-    const payload = await fetchJson(`/api/frictions?${params.toString()}`);
+    const payload = await fetchJson(`/api/frictions?${params.toString()}`, { visit });
+    if (!visit.isCurrent() || isAggregateView() || !stillCurrent()) break;
     const batch = Array.isArray(payload?.items) ? payload.items : [];
     items.push(...batch);
     for (const tag of (Array.isArray(payload?.tags) ? payload.tags : [])) tags.add(tag);
@@ -709,30 +716,35 @@ export async function fetchAndRenderFrictions() {
     return;
   }
   frictionVisitStarted = true;
-  const revision = getWorkspaceRevision();
-  await resolveAddressedFriction();
-  // The address read can outlive the visit. Applying it would widen this
-  // visit's filters, pin another workspace's record, or list frictions in
-  // aggregate mode (the per-workspace route then answers 400).
-  if (getWorkspaceRevision() !== revision || isAggregateView()) return;
+  const visit = captureWorkspaceVisit();
+  const fetchSeq = ++frictionFetchSeq;
+  const stillCurrent = () => visit.isCurrent() && !isAggregateView() && fetchSeq === frictionFetchSeq;
+  await resolveAddressedFriction(visit, fetchSeq);
+  // The address read can outlive the visit or be superseded by a newer
+  // same-workspace navigation. Applying it would widen this visit's filters,
+  // clear the newer navigation's pending id, or list frictions in aggregate mode.
+  if (!stillCurrent()) return;
   if (pendingFrictionId && addressedFriction) widenFrictionFiltersTo(addressedFriction);
   // A record resolved or edited out of the filters is no longer pinned.
   if (addressedFriction && !pendingFrictionId && !frictionShownByFilters(addressedFriction)) clearAddressedFriction();
   const statuses = frictionStatusFilter === "active" ? ["open", "triaged"] : [frictionStatusFilter];
-  const listRequests = statuses.map((status) => {
-    const sp = frictionScopeParams(new URLSearchParams());
-    sp.set("limit", String(FRICTION_LIMIT));
-    // Merge status streams in newest-first order after fetching every batch.
-    sp.set("order", "newest");
-    if (status !== "all") sp.set("status", status);
-    if (frictionSearchQuery) sp.set("q", frictionSearchQuery);
-    return fetchFrictionBatches(sp);
-  });
   const panelKey = `${frictionStatusFilter}:${frictionSearchQuery}:${frictionOrigin}:${frictionAppliesTo}`;
-  return requestPanel("frictions-body", panelKey, () => Promise.all([
-    Promise.all(listRequests),
-    fetchJson(`/api/frictions/stats?${frictionScopeParams(new URLSearchParams()).toString()}`),
-  ]), ([payloads, stats]) => {
+  return requestPanel("frictions-body", panelKey, () => {
+    const listRequests = statuses.map((status) => {
+      const sp = frictionScopeParams(new URLSearchParams());
+      sp.set("limit", String(FRICTION_LIMIT));
+      // Merge status streams in newest-first order after fetching every batch.
+      sp.set("order", "newest");
+      if (status !== "all") sp.set("status", status);
+      if (frictionSearchQuery) sp.set("q", frictionSearchQuery);
+      return fetchFrictionBatches(sp, visit, stillCurrent);
+    });
+    return Promise.all([
+      Promise.all(listRequests),
+      fetchJson(`/api/frictions/stats?${frictionScopeParams(new URLSearchParams()).toString()}`, { visit }),
+    ]);
+  }, ([payloads, stats]) => {
+    if (!stillCurrent()) return;
     if (panelKey !== frictionListScope) {
       frictionListScope = panelKey;
       frictionPage = 0;

@@ -51,6 +51,7 @@ const ui = {
   lastOpenedBy: null,
   startForm: null,
   pending: null,
+  inFlight: new Set(),
 };
 
 function residentsPaneActive() {
@@ -68,6 +69,7 @@ function resetUiFor(visit) {
     lastOpenedBy: null,
     startForm: null,
     pending: null,
+    inFlight: new Set(),
   });
 }
 
@@ -144,10 +146,12 @@ onWorkspaceChange(() => {
   if (count) count.textContent = "";
 });
 window.addEventListener("hashchange", () => {
-  if (!residentsPaneActive()) {
-    closeResidentStart();
-    closeResidentDetailProgrammatic();
-  }
+  queueMicrotask(() => {
+    if (!residentsPaneActive()) {
+      closeResidentStart();
+      closeResidentDetailProgrammatic();
+    }
+  });
 });
 
 
@@ -205,16 +209,21 @@ function reportFeedback(kind, message) {
 
 // One write: pinned to the visit the operator acted in, refreshing the view
 // on success and showing the server's message on refusal. `applied` updates
-// page state before that refresh renders.
-async function write(path, body, success, controls = [], applied = null) {
+// page state before that refresh renders. `key` guards against duplicate
+// submissions across 30 s background polls that rebuild the DOM mid-POST.
+async function write(path, body, success, controls = [], applied = null, key = path) {
+  if (ui.inFlight.has(key)) return null;
   const visit = captureWorkspaceVisit();
+  ui.inFlight.add(key);
   for (const control of controls) control.disabled = true;
   let result;
   try {
     result = await requestJson(path, "POST", body, visit);
   } catch (error) {
+    if (visit.isCurrent()) ui.inFlight.delete(key);
     if (!visit.isCurrent() || error?.code === "stale_workspace_visit") return null;
     for (const control of controls) control.disabled = false;
+    if (controls.some(control => !control.isConnected)) rerender();
     reportFeedback("error", `Refused: ${error.message || error}`);
     return null;
   }
@@ -225,14 +234,20 @@ async function write(path, body, success, controls = [], applied = null) {
   if (message && typeof message === "object") reportFeedback(message.tone, message.text);
   else reportFeedback("success", message);
   applied?.();
-  await refreshAfterWrite(visit);
+  const release = () => { if (visit.isCurrent()) ui.inFlight.delete(key); };
+  try {
+    await refreshAfterWrite(visit, release);
+  } finally {
+    release();
+  }
   return result;
 }
 
-async function refreshAfterWrite(visit) {
+async function refreshAfterWrite(visit, beforeRender = null) {
   try {
-    await fetchAndRenderResidents({ deliberate: true });
+    await fetchAndRenderResidents({ deliberate: true, beforeRender });
   } catch (error) {
+    beforeRender?.();
     if (visit.isCurrent()) {
       // The write already changed page state; do not leave a finished form up.
       rerender();
@@ -322,12 +337,16 @@ function routineStatus(payload) {
   const state = el("span", { class: "pill", text: routine.enabled ? "on" : "off" });
   state.dataset.status = routine.enabled ? "done" : "todo";
   const verb = routine.enabled ? "Disable" : "Enable";
+  const routineKey = "routine:toggle";
   const toggle = button(routine.enabled ? "Turn off" : "Turn on", `${verb} the resident cycle routine`, "resident-toolbar-toggle");
+  if (ui.inFlight.has(routineKey)) toggle.disabled = true;
   toggle.addEventListener("click", () => write(
     "/api/routines/toggle",
     routineToggleBody(routine, !routine.enabled),
     `Resident cycle routine ${routine.enabled ? "disabled" : "enabled"}.`,
     [toggle],
+    null,
+    routineKey,
   ));
   return el("div", { class: "resident-routine" }, [
     el("span", { class: "resident-routine-label", text: "Cycle routine" }),
@@ -1069,15 +1088,19 @@ function requestRows(payload, mandate) {
     const text = ask
       ? `Asks for +${list(ask.rights)}${ask.workspaces?.length ? ` in ${list(ask.workspaces)}` : ""}, relayed by ${ask.relay?.by || request.raised_by}`
       : request.summary || gateLabel(request.gate);
+    const decisionKey = `decision:${request.id}`;
+    const answerButtons = [];
     const answers = (request.answers || []).map(answer => {
       const id = answer.id || answer;
       const label = answer.label || id;
       const action = button(label, `${label} request ${request.id}`);
       if (answer.consequence && answer.consequence !== label) action.setAttribute("aria-description", answer.consequence);
+      if (ui.inFlight.has(decisionKey)) action.disabled = true;
+      answerButtons.push(action);
       action.addEventListener("click", () => {
         if (answerIsIrreversible(answer) && !confirmIrreversibleDecisionAnswer(label, answer.consequence)) {
           if (typeof window.confirm !== "function") {
-            feedback(FEEDBACK, "error", "Refused: an irreversible answer needs a confirmation dialog before it is sent.");
+            reportFeedback("error", "Refused: an irreversible answer needs a confirmation dialog before it is sent.");
           }
           return;
         }
@@ -1085,7 +1108,9 @@ function requestRows(payload, mandate) {
           `/api/decisions/${encodeURIComponent(request.id)}/answer`,
           { answer: id, note: "Answered from the dashboard Residents view" },
           `Answered ${request.id}: ${id}.`,
-          [action],
+          answerButtons,
+          null,
+          decisionKey,
         );
       });
       return gated(payload, "resident_write", action);
@@ -1112,8 +1137,13 @@ function authorityForm(payload, mandate) {
   const grantRights = rightBoxes("add", "Rights to add");
   const narrowRights = rightBoxes("remove", "Rights to remove");
   const quote = input("quote", { placeholder: "Your words, kept with the grant" });
+  const grantKey = `grant:${mandate.task_id}`;
   const grant = button("Widen", `Widen ${mandate.task_id}`);
   const narrow = button("Narrow", `Narrow ${mandate.task_id}`);
+  if (ui.inFlight.has(grantKey)) {
+    grant.disabled = true;
+    narrow.disabled = true;
+  }
   const form = el("form", { class: "resident-form resident-authority-form", "aria-label": `Authority for ${mandate.task_id}` }, [
     el("div", { class: "resident-authority-column" }, [
       grantRights,
@@ -1152,22 +1182,22 @@ function authorityForm(payload, mandate) {
           return `No widening applied for ${mandate.task_id}: the requested rights and workspaces were already held, so no grant request was recorded. Shortened its deadline.`;
         }
         return `Widened ${mandate.task_id} and shortened its deadline; recorded as two changes.`;
-      }, [grant, narrow]);
+      }, [grant, narrow], null, grantKey);
       return;
     }
     if (!hasWiden && deadline) {
-      await write(path, { deadline }, `Shortened the deadline for ${mandate.task_id}.`, [grant, narrow]);
+      await write(path, { deadline }, `Shortened the deadline for ${mandate.task_id}.`, [grant, narrow], null, grantKey);
       return;
     }
     await write(path, { add, workspaces, quote: quoteValue }, (result) => result?.outcome === "unchanged"
       ? `No widening applied for ${mandate.task_id}: the requested rights and workspaces were already held, so no grant request was recorded.`
-      : `Widened ${mandate.task_id}; recorded as your answered request.`, [grant, narrow]);
+      : `Widened ${mandate.task_id}; recorded as your answered request.`, [grant, narrow], null, grantKey);
   });
   narrow.addEventListener("click", () => {
     const values = form.elements;
     const body = { remove: checkedRights(form, "remove"), drop_workspaces: csv(values.drop_workspaces.value) };
     if (values.deadline.value) body.deadline = new Date(values.deadline.value).toISOString();
-    write(path, body, `Narrowed ${mandate.task_id}.`, [grant, narrow]);
+    write(path, body, `Narrowed ${mandate.task_id}.`, [grant, narrow], null, grantKey);
   });
   return form;
 }
@@ -1194,21 +1224,23 @@ const ACTION = {
 
 function control(mandate, action, reason, controls) {
   const id = mandate.task_id;
+  const controlKey = `control:${id}`;
   // Only the composer this write came from closes when it settles; one the
   // operator opened since, here or on another resident, keeps its draft.
   const owner = ui.pending?.task === id && ui.pending.action === action ? ui.pending : null;
   const settled = () => { if (owner && ui.pending === owner) ui.pending = null; };
   if (action === "relay") {
-    return write(`/api/residents/${encodeURIComponent(id)}/relay`, { quote: reason }, `Relayed to ${id}.`, controls, settled);
+    return write(`/api/residents/${encodeURIComponent(id)}/relay`, { quote: reason }, `Relayed to ${id}.`, controls, settled, controlKey);
   }
   const body = { action, reason: reason || `${action} from the dashboard` };
   if (action === "wake") body.status_request = true;
   if (action === "takeover") body.by_session = "dashboard";
-  return write(`/api/residents/${encodeURIComponent(id)}/control`, body, (result) => `${id} is now ${result.state || action}.`, controls, settled);
+  return write(`/api/residents/${encodeURIComponent(id)}/control`, body, (result) => `${id} is now ${result.state || action}.`, controls, settled, controlKey);
 }
 
 function composer(payload, mandate, action) {
   const spec = ACTION[action];
+  const controlKey = `control:${mandate.task_id}`;
   const text = input(action === "relay" ? "relay" : "reason", {
     placeholder: action === "relay" ? "Relay a direction to the resident" : "Reason (kept in the history)",
     "aria-label": action === "relay" ? `Relay to ${mandate.task_id}` : `Reason for ${mandate.task_id}`,
@@ -1217,10 +1249,10 @@ function composer(payload, mandate, action) {
   const confirm = button(action === "relay" ? "Send" : spec.label, `${spec.label} ${mandate.task_id}`, spec.variant || "primary");
   const cancel = button("Cancel", `Cancel ${spec.label.toLowerCase()}`);
   const unavailable = Boolean(actionReason(payload, "resident_write"));
-  confirm.disabled = unavailable || !text.value.trim();
+  confirm.disabled = unavailable || ui.inFlight.has(controlKey) || !text.value.trim();
   text.addEventListener("input", () => {
     if (ui.pending) ui.pending.text = text.value;
-    confirm.disabled = unavailable || !text.value.trim();
+    confirm.disabled = unavailable || ui.inFlight.has(controlKey) || !text.value.trim();
   });
   const form = el("form", { class: "resident-composer", "aria-label": `${spec.label} ${mandate.task_id}` }, [
     el("span", { class: "resident-field-label", text: spec.ask }),
@@ -1228,7 +1260,7 @@ function composer(payload, mandate, action) {
   ]);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!unavailable && text.value.trim()) control(mandate, action, text.value.trim(), [confirm]);
+    if (!unavailable && !ui.inFlight.has(controlKey) && text.value.trim()) control(mandate, action, text.value.trim(), [confirm]);
   });
   confirm.type = "submit";
   cancel.addEventListener("click", () => {
@@ -1248,16 +1280,20 @@ function residentRecovery(payload, mandate) {
 
 function controlRow(payload, mandate, actions = CONTROL_ACTIONS[mandate.state] || []) {
   if (!actions.length) return null;
+  const controlKey = `control:${mandate.task_id}`;
   const pending = ui.pending?.task === mandate.task_id ? ui.pending.action : null;
+  const controlButtons = [];
   const buttons = actions.map((action, index) => {
     const spec = ACTION[action];
     const variant = index === 0 ? "primary" : spec.variant || "";
     const label = spec.ask ? `${spec.label}…` : spec.label;
     const made = button(label, `${spec.ask ? "Choose " : ""}${spec.label} ${mandate.task_id}`, variant);
     if (pending === action) made.setAttribute("aria-pressed", "true");
+    if (ui.inFlight.has(controlKey)) made.disabled = true;
+    controlButtons.push(made);
     made.addEventListener("click", () => {
       if (!spec.ask) {
-        control(mandate, action, "", [made]);
+        control(mandate, action, "", controlButtons);
         return;
       }
       ui.pending = { task: mandate.task_id, action, text: "" };
@@ -1568,7 +1604,17 @@ function renderEmptySeatDialog(dialog, payload, deliberate) {
   }
   const mandate = liveMandateForSeat(payload, seat);
   if (mandate) {
-    openResidentDetailRoute(mandate.task_id);
+    // Replace the empty-seat entry in place so browser Back does not bounce
+    // back onto `#tasks/residents/seat:<name>` and redirect forward again.
+    ui.selected = mandate.task_id;
+    ui.lastOpenedBy = mandate.task_id;
+    ui.pending = null;
+    const target = `#tasks/residents/${encodeURIComponent(mandate.task_id)}`;
+    if (window.location.hash !== target) {
+      window.history.replaceState(window.history.state, "", target);
+      recordRoutedHref();
+    }
+    renderResidentDetailDialog(payload, deliberate);
     return;
   }
   const heading = el("h3", { id: "resident-detail-heading", class: "resident-dialog-title", text: seat.seat });
@@ -1684,10 +1730,13 @@ function renderResidents(payload, deliberate = false) {
   renderResidentDetailDialog(payload, deliberate);
 }
 
-export async function fetchAndRenderResidents({ deliberate = false } = {}) {
+export async function fetchAndRenderResidents({ deliberate = false, beforeRender = null } = {}) {
   if (isAggregateView()) {
     renderPanelPlaceholder("residents-body");
     return;
   }
-  await requestPanel("residents-body", "residents", () => fetchJson("/api/residents?all=true"), payload => renderResidents(payload, deliberate));
+  await requestPanel("residents-body", "residents", () => fetchJson("/api/residents?all=true"), payload => {
+    beforeRender?.();
+    renderResidents(payload, deliberate);
+  });
 }

@@ -200,11 +200,24 @@ function pressureFor(provider, pressures) {
   return own && !sharesDefaultLogin(own) ? own : null;
 }
 
+function latestTimestamp(values) {
+  let best = null;
+  let bestMs = -Infinity;
+  for (const value of values) {
+    const at = validDate(value);
+    if (at && at.getTime() > bestMs) {
+      bestMs = at.getTime();
+      best = { iso: value, at };
+    }
+  }
+  return best;
+}
+
 function pillFor(group) {
   const gated = group.items.filter(item => item.gated);
   if (group.items.length === 0) return { tone: 'unknown', text: 'no usage reported' };
   if (gated.length) {
-    const until = gated.map(item => item.until).filter(validDate).sort().at(-1);
+    const until = latestTimestamp(gated.map(item => item.until))?.iso;
     const base = until ? `gated until ${formatDateTime(until)}` : 'gated';
     // A reading can be stale by date while its gate is still active; keep the
     // active gate visible with the age label.
@@ -223,13 +236,11 @@ function pillFor(group) {
 /// "observed 5m ago"; the absolute time stays in the node's title. "" (with
 /// no title) when the group holds no readings.
 function observedText(group, now) {
-  const times = group.items.map(item => item.observedAt).filter(validDate).sort();
-  if (!times.length) return group.items.length ? { text: 'observed at an unknown time', title: '' } : { text: '', title: '' };
-  const latest = times.at(-1);
-  const at = new Date(latest);
+  const latest = latestTimestamp(group.items.map(item => item.observedAt));
+  if (!latest) return group.items.length ? { text: 'observed at an unknown time', title: '' } : { text: '', title: '' };
   return {
-    text: `observed ${spanText(Math.max(0, (now - at.getTime()) / 1000))} ago`,
-    title: formatDateTime(latest),
+    text: `observed ${spanText(Math.max(0, (now - latest.at.getTime()) / 1000))} ago`,
+    title: formatDateTime(latest.iso),
   };
 }
 
@@ -659,7 +670,9 @@ function bindOnce() {
     }
   });
   on(document, 'keydown', event => {
-    if (event.key === 'Escape' && ui.key) closeUsage({ restoreFocus: true });
+    if (event.key !== 'Escape' || event.defaultPrevented || !ui.key) return;
+    event.preventDefault?.();
+    closeUsage({ restoreFocus: true });
   });
   on(document, 'click', event => {
     if (ui.key && !insideUsage(event.target)) closeUsage();
