@@ -487,6 +487,14 @@ write failures still fail.
 A blocked-by-decision, duplicate, or low-utility verdict is a fresh
 assessment with `ready=false`; do not rerun it every clock tick. Invalid or failed
 assessments retry within budget, then wait for material change or explicit reset.
+A member whose holder closed (done, archived, deleted) cannot change and
+must not hold the consumer in `needs_attention`. Every evaluation therefore asks
+the owner, by identity and in one read bounded by the stored failure records,
+which exhausted failed members it still observes, even far below capacity. Those
+it no longer observes lose their failure record and working state, and dispatch
+nothing. Members a page lists, the in-flight attempt's members, and members the
+owner still observes although the page did not reach them stay. Receipts stay
+durable.
 
 A claim freezes its members' source, and the branch head can move under it
 while the pilot runs: a drain lands every few minutes, an operator pull or

@@ -183,21 +183,54 @@ pub(super) fn compact_failed(members: &mut MemberState) {
 pub(super) fn retire_unobserved(
     host: &dyn MemberHost,
     members: &mut MemberState,
-    mut kept: BTreeSet<String>,
+    kept: BTreeSet<String>,
 ) -> Result<(), AutomationError> {
-    if let Some(active) = &members.active {
-        kept.extend(active.members().iter().map(|member| member.key.clone()));
-    }
-
     let keys = members
         .pending
         .keys()
         .chain(members.assessed.keys())
         .chain(members.withheld.keys())
         .chain(members.failed.keys())
-        .filter(|key| !kept.contains(*key))
         .cloned()
-        .collect::<BTreeSet<_>>();
+        .collect();
+    retire_missing(host, members, keys, kept)
+}
+
+/// Retire the exhausted failed records whose members the source no longer
+/// observes, with the working state they left behind, without waiting for
+/// capacity pressure: a request whose holder closed would otherwise report
+/// `needs_attention` for good. The host answers by identity in one read
+/// bounded by the failed records, which the store caps at [`CAPACITY`], and
+/// no read happens while none is exhausted. Pending members without a failed
+/// record still retire through admission or capacity pressure. The in-flight
+/// attempt's members and the `kept` keys stay, and receipts stay durable.
+pub(super) fn retire_closed_failures(
+    host: &dyn MemberHost,
+    members: &mut MemberState,
+    kept: BTreeSet<String>,
+) -> Result<(), AutomationError> {
+    let keys = members
+        .failed
+        .iter()
+        .filter(|(_, failed)| failed.exhausted)
+        .map(|(key, _)| key.clone())
+        .collect();
+    retire_missing(host, members, keys, kept)
+}
+
+/// Ask the host which of `keys`, less the in-flight attempt's members and the
+/// `kept` keys, it still observes, and drop the rest from every working set.
+fn retire_missing(
+    host: &dyn MemberHost,
+    members: &mut MemberState,
+    keys: BTreeSet<String>,
+    mut kept: BTreeSet<String>,
+) -> Result<(), AutomationError> {
+    if let Some(active) = &members.active {
+        kept.extend(active.members().iter().map(|member| member.key.clone()));
+    }
+
+    let keys = keys.difference(&kept).cloned().collect::<BTreeSet<_>>();
     if keys.is_empty() {
         return Ok(());
     }
