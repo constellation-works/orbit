@@ -146,6 +146,69 @@ impl OrbitToolHost for CoreOrbitToolHost {
         })
     }
 
+    fn recheck_run_binding(
+        &self,
+        invocation: &orbit_types::workflow::BoundRunInvocation,
+    ) -> orbit_types::workflow::RunBindingRecheckDecision {
+        use orbit_types::workflow::{RunBindingRecheckDecision, RunBindingRecheckReason};
+
+        if !self
+            .activity
+            .as_ref()
+            .is_some_and(|activity| activity.job_run_id == invocation.run_id)
+        {
+            return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Revoked);
+        }
+        let Ok(runtime) = self.core.run() else {
+            return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable);
+        };
+        let decision = crate::app::run::recheck_plugin_call_binding(runtime, invocation);
+        let status = if decision.is_allowed() {
+            AuditEventStatus::Success
+        } else {
+            AuditEventStatus::Denied
+        };
+        let audit_result = record_system_audit_event(
+            runtime.stored(),
+            SystemAuditEvent {
+                execution_id_prefix: "audit-run-binding-recheck",
+                command: "plugin.run_binding_recheck",
+                subcommand: Some(decision.reason.as_str()),
+                tool_name: Some(&invocation.operation),
+                target_type: "run_binding",
+                target_id: Some(&invocation.binding.id),
+                role: &invocation.plugin,
+                status,
+                arguments_json: json!({
+                    "verdict": decision.verdict.as_str(),
+                    "reason": decision.reason.as_str(),
+                    "binding_id": invocation.binding.id,
+                    "binding_revision": invocation.binding.revision,
+                    "plugin": invocation.plugin,
+                    "operation": invocation.operation,
+                })
+                .to_string(),
+                error_message: (!decision.is_allowed())
+                    .then(|| format!("run binding recheck refused: {}", decision.reason.as_str())),
+                workspace_id: Some(&invocation.workspace),
+                task_id: self.task_scope.task_id.as_deref(),
+                attribution: AuditRunAttribution::Run(Some(invocation.run_id.clone())),
+            },
+        );
+        if let Err(error) = audit_result {
+            tracing::warn!(
+                target: "orbit.core.run_binding",
+                run_id = %invocation.run_id,
+                plugin = %invocation.plugin,
+                "failed to audit run-binding pre-commit recheck: {error}"
+            );
+            if decision.is_allowed() {
+                return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable);
+            }
+        }
+        decision
+    }
+
     fn record_unknown_input_fields(
         &self,
         tool_name: &str,

@@ -90,8 +90,23 @@ impl PluginBackendSpec {
             None => self.sandbox_profile(&ctx.env, ctx.workspace_root.as_deref())?,
         };
         callback.bind_spawn_context(ctx, profile.unsandboxed)?;
-        // The decision-channel callbacks read a store no plugin child may
-        // read, so the child reaches them through the spawning host.
+        if let Some(invocation) = ctx
+            .run_binding_invocation
+            .as_ref()
+            .filter(|invocation| invocation.plugin == self.provenance.name)
+        {
+            match tool_name {
+                Some(operation) if invocation.operation == operation => {
+                    callback.enable_bound_host_route(Some(invocation.clone()));
+                }
+                None => {
+                    callback.enable_bound_host_route(None);
+                }
+                Some(_) => {}
+            }
+        }
+        // Decision-channel callbacks and pre-commit run-binding rechecks run
+        // on the spawning host over the authenticated host route.
         callback.open_host_route(ctx.orbit_host.as_ref())?;
         let sandbox = profile.with_callback_session(&callback);
         let request = ExecRequest {

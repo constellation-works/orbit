@@ -68,10 +68,13 @@ pub struct PluginCallbackSession {
     /// live server, and the `exec` backend one per call.
     #[cfg_attr(not(unix), allow(dead_code))]
     credential: File,
-    /// The route the child's decision-channel callbacks reach the host by,
-    /// when its ceiling admits one ([`Self::open_host_route`]).
+    /// The route the child's decision-channel callbacks and pre-commit
+    /// run-binding rechecks reach the host by ([`Self::open_host_route`]).
     #[cfg(unix)]
     host_route: Option<super::host_route::HostRoute>,
+    /// Per-route bound invocation slot for pre-commit authorization rechecks
+    /// (`Some` when this session serves a bound plugin call).
+    bound_invocation: Option<std::sync::Arc<std::sync::Mutex<super::recheck::BoundInvocationSlot>>>,
     /// WAL file sets for the store files this sandbox grants. Held for the
     /// session's life, which is the child's life, so last-close cleanup cannot
     /// replace the inodes the sandbox bound.
@@ -89,6 +92,21 @@ impl PluginCallbackSession {
             .ok()
             .flatten()
         })
+    }
+
+    /// Arm a long-lived session's host route with `invocation` for the
+    /// duration of one `tools/call`; dropping the returned guard marks that
+    /// invocation ended.
+    pub(crate) fn arm_bound_invocation(
+        &self,
+        invocation: Option<&orbit_types::workflow::BoundRunInvocation>,
+    ) -> Option<super::recheck::BoundInvocationGuard> {
+        let invocation = invocation?;
+        let slot = self.bound_invocation.as_ref()?;
+        Some(super::recheck::BoundInvocationGuard::arm(
+            std::sync::Arc::clone(slot),
+            invocation.clone(),
+        ))
     }
 
     /// Bind the spawning caller and the sandbox workspace before opening the host route.
@@ -192,6 +210,7 @@ impl PluginCallbackSession {
                         credential,
                         #[cfg(unix)]
                         host_route: None,
+                        bound_invocation: None,
                         wal_leases: Vec::new(),
                     });
                 }
@@ -239,9 +258,25 @@ impl PluginCallbackSession {
         self.credential.as_raw_fd()
     }
 
+    /// Enable the pre-commit run-binding recheck callback on this session's
+    /// host route, requiring no `orbit_tools` grant.
+    ///
+    /// Pass `Some(invocation)` for a single-call `exec` backend so the slot is
+    /// armed before spawn, or `None` for a long-lived `mcp` backend whose
+    /// calls arm and disarm per request via [`Self::arm_bound_invocation`].
+    pub(crate) fn enable_bound_host_route(
+        &mut self,
+        initial: Option<orbit_types::workflow::BoundRunInvocation>,
+    ) {
+        self.bound_invocation = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            super::recheck::BoundInvocationSlot::bound(initial),
+        )));
+    }
+
     /// Give the child a route back to `host` for the callbacks only the host
-    /// can answer (`super::host_route::routes_on_host`), when this session's
-    /// ceiling admits one of them and the caller supplied a host. Calls on the
+    /// can answer (`super::host_route::routes_on_host` when this session's
+    /// ceiling admits one, or the pre-commit run-binding recheck when a bound
+    /// invocation enabled it) and the caller supplied a host. Calls on the
     /// route are answered under this session for as long as it lives.
     ///
     /// Opened before the profile is built, so the spawn maps the route at
@@ -253,14 +288,21 @@ impl PluginCallbackSession {
         #[cfg(unix)]
         if let Some(host) = host
             && self.host_route.is_none()
-            && self
-                .record
-                .effective_tools
-                .iter()
-                .any(|tool| super::host_route::routes_on_host(tool))
+            && (self.bound_invocation.is_some()
+                || self
+                    .record
+                    .effective_tools
+                    .iter()
+                    .any(|tool| super::host_route::routes_on_host(tool)))
         {
+            let bound_invocation = self.bound_invocation.clone().unwrap_or_else(|| {
+                std::sync::Arc::new(std::sync::Mutex::new(
+                    super::recheck::BoundInvocationSlot::unbound(),
+                ))
+            });
             self.host_route = Some(super::host_route::HostRoute::start(
                 self.record.clone(),
+                bound_invocation,
                 std::sync::Arc::clone(host),
             )?);
         }

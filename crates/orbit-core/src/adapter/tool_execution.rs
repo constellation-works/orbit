@@ -271,14 +271,34 @@ fn execute_registered_tool_checked(
     let name = operation.as_str();
     // Before any projection, callback mint or owner-route shortcut.
     let plugin = rt.host().tool_registry().plugin_binding(name);
-    (tool_context.run_binding, tool_context.run_role) = crate::app::run::plugin_call_binding(
+    tool_context.run_binding = None;
+    tool_context.run_role = None;
+    tool_context.run_binding_invocation = None;
+    if let Some((binding, role)) = crate::app::run::plugin_call_binding(
         rt,
         tool_context.activity_binding.as_ref(),
         plugin.as_ref().map(|p| p.provenance.name.as_str()),
         name,
         crate::adapter::command::stamp_plugin_call_binding,
-    )?
-    .unzip();
+    )? {
+        if let (Some(activity), Some(plugin_binding)) =
+            (tool_context.activity_binding.as_ref(), plugin.as_ref())
+        {
+            let invocation_id = orbit_common::security::token::random_hex(32)?;
+            tool_context.run_binding_invocation = Some(orbit_types::workflow::BoundRunInvocation {
+                invocation_id,
+                run_id: activity.job_run_id.clone(),
+                plugin: plugin_binding.provenance.name.clone(),
+                plugin_manifest_digest: plugin_binding.provenance.manifest_digest.clone(),
+                operation: name.to_string(),
+                workspace: rt.base().workspace_id()?,
+                binding: binding.clone(),
+                role_revision: role.role_revision.clone(),
+            });
+        }
+        tool_context.run_binding = Some(binding);
+        tool_context.run_role = Some(role);
+    }
     if is_coordination_tool(name) {
         check_worker_host_input(&input, tool_context.session_context.worker_host_call)?;
     }

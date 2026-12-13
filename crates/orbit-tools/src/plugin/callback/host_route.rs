@@ -26,9 +26,11 @@
 //! route proves only that the caller descends from this backend, which is
 //! what the credential descriptor already proves.
 //!
-//! **The route has a closed tool list.** Only decision-channel callbacks run
-//! here. Every request is still held to the plugin allowlist and session
-//! ceiling.
+//! **The route has a closed tool list.** Only decision-channel callbacks (when
+//! admitted by the session's `effective_tools` ceiling) and the bound
+//! invocation's pre-commit authorization recheck (`orbit.run_binding.recheck`,
+//! requiring no `orbit_tools` grant and accepting no caller-supplied lookup
+//! IDs) run here.
 
 #[cfg(unix)]
 mod unix {
@@ -36,15 +38,20 @@ mod unix {
     use std::mem::ManuallyDrop;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::os::unix::net::{UnixDatagram, UnixStream};
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError};
     use std::thread::JoinHandle;
     use std::time::Duration;
 
+    use orbit_types::workflow::{RunBindingRecheckDecision, RunBindingRecheckReason};
     use serde_json::json;
 
     use super::*;
     use crate::OrbitToolHost;
+    use crate::plugin::callback::recheck::{
+        BoundInvocationSlot, RUN_BINDING_RECHECK_CALLBACK, RecheckClaim, decision_output,
+        decode_decision_output, parse_recheck_input,
+    };
 
     /// How often the server looks at its stop flag while no call arrives.
     const POLL: Duration = Duration::from_millis(100);
@@ -57,6 +64,7 @@ mod unix {
     /// after the call it may be answering.
     pub(in crate::plugin::callback) struct HostRoute {
         child_end: OwnedFd,
+        bound_invocation: Arc<Mutex<BoundInvocationSlot>>,
         stop: Arc<AtomicBool>,
         server: Option<JoinHandle<()>>,
     }
@@ -65,6 +73,7 @@ mod unix {
         /// Start answering calls for `record` through `host`.
         pub(in crate::plugin::callback) fn start(
             record: SessionRecord,
+            bound_invocation: Arc<Mutex<BoundInvocationSlot>>,
             host: Arc<dyn OrbitToolHost>,
         ) -> Result<Self, OrbitError> {
             let io =
@@ -81,11 +90,13 @@ mod unix {
                 .name("orbit-plugin-host-route".to_string())
                 .spawn({
                     let stop = Arc::clone(&stop);
-                    move || serve(&host_end, &routed, host.as_ref(), &stop)
+                    let bound = Arc::clone(&bound_invocation);
+                    move || serve(&host_end, &routed, &bound, host.as_ref(), &stop)
                 })
                 .map_err(io)?;
             Ok(Self {
                 child_end,
+                bound_invocation,
                 stop,
                 server: Some(server),
             })
@@ -108,6 +119,10 @@ mod unix {
 
     impl Drop for HostRoute {
         fn drop(&mut self) {
+            self.bound_invocation
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .end_active();
             self.stop.store(true, Ordering::Relaxed);
             if let Some(server) = self.server.take()
                 && server.join().is_err()
@@ -141,12 +156,13 @@ mod unix {
     fn serve(
         socket: &UnixDatagram,
         routed: &RoutedCallback,
+        bound_invocation: &Mutex<BoundInvocationSlot>,
         host: &dyn OrbitToolHost,
         stop: &AtomicBool,
     ) {
         while !stop.load(Ordering::Relaxed) {
             match receive_connection(socket) {
-                Ok(Some(stream)) => answer(stream, routed, host),
+                Ok(Some(stream)) => answer(stream, routed, bound_invocation, host),
                 Ok(None) => {}
                 Err(error)
                     if matches!(
@@ -169,7 +185,12 @@ mod unix {
 
     /// Answer one call. Every request is decided under `routed`, the session
     /// the host minted for this child; nothing in the request names one.
-    fn answer(mut stream: UnixStream, routed: &RoutedCallback, host: &dyn OrbitToolHost) {
+    fn answer(
+        mut stream: UnixStream,
+        routed: &RoutedCallback,
+        bound_invocation: &Mutex<BoundInvocationSlot>,
+        host: &dyn OrbitToolHost,
+    ) {
         let record = &routed.record;
         let _ = stream.set_read_timeout(Some(FRAME_TIMEOUT));
         let _ = stream.set_write_timeout(Some(FRAME_TIMEOUT));
@@ -180,10 +201,22 @@ mod unix {
             .and_then(|body| parse_request(&body))
         {
             Err(error) => PluginHostRouteReply::unanswered(&error),
+            Ok((tool, input)) if tool == RUN_BINDING_RECHECK_CALLBACK => {
+                answer_run_binding_recheck(input, record, bound_invocation, host)
+            }
             Ok((tool, _)) if !routes_on_host(&tool) => {
                 PluginHostRouteReply::unanswered(&OrbitError::PolicyDenied(format!(
-                    "the plugin host route admits only {}; '{tool}' is refused",
-                    DECISION_CALLBACK_TOOLS.join(" and ")
+                    "the plugin host route admits only {} and {RUN_BINDING_RECHECK_CALLBACK}; \
+                     '{tool}' is refused",
+                    DECISION_CALLBACK_TOOLS.join(", ")
+                )))
+            }
+            Ok((tool, _))
+                if !orbit_types::workflow::tool_allowed(&tool, &record.effective_tools) =>
+            {
+                PluginHostRouteReply::unanswered(&OrbitError::PolicyDenied(format!(
+                    "tool '{tool}' is not in plugin '{}''s callback session ceiling",
+                    record.plugin
                 )))
             }
             Ok((tool, input)) => {
@@ -198,6 +231,27 @@ mod unix {
                 "the plugin host route could not deliver a response: {error}"
             );
         }
+    }
+
+    fn answer_run_binding_recheck(
+        input: Value,
+        record: &SessionRecord,
+        bound_invocation: &Mutex<BoundInvocationSlot>,
+        host: &dyn OrbitToolHost,
+    ) -> PluginHostRouteReply {
+        let invocation_id = match parse_recheck_input(input) {
+            Ok(id) => id,
+            Err(error) => return PluginHostRouteReply::unanswered(&error),
+        };
+        let claim = bound_invocation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .claim(&invocation_id, &record.plugin);
+        let decision = match claim {
+            RecheckClaim::Evaluate(invocation) => host.recheck_run_binding(&invocation),
+            RecheckClaim::Refuse(reason) => RunBindingRecheckDecision::refuse(reason),
+        };
+        PluginHostRouteReply::answered(Ok(decision_output(decision)))
     }
 
     /// Run `call` with this thread resolving `routed` as its callback session,
@@ -248,12 +302,38 @@ mod unix {
         })
     }
 
+    /// Send one pre-commit run-binding authorization recheck for
+    /// `invocation_id` over the inherited authenticated host route
+    /// (`PLUGIN_HOST_ROUTE_FD`).
+    ///
+    /// Requires no filesystem reads, environment variables or `orbit_tools`
+    /// grant. Any absent route, transport failure, timeout or malformed reply
+    /// fails closed as `RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable)`.
+    pub fn recheck_run_binding_on_host_route(invocation_id: &str) -> RunBindingRecheckDecision {
+        if !descriptor_is_datagram_socket(PLUGIN_HOST_ROUTE_FD) {
+            return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable);
+        }
+        let input = json!({ "invocation_id": invocation_id });
+        let Ok(body) = call_host(RUN_BINDING_RECHECK_CALLBACK, &input) else {
+            return RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable);
+        };
+        match PluginHostRouteReply::decode(&body) {
+            PluginHostRouteReply::AnsweredOk { output } => decode_decision_output(output),
+            PluginHostRouteReply::AnsweredRefused { .. }
+            | PluginHostRouteReply::Unanswered { .. } => {
+                RunBindingRecheckDecision::refuse(RunBindingRecheckReason::Unreachable)
+            }
+        }
+    }
+
     fn call_host(tool: &str, input: &Value) -> io::Result<Vec<u8>> {
         // SAFETY: borrowed only; `ManuallyDrop` keeps the wrapper from closing
         // a number this process inherited, and the caller checked it is a
         // datagram socket.
         let route = ManuallyDrop::new(unsafe { UnixDatagram::from_raw_fd(PLUGIN_HOST_ROUTE_FD) });
         let (mut mine, theirs) = UnixStream::pair()?;
+        let _ = mine.set_read_timeout(Some(FRAME_TIMEOUT));
+        let _ = mine.set_write_timeout(Some(FRAME_TIMEOUT));
         send_descriptor(&route, theirs.as_raw_fd())?;
         drop(theirs);
         let request = json!({ "schema_version": SCHEMA_VERSION, "tool": tool, "input": input });
@@ -423,7 +503,7 @@ use super::SessionRecord;
 #[cfg(unix)]
 pub(super) use self::unix::HostRoute;
 #[cfg(unix)]
-pub use self::unix::forward_host_routed_callback;
+pub use self::unix::{forward_host_routed_callback, recheck_run_binding_on_host_route};
 
 /// The descriptor the host maps the route socket onto in a backend child.
 ///
@@ -757,6 +837,16 @@ pub fn forward_host_routed_callback(
     _input: &Value,
 ) -> Option<HostRouteOutcome> {
     None
+}
+
+/// No other platform inherits descriptors, so the host route is unreachable.
+#[cfg(not(unix))]
+pub fn recheck_run_binding_on_host_route(
+    _invocation_id: &str,
+) -> orbit_types::workflow::RunBindingRecheckDecision {
+    orbit_types::workflow::RunBindingRecheckDecision::refuse(
+        orbit_types::workflow::RunBindingRecheckReason::Unreachable,
+    )
 }
 
 /// A value of `T` when the JSON has that shape, else absent.
