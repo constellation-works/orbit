@@ -420,7 +420,7 @@ const DEGRADED_KIND_LABELS = {
   delivery_stale_base: "Delivery on an old base",
   ci_red: "Failing CI",
 };
-const TASK_ID_PATTERN = /\b[A-Z][A-Z0-9]*-\d+\b/g;
+const TASK_ID_PATTERN = /^[A-Z][A-Z0-9]*-\d+$/;
 
 function humanizeToken(token) {
   const words = String(token || "").replace(/_/g, " ").trim();
@@ -446,33 +446,38 @@ function degradedMessageText(message) {
   return /[.!?…]$/.test(sentence) ? sentence : `${sentence}.`;
 }
 
-// Entries with the same scope, kind, code and wording (apart from task IDs)
-// collapse into one group listing the tasks they affect.
+// Kinds whose `subject` names a task. Every other subject is a branch, a
+// workflow or another ref that may have the same syntax as a task ID, and
+// message text never establishes a task identity.
+const TASK_SUBJECT_KINDS = new Set(["run_failed", "claim_stale", "review_delivery_stalled"]);
+
+function degradedTaskId(entry) {
+  return TASK_SUBJECT_KINDS.has(entry.kind) && TASK_ID_PATTERN.test(entry.subject) ? entry.subject : "";
+}
+
+// Entries with the same scope, kind, code and wording collapse into one group.
+// Entries about a task list it as affected; any other subject stays part of the
+// group key so each distinct diagnostic remains its own row.
 function groupDegraded(entries) {
   const groups = new Map();
   for (const entry of entries) {
     const message = degradedMessageText(entry.message);
-    const ids = new Set(message.match(TASK_ID_PATTERN) || []);
-    if (entry.subject && /^[A-Z][A-Z0-9]*-\d+$/.test(entry.subject)) ids.add(entry.subject);
-    const template = message.replace(TASK_ID_PATTERN, "{task}");
-    const key = [entry.scope, entry.kind, entry.code, template].join("\u0000");
+    const taskId = degradedTaskId(entry);
+    const key = [entry.scope, entry.kind, entry.code, message, taskId ? "" : entry.subject].join("\u0000");
     let group = groups.get(key);
     if (!group) {
-      group = { entry, message, template, tasks: new Set(), count: 0 };
+      group = { entry, message, tasks: new Set() };
       groups.set(key, group);
     }
-    group.count += 1;
-    for (const id of ids) group.tasks.add(id);
+    if (taskId) group.tasks.add(taskId);
   }
   return [...groups.values()];
 }
 
 function degradedGroupNode(group) {
-  const { entry } = group;
+  const { entry, message } = group;
   const badge = el("span", { class: "badge", text: DEGRADED_CODE_LABELS[entry.code] || humanizeToken(entry.code) });
   badge.setAttribute("data-tone", "warning");
-  const merged = group.tasks.size > 1;
-  const message = merged ? group.template.replace(/\{task\}/g, "the task") : group.message;
   return el("li", { class: "attention-degraded-row" }, [
     el("span", { class: "attention-degraded-head" }, [
       el("span", { class: "attention-degraded-scope", text: degradedScopeLabel(entry.scope) }),

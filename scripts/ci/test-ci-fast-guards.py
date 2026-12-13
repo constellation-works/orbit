@@ -4866,6 +4866,17 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         self.assertIn(self.LABEL, result.stderr)
         self.assertNotIn("Never Removed Label", result.stderr)
 
+    def test_wildcard_allowlist_entry_keeps_a_label_in_every_doc(self):
+        self.panel.write_text("export const title = 'New Panel';\n")
+        self.write_allowlist([{"label": self.LABEL, "doc": "*",
+                                "reason": "Ordinary phrase used across the docs."}])
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.doc.write_text("# Overview\n\nThe New Panel lists things.\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("stale allowlist entry", result.stderr)
+
     def test_earlier_allowlist_entry_survives_an_unrelated_removal(self):
         self.panel.write_text(
             'export const title = "New Panel";\n'

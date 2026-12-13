@@ -13,7 +13,8 @@ shipped skills. Removed, added and remaining labels are read by one rule
 property name is still a removal. A label used as the prefix
 of a longer command inside inline or fenced code is not a label mention; an
 exact code value and visible prose still count. Legitimate keeps are recorded
-in `scripts/docs/removed-dashboard-labels-allowlist.json`. An entry is
+in `scripts/docs/removed-dashboard-labels-allowlist.json`; a `doc` of `*`
+keeps an ordinary phrase everywhere. An entry is
 judged only when this diff removes that same label: it is stale when the
 named document no longer contains it. An earlier delivery's entry is left
 alone, and a diff that removes no dashboard label does not judge the
@@ -35,6 +36,8 @@ from removal_diff_base import comparison_base
 
 
 ROOT = Path(__file__).resolve().parents[2]
+# An allowlist `doc` of `*` keeps a generic phrase in every document.
+ANY_DOC = "*"
 ALLOWLIST = ROOT / "scripts/docs/removed-dashboard-labels-allowlist.json"
 DASHBOARD = "crates/orbit-web/assets/dashboard"
 DOC_ROOTS = (
@@ -533,7 +536,7 @@ def main():
         for label in sorted(removed):
             files = ", ".join(sorted(removed[label]))
             for doc, number in hits[label]:
-                if (label, doc) not in allowlist:
+                if (label, doc) not in allowlist and (label, ANY_DOC) not in allowlist:
                     errors.append(
                         f'removed dashboard label "{label}" (removed in {files}) '
                         f"still present in {doc}:{number}")
@@ -545,7 +548,9 @@ def main():
         for label, doc in sorted(allowlist):
             if label not in removed:
                 continue
-            if (label, doc) not in hit_pairs:
+            matched = (any(found == label for found, _ in hit_pairs) if doc == ANY_DOC
+                       else (label, doc) in hit_pairs)
+            if not matched:
                 errors.append(
                     f'stale allowlist entry: "{label}" in {doc} no longer matches '
                     "a removed label and a doc line")
