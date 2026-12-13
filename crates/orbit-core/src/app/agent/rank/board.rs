@@ -388,7 +388,9 @@ pub(super) fn compute(rows: &[ModelRow], scales: &[Option<f64>; MEASURE_COUNT]) 
             ));
         }
         // Each band is the leading run of the models still unbanded, joined
-        // while each joins the one above it. The top band draws only from
+        // while every member already in it joins the candidate (complete
+        // linkage, so no two models sharing a band differ at 95%: adjacent
+        // non-rejection is not transitive). The top band draws only from
         // models at the board's full measured weight: a model scored on fewer
         // measures (review outcome unmeasured) is not comparable with them and
         // can still rank in a lower band.
@@ -410,11 +412,11 @@ pub(super) fn compute(rows: &[ModelRow], scales: &[Option<f64>; MEASURE_COUNT]) 
                 remaining.clone()
             };
             let mut band = vec![pool[0]];
-            for pair in pool.windows(2) {
-                if !joins(pair[0], pair[1]) {
+            for &candidate in &pool[1..] {
+                if !band.iter().all(|&member| joins(member, candidate)) {
                     break;
                 }
-                band.push(pair[1]);
+                band.push(candidate);
             }
             remaining.retain(|index| !band.contains(index));
             bands.push(band);
