@@ -1285,6 +1285,8 @@ function radarNode(row) {
     });
   }
   const tooltip = el("p", { id: "agents-radar-tooltip", class: "agents-radar-tooltip", role: "status", text: "Hover or focus a vertex for its evidence." });
+  // Size the shared slot for every possible disclosure at the current width.
+  const evidenceSlot = el("div", { class: "agents-radar-evidence" }, [tooltip]);
   const tableBody = el("tbody");
   const heading = (text, scope) => {
     const node = el("th", { text });
@@ -1305,6 +1307,7 @@ function radarNode(row) {
       : `${number(count(axis, row))} raw; ${number(units(axis, row))} ${termUnit(axis)}`;
     const contribLabel = usesExpected ? "contribution" : "contribution vs fleet median";
     const info = `${label}: agent ${ownText}; ${refBasis} ${refRateText}; weight ${weightText}; ${contribLabel} ${contributionText}; ${evidence}${reason ? `; gap: ${reason}` : ""}.`;
+    evidenceSlot.append(el("p", { class: "agents-radar-tooltip is-evidence agents-radar-measure", "aria-hidden": "true", text: info }));
     // A gap has no value, so it gets no marker on the scale: not the rim, where
     // a best score sits, nor the centre, where a worst one does. Its hover and
     // focus target is the numbered endpoint instead.
@@ -1366,7 +1369,7 @@ function radarNode(row) {
       el("span", { class: "agents-radar-fleet-key", text: fleetKeyText }),
       ...(values.some(({ own }) => own == null) ? [el("span", { class: "agents-radar-gap-key", text: "No data (no marker)" })] : []),
     ]),
-    labels, tooltip, profile,
+    labels, evidenceSlot, profile,
   ]);
 }
 
