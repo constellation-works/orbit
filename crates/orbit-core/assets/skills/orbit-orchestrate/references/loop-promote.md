@@ -47,9 +47,17 @@ and two runs had to be cancelled.
 With an enabled preparation routine, a multi-slot drain holds such a task
 (`awaiting_footprint`, then `awaiting_exclusive_slot`) and runs it only alone,
 serializing the drain behind it, unless an operator tagged it `readiness-waived`;
-agents never add that tag. With no enabled preparation routine the footprint rule
-is waived and the task runs beside other editing work with no file lock or
-whole-tree reservation.
+agents never add that tag.
+
+The footprint rule is waived when the pilot is off — clean absence or explicit
+disablement (every routine definition read and parsed, and none an enabled
+preparation routine) — and then the task runs beside other editing work with no
+file lock or whole-tree reservation.
+
+A catalog that cannot be read, listed or parsed is not the pilot off: both
+guards stay, the task still runs only alone, and the drain reports the
+configuration problem on its task-pilot warning instead of reporting the pilot
+as off.
 Task add and update warn when they leave one in the backlog.
 
 Attribution is your session, not a `model` argument. Ordinary pilot runs

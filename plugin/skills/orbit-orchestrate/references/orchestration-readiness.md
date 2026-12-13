@@ -163,8 +163,14 @@ Answers that separate contention from capacity:
   preparation routine is enabled. Holding no file lock, it waits for the task
   pilot, then for a slot with nothing else in flight; `detail` names the
   deadline and the fix.
-  - With no enabled preparation routine the footprint rule is waived and the
-    task runs beside other editing work.
+  - The footprint rule is waived only when the pilot is off — clean absence or
+    explicit disablement (every routine definition read and parsed, and none an
+    enabled preparation routine) — and then the task runs beside other editing
+    work.
+  - A catalog that cannot be read, listed or parsed is not the pilot off:
+    both guards stay, a multi-slot drain still runs the task only alone, and
+    the drain reports the configuration problem on its task-pilot warning
+    instead of reporting the pilot as off.
 
   - A `conflict_deferred` with `provenance` `unknown_footprint` is blocked by a
     running task with no footprint; `exclusive_reservation`, by such a task
