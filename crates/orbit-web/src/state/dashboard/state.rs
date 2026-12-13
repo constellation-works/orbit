@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::cache::CachedRuntime;
+use super::cache::{BuildSlots, CachedRuntime};
 use crate::doctor_report::DoctorReports;
 use crate::runtime_memo::RuntimeMemo;
 #[cfg(test)]
@@ -47,6 +47,9 @@ pub(in crate::state) struct StateInner {
     host_tunnels: Arc<HostTunnels>,
     /// Lazily-built, cached runtimes keyed by workspace id.
     pub(super) runtimes: Mutex<HashMap<String, CachedRuntime>>,
+    /// One build lock per workspace id and snapshot generation while any
+    /// request holds it.
+    pub(super) builds: Mutex<BuildSlots>,
     /// Registry to reload from on refresh; `None` disables refresh (single /
     /// direct-entry global modes).
     pub(super) source: Option<RegistrySource>,
@@ -268,6 +271,7 @@ impl DashboardState {
                 hosts,
                 host_tunnels,
                 runtimes: Mutex::new(runtimes),
+                builds: Mutex::default(),
                 source,
                 refresh_lock: Mutex::new(()),
                 last_fingerprint: Mutex::new(last_fingerprint),

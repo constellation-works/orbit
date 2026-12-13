@@ -601,6 +601,9 @@ pub(super) fn not_found(message: String) -> Response {
 
 pub(super) fn server_error(e: orbit_common::OrbitError) -> Response {
     let stored = e.to_string();
+    if let Some(response) = crate::file_limit::response(&stored) {
+        return response;
+    }
     let body = match source_repair_body(&stored) {
         Some(body) => body,
         None => json!({ "error": stored }),

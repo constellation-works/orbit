@@ -101,7 +101,7 @@ impl TaskIndexDb {
         Ok(Self {
             path: path.to_path_buf(),
             conn: Arc::new(Mutex::new(conn)),
-            readers: (!read_only).then(|| Arc::new(ReadPool::new(path.to_path_buf()))),
+            readers: (!read_only).then(|| ReadPool::shared(path)),
             workspaces_dir,
             pre_ledger,
         })

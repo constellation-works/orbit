@@ -25,6 +25,7 @@ mod assets;
 mod browser_launch;
 mod connect;
 mod doctor_report;
+mod file_limit;
 #[cfg(unix)]
 mod forward_socket;
 mod health;

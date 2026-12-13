@@ -167,6 +167,11 @@ impl WsRejection {
 
 impl IntoResponse for WsRejection {
     fn into_response(self) -> Response {
+        if self.status.is_server_error()
+            && let Some(response) = crate::file_limit::response(&self.message)
+        {
+            return response;
+        }
         let mut body = json!({ "error": self.message });
         if let Some(code) = self.code {
             body["code"] = json!(code);

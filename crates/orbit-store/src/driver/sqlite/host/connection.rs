@@ -130,7 +130,7 @@ impl Store {
         }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
-            readers: (!read_only).then(|| Arc::new(ReadPool::new(path.to_path_buf()))),
+            readers: (!read_only).then(|| ReadPool::shared(path)),
             forward_compatible: forward_compatible.map(Arc::new),
             footprint_lock_modes: FootprintLockModes::default(),
             prepared_frictions: Arc::new(Mutex::new(HashSet::new())),

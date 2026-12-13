@@ -2238,6 +2238,7 @@ async function dashboardJsonResponse(res, path) {
     const text = await res.text();
     let message = `${path}: HTTP ${res.status}`;
     let code = null;
+    let remedy = null;
     // Orbit's own 404s name what is missing. A route this host's Orbit does not
     // serve answers with no error text (an empty body, or `{"error":""}` from
     // json_client_error), so it is read as a host without the view.
@@ -2249,10 +2250,15 @@ async function dashboardJsonResponse(res, path) {
         routeMissing = false;
       }
       if (body && typeof body.code === "string") code = body.code;
+      // A read the server could not serve can name what to do next (wait out
+      // a server that ran out of open files); the panel note shows it in
+      // place of its default retry advice.
+      if (body && typeof body.remedy === "string" && body.remedy) remedy = body.remedy;
     } catch (_) {}
     const error = new Error(message);
     error.status = res.status;
     if (code) error.code = code;
+    if (remedy) error.remedy = remedy;
     if (routeMissing) error.routeMissing = true;
     throw error;
   }
