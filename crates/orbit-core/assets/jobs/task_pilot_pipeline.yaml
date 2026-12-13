@@ -35,14 +35,17 @@
 # assessments by task and applies every independently valid sibling. An apply
 # that applied at least one task while leaving others unresolved still
 # reports `failed` with its applied and unresolved counts, but the guard
-# passes it as held: the applied tasks' receipts stand, and each unresolved
-# task is held for the operator (apply records failed stale repilots, and a
-# drain also records unresolved children as `pilot_unresolved`) instead of
-# being piloted again on the next pass against unchanged requirements. An
-# apply whose unresolved tasks are all apply-rejected assessments (`invalid`
-# after the targeted repair round) is likewise passed as held regardless of
-# its applied count, counted in the guard's `rejected_apply_held_count`: the
-# refusal is fail-closed by design and its tasks are already held. An apply
+# passes it as held: the applied tasks' receipts stand. The guard's hold is a
+# run decision and writes no task state. Each unresolved task that apply or a
+# drain records as `pilot_unresolved` is held for the operator instead of
+# being piloted again on the next pass against unchanged requirements; a
+# partition with no assessment because its provider or inspection crew was
+# unavailable records none, so its tasks stay retryable. An apply whose
+# unresolved tasks are all apply-rejected assessments (`invalid` after the
+# targeted repair round) is likewise passed as held regardless of its applied
+# count, counted in the guard's `rejected_apply_held_count`: the refusal is
+# fail-closed by design, and its tasks are held as their `pilot_unresolved`
+# entries record. An apply
 # that failed for another reason — a failed or skipped partition whose tasks
 # are not all `invalid`, a missing apply envelope, or no unresolved tasks —
 # still fails the guard. Targets admitted to
