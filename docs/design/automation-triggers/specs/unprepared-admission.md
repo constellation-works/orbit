@@ -213,9 +213,12 @@ Two slices. The second depends on the first.
   those tasks under the present rule, and the operator's `readiness-waived` tag is still
   the release for them.
 - **A broken catalog is not a disabled pilot.** An unreadable or invalid definition is not
-  absence and not `enabled: false`. The footprint and complexity guards stay, and the drain
-  names the file that could not be loaded. The waiver returns only after that file parses
-  as a catalog with no enabled preparation routine.
+  absence and not `enabled: false`. The footprint and complexity guards stay, and the
+  task-pilot warning names the file that could not be loaded, within the eight-problem bound
+  section 1 defines. Correcting or removing the failing definition can restore the waiver on
+  the next admission pass, once the scan succeeds and finds no enabled preparation routine.
+  That includes a parsed `enabled: false` routine, and a routines directory that is missing
+  or holds no preparation routine.
 - **Each checkout reads its own definitions.** Routine definitions are per checkout and not
   synced, so two checkouts of one workspace can disagree about whether the pilot is off.
 - **The cost is not measured.** No host here runs with the pilot off. Slice 1 lands the
