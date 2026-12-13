@@ -104,12 +104,18 @@ with `--since`. The next response returns only new or changed items.
 - An expired or invalid cursor restarts the full list.
 - Check `degraded` on every read.
 
-To block until something changes instead of polling, use `orbit attention wait`
-with the same filters and `--since`. `--timeout` defaults to 30 minutes, at most
-24 hours, and `--interval` sets the gap between polls. It needs a grant: call the
-MCP tool with `wait_grant: true` and export the returned token as
-`ORBIT_ATTENTION_WAIT_TOKEN`. Exit code 0 means new items, 3 a timeout with no
-change, 4 a changed `degraded` set and 5 a failed final read.
+To block instead of polling, use `orbit attention wait` with the same item
+filters and `--since`. Wait reads only the workspace or workspaces covered by
+its grant; use `--workspace` to select among them. Unlike an ordinary attention
+query, wait does not accept `--all` or `--host`. To get a grant, call the MCP
+tool with `wait_grant: true` and export the returned token as
+`ORBIT_ATTENTION_WAIT_TOKEN`. `--timeout` defaults to 30 minutes, at most
+24 hours, and `--interval` sets the gap between polls.
+
+Exit code 0 means the wait returned a nonempty attention delta. It can include
+new items or changes to existing items, so it does not imply a new subject.
+Code 3 means a timeout with no change, 4 means the `degraded` set changed, and
+5 means the final read failed.
 
 ## From an MCP client
 
