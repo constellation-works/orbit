@@ -60,13 +60,17 @@ function residentsPaneActive() {
 
 function resetUiFor(visit) {
   if (ui.revision === visit.revision) return;
+  // A detail route set before the first payload names the deep link's target.
+  // A bare deep link routes before the workspace is discovered, so that first
+  // workspace resolution keeps the route instead of dropping it.
+  const routeBeforePayload = ui.payload ? null : ui.selected;
   closeResidentStart();
   closeResidentDetailProgrammatic();
   Object.assign(ui, {
     revision: visit.revision,
     payload: null,
-    selected: null,
-    lastOpenedBy: null,
+    selected: routeBeforePayload,
+    lastOpenedBy: routeBeforePayload ? ui.lastOpenedBy : null,
     startForm: null,
     pending: null,
     inFlight: new Set(),
@@ -133,13 +137,17 @@ export function setResidentDetailId(taskId) {
   }
 }
 
-/// Hash of the open resident detail when it names a mandate. Null while the
-/// dialog is closed or still on an empty-seat route (`seat:<name>`), which
-/// the router spells itself. A filled seat settles `ui.selected` on the live
-/// mandate inside the render above, so the router can keep that hash instead
-/// of writing the empty-seat URL back over the same history entry.
+/// Hash the resident route settles on: the open mandate's
+/// `#tasks/residents/<task-id>`, or the list when nothing is open. A missing
+/// target is cleared with its address already replaced by the list
+/// (`clearMissingDetail`), so the router must not write the missing link back.
+/// Null while still on an empty-seat route (`seat:<name>`), which the router
+/// spells itself. A filled seat settles `ui.selected` on the live mandate inside
+/// the render above, so the router can keep that hash instead of writing the
+/// empty-seat URL back over the same history entry.
 export function residentDetailHash() {
-  if (!ui.selected || String(ui.selected).startsWith(SEAT_ROUTE)) return null;
+  if (String(ui.selected || "").startsWith(SEAT_ROUTE)) return null;
+  if (!ui.selected) return "#tasks/residents";
   return `#tasks/residents/${encodeURIComponent(ui.selected)}`;
 }
 
