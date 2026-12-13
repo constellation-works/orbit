@@ -2,8 +2,8 @@
 title: Automation Triggers — Design
 owner: codex
 created_date: 2026-09-05
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-12-13
+last_validated: 2026-12-13
 status: Draft
 feature: automation-triggers
 doc_role: design
@@ -19,7 +19,7 @@ related_artifacts: [ORB-11315, ORB-11314, ORB-11316]
 
 **Delivery triggers are implemented in [ORB-11330]; bounded state consumers in [ORB-11331].**
 The supported configuration, evidence contract and operational limits are in
-[Operations](references/operations.md). Later sections retain the broader design intent;
+[Operations](references/operations.md). The broader design intent, specified in [ORB-11315], is retained in later sections;
 the schema-v2 YAML in section 8 is illustrative and is not accepted configuration.
 Historical ADRs are not inputs to this design.
 
@@ -97,10 +97,10 @@ reject ambiguous multi-host placement rather than imply distributed exactly-once
 Existing multi-pin time routines continue their independent per-host behavior.
 
 Each pass captures `now`, effective definition revision, source head and scan
-ceiling. Proposed initial limits: 200 source records per workspace/pass, 10 remote
-evidence lookups, 50 batch members, one active batch per consumer, and a 30-second
-evaluation deadline. A batch is also capped at 1 MiB, and the pending commit set at
-5,000 IDs;
+ceiling. The delivery trigger ships these limits: 200 first-parent commits per
+pass, 10 provider lookups, 50 batch members, one active batch per consumer, and a
+30-second source deadline. A batch is also capped at 1 MiB, and the pending commit
+set at 5,000 IDs;
 oversized indivisible deliveries defer with an explicit reason until an operator
 selects a supported larger-work path. Limits never silently shorten coverage.
 Persist continuations and rotate consumers/sources for
@@ -367,8 +367,9 @@ reorder candidates; comments, summaries, timestamps, run linkage and
 instrumentation never invalidate. Proposed/backlog share an eligibility class
 so authorized promotion alone does not cause a pilot loop.
 
-Use proposed defaults of a two-minute quiet period, ten-minute maximum wait and
-50 tasks per batch, preserving partitions of at most five. Coalesce repeated
+The seeded `task_pilot` routine defaults to a two-minute quiet period, a
+ten-minute maximum wait, 50 candidates per evaluation (`max_items`) and five
+tasks per run (`batch_size`), preserving partitions of at most five. Coalesce repeated
 changes to a pending task into its newest fingerprint. One in-flight assessment
 per task/fingerprint; changes during execution remain pending and do not mutate
 the captured snapshot. Any active pilot run also holds its tasks across
@@ -742,8 +743,9 @@ enabled somewhere, an unwaived task runs only alone once no pilot here will
 supply selectors (`awaiting_exclusive_slot`) [ORB-15191]. A pilot assessment that
 leaves the task without selectors ends the wait.
 
-The operator's `readiness-waived` tag or the absence of any enabled
-`preparation_eligible` routine waives the footprint rule and complexity gate.
+The operator's `readiness-waived` tag ([ORB-25084]) or the absence of any enabled
+`preparation_eligible` routine waives the footprint rule and complexity gate
+([ORB-30077] designed the pilot-off waiver; [ORB-30082] implemented it).
 Absence counts only when every routine definition was read and parsed. A
 definition that cannot be read or parsed keeps both guards, and the drain
 reports the configuration problem instead of the pilot-off waiver.
@@ -753,7 +755,7 @@ readiness reports the waiver source, the write warning uses the same gap text,
 and the local drain records an `admitted_unprepared` history event for a task
 admitted under the pilot-off rule ([spec](specs/unprepared-admission.md)).
 `orbit run readiness`, `GET /api/workflows/auto/readiness` and the dashboard Drain card
-report the pilot-off state and the unprepared backlog tasks the drain admits under it. A
+report the pilot-off state and the unprepared backlog tasks the drain admits under it ([ORB-30083]). A
 multi-slot drain prints one line at start, and `orbit routine disable` on the last enabled
 preparation routine and `orbit routine enable` on the first print what changes for admission; the dashboard toggle API (`POST /api/routines/toggle`) and MCP `orbit.routine.control` toggle include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 A live pilot's preparation reservation or successful checkpoint still holds
@@ -765,12 +767,17 @@ Exempt and waived tasks use their configured or default crew. Missing
 validation permission still holds admission. The low/medium/hard examples in the activity contract are
 deterministic policy fixtures, not a claim about live-model accuracy.
 
-For the routine example Core supplies a reserved `trigger_batch` input plus
-explicit `task_ids` members; templates or arbitrary run input cannot
-override the server-issued batch. Auto-task creation attaches the same manifest
-as task input evidence without invoking a job. [ORB-11330] implemented delivery
-batch attachment, and [ORB-11331] implemented
-state preparation input; [ORB-12746] extended it to batches of explicit task IDs.
+For scheduled task-pilot preparation, Core supplies `state_automation` (the
+state-member claim) alongside explicit `task_ids`; `task_pilot_pipeline`
+forwards both to `prepare_task_pilot`. This preparation input is distinct from
+delivery automation: when a routine's delivery action targets a job, Core
+submits its `BatchAttempt` as the `automation` input, with the batch, input
+digest, attempt and action key; templates and arbitrary run input cannot
+override that server-issued batch. When a delivery action targets an auto-task,
+Core mints the task and attaches that same manifest as task-input evidence
+without invoking a job. [ORB-11330] implemented delivery-batch attachment,
+[ORB-11331] implemented state-preparation input, and [ORB-12746] extended
+preparation to explicit batches of task IDs.
 The schema-v2 spelling above remains illustrative; the accepted schema-v1 forms
 are in [Operations](./references/operations.md).
 Time alternatives are `trigger: {kind: cron, cron: "0 6 * * *", missed_run: catch_up_once}`
@@ -793,7 +800,7 @@ drift from task completion time. No OR/AND trigger language is proposed.
 ## 10. Compatibility and migration
 
 Cadence, thresholds and batch/resource defaults come from the definition
-itself. Operation mode, which once proposed supplying them as global →
+itself. Operation mode ([ORB-11314], [ORB-11316]), which once proposed supplying them as global →
 workspace → run defaults plus scoped grants, was removed on 2026-09-21
 ([orbit-core decisions](../orbit-core/4_decisions.md)). An explicit operator
 invocation may provide an audited override for that invocation, subject to the
@@ -806,8 +813,7 @@ host ownership, local pause, job availability, capacity,
 task approval and repository rules all constrain action. A lower threshold
 creates no permission to promote/commit/merge. Current
 `--complete` is default-off; triggers do not alter it. Orbit task PRs target
-`agent-main`; this task's PR is left unmerged, with no auto-merge or scheduled
-agent review. A finding task is not authorization to implement it. Routine
+`agent-main`; a trigger never merges one. A finding task is not authorization to implement it. Routine
 enablement remains deliberate and worker tool/sandbox/crew restrictions survive.
 
 Preserve schema v1 bytes and behavior, including user-edited schedules, disabled
@@ -925,6 +931,7 @@ to change; future implementation scope and changes to live defaults still requir
 - [ORB-25084] — lets an operator waive a backlog task's readiness gaps with the `readiness-waived` tag.
 - [ORB-30077] — designed the workspace-wide backlog waiver when the task pilot is off.
 - [ORB-30082] — implemented the waiver, task warnings and admission history.
+- [ORB-30083] — added the drain readiness readout, routine notices and dashboard cards for the pilot-off state.
 - [ORB-11314] — designed the operation-mode presets for automated preparation and delivery; the mode concept was later removed.
 - [ORB-11316] — extended the operation-mode design with review timing and repair policy; the mode concept was later removed.
 - [ORB-21238] — let an operator skip a stale pilot with the `no-pilot` tag, which admission honors even when a receipt exists.
