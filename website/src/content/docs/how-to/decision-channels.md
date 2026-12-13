@@ -58,8 +58,16 @@ names the ceiling passes — unless the host sets `acts.council_runs = "host"`,
 which runs it on the host like an operator press. A `script` or `free_form` act
 must be last in its option. With acts, `--options` may contain one option;
 Orbit adds a “Leave it” choice. You may omit `--task` only for an act request
-with no task. Orbit files a human-crew holder for that request in the host's
-configured `acts.host_workspace`.
+with no task. Orbit files a human-crew holder for that request in the routed
+workspace. Explicit targets win: a `--task` value (or a task ID named inside
+an `orbit` act) routes to the host that owns that task, and the holder is
+filed in the task owner's workspace; an explicit or bound workspace, or a
+checkout this machine owns, keeps the holder in that workspace. A taskless
+raise with no owned workspace — a host-level call, or one raised from a
+replica checkout or through a replica-bound client — files the holder in the
+host's global `acts.host_workspace`
+(`orbit config set --global acts.host_workspace <workspace>`), which must name
+a workspace this machine owns.
 
 An act request has the `act_request` gate; find it with
 `orbit decision list --gate act_request`. `orbit attention` shows a waiting
