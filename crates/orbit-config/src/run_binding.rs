@@ -29,6 +29,7 @@ const RUN_BINDING_FIELDS: &[&str] = &[
     "mandate",
     "ttl",
     "dispatchers",
+    "tools",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,6 +231,14 @@ fn admit_entry(id: &str, entry: &toml::Value) -> Result<RunBindingDeclaration, S
         mandate: string("mandate")?,
         ttl_seconds,
         dispatchers,
+        tools: table
+            .get("tools")
+            .map(|v| {
+                v.clone().try_into::<Vec<String>>().map_err(|_| {
+                    format!("{RUN_BINDINGS_KEY}.{id}.tools must be an array of tool names")
+                })
+            })
+            .transpose()?,
     };
     // Shape is checked here, so a malformed entry fails the load even while
     // its role definition is missing.

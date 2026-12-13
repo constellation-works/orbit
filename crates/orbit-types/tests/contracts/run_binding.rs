@@ -37,6 +37,7 @@ fn declaration() -> RunBindingDeclaration {
         role: "governor".into(),
         mandate: "steward".into(),
         ttl_seconds: 3600,
+        tools: None,
         dispatchers: vec![
             RunBindingDispatcher::Routine("policy-cycle".into()),
             RunBindingDispatcher::Operator,
@@ -122,4 +123,45 @@ fn declarations_and_dispatchers_are_validated() {
     );
     assert!(RunBindingDispatcher::parse("agent").is_err());
     assert!(RunBindingDispatcher::parse("job:").is_err());
+}
+
+#[test]
+fn scoped_binding_requires_exact_verbs_and_rechecks_each_effect() {
+    let scoped = |tools: &[&str]| {
+        let mut entry = declaration();
+        entry.tools = Some(tools.iter().map(|name| (*name).to_owned()).collect());
+        RunBindingDefinition::new(entry, &json!({}))
+    };
+    for refused in [
+        "policy.memory.show",
+        "policy.*",
+        "other.memory-show",
+        "orbit.run",
+        "orbit.decision.raise",
+    ] {
+        assert!(scoped(&[refused]).is_err(), "{refused}");
+    }
+    let policy = scoped(&["orbit.decision:raise", "orbit.task.show"]).unwrap();
+    let allowed = policy.declaration().tools.as_ref().unwrap();
+    assert!(tool_allowed("orbit.decision.raise", allowed));
+    assert!(tool_allowed("orbit.task.show", allowed));
+    assert!(!tool_allowed("orbit.decision.list", allowed));
+    let current = scoped(&["policy.memory-show", "policy.memory-note"]).unwrap();
+    let reordered = scoped(&["policy.memory-note", "policy.memory-show"]).unwrap();
+    assert_eq!(current.revision(), reordered.revision());
+    let issued_at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let binding = current.issue(issued_at);
+    let reduced = scoped(&["policy.memory-show"]).unwrap();
+    assert_eq!(
+        binding.state(Some(&reduced), true, issued_at),
+        RunBindingState::RevisionChanged
+    );
+    assert_eq!(
+        binding.state(Some(&current), true, binding.expires_at),
+        RunBindingState::Expired
+    );
+    assert_ne!(
+        scoped(&[]).unwrap().revision(),
+        definition(json!({})).revision()
+    );
 }

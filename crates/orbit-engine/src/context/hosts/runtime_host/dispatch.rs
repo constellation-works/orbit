@@ -15,6 +15,11 @@ use crate::context::hosts::{SteeringGateReading, SteeringRoundAdmission};
 /// Action and agent dispatch: deterministic actions, executors, script
 /// steps, sandboxes, agent input context, and mid-run steering.
 pub trait Dispatch: Send + Sync {
+    /// Whether owner admission requires an empty checkout for this run.
+    fn checkout_none(&self, _run_id: &str) -> Result<bool, DispatchError> {
+        Ok(false)
+    }
+
     /// Dispatch a deterministic action by name. The host looks up `action`
     /// in its registry and returns the action's structured output.
     fn run_deterministic(

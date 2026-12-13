@@ -117,14 +117,26 @@ pub(crate) fn admit_submission_binding(
         }
     };
     let workspace = rt.base().workspace_id()?;
-    issue(
+    let binding = issue(
         &owner_run_bindings(rt)?,
         &id,
         &dispatcher,
         &workspace,
         Utc::now(),
-    )
-    .map(Some)
+    )?;
+    if let Some(tools) = &binding.tools {
+        if rt.base().replica_owner_machine().is_some() || rt.base().role().is_worker() {
+            return Err(unauthorized("only the workspace owner issues scoped runs"));
+        }
+        for tool in tools {
+            let registered = orbit_types::tool::tool_family_action(tool)
+                .map_or(tool.as_str(), |(family, _)| family.name);
+            if !rt.host().tool_registry().has(registered) {
+                return Err(unauthorized("the run binding names an unregistered tool"));
+            }
+        }
+    }
+    Ok(Some(binding))
 }
 
 /// Who dispatched a submission whose job input names a binding: the routine
@@ -201,7 +213,8 @@ fn issue(
 pub(crate) fn plugin_call_binding(
     rt: &Run,
     activity: Option<&ActivityBinding>,
-    plugin: &str,
+    plugin: Option<&str>,
+    operation: &str,
     audit: impl FnOnce(orbit_types::workflow::PluginCallBinding),
 ) -> Result<Option<(RunBinding, orbit_types::workflow::RoleSnapshot)>, OrbitError> {
     let Some(activity) = activity else {
@@ -211,7 +224,8 @@ pub(crate) fn plugin_call_binding(
     let Some(binding) = jobs.get_run_binding(&activity.job_run_id)? else {
         return Ok(None);
     };
-    if binding.plugin != plugin {
+    let intended = Some(binding.plugin.as_str()) == plugin;
+    if binding.tools.is_none() && !intended {
         return Ok(None);
     }
     audit(binding.audit());
@@ -222,7 +236,23 @@ pub(crate) fn plugin_call_binding(
     let current = bindings.current(&binding.id).cloned();
     let binding = admit_plugin_call(binding, current.as_ref(), run_live, Utc::now())?;
     let current = current.ok_or_else(|| unauthorized("run binding lost its role"))?;
-    Ok(Some((binding, current.snapshot().clone())))
+    if current.declaration().tools != binding.tools
+        || rt.base().replica_owner_machine().is_some()
+        || rt.base().role().is_worker()
+    {
+        return Err(unauthorized(
+            "bound tools must execute on their issuing owner",
+        ));
+    }
+    if let Some(tools) = &binding.tools {
+        if binding.actor.is_none() {
+            return Err(unauthorized("scoped calls require a resolved run actor"));
+        }
+        if !orbit_types::workflow::tool_allowed(operation, tools) {
+            return Err(unauthorized("the run binding does not allow this tool"));
+        }
+    }
+    Ok(intended.then(|| (binding, current.snapshot().clone())))
 }
 
 /// Decide a bound run's call to its binding's plugin: the record when it

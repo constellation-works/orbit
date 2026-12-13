@@ -269,6 +269,16 @@ fn execute_registered_tool_checked(
         (name.to_string(), input)
     };
     let name = operation.as_str();
+    // Before any projection, callback mint or owner-route shortcut.
+    let plugin = rt.host().tool_registry().plugin_binding(name);
+    (tool_context.run_binding, tool_context.run_role) = crate::app::run::plugin_call_binding(
+        rt,
+        tool_context.activity_binding.as_ref(),
+        plugin.as_ref().map(|p| p.provenance.name.as_str()),
+        name,
+        crate::adapter::command::stamp_plugin_call_binding,
+    )?
+    .unzip();
     if is_coordination_tool(name) {
         check_worker_host_input(&input, tool_context.session_context.worker_host_call)?;
     }
@@ -339,18 +349,7 @@ fn execute_registered_tool_checked(
         return Ok(output);
     }
 
-    if let Some(plugin) = rt.host().tool_registry().plugin_binding(name) {
-        // A bound run's call to its binding's plugin carries the binding,
-        // re-validated now, or is refused; it never proceeds unbound. Only a
-        // host-attested activity names the run, and anything already on the
-        // context is discarded first so no caller can supply one.
-        (tool_context.run_binding, tool_context.run_role) = crate::app::run::plugin_call_binding(
-            rt,
-            tool_context.activity_binding.as_ref(),
-            &plugin.provenance.name,
-            crate::adapter::command::stamp_plugin_call_binding,
-        )?
-        .unzip();
+    if plugin.is_some() {
         // Callback sessions inherit the workspace this host resolved.
         tool_context.session_context.workspace_id = rt.base().workspace_id().ok();
         if tool_context.trusted_actor_label.is_none() {

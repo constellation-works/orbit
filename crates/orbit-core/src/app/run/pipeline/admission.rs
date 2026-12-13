@@ -183,7 +183,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
     // path every submission surface funnels through, and its input key is
     // removed so no stored input, resume or child inherits it.
     let mut input = input;
-    let run_binding = crate::app::run::admit_submission_binding(
+    let mut run_binding = crate::app::run::admit_submission_binding(
         rt,
         &mut input,
         operator_binding,
@@ -233,6 +233,17 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         // Preserve policy refusals for unavailable definitions while every
         // resolved PR leaf was already checked before those policies ran.
         let spec = spec?;
+        if spec.checkout.is_some() {
+            let binding = run_binding
+                .as_mut()
+                .filter(|binding| binding.tools.is_some() && !spec.owns_task_worktree)
+                .ok_or_else(|| {
+                    OrbitError::PolicyDenied(
+                        "checkout none requires a tool-scoped binding and no task worktree".into(),
+                    )
+                })?;
+            binding.checkout_none = true;
+        }
         if spec.state != JobScheduleState::Enabled {
             return Err(OrbitError::InvalidInput(format!(
                 "job '{job_name}' is disabled"

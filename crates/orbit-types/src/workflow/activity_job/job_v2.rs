@@ -27,6 +27,14 @@ impl std::fmt::Display for JobKind {
     }
 }
 
+/// A bound job may explicitly opt out of every repository checkout.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum JobCheckout {
+    /// Start the provider in a new empty directory.
+    None,
+}
+
 /// v2 Job definition. Phase 3 adds first-class DAG constructs on each step.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct JobV2 {
@@ -45,6 +53,9 @@ pub struct JobV2 {
     /// successful delivery. The collector still checks task and Git safety.
     #[serde(default, skip_serializing_if = "is_false")]
     pub owns_task_worktree: bool,
+    /// Present only for jobs opting out of checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<JobCheckout>,
     /// This job carries the tasks in its `input.task_ids` through delivery.
     /// A live run holds those tasks' delivery slot, so `orbit run ship`
     /// refuses to dispatch them again; `modes` says which ship modes a task

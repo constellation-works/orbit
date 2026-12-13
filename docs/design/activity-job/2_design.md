@@ -106,6 +106,7 @@ for that guarantee to hold.
 `JobV2` carries:
 
 - `state`
+- Optional `checkout: none` requires an owner-issued binding with an explicit tool list and precludes `owns_task_worktree`. Admission records the choice with the binding. The CLI provider starts in a fresh empty temporary directory outside any Git checkout, even when inputs name another working directory. Git, SSH and forge environment variables are removed after provider and crew environment composition. The owner plugin keeps its own storage. Scratch data is removed on return.
 - optional `default_input`
 - `max_active_runs`
 - `kind`

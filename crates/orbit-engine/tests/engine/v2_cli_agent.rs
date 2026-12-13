@@ -206,6 +206,7 @@ impl FakeCli {
 // Hosts --------------------------------------------------------------------
 
 struct ScriptHost {
+    scratch: bool,
     command: String,
     args: Vec<String>,
     /// Behave as a macOS host: Claude must bring its own credential.
@@ -222,6 +223,7 @@ impl ScriptHost {
 
     fn new_with_args(path: &Path, args: Vec<String>) -> Self {
         Self {
+            scratch: false,
             command: path.to_string_lossy().into_owned(),
             args,
             requires_claude_credential: false,
@@ -247,6 +249,10 @@ impl ScriptHost {
 
 impl_test_host! {
     impl Dispatch for ScriptHost {
+        fn checkout_none(&self, _: &str) -> Result<bool, DispatchError> {
+            Ok(self.scratch)
+        }
+
         fn run_deterministic(
             &self,
             _action: &str,
@@ -2030,4 +2036,54 @@ pub(super) fn fake_cli(basename: &str, body: &str) -> Result<FakeCli, Box<dyn st
         _tempdir: tempdir,
         path,
     })
+}
+
+#[cfg(unix)]
+#[test]
+fn binding_checkout_none_starts_in_empty_scratch_without_forge_variables() {
+    let run = "bound-scratch";
+    let writer = Arc::new(V2AuditWriter::new(
+        run,
+        "smoke",
+        Arc::new(orbit_agent::loop_engine::audit::NullSink),
+    ));
+    let output = tempfile::tempdir().unwrap();
+    let proof = output.path().join("proof");
+    let fake = fake_cli(
+        "codex",
+        &format!(
+            r#"#!/bin/sh
+cat >/dev/null
+test -z "$(ls -A)" || exit 1
+test -z "$GH_TOKEN$SSH_AUTH_SOCK$GIT_CONFIG_COUNT" || exit 2
+pwd > '{}'
+echo '{{"type":"turn.completed"}}'
+"#,
+            proof.display()
+        ),
+    )
+    .unwrap();
+    let mut host = ScriptHost::new(fake.cli_path());
+    host.scratch = true;
+    host.admitted_env = ["GH_TOKEN", "SSH_AUTH_SOCK", "GIT_CONFIG_COUNT"]
+        .into_iter()
+        .map(|name| (name.into(), "fixture".into()))
+        .collect();
+    let mut spec = cli_agent_loop_spec(Some(Provider::Codex));
+    spec.require_completion_envelope = false;
+    spec.model = None;
+    let result = dispatch_v2_activity(V2DispatchInput {
+        activity_name: "scratch",
+        spec: &ActivityV2Spec::AgentLoop(spec),
+        fs_profile: None,
+        input: serde_json::json!({"prompt":"test","cwd":output.path()}),
+        audit: writer,
+        run_id: run,
+        host: Some(&host),
+    })
+    .unwrap();
+    assert!(proof.exists(), "{result:?}");
+    let cwd = std::fs::read_to_string(proof).unwrap();
+    assert_ne!(Path::new(cwd.trim()), output.path());
+    assert!(!Path::new(cwd.trim()).exists());
 }

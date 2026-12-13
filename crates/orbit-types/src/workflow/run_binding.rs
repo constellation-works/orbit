@@ -96,6 +96,8 @@ pub struct RunBindingDeclaration {
     pub ttl_seconds: u64,
     /// Who may issue it.
     pub dispatchers: Vec<RunBindingDispatcher>,
+    /// Optional hard ceiling. An explicit empty list permits nothing.
+    pub tools: Option<Vec<String>>,
 }
 
 /// Canonical owner role bytes for the intended plugin only.
@@ -153,6 +155,28 @@ impl RunBindingDefinition {
                 field("dispatchers")
             ));
         }
+        if let Some(tools) = &mut declaration.tools {
+            for tool in tools.iter() {
+                let plugin_tool = tool.split_once('.').is_some_and(|(namespace, verb)| {
+                    namespace == declaration.plugin && crate::plugin::is_valid_verb(verb)
+                });
+                let orbit_tool = tool.starts_with("orbit.")
+                    && !tool.contains('*')
+                    && !tool.chars().any(char::is_whitespace)
+                    && !tool.ends_with('.')
+                    && crate::tool::tool_family(tool).is_none()
+                    && !crate::tool::is_tool_family_operation(tool)
+                    && (!tool.contains(':') || crate::tool::tool_family_action(tool).is_some());
+                if !plugin_tool && !orbit_tool {
+                    return Err(format!(
+                        "{} must list exact tools or family actions",
+                        field("tools")
+                    ));
+                }
+            }
+            tools.sort();
+            tools.dedup();
+        }
         declaration.dispatchers.sort();
         declaration.dispatchers.dedup();
         let role_json = sorted(role_definition).to_string();
@@ -195,6 +219,8 @@ impl RunBindingDefinition {
         let declaration = &self.declaration;
         let ttl = ttl_duration(declaration.ttl_seconds).unwrap_or(Duration::MAX);
         RunBinding {
+            tools: declaration.tools.clone(),
+            checkout_none: false,
             id: declaration.id.clone(),
             revision: self.revision.clone(),
             actor: None,
@@ -260,6 +286,12 @@ impl fmt::Display for RunBindingState {
 /// The binding a run was issued, as its run record stores it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunBinding {
+    /// The tool ceiling captured at issuance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
+    /// The submitted job requires an isolated scratch directory.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checkout_none: bool,
     /// The binding's id in the owner config.
     pub id: String,
     /// The revision it was issued at.
@@ -389,6 +421,10 @@ fn revision_of(declaration: &RunBindingDeclaration, role_revision: &str) -> Stri
             .collect::<Vec<_>>(),
         "role_revision": role_revision,
     });
+    let mut canonical = canonical;
+    if let Some(tools) = &declaration.tools {
+        canonical["tools"] = json!(tools);
+    }
     format!("sha256:{}", sha256_hex(sorted(&canonical).to_string()))
 }
 

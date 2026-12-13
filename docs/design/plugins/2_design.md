@@ -709,6 +709,12 @@ entry plus that role definition. A workspace `config.toml` cannot set `[run_bind
 `[plugins.<ns>.roles]` for a plugin a global binding names; both are refused at load
 ([config reference](../../config/14-extensions.md#declare-run-bindings)).
 
+- **Scoped calls.** Optional `tools` narrows the existing activity policy. An empty list denies all.
+  Only the owner may serve the call. Check the run, resolved actor, expiry, revision and exact
+  operation before dispatch, including broker shortcuts. Intersect callback permissions with
+  the same list. Process one external effect per newly authorized invocation. A backend must
+  return a failed publication and obtain a new call for a retry, since a prior snapshot
+  cannot authorize another effect. Never cache results or replay a prior authorization.
 - **Role snapshot.** Read each protected file once per resolution. Issue and revalidate
   against the SHA-256 of the selected role. Send only its compact JSON string as
   `role_json` and its lowercase digest as `role_revision` to the intended namespace.
