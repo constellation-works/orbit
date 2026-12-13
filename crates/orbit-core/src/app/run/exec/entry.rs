@@ -169,6 +169,16 @@ fn run_job_v2_from_yaml_with_retry_source(
                  submission; nothing was run"
         )));
     }
+    // A `checkout: none` job needs an owner-issued, tool-scoped binding that
+    // only a detached submission can carry. Run in the foreground it would
+    // start the provider in the normal checkout, so refuse it here for the
+    // foreground, replay and retry routes alike.
+    if spec.checkout.is_some() {
+        return Err(OrbitError::PolicyDenied(format!(
+            "job '{job_name}' declares `checkout: none`, which requires a tool-scoped run \
+             binding and runs only as a detached submission; nothing was run"
+        )));
+    }
     // [ORB-11354] The foreground path takes caller-shaped input too, so it
     // gets the same reserved-key refusal as the detached submission path.
     // Nothing runs a trusted-host activity in the foreground: an admitted

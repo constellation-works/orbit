@@ -106,6 +106,7 @@ mod fixture_template;
 mod flaky_validation;
 mod footprint_hold;
 mod forecast_accuracy;
+mod foreground_checkout_none;
 mod forge_hold_resume;
 mod friction_stats_observation;
 mod git_protection;
