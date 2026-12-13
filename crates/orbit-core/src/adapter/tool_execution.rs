@@ -348,6 +348,7 @@ fn execute_registered_tool_checked(
             rt,
             tool_context.activity_binding.as_ref(),
             &plugin.provenance.name,
+            crate::adapter::command::stamp_plugin_call_binding,
         )?
         .unzip();
         // Callback sessions inherit the workspace this host resolved.

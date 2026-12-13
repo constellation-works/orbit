@@ -202,6 +202,7 @@ pub(crate) fn plugin_call_binding(
     rt: &Run,
     activity: Option<&ActivityBinding>,
     plugin: &str,
+    audit: impl FnOnce(orbit_types::workflow::PluginCallBinding),
 ) -> Result<Option<(RunBinding, orbit_types::workflow::RoleSnapshot)>, OrbitError> {
     let Some(activity) = activity else {
         return Ok(None);
@@ -213,7 +214,7 @@ pub(crate) fn plugin_call_binding(
     if binding.plugin != plugin {
         return Ok(None);
     }
-    crate::adapter::command::stamp_plugin_call_binding(binding.audit());
+    audit(binding.audit());
     let run_live = jobs
         .get_job_run_state(&activity.job_run_id)?
         .is_some_and(|state| !state.is_terminal());
@@ -277,6 +278,3 @@ pub fn run_binding_view(
 fn unauthorized(message: impl Into<String>) -> OrbitError {
     OrbitError::run_binding_refused(RunBindingRefusalCode::DispatchUnauthorized, message)
 }
-
-#[cfg(test)]
-mod test;

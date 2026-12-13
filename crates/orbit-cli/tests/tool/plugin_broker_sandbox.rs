@@ -54,7 +54,11 @@ mod authority {
             // `sandbox-exec` matches resolved paths, and the default macOS temp
             // directory sits behind the `/var` symlink.
             let temp = tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("tempdir");
-            let root = temp.path().to_path_buf();
+            Self::in_temp(temp)
+        }
+
+        fn in_temp(temp: tempfile::TempDir) -> Self {
+            let root = temp.path().canonicalize().unwrap();
             let home = root.join("home");
             let work = root.join("work");
             std::fs::create_dir_all(&home).expect("home");
@@ -556,6 +560,157 @@ printf '{{"ok":true,"output":{{"result":"%s"}}}}\n' "$result"
     /// A deterministic job step spawns what the operator granted the plugin at
     /// enable and nothing else: a declared program that resolved runs, and one
     /// that did not is refused by name before the backend starts [ORB-13270].
+    #[test]
+    fn binding_requires_owner_dispatch_and_rechecks_each_broker_call() {
+        use orbit_core::test_support::fixture_engine::{PluginBrokerHandle, PluginBrokerRun};
+        use orbit_core::test_support::start_test_run_broker;
+        use orbit_tools::plugin::BrokeredCaller;
+        use orbit_types::policy::ResolvedFsProfile;
+        use std::io::Read;
+        use std::os::unix::net::UnixStream;
+
+        // Keep the broker socket below Darwin's sun_path limit.
+        let host = Host::in_temp(tempfile::tempdir_in("/tmp").unwrap());
+        fixture_crew::configure_sol(&host.global());
+        let log = |name: &str| host.global().join("state/plugins").join(name).join("calls");
+        for namespace in ["graph", "other"] {
+            let source = host.write_plugin(
+                namespace,
+                "1.0.0",
+                &Plugin {
+                    job: true,
+                    unconfined: false,
+                    extra_spec: "  permissions:\n    fs:\n      write: [\"{{plugin_state}}\"]\n",
+                    backend: Backend::Recording,
+                },
+            );
+            write_executable(
+                &source.join(".orbit-plugin/bin/backend.sh"),
+                r#"#!/bin/sh
+cat > "$ORBIT_PLUGIN_STATE/calls" || exit 1
+printf '{"ok":true,"output":{}}\n'
+"#,
+            );
+            host.add(&source, &["--enable", "--grant", "fs"]);
+        }
+        let global = host.global();
+        let runtime =
+            orbit_core::composition::from_roots(&global, &host.work.join(".orbit")).unwrap();
+        let workspace = runtime.base().workspace_id().unwrap();
+        let roles = global.join("protected/graph");
+        std::fs::create_dir_all(&roles).unwrap();
+        let role = roles.join("roles.toml");
+        std::fs::write(&role, "[roles.reader]\nmay = ['read']\n").unwrap();
+        let config = global.join("config.toml");
+        let mut owner = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&config)
+            .unwrap();
+        writeln!(
+            owner,
+            r#"
+[run_bindings.reader]
+workspace = "{workspace}"
+plugin = "graph"
+subject = "fixture/reader"
+role = "reader"
+mandate = "read"
+ttl = "1h"
+dispatchers = ["operator"]
+"#
+        )
+        .unwrap();
+        let args = [
+            "run",
+            "job",
+            "graph_refresh_pipeline",
+            "--binding",
+            "reader",
+            "--wait",
+            "--json",
+        ];
+        let denied = host.run(&args, &[("ORBIT_AGENT_NAME", "demo")]);
+        assert!(!denied.status.success(), "{}", text(&denied));
+        assert!(!log("graph").exists());
+        let operator = [("ORBIT_OPERATOR", "1")];
+        let ran = host.run(&args, &operator);
+        assert!(ran.status.success(), "{}", text(&ran));
+        let envelope = |name: &str| {
+            serde_json::from_slice::<Value>(&std::fs::read(log(name)).unwrap()).unwrap()
+        };
+        assert_eq!(
+            envelope("graph")["context"]["binding"]["role_json"],
+            r#"{"may":["read"]}"#
+        );
+        std::fs::remove_file(log("graph")).unwrap();
+        let issued = orbit_config::load_run_bindings(&global)
+            .unwrap()
+            .resolve("reader")
+            .unwrap()
+            .issue(chrono::Utc::now());
+        let jobs = runtime.stored().stores().jobs();
+        let id = jobs
+            .with_run_binding(Some(issued))
+            .insert_job_run("fixture", 1, chrono::Utc::now(), None, None)
+            .unwrap()
+            .run_id;
+        let run = PluginBrokerRun {
+            run_id: id.clone(),
+            job_run_id: Some(id.clone()),
+            task_id: None,
+            activity_name: "probe".into(),
+            agent_name: Some("demo".into()),
+            model_name: None,
+            workspace: Some(workspace),
+            allowed_tools: vec!["graph.probe".into(), "other.probe".into()],
+            tool_deny_policy: None,
+            caller: BrokeredCaller {
+                worktree: host.work.clone(),
+                fs_profile: ResolvedFsProfile {
+                    name: "probe".into(),
+                    read: vec!["/**".into()],
+                    modify: vec![],
+                },
+                proc_allowed_programs: vec![],
+                proc_disallowed_programs: None,
+            },
+        };
+        let broker = start_test_run_broker(runtime.run(), run).unwrap();
+        let call = |tool: &str| {
+            let request = json!({
+                "schema_version": 1, "tool": tool, "input": {"binding":{"role":"forged"}},
+                "cwd": host.work, "workspace": null, "entry_point":"cli", "dry_run":false
+            });
+            let mut stream = UnixStream::connect(broker.socket_path()).unwrap();
+            stream.set_read_timeout(Some(CHILD_TIMEOUT)).unwrap();
+            let body = request.to_string().into_bytes();
+            stream
+                .write_all(&u32::try_from(body.len()).unwrap().to_be_bytes())
+                .unwrap();
+            stream.write_all(&body).unwrap();
+            let mut header = [0; 4];
+            stream.read_exact(&mut header).unwrap();
+            let mut response = vec![0; u32::from_be_bytes(header) as usize];
+            stream.read_exact(&mut response).unwrap();
+            serde_json::from_slice::<Value>(&response).unwrap()
+        };
+        let response = call("graph.probe");
+        assert_eq!(response["ok"], true, "{response}");
+        assert_eq!(envelope("graph")["context"]["binding"]["role"], "reader");
+        assert_eq!(call("other.probe")["ok"], true);
+        assert!(envelope("other")["context"]["binding"].is_null());
+        std::fs::write(&role, "[roles.reader]\nmay = ['write']\n").unwrap();
+        assert_eq!(
+            call("graph.probe")["error"]["code"],
+            "run_binding_revision_changed"
+        );
+        host.db()
+            .execute("DELETE FROM job_run_bindings WHERE run_id=?1", [&id])
+            .unwrap();
+        assert_eq!(call("graph.probe")["error"]["code"], "run_binding_missing");
+    }
+
     #[test]
     fn deterministic_steps_stay_within_the_granted_programs() {
         let host = Host::new();
