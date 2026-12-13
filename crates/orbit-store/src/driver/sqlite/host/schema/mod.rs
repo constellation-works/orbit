@@ -1028,4 +1028,4 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
 ];
 
 #[cfg(test)]
-mod test;
+mod tests;

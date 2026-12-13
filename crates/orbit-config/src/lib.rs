@@ -249,4 +249,4 @@ pub fn resolved_audit_db_path(
 }
 
 #[cfg(test)]
-mod test;
+mod tests;
