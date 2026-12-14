@@ -55,8 +55,12 @@ impl RunLifecycle for EngineHost<'_> {
         self.runtime.stored().register_worker_process(pid)
     }
 
-    fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
-        crate::runtime::worker_invocation(self.runtime).cloned()
+    fn worker_claim(&self) -> Option<orbit_engine::WorkerClaim> {
+        let role = self.runtime.base().role();
+        Some(orbit_engine::WorkerClaim {
+            run_id: role.claimed_run()?.to_owned(),
+            task_id: role.claimed_task()?.to_owned(),
+        })
     }
 
     fn record_direct_landing_intent(

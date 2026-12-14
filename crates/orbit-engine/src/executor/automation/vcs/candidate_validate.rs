@@ -589,7 +589,7 @@ fn attach_logs<H: RunLifecycle + ReviewGate + ?Sized>(
     // Absorbed PR synchronization also uses this runner on a claimed leaf:
     // there is no PR candidate to pin through claim_validate. Route its
     // diagnostic evidence through the trusted claim, never the local store.
-    let claimed = host.worker_invocation().is_some();
+    let claimed = host.worker_claim().is_some();
     if claimed {
         let claim = host.claim_execution_context()?;
         if task_ids != std::slice::from_ref(&claim.task_id) || run_id != claim.run_id {

@@ -202,8 +202,8 @@ impl_test_host! {
             EngineHost::new(&self.runtime).register_worker_process(pid)
         }
 
-        fn worker_invocation(&self) -> Option<WorkerInvocation> {
-            EngineHost::new(&self.runtime).worker_invocation()
+        fn worker_claim(&self) -> Option<orbit_core::test_support::fixture_engine::WorkerClaim> {
+            EngineHost::new(&self.runtime).worker_claim()
         }
     }
 }

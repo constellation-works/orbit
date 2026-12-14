@@ -70,7 +70,7 @@ pub(super) fn validation_scope<H: RunLifecycle + HostEnvironment + ?Sized>(
         return full_scope("no_required_commands", json!({}));
     }
     // A claimed leaf's evidence belongs to its owner, which judges it.
-    if host.worker_invocation().is_some() {
+    if host.worker_claim().is_some() {
         return full_scope("claimed_leaf", json!({}));
     }
     let validated = match host.validated_tree(run_id) {

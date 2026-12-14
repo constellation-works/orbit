@@ -135,7 +135,7 @@ pub(in crate::executor::automation::vcs) fn record_published_pr_head<H: RunLifec
     to_head_sha: &str,
     blocker: PrAutoFixBlocker,
 ) -> Result<(), OrbitError> {
-    if from_head_sha == to_head_sha || host.worker_invocation().is_some() {
+    if from_head_sha == to_head_sha || host.worker_claim().is_some() {
         return Ok(());
     }
     let push = PrAutoFixPush {
@@ -178,7 +178,7 @@ fn record_forge_hold<H: RunLifecycle + ?Sized>(
     let header = format!("push held: forge unavailable [run={}]", context.batch_id);
     // [ORB-14634] A claimed leaf already retried inside its window; its
     // claim's release, not the clock, decides what happens next.
-    let next = if host.worker_invocation().is_some() {
+    let next = if host.worker_claim().is_some() {
         "The candidate, its worktree and its review are kept on this host; the leaf retried \
          the push for as long as its claim's retry window allowed and now releases the claim, \
          naming the head it kept."

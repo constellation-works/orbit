@@ -572,7 +572,10 @@ fn a_claimed_delivery_review_files_regression_findings_and_hands_off_the_rest() 
         fixture.pair.owner_task(id)["relations"],
         relations(&culprit)
     );
-    let binding = orbit_core::runtime::worker_invocation(&fixture.bound)
+    let binding = fixture
+        .bound
+        .claim_owner()
+        .map(|owner| owner.binding())
         .unwrap()
         .clone();
     assert!(
@@ -1043,7 +1046,10 @@ fn claimed_no_diff_requires_a_verifier_checkpoint_and_passing_logs() {
             .unwrap()
             .is_some()
     );
-    let mut binding = orbit_core::runtime::worker_invocation(&fixture.bound)
+    let mut binding = fixture
+        .bound
+        .claim_owner()
+        .map(|owner| owner.binding())
         .unwrap()
         .clone();
     binding.claim_id = "another-claim".into();

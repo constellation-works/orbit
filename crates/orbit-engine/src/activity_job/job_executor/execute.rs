@@ -67,7 +67,7 @@ pub fn execute_job_with_resume(
     let recovery_validation_continuations = super::validate::recovery_validation_continuations(
         job,
         resume,
-        host.worker_invocation().as_ref(),
+        host.worker_claim().as_ref(),
         run_id,
     );
 

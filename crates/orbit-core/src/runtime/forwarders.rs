@@ -1,15 +1,13 @@
-//! Functions that forward to the layer methods a trait on [`Run`] shadows.
+//! Functions that forward to the layer methods a trait on [`Run`](crate::runtime::Run) shadows.
 
 use orbit_common::OrbitError;
 use orbit_store::{InvocationQuery, InvocationRecord};
 use orbit_types::record::OrbitEvent;
 use orbit_types::task::HostOs;
 use orbit_types::telemetry::ProviderLimitObservation;
-use orbit_types::tool::WorkerInvocation;
 use std::path::PathBuf;
 
 use super::Base;
-use crate::runtime::Run;
 use crate::runtime::Stored;
 
 // These layer methods share a name with a method of a trait this crate
@@ -47,13 +45,6 @@ pub fn record_provider_limit(
 
 pub fn review_baseline_commands(rt: &Base) -> &[String] {
     rt.review_baseline_commands()
-}
-
-/// The claim this process is bound to, for the engine's `RuntimeHost`
-/// until the engine-host phase narrows that trait. Code in this crate asks
-/// the role, the task access or the run's claim owner.
-pub fn worker_invocation(rt: &Run) -> Option<&WorkerInvocation> {
-    rt.claim_owner().map(|owner| owner.binding())
 }
 
 pub fn list_v2_audit_events(

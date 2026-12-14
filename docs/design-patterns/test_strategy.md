@@ -2019,7 +2019,7 @@ not declare those guard baselines.
 1. **Declare 8 guard baselines and allowlists with `()` readers (`scripts/ci/ci-test-affected.py`).**
    Adds `scripts/architecture/too-many-arguments-baseline.json`,
    `scripts/rust-style/rust-source-order-baseline.tsv`,
-   `scripts/architecture/architecture-ratchet-baseline.json`,
+   the architecture ratchet baseline (deleted once its last count retired),
    `scripts/test-guards/test-child-runner-allowlist.json`,
    `scripts/test-guards/test-shell-waits-allowlist.json`,
    `scripts/dashboard/dashboard-css-literals-baseline.json`,

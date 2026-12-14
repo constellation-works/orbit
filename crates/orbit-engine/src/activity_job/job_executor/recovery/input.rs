@@ -77,9 +77,8 @@ pub(super) fn bind_recovery_context(
     // candidate. An absorbed candidate validates at git_rebase's boundary
     // instead. Names and a caller flag alone do not establish ownership.
     if ctx.recovery_validation_continuations.contains(&step.id)
-        && ctx.host.worker_invocation().is_none_or(|worker| {
-            failed_input.get("job_run_id").and_then(Value::as_str)
-                == Some(worker.bound_run_id.as_str())
+        && ctx.host.worker_claim().is_none_or(|worker| {
+            failed_input.get("job_run_id").and_then(Value::as_str) == Some(worker.run_id.as_str())
                 && failed_input
                     .get("completed_task_ids")
                     .and_then(Value::as_array)

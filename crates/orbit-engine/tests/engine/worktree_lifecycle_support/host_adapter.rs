@@ -363,8 +363,11 @@ impl_test_host! {
         Ok(stored_record(&self.run_states, run_id))
     }
 
-    fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
-        self.worker.clone()
+    fn worker_claim(&self) -> Option<orbit_engine::WorkerClaim> {
+        self.worker.as_ref().map(|worker| orbit_engine::WorkerClaim {
+                run_id: worker.bound_run_id.clone(),
+                task_id: worker.task_id.clone(),
+            })
     }
 
     fn register_worker_process(&self, _pid: u32) -> Result<(), OrbitError> {

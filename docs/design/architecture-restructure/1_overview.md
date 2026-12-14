@@ -6,7 +6,7 @@ updated_date: 2026-12-13
 last_validated: 2026-12-13
 status: Accepted
 stage: shipped
-next: "Retire the three remaining gate follow-ups: ORB-36485, ORB-36486, ORB-36487"
+next: "Retire the remaining gate follow-up: ORB-36487"
 feature: architecture-restructure
 doc_role: overview
 type: design
@@ -19,7 +19,7 @@ related_artifacts: [ORB-28318, ORB-28362, ORB-28364, ORB-28455, ORB-28456, ORB-2
 
 # Architecture Restructure — Overview
 
-Daniel approved this design on 2026-11-25, and all eight phases are shipped ([ORB-28362] through [ORB-28457]): the ratchet check and app table (phase 0), single environment capture and Clippy ban (phase 1, plus static-accessor removal in [ORB-36432]), concrete store repositories behind one read/write path and shared SQLite migration ledger (phase 2, plus the task-boundary split in [ORB-32779]–[ORB-32784]), the four-layer runtime with `ApplicationPort` deleted (phase 3), the opaque `Core` surface boundary and `app/exec/` chokepoint (phase 4), converting every operation to a function inside `app/` or `unit/` and narrowing each to its lowest runtime layer (phase 5, plus declared app tiers and acyclic order in [ORB-31022]–[ORB-31738]), splitting `RuntimeHost` into five capability traits over `EngineHost` (phase 6), and deleting `OrbitRuntime`/`RuntimeKernel`, building runtime layers on demand, retiring zeroed ratchets to hard gates and reconciling the architecture docs (phase 7: [ORB-28455], [ORB-28456], [ORB-28457]). Five invariants now hold in code: a surface (the CLI, the dashboard, the MCP server) never holds the runtime; every subject a user can name is one unit in `orbit-core` with one entry point; the runtime is four layers built on demand, and each operation names the lowest one it needs; `orbit-store` has concrete per-record repositories behind one write path; and the process environment is captured once at startup. Three follow-up cleanups remain in backlog ([ORB-36485], [ORB-36486], [ORB-36487]). The restructure changed no behaviour, no persisted format and no crate list; it resolves or restates [the recorded STD-02 deviations](../orbit-core/4_decisions.md#post-restructure-standing-against-std-02) and gives the handlers of [operations as data](../operations-as-data/1_overview.md) a home.
+Daniel approved this design on 2026-11-25, and all eight phases are shipped ([ORB-28362] through [ORB-28457]): the ratchet check and app table (phase 0), single environment capture and Clippy ban (phase 1, plus static-accessor removal in [ORB-36432]), concrete store repositories behind one read/write path and shared SQLite migration ledger (phase 2, plus the task-boundary split in [ORB-32779]–[ORB-32784]), the four-layer runtime with `ApplicationPort` deleted (phase 3), the opaque `Core` surface boundary and `app/exec/` chokepoint (phase 4), converting every operation to a function inside `app/` or `unit/` and narrowing each to its lowest runtime layer (phase 5, plus declared app tiers and acyclic order in [ORB-31022]–[ORB-31738]), splitting `RuntimeHost` into five capability traits over `EngineHost` (phase 6), and deleting `OrbitRuntime`/`RuntimeKernel`, building runtime layers on demand, retiring zeroed ratchets to hard gates and reconciling the architecture docs (phase 7: [ORB-28455], [ORB-28456], [ORB-28457]). Five invariants now hold in code: a surface (the CLI, the dashboard, the MCP server) never holds the runtime; every subject a user can name is one unit in `orbit-core` with one entry point; the runtime is four layers built on demand, and each operation names the lowest one it needs; `orbit-store` has concrete per-record repositories behind one write path; and the process environment is captured once at startup. Follow-ups [ORB-36485] and [ORB-36486] are done; [ORB-36487] remains in backlog. The restructure changed no behaviour, no persisted format and no crate list; it resolves or restates [the recorded STD-02 deviations](../orbit-core/4_decisions.md#post-restructure-standing-against-std-02) and gives the handlers of [operations as data](../operations-as-data/1_overview.md) a home.
 
 Daniel set the direction on 2026-11-25: "I want to slowly start fixing up orbit", naming the runtime god trait, `orbit-store` on the store design the Rust CLI template now uses, and one place for environment variables; and "runtime can stay in orbit-runtime crate. and runtime is used in orbit-core, not orbit-cli". On the first draft he added: "I think we need layers of runtime. the lowest level runtime will encompass all operations. […] each layer can be thought of as bestowing certain capabilities to operations", and asked for a crate structure "clear enough to suggest this layers of runtime" [ORB-28318].
 
@@ -92,7 +92,7 @@ Where each concern lives in the codebase and the tasks that built it. The app-an
 | What every operation has (`Base`) | `crates/orbit-runtime/src/base/` | [ORB-28387], [ORB-28388], [ORB-28390] |
 | Opened workspace and stores (`Stored`) | `crates/orbit-runtime/src/stored/` | [ORB-28387], [ORB-28388], [ORB-28391], [ORB-28392] |
 | This machine as a place work runs (`Host`) | `crates/orbit-runtime/src/host/` | [ORB-28387], [ORB-28389] |
-| The run a process carries (`Run`) | `crates/orbit-runtime/src/run/` | [ORB-28387], [ORB-28389], [ORB-28393] (worker/owner privacy follow-up: [ORB-36486]) |
+| The run a process carries (`Run`) | `crates/orbit-runtime/src/run/` | [ORB-28387], [ORB-28389], [ORB-28393]; worker/owner privacy by visibility [ORB-36486] |
 | Port bindings between apps (no kernel callback) | `crates/orbit-core/src/app/port.rs` | [ORB-28395] deleted `ApplicationPort` and `from_kernel_ref`; [ORB-28418]–[ORB-28450] bound ports |
 | Engine host, as five capability traits | `crates/orbit-engine/src/context/hosts/`, `crates/orbit-core/src/adapter/engine_host/` | [ORB-28408]–[ORB-28414] split `RuntimeHost`, added `RunSettings` and `EngineHost`, retired `NullRuntimeHost` |
 | Opening a `Core` for a registered workspace | `crates/orbit-cmd/src/registry/` | [ORB-28407] moved pre-open routing; [ORB-28416] reduced opening to `Core` |
@@ -101,7 +101,7 @@ Where each concern lives in the codebase and the tasks that built it. The app-an
 | SQLite drivers, ordered schemas and shared ledger | `crates/orbit-store/src/driver/sqlite/host/schema/`, `crates/orbit-store/src/driver/sqlite/task_index/schema/`, `crates/orbit-store/src/driver/sqlite/authority/schema/` | [ORB-28373], [ORB-28381], [ORB-28384], [ORB-28385] |
 | Read and write facades | `crates/orbit-store/src/store.rs`, `crates/orbit-store/src/file_store.rs` | [ORB-28372], [ORB-28383], [ORB-28386] |
 | Environment declaration and single capture | `crates/orbit-common/src/env_vars.rs`, `crates/orbit-common/src/env.rs` | [ORB-28365]–[ORB-28371] captured `Env` and banned `std::env`; [ORB-36432] removed static accessors and [ORB-36485] resolved host and runtime settings |
-| End-state architecture gates and remaining ratchets | `scripts/architecture/check-dependency-direction.sh`, `scripts/architecture/check-architecture-map.py`, `scripts/architecture/check-architecture-ratchet.py`, `scripts/architecture/architecture-ratchet-baseline.json` | [ORB-28362] added ratchets; [ORB-28456] retired zeroed counts to hard gates (follow-ups: [ORB-36485], [ORB-36486], [ORB-36487]) |
+| End-state architecture gates | `scripts/architecture/check-dependency-direction.sh`, `scripts/architecture/check-architecture-map.py`, `scripts/architecture/check-architecture-ratchet.py` | [ORB-28362] added ratchets; [ORB-28456] retired zeroed counts to hard gates; [ORB-36485] and [ORB-36486] retired the last counts (follow-up: [ORB-36487]) |
 
 ## What does not change
 
@@ -164,7 +164,7 @@ Where each concern lives in the codebase and the tasks that built it. The app-an
 - [ORB-32784] — completed the `orbit-store` boundary split (`TaskCoordination` in `claim/`).
 - [ORB-36432] — passed the entry `Env` through composition and deleted the static snapshot accessors.
 - [ORB-36485] — passed resolved environment inputs through the engine and runtime and retired the method-call count.
-- [ORB-36486] — follow-up: make worker invocation and coordination owner private to `orbit-runtime`.
+- [ORB-36486] — gave the engine a resolved `WorkerClaim`, made the worker invocation private to `orbit-runtime` and retired the last ratchet count.
 - [ORB-36487] — follow-up: make `app/exec/` the sole caller of authorization and audit functions.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
