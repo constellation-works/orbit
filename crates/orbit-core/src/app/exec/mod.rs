@@ -23,7 +23,7 @@ pub(crate) use audit::{DashboardRow, SessionAudit, typed_refusal_message};
 pub(crate) use caller::Caller;
 pub use caller::Session;
 pub use global::dashboard_access;
-pub(crate) use global::{admit_global_request, deny_global_request, run_global};
+pub(crate) use global::{admit_global_request, run_global};
 pub use operation::DashboardOrigin;
 pub(crate) use operation::Operation;
 pub(crate) use recorded::{ChildEvent, RecordedOperation, record_operation};

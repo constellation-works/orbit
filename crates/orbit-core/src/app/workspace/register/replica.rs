@@ -8,7 +8,7 @@
 //! operation, kept only when the probed host is the owner. It never renames
 //! or removes a host entry.
 
-use orbit_common::governance::authorization::{AuthorizationDenial, DASHBOARD_WORKSPACE_REGISTER};
+use orbit_common::governance::authorization::DASHBOARD_WORKSPACE_REGISTER;
 use orbit_common::{Env, HostRegistryCode, OrbitError};
 use orbit_registry::hosts::{HostEntry, load_host_registry};
 use orbit_registry::workspace_registry;
@@ -259,25 +259,36 @@ impl Probe for OwnerOnly<'_> {
     }
 }
 
-/// Record a session refused before its request was read.
-pub fn record_register_denied(
+/// A dashboard registration whose session holds the operator capability: the
+/// only value [`register_replica`] accepts, so a request cannot reach the
+/// write without [`admit_register_replica`] having decided it.
+pub struct AdmittedRegistration(DashboardRegistration);
+
+/// Authorize `audit.session` against `&DASHBOARD_WORKSPACE_REGISTER` before
+/// the request body is read, recording one denied `dashboard.operations` row
+/// on refusal.
+///
+/// An authorized session records nothing here; [`register_replica`] records
+/// the registration's outcome once it runs.
+pub fn admit_register_replica(
     global_root: &Path,
     env: &Env,
     audit: DashboardRegistration,
-    denial: &AuthorizationDenial,
-) {
-    exec::deny_global_request(
-        global_root,
+) -> Result<AdmittedRegistration, OrbitError> {
+    exec::admit_global_request(
+        Some(global_root),
         env,
         audit.session,
-        Operation::dashboard_read("workspace", "register-denied").dashboard_row(
-            &DASHBOARD_WORKSPACE_REGISTER,
-            "unread",
-            json!({"caller": audit.caller}),
-            audit.origin,
-        ),
-        denial,
-    );
+        Operation::dashboard_read("workspace", "register-replica")
+            .requires(&DASHBOARD_WORKSPACE_REGISTER)
+            .dashboard_row(
+                &DASHBOARD_WORKSPACE_REGISTER,
+                "unread",
+                json!({"caller": audit.caller}),
+                audit.origin.clone(),
+            ),
+    )?;
+    Ok(AdmittedRegistration(audit))
 }
 
 /// Register `request.root` as a replica, or with `dry_run` report what that
@@ -286,9 +297,10 @@ pub fn register_replica(
     ports: Ports<'_>,
     global_root: &Path,
     env: &Env,
-    audit: DashboardRegistration,
+    admitted: AdmittedRegistration,
     request: ReplicaRegistration,
 ) -> Result<RegisteredReplica, RegisterReplicaError> {
+    let audit = admitted.0;
     let arguments = json!({
         "caller": audit.caller,
         "workspace": request.workspace.id,
@@ -302,12 +314,14 @@ pub fn register_replica(
     origin
         .workspace
         .get_or_insert_with(|| request.workspace.id.clone());
-    let operation = Operation::dashboard_read("workspace", "register-replica").dashboard_row(
-        &DASHBOARD_WORKSPACE_REGISTER,
-        request.workspace.id.clone(),
-        arguments,
-        origin,
-    );
+    let operation = Operation::dashboard_read("workspace", "register-replica")
+        .requires(&DASHBOARD_WORKSPACE_REGISTER)
+        .dashboard_row(
+            &DASHBOARD_WORKSPACE_REGISTER,
+            request.workspace.id.clone(),
+            arguments,
+            origin,
+        );
     exec::run_global(
         global_root,
         env,
