@@ -10,7 +10,7 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use std::path::Path;
 
-struct UnusedProbe;
+pub(super) struct UnusedProbe;
 
 impl Probe for UnusedProbe {
     fn remote_row(&self, _target: &HostEntry, _caller_machine_id: &str, _probe: bool) -> HostRow {
@@ -26,7 +26,7 @@ impl Probe for UnusedProbe {
     }
 }
 
-struct UnusedPullDrains;
+pub(super) struct UnusedPullDrains;
 
 impl PullDrains for UnusedPullDrains {
     fn open_read_only(

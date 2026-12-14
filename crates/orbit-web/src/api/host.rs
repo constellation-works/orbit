@@ -246,7 +246,7 @@ pub(super) async fn show_host(
     .await
 }
 
-fn host_origin(state: &DashboardState) -> DashboardOrigin {
+pub(super) fn host_origin(state: &DashboardState) -> DashboardOrigin {
     DashboardOrigin {
         host: state
             .env()

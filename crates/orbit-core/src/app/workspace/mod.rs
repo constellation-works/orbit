@@ -78,9 +78,10 @@ pub use orbit_runtime::{
 pub use preset::WorkspacePreset;
 pub(crate) use product_profile::{claim_root, validate_roots};
 pub use register::{
-    CheckoutRegistration, DashboardRegistration, HubCoordinationExecutor, RegisterRefusal,
-    RegisterReplicaError, RegisteredCheckout, RegisteredReplica, ReplicaRegistration,
-    ReplicaWorkspace, record_register_denied, register_checkout, register_replica,
+    AdmittedRegistration, CheckoutRegistration, DashboardRegistration, HubCoordinationExecutor,
+    RegisterRefusal, RegisterReplicaError, RegisteredCheckout, RegisteredReplica,
+    ReplicaRegistration, ReplicaWorkspace, admit_register_replica, register_checkout,
+    register_replica,
 };
 pub use replica_report::{
     READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness, refuse_non_replica,

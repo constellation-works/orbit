@@ -34,8 +34,9 @@ use identity::{
 
 pub use hub_registry::HubCoordinationExecutor;
 pub use replica::{
-    DashboardRegistration, RegisterRefusal, RegisterReplicaError, RegisteredReplica,
-    ReplicaRegistration, ReplicaWorkspace, record_register_denied, register_replica,
+    AdmittedRegistration, DashboardRegistration, RegisterRefusal, RegisterReplicaError,
+    RegisteredReplica, ReplicaRegistration, ReplicaWorkspace, admit_register_replica,
+    register_replica,
 };
 
 /// One registration request: the checkout, where its data lives, and what

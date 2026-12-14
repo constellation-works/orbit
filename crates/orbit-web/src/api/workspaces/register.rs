@@ -10,18 +10,16 @@
 use axum::extract::{FromRequest, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_common::governance::authorization::DASHBOARD_WORKSPACE_REGISTER;
-use orbit_core::app::DashboardOrigin;
+use orbit_common::OrbitError;
 use orbit_core::app::workspace::{
     DashboardRegistration, RegisterRefusal, RegisterReplicaError, ReplicaRegistration,
-    ReplicaWorkspace, record_register_denied, register_replica,
+    ReplicaWorkspace, admit_register_replica, register_replica,
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::ffi::OsStr;
 
-use crate::api::host::parse_body;
-use crate::api::routines::{authorization_denied, authorized_caller};
+use crate::api::host::{host_origin, parse_body};
+use crate::api::routines::authorization_denied;
 use crate::api::write_caller::WebWriteCaller;
 use crate::state::{DashboardState, HostApiErrorCode};
 
@@ -55,43 +53,32 @@ struct WorkspaceBody {
     git_remote: String,
 }
 
-/// Refuse a session without the operator capability before the body is
-/// read, and record it; otherwise run the registration, which records its
-/// own row.
+/// Extract the request and render the answer. The workspace app admits the
+/// session before the body is read and records the registration's row.
 pub(in crate::api) async fn register_workspace(
     State(state): State<DashboardState>,
     WebWriteCaller(caller): WebWriteCaller,
     request: Request,
 ) -> Response {
-    let origin = DashboardOrigin {
-        host: state
-            .env()
-            .hostname()
-            .and_then(OsStr::to_str)
-            .map(str::to_string),
-        session: Some(state.web_session_id().to_string()),
-        ..Default::default()
-    };
     let audit = DashboardRegistration {
         session: state.session(),
-        origin,
+        origin: host_origin(&state),
         caller,
     };
-    if let Err(denial) = authorized_caller(&DASHBOARD_WORKSPACE_REGISTER, state.operator_session())
-    {
+    let admitting = {
         let global_root = state.global_root().to_path_buf();
         let env = state.env().clone();
-        let recorded = {
-            let denial = denial.clone();
-            tokio::task::spawn_blocking(move || {
-                record_register_denied(&global_root, &env, audit, &denial);
-            })
-        };
-        if let Err(join) = recorded.await {
-            tracing::error!(%join, "workspace register denial audit panicked");
+        tokio::task::spawn_blocking(move || admit_register_replica(&global_root, &env, audit))
+    };
+    let admitted = match admitting.await {
+        Ok(Ok(admitted)) => admitted,
+        Ok(Err(OrbitError::AuthorizationDenied(denial))) => return authorization_denied(*denial),
+        Ok(Err(error)) => return host_failure(&error),
+        Err(join) => {
+            tracing::error!(%join, "workspace register admission panicked");
+            return internal_failure(format!("workspace register admission panicked: {join}"));
         }
-        return authorization_denied(denial);
-    }
+    };
     let body = match parse_body(Json::<RegisterBody>::from_request(request, &state).await) {
         Ok(body) => body,
         Err(response) => return *response,
@@ -119,7 +106,7 @@ pub(in crate::api) async fn register_workspace(
             orbit_cmd::hosts::HostServices(state.env()).ports(),
             state.global_root(),
             state.env(),
-            audit,
+            admitted,
             registration,
         )
     })
@@ -137,23 +124,26 @@ pub(in crate::api) async fn register_workspace(
             refusal: kind,
             message,
         })) => refusal(kind, message),
-        Ok(Err(RegisterReplicaError::Failed(error))) => {
-            let code = HostApiErrorCode::from_orbit_error(&error);
-            (
-                code.http_status(),
-                Json(json!({"error": error.to_string(), "code": code.as_str()})),
-            )
-                .into_response()
-        }
-        Err(join) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({
-                "error": format!("workspace register panicked: {join}"),
-                "code": "internal_error",
-            })),
-        )
-            .into_response(),
+        Ok(Err(RegisterReplicaError::Failed(error))) => host_failure(&error),
+        Err(join) => internal_failure(format!("workspace register panicked: {join}")),
     }
+}
+
+fn host_failure(error: &OrbitError) -> Response {
+    let code = HostApiErrorCode::from_orbit_error(error);
+    (
+        code.http_status(),
+        Json(json!({"error": error.to_string(), "code": code.as_str()})),
+    )
+        .into_response()
+}
+
+fn internal_failure(message: String) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({"error": message, "code": "internal_error"})),
+    )
+        .into_response()
 }
 
 fn refusal(kind: RegisterRefusal, message: String) -> Response {
