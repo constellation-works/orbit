@@ -299,7 +299,7 @@ pub(super) fn manual_merge_pending(rt: &Run, task: &Task) -> Result<bool, OrbitE
 }
 
 /// Consult the write-ahead trail on retry, even when the new worker has a
-/// different run ID. Only a conclusive refusal clears an operator request.
+/// different run ID. Only a conclusive refusal or proven unsent attempt clears an operator request.
 pub(crate) fn pending_operator_merge(
     rt: &Stored,
     task_id: &str,
@@ -473,7 +473,16 @@ pub(super) fn land_waiting_delivery(
                     merge_pending: true,
                     ..offer.clone()
                 };
-                write_waiter(&path, &pending)
+                if let Err(error) = write_waiter(&path, &pending) {
+                    record_operator_merge(
+                        rt.stored(),
+                        &task.id,
+                        OPERATOR_MERGE_REFUSED_EVENT,
+                        &intent,
+                    )?;
+                    return Err(error);
+                }
+                Ok(())
             },
         )?;
         if matches!(outcome, DeliveryMergeOutcome::ForgeRefused { .. }) {
