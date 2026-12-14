@@ -9,7 +9,7 @@ use orbit_common::governance::authorization::{
 };
 use serde_json::{Value, json};
 
-use crate::app::exec::{Operation, require};
+use crate::app::exec::Operation;
 use crate::app::run::Command;
 use crate::runtime::Host;
 use crate::runtime::host_resource::accuracy::{AccuracySelection, ForecastAccuracy};
@@ -113,7 +113,16 @@ pub fn dashboard_readiness<'a>(
                 &DASHBOARD_AUTO_DRAIN_MODE,
             ]
             .into_iter()
-            .all(|control| require(core, control).is_ok());
+            .all(|control| {
+                crate::app::run::exec(
+                    core,
+                    Command::new(
+                        Operation::dashboard_read("run", "start-control-access").requires(control),
+                        |_| Ok(()),
+                    ),
+                )
+                .is_ok()
+            });
             if let Some(object) = payload.as_object_mut() {
                 object.insert(
                     "controls_authorized".into(),

@@ -204,22 +204,29 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, LookupError>> {
                 let located = lookup.locate(core, false)?;
                 let rt = located.writable()?;
                 let source = crate::app::run::show_job_run(&rt, lookup.id)?;
-                if source
+                let completion = source
                     .input
                     .as_ref()
                     .and_then(|input| input.get("completion"))
                     .and_then(Value::as_str)
-                    == Some("done")
-                {
-                    crate::app::exec::require(core, &DASHBOARD_AUTO_DRAIN_COMPLETE)?;
-                }
-                Ok(super::submit_replay_run(
-                    &rt,
-                    lookup.id,
-                    Some("dashboard"),
-                    claim,
-                    JobRunTrigger::dashboard(),
-                )?)
+                    == Some("done");
+                Ok(super::exec(
+                    core,
+                    Command::new(
+                        Operation::dashboard_read("run", "replay-completion")
+                            .requires_if(completion, &DASHBOARD_AUTO_DRAIN_COMPLETE),
+                        move |_| {
+                            super::submit_replay_run(
+                                &rt,
+                                lookup.id,
+                                Some("dashboard"),
+                                claim,
+                                JobRunTrigger::dashboard(),
+                            )
+                        },
+                    ),
+                )?
+                .value)
             })())
         })
     }

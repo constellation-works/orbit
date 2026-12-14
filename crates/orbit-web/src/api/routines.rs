@@ -35,7 +35,7 @@ use std::time::{Duration, Instant, SystemTime};
 use super::{blocking, map_runtime_error};
 use crate::state::{DashboardState, WsCore};
 
-pub(super) use orbit_core::app::dashboard_authorize as authorized_caller;
+pub(super) use orbit_core::app::dashboard_access as authorized_caller;
 // Compatibility shim. Retirement: callers import `crate::runtime_memo::RoutineMemoKey`.
 pub(crate) use crate::runtime_memo::RoutineMemoKey;
 

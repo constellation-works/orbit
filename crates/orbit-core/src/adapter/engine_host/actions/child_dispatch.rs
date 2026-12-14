@@ -17,26 +17,19 @@
 //! promptly carrying the exact pre-dispatch error.
 
 use chrono::Utc;
-use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_engine::DispatchError;
-use orbit_store::contract::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{ChildDispatch, ChildDispatchPhase};
 use serde_json::Value;
 
+use crate::app::exec::ChildEvent;
 use crate::app::run::PipelineWaitStatus;
 use crate::runtime::Stored;
-
-/// Audit command for a child submission attempt, successful or not.
-const CHILD_DISPATCH_AUDIT: &str = "pipeline.child_dispatch";
-
-/// Audit command for the parent's observation of a child's terminal state.
-const CHILD_WAIT_AUDIT: &str = "pipeline.child_wait";
 
 /// One child-dispatch audit row: the command it records, its outcome, the
 /// parent and child runs, and the payload it carries.
 struct ChildAudit<'a> {
-    command: &'a str,
+    command: ChildEvent,
     status: AuditEventStatus,
     parent_run_id: Option<&'a str>,
     child_run_id: Option<&'a str>,
@@ -89,7 +82,7 @@ pub(super) fn checkpoint_submitted_child(
         runtime,
         action,
         ChildAudit {
-            command: CHILD_DISPATCH_AUDIT,
+            command: ChildEvent::Dispatch,
             status: AuditEventStatus::Success,
             parent_run_id,
             child_run_id: Some(&dispatch.child_run_id),
@@ -212,7 +205,7 @@ pub(super) fn record_child_wait_outcome(
         runtime,
         action,
         ChildAudit {
-            command: CHILD_WAIT_AUDIT,
+            command: ChildEvent::Wait,
             status: audit_status,
             parent_run_id,
             child_run_id: Some(child_run_id),
@@ -271,7 +264,7 @@ pub(super) fn record_dispatch_failure(
         runtime,
         action,
         ChildAudit {
-            command: CHILD_DISPATCH_AUDIT,
+            command: ChildEvent::Dispatch,
             status: AuditEventStatus::Failure,
             parent_run_id,
             child_run_id: None,
@@ -304,46 +297,15 @@ fn record_child_audit(
     } = audit;
     let arguments_json = serde_json::to_string(&payload)
         .map_err(|error| action_failed(action, format!("serialize {command} payload: {error}")))?;
-    crate::app::exec::record_audit_event(
+    crate::app::exec::record_operation(
         runtime,
-        &AuditEventInsertParams {
-            execution_id: audit_execution_id("audit-child-dispatch"),
-            command: command.to_string(),
-            subcommand: None,
-            tool_name: None,
-            target_type: Some("job_run".to_string()),
-            target_id: child_run_id.map(ToOwned::to_owned),
-            role: "admin".to_string(),
+        crate::app::exec::RecordedOperation::Child {
+            event: command,
             status,
-            exit_code: i32::from(status != AuditEventStatus::Success),
-            duration_ms: 0,
-            working_directory: runtime
-                .base()
-                .paths()
-                .repo_root
-                .to_string_lossy()
-                .into_owned(),
-            arguments_json: Some(arguments_json),
-            stdout_truncated: None,
-            stderr_truncated: None,
-            error_message: error_message.map(ToOwned::to_owned),
-            host: runtime.base().environment().hostname.clone(),
-            pid: std::process::id(),
-            session_id: None,
-            workspace_id: None,
-            caller_machine_id: None,
-            caller_machine_name: None,
-            process_machine_id: None,
-            process_machine_name: None,
-            transport: None,
-            effective_capabilities: Default::default(),
-            origin_session_id: None,
-            mcp_call_id: None,
-            lease_id: None,
-            task_id: None,
-            job_run_id: parent_run_id.map(ToOwned::to_owned),
-            activity_id: None,
-            step_index: None,
+            parent_run_id,
+            child_run_id,
+            arguments_json: &arguments_json,
+            error_message,
         },
     )
     .map_err(|error| action_failed(action, format!("record {command} audit: {error}")))

@@ -154,21 +154,28 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, OrbitError>> {
         Self::new(Operation::command("job", "resume-dashboard"), move |core| {
             let rt = core.run()?;
             let source = crate::app::run::show_job_run(rt, id)?;
-            if source
+            let completion = source
                 .input
                 .as_ref()
                 .and_then(|input| input.get("completion"))
                 .and_then(Value::as_str)
-                == Some("done")
-            {
-                crate::app::exec::require(core, &DASHBOARD_AUTO_DRAIN_COMPLETE)?;
-            }
-            Ok(crate::app::run::submit_resume_run(
-                rt,
-                id,
-                Some("dashboard"),
-                claim,
-            ))
+                == Some("done");
+            Ok(super::exec(
+                core,
+                Command::new(
+                    Operation::dashboard_read("job", "resume-completion")
+                        .requires_if(completion, &DASHBOARD_AUTO_DRAIN_COMPLETE),
+                    move |_| {
+                        Ok(crate::app::run::submit_resume_run(
+                            rt,
+                            id,
+                            Some("dashboard"),
+                            claim,
+                        ))
+                    },
+                ),
+            )?
+            .value)
         })
     }
 }

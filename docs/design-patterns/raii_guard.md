@@ -23,7 +23,7 @@ Four shapes in the codebase carry distinct lessons.
 
 ## Reference: `AuditGuard` — record the scope's outcome once
 
-Simplified from `AuditGuard` in `crates/orbit-core/src/app/exec/audit/invocation.rs`, the per-`exec` row guard. The live guard records its outcome through `finished`, `finished_with_message` and `failed`, and keeps fields the sketch omits. The command-line scope `InvocationAuditScope` in `crates/orbit-core/src/app/invocation.rs` is a separate guard that is still live beside it:
+Simplified from `AuditGuard` in `crates/orbit-core/src/app/exec/audit/invocation.rs`, the per-`exec` row guard. The live guard records its outcome through `finished`, `finished_with_message` and `failed`, and keeps fields the sketch omits. The command-line scope `InvocationAuditScope` in `crates/orbit-core/src/app/exec/audit/scope.rs` is a separate guard that is still live beside it:
 
 ```rust
 pub struct AuditGuard {

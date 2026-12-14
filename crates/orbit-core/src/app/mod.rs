@@ -3,10 +3,10 @@
 //!
 //! A surface builds a `Command`, passes it with its [`Core`](crate::Core) to
 //! that app's `exec`, and renders the `Outcome`. Every `exec` runs through
-//! the one chokepoint in `exec.rs`, which authorizes and audits the command.
-//! A command line also scopes each invocation with `invocation.rs`, which
-//! settles that row once output rendering finishes and writes the row of an
-//! invocation that never reached an `exec`.
+//! the one chokepoint in `exec/`, which authorizes and audits the command.
+//! A command line scopes each invocation with the types exported by
+//! `invocation.rs`; `exec/audit/scope.rs` settles that row after rendering
+//! and writes the row of an invocation that never reached an `exec`.
 //! `agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`,
 //! `config`, `consensus_policy`, `doctor`, `drain`,
 //! `experiment`, `friction`, `gc`, `host`, `inventory`, `lease`, `notice`, `plugin`,
@@ -53,5 +53,9 @@ pub(crate) mod tool_fields;
 pub mod update;
 pub mod workspace;
 
-pub use exec::{DashboardOrigin, Session, dashboard_authorize};
+pub use exec::{DashboardOrigin, Session, dashboard_access};
 pub use invocation::{AuditWriteFailure, CommandMeta, InvocationAuditScope};
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use exec::dashboard_access as dashboard_authorize;

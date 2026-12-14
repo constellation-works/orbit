@@ -8,25 +8,25 @@
 mod admit;
 mod audit;
 mod caller;
+mod global;
 mod operation;
+mod recorded;
 
 use serde_json::Value;
 
 use crate::{Core, Error};
+use audit::{AuditGuard, GlobalDashboardAudit};
 
-pub use admit::dashboard_authorize;
-pub(crate) use admit::{authorize_session, require};
-pub use audit::record_audit_event;
-pub(in crate::app) use audit::{
-    AuditGuard, DeferredAudit, StreamAudit, enter_deferral, take_deferred,
-};
-pub(crate) use audit::{
-    DashboardRow, GlobalDashboardAudit, SessionAudit, cli_refusal_message, typed_refusal_message,
-};
+pub(in crate::app) use audit::StreamAudit;
+pub use audit::{AuditWriteFailure, CommandMeta, InvocationAuditScope};
+pub(crate) use audit::{DashboardRow, SessionAudit, typed_refusal_message};
 pub(crate) use caller::Caller;
 pub use caller::Session;
+pub use global::dashboard_access;
+pub(crate) use global::{admit_global_request, deny_global_request, run_global};
 pub use operation::DashboardOrigin;
 pub(crate) use operation::Operation;
+pub(crate) use recorded::{ChildEvent, RecordedOperation, record_operation};
 
 /// What an app supplies to the chokepoint: its types, the operation a command
 /// performs, and how to run it.
@@ -134,4 +134,14 @@ pub(in crate::app) fn start_stream<T>(
             Err(error)
         }
     }
+}
+
+/// Seed a fixture row without exposing the production audit writer.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn seed_audit_event(
+    rt: &crate::runtime::Stored,
+    params: &orbit_store::contract::AuditEventInsertParams,
+) -> Result<(), Error> {
+    audit::record_audit_event(rt, params)
 }

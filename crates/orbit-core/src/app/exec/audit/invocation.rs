@@ -40,7 +40,7 @@ impl StreamAudit {
 /// Writes one command's invocation audit row when dropped, so an early return
 /// or a panic still leaves it. Until [`Self::finished`] is called the row says
 /// the command failed with exit code -1.
-pub(in crate::app) struct AuditGuard {
+pub(in crate::app::exec) struct AuditGuard {
     runtime: Core,
     operation: Operation,
     execution_id: String,
@@ -126,13 +126,13 @@ impl AuditGuard {
     }
 
     /// Record that the command ran and answers `exit_code`.
-    pub(in crate::app) fn finished(&mut self, exit_code: i32) {
+    pub(in crate::app::exec) fn finished(&mut self, exit_code: i32) {
         self.finished_with_message(exit_code, None);
     }
 
     /// Record that the command ran and answers `exit_code`, optionally carrying
     /// a redacted audit message when `exit_code != 0`.
-    pub(in crate::app) fn finished_with_message(
+    pub(in crate::app::exec) fn finished_with_message(
         &mut self,
         exit_code: i32,
         audit_message: Option<&str>,
@@ -149,7 +149,7 @@ impl AuditGuard {
     }
 
     /// Record the error the command ended with.
-    pub(in crate::app) fn failed(&mut self, error: &Error) {
+    pub(in crate::app::exec) fn failed(&mut self, error: &Error) {
         let denial = super::cli_refusal_message(error);
         self.status = match denial {
             Some(_) => AuditEventStatus::Denied,
@@ -166,7 +166,7 @@ impl Drop for AuditGuard {
     fn drop(&mut self) {
         let row = self.row();
         let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::app::exec::record_audit_event(self.runtime.stored()?, &row)
+            super::record_audit_event(self.runtime.stored()?, &row)
         }));
         // A row that was not written stays owed: the command line's
         // invocation scope then writes it, and reports the failure if it
@@ -180,31 +180,31 @@ impl Drop for AuditGuard {
 /// A succeeded command's guard, held for the command-line scope to settle once
 /// rendering is done. Dropping it unsettled writes the guard's `failure / -1`
 /// row.
-pub(in crate::app) struct DeferredAudit {
+pub(in crate::app::exec) struct DeferredAudit {
     guard: AuditGuard,
     exit_code: i32,
 }
 
 impl DeferredAudit {
     /// The exit code the command itself answered.
-    pub(in crate::app) fn exit_code(&self) -> i32 {
+    pub(in crate::app::exec) fn exit_code(&self) -> i32 {
         self.exit_code
     }
 
     /// Settle the row with the rendered outcome's exit code and message.
-    pub(in crate::app) fn finish(mut self, exit_code: i32, audit_message: Option<&str>) {
+    pub(in crate::app::exec) fn finish(mut self, exit_code: i32, audit_message: Option<&str>) {
         self.guard.finished_with_message(exit_code, audit_message);
     }
 
     /// Settle the row with the error rendering ended with.
-    pub(in crate::app) fn fail(mut self, error: &Error) {
+    pub(in crate::app::exec) fn fail(mut self, error: &Error) {
         self.guard.failed(error);
     }
 }
 
 /// Open the deferral slot on this thread for a command-line scope. Returns
 /// `false` when a scope already holds it, so nested scopes defer nothing.
-pub(in crate::app) fn enter_deferral() -> bool {
+pub(in crate::app::exec) fn enter_deferral() -> bool {
     DEFERRED_INVOCATION_AUDIT.with(|slot| {
         let mut slot = slot.borrow_mut();
         if slot.is_some() {
@@ -217,7 +217,7 @@ pub(in crate::app) fn enter_deferral() -> bool {
 
 /// Close the deferral slot opened by [`enter_deferral`], returning the guard a
 /// succeeded command deferred into it, if any.
-pub(in crate::app) fn take_deferred() -> Option<Box<DeferredAudit>> {
+pub(in crate::app::exec) fn take_deferred() -> Option<Box<DeferredAudit>> {
     DEFERRED_INVOCATION_AUDIT.with(|slot| slot.borrow_mut().take().flatten())
 }
 
