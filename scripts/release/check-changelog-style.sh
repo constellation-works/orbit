@@ -6,7 +6,8 @@
 # ([ORB-XXXXX])` — so the changelog stays a terse consumer-facing note instead
 # of ballooning into full PR descriptions. Detail (migration steps, rationale,
 # rejected alternatives, test inventories) lives in the cited Orbit task / ADR /
-# commit message; the task ID is the pointer. See RELEASING.md step 2.
+# commit message; the task ID is the pointer. A `### Breaking` line keeps
+# the migration on the same line (`X -> do Y`, STD-09 §R19). See RELEASING.md step 2.
 #
 # Scope: only the `## Unreleased` section is linted. Released `## <X.Y.Z>`
 # sections are frozen history and are never touched. Runs in `make ci-fast`
@@ -45,7 +46,7 @@ violations="$(awk -v max_words="$max_words" -v max_lines="$max_lines" '
     next
   }
   in_section {
-    # `### Breaking Changes` / `### Highlights` sub-headings arent entries.
+    # `### Breaking` / `### Highlights` sub-headings arent entries.
     if ($0 ~ /^###/) { flush(); next }
     # Blank line ends the current bullet.
     if ($0 ~ /^[[:space:]]*$/) { flush(); next }
@@ -84,8 +85,8 @@ Unreleased entries use the release bullet shape at write time:
 
 Move migration steps, rationale, rejected alternatives, and test inventories
 into the cited Orbit task / ADR / commit message — the task ID is the pointer,
-don't duplicate the detail here. Breaking changes get one extra line max, with
-the migration as a phrase ('x removed -> use y'). See RELEASING.md step 2.
+don't duplicate the detail here. A `### Breaking` line is one line, with
+the migration in the form 'X -> do Y'. See RELEASING.md step 2.
 
 Only '## Unreleased' is linted; released sections are frozen history.
 EOF

@@ -181,13 +181,6 @@ scope = "The release heading template still uses an em dash"
 until = "ORB-34412"
 
 [[adopt.deviation]]
-rule = "STD-09@8 §R19"
-decision = "docs/design/doc-layout/4_decisions.md"
-kind = "debt"
-scope = "Breaking Changes sections use a theme bullet and a separate migration line"
-until = "ORB-34411"
-
-[[adopt.deviation]]
 rule = "STD-09@8 §R24"
 decision = "docs/design/doc-layout/4_decisions.md"
 kind = "debt"
