@@ -22,6 +22,7 @@ Run it for each run in the chain, starting with the publishing run. The chain is
 **On this page**
 
 - [Refusals at inspection](#refusals-at-inspection)
+- [Same-head reservations](#same-head-reservations)
 - [Which published head a recovery keeps](#which-published-head-a-recovery-keeps)
 - [Provenance of a moved branch](#provenance-of-a-moved-branch)
 - [Corrections before PR creation or landing](#corrections-before-pr-creation-or-landing)
@@ -46,7 +47,24 @@ Inspection refuses when it cannot prove the chain's history. A checkpoint is a d
 | A superseded run has a commit, push, PR or landing-push checkpoint, or a step or step-start audit row. | Each run in a superseded chain must have none of these. |
 | A held run passed candidate adoption, or left uncommitted work. | It is refused. Its receipts and historical run state are never edited. |
 | Review, validation or publication evidence is missing, failed or inconsistent. | Recovery refuses. A local or remote head change alone never authorizes it. |
-| The request names an already reserved published head. | The request is refused. Cancelled attempts keep their charge against the shared per-PR repair budget. |
+| The request names a published head that already has a reservation, and that reservation did not end in an authenticated `blocked_adoption_conflict` run. | The request is refused. Cancelled attempts keep their charge against the shared per-PR repair budget. The exception is in [Same-head reservations](#same-head-reservations). |
+
+## Same-head reservations
+
+Submission, not inspection, runs this check. A request for a published head that already has a `source_repair` reservation is checked in two steps:
+
+1. **Shared budget.** Every earlier repair attempt on the pull request counts toward the budget of three, cancelled attempts included. A request past the budget is refused with `pull request repair budget exhausted`, whatever its head.
+2. **Same head.** A request whose head matches an existing reservation's head is refused with `this published head already has a repair reservation; replay its request_key`. Only the exception below lets it through.
+
+The exception applies when that reservation ended in an authenticated pre-implementation `blocked_adoption_conflict` run. The run must be:
+
+- a conclusively stopped, failed, owner-local pipeline run whose final recovery requeued or escalated it;
+- proved by its checkpoints, audit events and conflict worktree to have adopted a conflicting published candidate, with no implementation or publication step beyond candidate adoption, so it left the PR head unchanged;
+- on the same pull request, branch and head as the new request.
+
+Such a request is admitted within the same budget. Inspect either the failed repair run or the original publishing run, then submit the fresh binding with a new `request_key`. Replaying the same key returns the run it already created. [RB-29](./RB-29-source-repair-recovery.md#a-stopped-repair-attempt-on-the-same-published-head) gives the procedure.
+
+Every other same-head reservation stays refused, including one whose run was cancelled. A cancelled repair that published a new head is recovered on that new head instead; [RB-29](./RB-29-source-repair-recovery.md#a-published-repair-cancelled-after-it-published-a-new-head) gives the steps.
 
 ## Which published head a recovery keeps
 
