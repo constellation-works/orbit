@@ -211,8 +211,7 @@ fn would_wake_records_qualifying_items_without_waking_and_reports_via_show() {
     assert_eq!(shown["would_wake"]["recent"], json!([]), "{shown}");
     assert!(fx.due_mandates(tick_1).is_empty());
 
-    // Create a qualifying `blocked` attention item (and an unheld `review_waiting`
-    // item that `dispatch` cannot act on).
+    // Create a qualifying `blocked` attention item.
     let blocked_task = fx.task("Blocked delivery task");
     block_with_final_recovery(
         &fx.runtime,
@@ -894,8 +893,11 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
     assert!(std::fs::read_to_string(&calls).unwrap().is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn out_of_order_review_delivery_reads_keep_the_newer_observation() {
+    use std::os::unix::fs::OpenOptionsExt;
+
     if !crate::dispatch_admission::isolated(
         "resident_cycle::would_wake::out_of_order_review_delivery_reads_keep_the_newer_observation",
     ) {
@@ -921,6 +923,7 @@ fn out_of_order_review_delivery_reads_keep_the_newer_observation() {
             .unwrap()
             .success()
     );
+    let started = state.join("first.started");
     // The first graphql read parks on the fifo until the test releases it,
     // then reports the open pull request; every later read reports it closed.
     let script = format!(
@@ -995,7 +998,17 @@ fn out_of_order_review_delivery_reads_keep_the_newer_observation() {
                 McpCapability::Operator,
             )
         });
-        while !state.join("first.started").exists() {
+        // Wait for the first read to park inside the provider, failing at this
+        // step if it already returned or never gets there.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !started.exists() {
+            if older.is_finished() {
+                let early = older.join();
+                panic!("the first read returned before it reached the provider: {early:?}");
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!("the first read did not reach the provider within 30 seconds");
+            }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let newer = call(
@@ -1004,8 +1017,32 @@ fn out_of_order_review_delivery_reads_keep_the_newer_observation() {
             query.clone(),
             McpCapability::Operator,
         );
-        // Opening the fifo for writing releases the parked read.
-        std::fs::write(&fifo, "").unwrap();
+        // Closing a writer on the fifo releases the parked read. A non-blocking
+        // open fails with ENXIO until the script's `cat` is reading, so retry
+        // under the deadline and stop if the read ended without being released.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let released = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&fifo);
+            match released {
+                Ok(_) => break,
+                Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {
+                    if older.is_finished() {
+                        let early = older.join();
+                        panic!("the first read ended before it was released: {early:?}");
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        panic!(
+                            "the parked provider read did not open the release fifo within 30 seconds"
+                        );
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(error) => panic!("open the release fifo: {error}"),
+            }
+        }
         (older.join().unwrap(), newer)
     });
     let newer_items = newer_items.unwrap();

@@ -5,54 +5,14 @@
 //! update carrying `rehome_to` is refused as `resident_tool_refused` and leaves
 //! the record in its workspace (ORB-26833).
 
-use orbit_common::OrbitError;
 use orbit_core::app::resident;
 use orbit_core::app::task;
-use orbit_core::runtime::workspace::catalog::{
-    FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
-};
+use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::activity_job::ActivityV2Spec;
-use std::sync::{Arc, OnceLock};
 
+use super::drain_status_read::HostWorkspaces;
 use super::*;
-
-struct HostWorkspaces {
-    targets: Vec<FederatedWorkspaceTarget>,
-    runtimes: OnceLock<Vec<Run>>,
-}
-
-impl WorkspaceCatalog for HostWorkspaces {
-    fn resolve_scope(
-        &self,
-        scope: &WorkspaceScope,
-    ) -> Result<Vec<FederatedWorkspaceTarget>, OrbitError> {
-        Ok(match scope {
-            WorkspaceScope::Selectors(selectors) => self
-                .targets
-                .iter()
-                .filter(|target| {
-                    selectors.iter().any(|selector| {
-                        selector == &target.workspace_id
-                            || selector == &target.name
-                            || selector == target.repo_root.to_string_lossy().as_ref()
-                    })
-                })
-                .cloned()
-                .collect(),
-            _ => self.targets.clone(),
-        })
-    }
-
-    fn open(&self, target: &FederatedWorkspaceTarget) -> Result<orbit_runtime::Stored, OrbitError> {
-        let index = self
-            .targets
-            .iter()
-            .position(|known| known.workspace_id == target.workspace_id)
-            .expect("the catalog opens only workspaces it resolved");
-        Ok(self.runtimes.get().unwrap()[index].stored().clone())
-    }
-}
 
 /// Attach a second registered workspace sharing the host's `global` store.
 pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, Run, TempDir) {
@@ -65,8 +25,8 @@ pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, Run, TempDir) {
     let home_id = fx.runtime.base().workspace_id().unwrap();
     let other_id = other_raw.base().workspace_id().unwrap();
     assert_ne!(home_id, other_id);
-    let catalog = Arc::new(HostWorkspaces {
-        targets: vec![
+    let catalog = HostWorkspaces::new(
+        vec![
             FederatedWorkspaceTarget {
                 workspace_id: home_id,
                 name: fx.runtime.base().workspace_label(),
@@ -78,11 +38,10 @@ pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, Run, TempDir) {
                 repo_root: other_repo,
             },
         ],
-        runtimes: OnceLock::new(),
-    });
+        vec![fx.runtime.clone(), other_raw.clone()],
+    );
     let home = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
     let other = orbit_core::runtime::with_workspace_catalog(other_raw, catalog.clone());
-    let _ = catalog.runtimes.set(vec![home.clone(), other.clone()]);
     fx.runtime = home;
     (other_id, other, root)
 }
@@ -542,8 +501,8 @@ fn add_colliding_basename_workspaces(
     .collect();
     assert_eq!(unique_ids.len(), 6, "all workspaces have distinct IDs");
 
-    let catalog = Arc::new(HostWorkspaces {
-        targets: vec![
+    let catalog = HostWorkspaces::new(
+        vec![
             FederatedWorkspaceTarget {
                 workspace_id: home_id,
                 name: "home-registered".into(),
@@ -575,8 +534,15 @@ fn add_colliding_basename_workspaces(
                 repo_root: id_base_root.clone(),
             },
         ],
-        runtimes: OnceLock::new(),
-    });
+        vec![
+            fx.runtime.clone(),
+            covered_raw.clone(),
+            label_raw.clone(),
+            distinct_raw.clone(),
+            cov_name_raw.clone(),
+            id_base_raw.clone(),
+        ],
+    );
     let home = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
     let covered_runtime = orbit_core::runtime::with_workspace_catalog(covered_raw, catalog.clone());
     let label_runtime = orbit_core::runtime::with_workspace_catalog(label_raw, catalog.clone());
@@ -585,14 +551,6 @@ fn add_colliding_basename_workspaces(
     let cov_name_runtime =
         orbit_core::runtime::with_workspace_catalog(cov_name_raw, catalog.clone());
     let id_base_runtime = orbit_core::runtime::with_workspace_catalog(id_base_raw, catalog.clone());
-    let _ = catalog.runtimes.set(vec![
-        home.clone(),
-        covered_runtime.clone(),
-        label_runtime.clone(),
-        distinct_runtime.clone(),
-        cov_name_runtime.clone(),
-        id_base_runtime.clone(),
-    ]);
     fx.runtime = home;
     (
         RegisteredWorkspace {

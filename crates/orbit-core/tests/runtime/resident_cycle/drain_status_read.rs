@@ -10,13 +10,27 @@ use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
 use orbit_types::task::TaskArtifact;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use super::*;
 
-struct HostWorkspaces {
+pub(super) struct HostWorkspaces {
+    /// The catalog itself, so `open` can bind a peer without storing a bound
+    /// runtime: a bound runtime kept here would own the `Arc` that owns it.
+    me: std::sync::Weak<HostWorkspaces>,
     targets: Vec<FederatedWorkspaceTarget>,
-    runtimes: OnceLock<Vec<Run>>,
+    /// Unbound runtimes, in `targets` order.
+    runtimes: Vec<Run>,
+}
+
+impl HostWorkspaces {
+    pub(super) fn new(targets: Vec<FederatedWorkspaceTarget>, runtimes: Vec<Run>) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
+            targets,
+            runtimes,
+        })
+    }
 }
 
 impl WorkspaceCatalog for HostWorkspaces {
@@ -47,7 +61,15 @@ impl WorkspaceCatalog for HostWorkspaces {
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .expect("the catalog opens only workspaces it resolved");
-        Ok(self.runtimes.get().unwrap()[index].stored().clone())
+        let catalog = self
+            .me
+            .upgrade()
+            .expect("a catalog stays alive while a runtime opens through it");
+        Ok(
+            orbit_core::runtime::with_workspace_catalog(self.runtimes[index].clone(), catalog)
+                .stored()
+                .clone(),
+        )
     }
 }
 
@@ -61,6 +83,7 @@ pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, Run, TempDir) {
 /// Attach registered peers on the same owner host.
 pub(super) fn add_host_workspaces(fx: &mut Fixture, names: &[&str]) -> (Vec<Run>, TempDir) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let home_raw = fx.runtime.clone();
     let mut targets = vec![FederatedWorkspaceTarget {
         workspace_id: fx.runtime.base().workspace_id().unwrap(),
         name: fx.runtime.base().workspace_label(),
@@ -86,19 +109,16 @@ pub(super) fn add_host_workspaces(fx: &mut Fixture, names: &[&str]) -> (Vec<Run>
         });
         peers.push(runtime);
     }
-    let catalog = Arc::new(HostWorkspaces {
+    let catalog = HostWorkspaces::new(
         targets,
-        runtimes: OnceLock::new(),
-    });
-    fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
-    for runtime in &mut peers {
-        *runtime = orbit_core::runtime::with_workspace_catalog(runtime.clone(), catalog.clone());
-    }
-    let _ = catalog.runtimes.set(
-        std::iter::once(fx.runtime.clone())
+        std::iter::once(home_raw.clone())
             .chain(peers.iter().cloned())
             .collect(),
     );
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(home_raw, catalog.clone());
+    for runtime in &mut peers {
+        *runtime = orbit_core::runtime::with_workspace_catalog(runtime.clone(), catalog.clone());
+    }
     (peers, root)
 }
 
@@ -392,8 +412,8 @@ fn add_colliding_basename_workspaces(
         .collect();
     assert_eq!(unique_ids.len(), 4, "all workspaces have distinct IDs");
 
-    let catalog = Arc::new(HostWorkspaces {
-        targets: vec![
+    let catalog = HostWorkspaces::new(
+        vec![
             FederatedWorkspaceTarget {
                 workspace_id: home_id,
                 name: "home-registered".into(),
@@ -415,18 +435,17 @@ fn add_colliding_basename_workspaces(
                 repo_root: other_root.clone(),
             },
         ],
-        runtimes: OnceLock::new(),
-    });
+        vec![
+            fx.runtime.clone(),
+            covered_raw.clone(),
+            label_raw.clone(),
+            other_raw.clone(),
+        ],
+    );
     let home = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
     let covered_runtime = orbit_core::runtime::with_workspace_catalog(covered_raw, catalog.clone());
     let label_runtime = orbit_core::runtime::with_workspace_catalog(label_raw, catalog.clone());
     let other_runtime = orbit_core::runtime::with_workspace_catalog(other_raw, catalog.clone());
-    let _ = catalog.runtimes.set(vec![
-        home.clone(),
-        covered_runtime.clone(),
-        label_runtime.clone(),
-        other_runtime.clone(),
-    ]);
     fx.runtime = home;
     (
         RegisteredWorkspace {
