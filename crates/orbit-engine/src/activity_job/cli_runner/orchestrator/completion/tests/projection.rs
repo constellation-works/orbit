@@ -32,6 +32,28 @@ pub(super) fn project_provider_output(
     stalled: bool,
     timed_out: bool,
 ) -> crate::DispatchOutcome {
+    project_provider_model_output(
+        provider,
+        None,
+        stdout,
+        stderr,
+        exit_success,
+        stalled,
+        timed_out,
+    )
+}
+
+/// [`project_provider_output`] for a run that named its model, which a
+/// provider's model-access refusal is judged against.
+pub(super) fn project_provider_model_output(
+    provider: &str,
+    model: Option<&str>,
+    stdout: &[u8],
+    stderr: &[u8],
+    exit_success: bool,
+    stalled: bool,
+    timed_out: bool,
+) -> crate::DispatchOutcome {
     let spec: AgentLoopSpec = serde_json::from_value(json!({})).expect("empty agent spec");
     let host = TestHost::default();
     let input = json!({});
@@ -51,7 +73,7 @@ pub(super) fn project_provider_output(
         run_id: "run",
         provider: provider.to_string(),
         provider_enum: Provider::parse(provider).unwrap_or(Provider::Ollama),
-        model: None,
+        model: model.map(str::to_string),
         agent_execution_id: None,
         task_ids: &[],
         worktree_boundary: None,

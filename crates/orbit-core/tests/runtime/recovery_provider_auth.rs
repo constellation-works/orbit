@@ -71,7 +71,7 @@ fn purpose_draw(fx: &Fixture, only_credits: bool) -> String {
 
 /// Persist a controlled later/earlier invocation interval through the same
 /// public audit API the runner uses; no sleeps or machine load are involved.
-fn success(
+pub(super) fn record_provider_success(
     fx: &Fixture,
     provider: &str,
     account: Option<&str>,
@@ -220,7 +220,7 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
         ("claude", Some("credits"), Some("other-host"), Utc::now()),
         ("claude", Some("credits"), None, before_recovery),
     ] {
-        success(&fx, provider, account, host, started);
+        record_provider_success(&fx, provider, account, host, started);
         assert_eq!(
             auth_card(&fx),
             card,

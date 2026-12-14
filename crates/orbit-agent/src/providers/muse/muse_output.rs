@@ -31,7 +31,9 @@
 //! the answer projection above still reduces it to empty, so it can never
 //! satisfy the completion envelope. The engine classifies authentication
 //! failures. For model access, [`muse_terminal_rejects_model`] checks Muse's
-//! refusal against the requested model.
+//! refusal against the requested model. A call chain that exhausted its
+//! wall-clock ceiling on server failures is read by
+//! [`muse_call_chain_server_exhausted`].
 //! Every stdout line must be a record: a line that is not a JSON object with
 //! a string `payload_type` means the stream cannot be trusted, and the whole
 //! output reduces to empty, which carries no envelope and so fails closed.
@@ -43,6 +45,10 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::providers::usage_window::top_level_frames;
+use crate::{
+    provider_authentication_failure, provider_capacity_exhausted, provider_content_refusal,
+    provider_quota_exceeded, provider_usage_limit,
+};
 
 /// The one record type whose payload carries the run's terminal outcome.
 const TERMINAL_RECORD: &str = "run.terminal.completed";
@@ -297,6 +303,38 @@ pub fn muse_terminal_rejects_model(stdout: &[u8], model: &str) -> bool {
             .and_then(|model| model.strip_suffix('`'))
             .unwrap_or(reported_model)
             == model
+    })
+}
+
+/// Whether Muse's failed terminal says its model call chain used up its
+/// wall-clock ceiling while the provider's server was the dominant failure
+/// [F2026-12-346]: the provider's server kept failing for the whole run, so
+/// the provider is unavailable until a later run or probe succeeds. Only the
+/// run's own terminal text counts, never prompt echoes, deltas or child-task
+/// records, and the full text is read rather than the bounded diagnostic, so
+/// a long reason cannot hide its dominant-failure clause. A reason that also
+/// names a more specific provider class is not an outage here: that class
+/// keeps its own classification.
+pub fn muse_call_chain_server_exhausted(provider: Provider, stdout: &[u8]) -> bool {
+    if provider != Provider::Muse {
+        return false;
+    }
+    last_terminal(stdout).is_some_and(|info| {
+        if info.terminal.as_deref() != Some("failed") {
+            return false;
+        }
+        let Some(text) = info.text() else {
+            return false;
+        };
+        let text = text.to_ascii_lowercase();
+        text.contains("model call chain exceeded")
+            && text.contains("wall-clock ceiling")
+            && text.contains("dominant failure [server]")
+            && !provider_authentication_failure(&text)
+            && !provider_usage_limit(&text)
+            && !provider_quota_exceeded(&text)
+            && !provider_capacity_exhausted(&text)
+            && !provider_content_refusal(&text)
     })
 }
 

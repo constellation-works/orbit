@@ -93,6 +93,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
         limit: provider_limit,
         structured_output_exhaustion,
         muse_failure: muse_terminal_failure,
+        muse_call_chain_exhausted,
         result_terminal_error: provider_result_terminal_error,
     } = terminal;
     let EnvelopeFacts {
@@ -106,6 +107,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
     } = envelope;
     let completion_protocol_violation = *completion_protocol_violation;
     let print_timeout_reached = *print_timeout_reached;
+    let muse_call_chain_exhausted = *muse_call_chain_exhausted;
     // [ORB-14695] The usage limit the failure reports, with the provider's
     // own words, for the host's provider-limit store.
     let mut failure_class = None;
@@ -202,6 +204,9 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
             }
         };
         let mut result_terminal_diagnostic = false;
+        // [F2026-12-346] Set only when Muse's own terminal reason is the
+        // diagnostic: an earlier, more specific diagnostic keeps its message.
+        let mut muse_call_chain_diagnostic = false;
         let diagnostic = sandbox_write_diagnostic
             .clone()
             // Ordered first among the provider-output diagnostics: when
@@ -299,6 +304,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
             // its terminal frame and often leaves stderr empty.
             .or_else(|| {
                 muse_terminal_failure.as_ref().map(|diagnostic| {
+                    muse_call_chain_diagnostic = muse_call_chain_exhausted;
                     format!(
                         "{} {}",
                         exit_message(),
@@ -395,6 +401,18 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
                     bounded_diagnostic(&refusal, redaction)
                 ),
             ))
+        } else if muse_call_chain_diagnostic {
+            // [F2026-12-346] Muse's call chain used its wall-clock ceiling
+            // while its server kept failing: the provider is unavailable on
+            // this host, so the hold excludes it instead of re-dispatching
+            // into the same outage. Ordered after the classes above, which
+            // keep theirs.
+            failure_class = Some(ProviderFailureClass::Unavailable);
+            Some(provider_failure_text(
+                ProviderFailureClass::Unavailable,
+                provider.as_str(),
+                &diagnostic,
+            ))
         } else if generic_diagnostic || result_terminal_diagnostic {
             // Unknown provider-owned errors are evidence, not a new failure
             // class. Keep their prose ahead of startup-only stderr without
@@ -451,10 +469,22 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
     } else if let Some(diagnostic) = muse_terminal_failure {
         // [ORB-16597] Exit 0 with a non-completed terminal: the provider's
         // own reason, not the generic missing-envelope diagnostic.
-        Some(with_sandbox_write_attribution(
+        let diagnostic = with_sandbox_write_attribution(
             bounded_diagnostic(diagnostic, redaction),
             sandbox_write_diagnostic.as_deref(),
-        ))
+        );
+        if muse_call_chain_exhausted {
+            // [F2026-12-346] The same server exhaustion on a clean exit is
+            // still the provider's outage, not a failed attempt at the work.
+            failure_class = Some(ProviderFailureClass::Unavailable);
+            Some(provider_failure_text(
+                ProviderFailureClass::Unavailable,
+                provider.as_str(),
+                &diagnostic,
+            ))
+        } else {
+            Some(diagnostic)
+        }
     } else if (spec.require_completion_envelope || spec.require_response_envelope)
         && matches!(envelope_status.as_deref(), Some("failed") | Some("timeout"))
     {

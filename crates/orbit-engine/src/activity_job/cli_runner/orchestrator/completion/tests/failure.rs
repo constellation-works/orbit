@@ -5,9 +5,17 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
-use super::projection::{project, project_provider_output, project_stdout};
+use super::projection::{
+    project, project_provider_model_output, project_provider_output, project_stdout,
+};
 use crate::DispatchError;
 use crate::activity_job::cli_runner::response_diagnostics::declared_failure_code;
+
+/// The reason Muse writes when its model call chain exhausts the wall-clock
+/// ceiling on server failures [F2026-12-346].
+const CALL_CHAIN_SERVER: &str = "model call chain exceeded the 12m wall-clock ceiling \
+    after 34 requests (model_stream_first_event_timeout x1, server x3); \
+    dominant failure [server]";
 
 #[test]
 fn a_stalled_provider_fails_transient_without_a_wall_clock_timeout() {
@@ -348,4 +356,190 @@ fn an_owner_signoff_required_envelope_holds_instead_of_failing_the_run() {
 
     let job_error = DispatchError::JobExecution(message);
     assert_eq!(job_error.failure_code(), OWNER_SIGNOFF_REQUIRED_ERROR_CODE);
+}
+
+/// A Muse terminal frame: Muse writes it as `run.terminal.completed` whatever
+/// its outcome, and `payload.terminal` carries the outcome.
+fn muse_terminal(terminal: &str, text: &str) -> String {
+    json!({
+        "payload_type": "run.terminal.completed",
+        "payload": {"terminal": terminal, "text": text}
+    })
+    .to_string()
+}
+
+/// [F2026-12-346] Muse's call chain exhausting its wall-clock ceiling on
+/// server failures is a provider outage on either exit code, and only that. A
+/// different dominant reason, the agent's transcript, another provider's text
+/// and a completed run keep their outcome. Admitted under criterion 1: one
+/// table-driven classification of Muse's own terminal frame.
+#[test]
+fn a_muse_call_chain_is_an_outage_only_for_its_own_server_exhaustion() {
+    let outage = format!("{}\n", muse_terminal("failed", CALL_CHAIN_SERVER));
+    for exit_success in [false, true] {
+        let outcome = project_stdout("muse", outage.as_bytes(), exit_success, false, false);
+        let message = outcome.message.as_deref().unwrap_or_default();
+        assert!(!outcome.success, "exit_success={exit_success}: {message}");
+        assert!(
+            is_provider_unavailable(None, Some(message)),
+            "exit_success={exit_success}: {message}"
+        );
+        assert_eq!(failed_provider(message), Some("muse"), "{message}");
+        assert!(message.contains(CALL_CHAIN_SERVER), "{message}");
+        assert_eq!(
+            ClaimFailureClass::of_step_failure(None, Some(message)),
+            Some(ClaimFailureClass::Provider),
+            "{message}"
+        );
+    }
+
+    const STREAM_TIMEOUT: &str = "model call chain exceeded the 12m wall-clock ceiling \
+        after 34 requests (model_stream_first_event_timeout x1, server x3); \
+        dominant failure [model_stream_first_event_timeout]";
+    const CLIENT: &str = "model call chain exceeded the 12m wall-clock ceiling \
+        after 40 requests; dominant failure [client]";
+    for text in [STREAM_TIMEOUT, CLIENT] {
+        for exit_success in [false, true] {
+            let stdout = format!("{}\n", muse_terminal("failed", text));
+            let outcome = project_stdout("muse", stdout.as_bytes(), exit_success, false, false);
+            let message = outcome.message.as_deref().unwrap_or_default();
+            assert!(!outcome.success, "{outcome:?}");
+            assert_eq!(
+                ProviderFailureClass::of(None, Some(message)),
+                None,
+                "exit_success={exit_success}: {message}"
+            );
+            assert!(message.contains(text), "{message}");
+        }
+    }
+
+    // The transcript's delta carries the server reason; Muse's own terminal
+    // names a tool error, so the outage predicate must not read the delta.
+    let transcript = json!({
+        "payload_type": "run.output.delta",
+        "payload": {"text": CALL_CHAIN_SERVER}
+    });
+    let stdout = format!(
+        "{transcript}\n{}\n",
+        muse_terminal("failed", "tool exited with status 2")
+    );
+    let outcome = project_stdout("muse", stdout.as_bytes(), false, false, false);
+    let message = outcome.message.as_deref().unwrap_or_default();
+    assert!(
+        !is_provider_unavailable(None, Some(message)),
+        "a transcript is not Muse's own terminal: {message}"
+    );
+
+    // Another provider's failure carrying the same server reason is not a
+    // Muse outage.
+    for (provider, stdout) in [
+        (
+            "claude",
+            json!({"type": "result", "is_error": true, "result": CALL_CHAIN_SERVER}).to_string(),
+        ),
+        (
+            "codex",
+            json!({"type": "turn.failed", "error": {"message": CALL_CHAIN_SERVER}}).to_string(),
+        ),
+    ] {
+        for exit_success in [false, true] {
+            let outcome = project_stdout(provider, stdout.as_bytes(), exit_success, false, false);
+            let message = outcome.message.as_deref().unwrap_or_default();
+            assert!(
+                !is_provider_unavailable(None, Some(message)),
+                "{provider} exit_success={exit_success}: {message}"
+            );
+        }
+    }
+
+    // A run that reports server errors mid-turn and then completes is read
+    // from its completed terminal, not classified as an outage.
+    let delta = json!({
+        "payload_type": "run.output.delta",
+        "payload": {"text": CALL_CHAIN_SERVER}
+    });
+    let stdout = format!("{delta}\n{}\n", muse_terminal("completed", "all done"));
+    let outcome = project_stdout("muse", stdout.as_bytes(), true, false, false);
+    assert_eq!(outcome.output["final_message"], json!("all done"));
+    let message = outcome.message.as_deref().unwrap_or_default();
+    assert_eq!(
+        ProviderFailureClass::of(None, Some(message)),
+        None,
+        "a completed run is not an outage: {message}"
+    );
+}
+
+/// [F2026-12-346] A call-chain reason does not change a failure that names a
+/// more specific Muse class: capacity, refusal, quota, usage limit and
+/// authentication classify as they do alone, on either exit code, and a
+/// model-access refusal keeps its failure code. Admitted under criterion 1:
+/// one table-driven precedence check over Muse's terminal reasons.
+#[test]
+fn a_muse_call_chain_keeps_a_more_specific_class_and_a_model_refusal_its_code() {
+    fn class_of(text: &str, exit_success: bool) -> (Option<ProviderFailureClass>, String) {
+        let stdout = format!("{}\n", muse_terminal("failed", text));
+        let outcome = project_stdout("muse", stdout.as_bytes(), exit_success, false, false);
+        let message = outcome.message.unwrap_or_default();
+        (
+            ProviderFailureClass::of(None, Some(message.as_str())),
+            message,
+        )
+    }
+
+    for (extra, failed_exit_class) in [
+        (
+            "Selected model is at capacity.",
+            Some(ProviderFailureClass::Capacity),
+        ),
+        (
+            "This content was flagged for possible cybersecurity risk.",
+            Some(ProviderFailureClass::Refusal),
+        ),
+        (
+            "Quota exceeded. Check your plan and billing details.",
+            Some(ProviderFailureClass::Unavailable),
+        ),
+        (
+            "You've hit your usage limit. Try again later.",
+            Some(ProviderFailureClass::Limit),
+        ),
+        (
+            "authentication failed",
+            Some(ProviderFailureClass::Unavailable),
+        ),
+    ] {
+        let chained = format!(
+            "model call chain exceeded the 12m wall-clock ceiling; dominant failure [server]. {extra}"
+        );
+        for exit_success in [false, true] {
+            let (alone, _) = class_of(extra, exit_success);
+            let (with_chain, message) = class_of(&chained, exit_success);
+            assert_eq!(
+                with_chain, alone,
+                "{extra} exit_success={exit_success}: {message}"
+            );
+        }
+        let (failed_exit, message) = class_of(&chained, false);
+        assert_eq!(failed_exit, failed_exit_class, "{extra}: {message}");
+    }
+
+    const MODEL: &str = "muse-large";
+    let refusal = format!("model `{MODEL}` does not exist or you lack access.");
+    let stdout = format!("{}\n", muse_terminal("failed", &refusal));
+    let outcome = project_provider_model_output(
+        "muse",
+        Some(MODEL),
+        stdout.as_bytes(),
+        b"",
+        false,
+        false,
+        false,
+    );
+    assert_eq!(
+        outcome.failure_code,
+        Some(StepFailureCode::MuseModelAccessRefused),
+        "{outcome:?}"
+    );
+    let message = outcome.message.as_deref().unwrap_or_default();
+    assert!(!is_provider_unavailable(None, Some(message)), "{message}");
 }

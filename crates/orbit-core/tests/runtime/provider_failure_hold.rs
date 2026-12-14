@@ -90,6 +90,20 @@ provider = "codex"
 model = "luna-model"
 "#;
 
+/// Two Muse crews, for the Muse server outage [F2026-12-346].
+const MUSE_ONLY: &str = r#"[workflow]
+default_crew = "sol"
+medium_complexity_crews = ["sol", "luna"]
+
+[crews.sol]
+provider = "muse"
+model = "sol-model"
+
+[crews.luna]
+provider = "muse"
+model = "luna-model"
+"#;
+
 /// An empty `[crews]` table: no crew and no default, so a run that names no
 /// crew resolves none.
 const NO_CREWS: &str = "[workflow]\n\n[crews]\n";
@@ -713,6 +727,92 @@ fn an_unavailable_login_keeps_this_host_off_the_crew_for_every_task() {
             .is_some_and(|detail| detail.contains("provider_unavailable")),
         "{deferred}"
     );
+}
+
+/// [F2026-12-346] A Muse call chain that exhausted its wall-clock ceiling on
+/// server failures holds local admission until the same Muse account succeeds
+/// on this host. A conditional final-recovery requeue waits on the same outage.
+#[cfg(unix)]
+#[test]
+fn a_muse_server_outage_holds_every_muse_task_on_this_host() {
+    let fx = fixture_on(MUSE_ONLY, Some("hm_this_host"));
+    let held = fx.task("sol");
+    let queued = fx.task("sol");
+    let waiting = fx.task("luna");
+    let run = fx.admit(&held, "sol");
+    let prior_start = Utc::now() - Duration::seconds(1);
+    fx.fail(
+        &run,
+        &format!(
+            "step `implement_one`: {}",
+            provider_failure_text(
+                ProviderFailureClass::Unavailable,
+                "muse",
+                "cli subprocess exited with code 1 Muse terminal failed: model call chain exceeded the 12m wall-clock ceiling after 34 requests; dominant failure [server]",
+            )
+        ),
+    );
+
+    let hold = fx.last_hold(&held);
+    assert_eq!(hold.provider.as_deref(), Some("muse"), "{hold:?}");
+    assert_eq!(hold.excluded_crews, ["sol"], "{hold:?}");
+    assert!(
+        !fx.admitted(&queued, &[]),
+        "the outage holds every Muse task"
+    );
+    assert_eq!(fx.exclusion(&queued, &[])["reason"], "provider_backoff");
+
+    let request = task::FinalRecoveryRequest {
+        task_id: waiting.clone(),
+        run_id: "jrun-muse-outage-requeue".into(),
+        observed: task::final_recovery_revision(
+            fx.runtime.stored(),
+            &task::get_task(fx.runtime.stored(), &waiting).unwrap(),
+        )
+        .unwrap(),
+        repo_root: fx.repo.clone(),
+        base_ref: "main".into(),
+        completion: task::FinalRecoveryCompletion::Review,
+        requeue_bound: Default::default(),
+    };
+    let outcome = task::apply_final_recovery(
+        &fx.runtime,
+        &request,
+        Some(&json!({
+            "decision": "requeue",
+            "reason": "Wait for the Muse server to recover.",
+            "after": "provider: muse"
+        })),
+    )
+    .unwrap();
+    assert!(
+        matches!(outcome, task::FinalRecoveryOutcome::Requeued),
+        "{outcome:?}"
+    );
+    assert!(
+        fx.exclusion(&waiting, &[])["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Final recovery waits")
+    );
+
+    use super::recovery_provider_auth::record_provider_success;
+    for (provider, account, machine, started_at) in [
+        ("muse", None, "hm_this_host", prior_start),
+        ("muse", None, "hm_other_host", Utc::now()),
+        ("muse", Some("other-account"), "hm_this_host", Utc::now()),
+        ("codex", None, "hm_this_host", Utc::now()),
+    ] {
+        record_provider_success(&fx, provider, account, Some(machine), started_at);
+        assert!(
+            !fx.admitted(&waiting, &[]),
+            "{provider} {account:?} {machine} {started_at}"
+        );
+    }
+    record_provider_success(&fx, "muse", None, Some("hm_this_host"), Utc::now());
+    for id in [&held, &queued, &waiting] {
+        assert!(fx.admitted(id, &[]), "{id}: {:?}", fx.exclusion(id, &[]));
+    }
 }
 
 /// The incident end to end: a fake Codex emits its content-filter frames, the
