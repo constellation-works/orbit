@@ -64,15 +64,6 @@ pub struct ForgeUnavailableHold {
 }
 
 impl ForgeUnavailableHold {
-    /// `detail` prefixed with the marker and this hold, for display and for
-    /// the step records that keep this form. Live code reads the typed hold,
-    /// never this text.
-    #[must_use]
-    pub fn text(&self, detail: &str) -> String {
-        let hold = serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string());
-        format!("{FORGE_UNAVAILABLE_MARKER} {hold} {}", detail.trim())
-    }
-
     /// Legacy adapter: the hold an old step or diagnostic message carries, if
     /// any. A malformed marker carries none. Read this only for a record with
     /// no structured hold.
@@ -85,6 +76,15 @@ impl ForgeUnavailableHold {
             .next()?
             .ok()
             .filter(|hold| !hold.target_ref.trim().is_empty() && !hold.head_sha.trim().is_empty())
+    }
+
+    /// `detail` prefixed with the marker and this hold, for display and for
+    /// the step records that keep this form. Live code reads the typed hold,
+    /// never this text.
+    #[must_use]
+    pub fn text(&self, detail: &str) -> String {
+        let hold = serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string());
+        format!("{FORGE_UNAVAILABLE_MARKER} {hold} {}", detail.trim())
     }
 }
 

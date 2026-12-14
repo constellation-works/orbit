@@ -119,30 +119,6 @@ pub struct DrainPassCounters {
 }
 
 impl DrainPassCounters {
-    /// Add one pass.
-    pub fn count(&mut self, observation: &DrainPassObservation, at: DateTime<Utc>) {
-        self.passes = self.passes.saturating_add(1);
-        self.last_counted_at = at;
-        bump(&mut self.outcomes, observation.outcome);
-        if observation.outcome == DrainPassOutcome::Throttle {
-            for resource in &observation.throttled {
-                bump(&mut self.throttle_by_resource, resource.clone());
-            }
-        }
-        if observation.outcome == DrainPassOutcome::Held {
-            bump(
-                &mut self.held_by_reason,
-                observation
-                    .held_reason
-                    .clone()
-                    .unwrap_or_else(|| "unknown".to_string()),
-            );
-        }
-        for reason in &observation.waiting_reasons {
-            bump(&mut self.waiting_by_reason, reason.clone());
-        }
-    }
-
     /// The passes that had `outcome`.
     #[must_use]
     pub fn outcome(&self, outcome: DrainPassOutcome) -> u64 {
@@ -220,6 +196,30 @@ impl DrainPassCounters {
     /// `7 (58%)`.
     fn counted(&self, count: u64) -> String {
         format!("{count} ({:.0}%)", self.share(count) * 100.0)
+    }
+
+    /// Add one pass.
+    pub fn count(&mut self, observation: &DrainPassObservation, at: DateTime<Utc>) {
+        self.passes = self.passes.saturating_add(1);
+        self.last_counted_at = at;
+        bump(&mut self.outcomes, observation.outcome);
+        if observation.outcome == DrainPassOutcome::Throttle {
+            for resource in &observation.throttled {
+                bump(&mut self.throttle_by_resource, resource.clone());
+            }
+        }
+        if observation.outcome == DrainPassOutcome::Held {
+            bump(
+                &mut self.held_by_reason,
+                observation
+                    .held_reason
+                    .clone()
+                    .unwrap_or_else(|| "unknown".to_string()),
+            );
+        }
+        for reason in &observation.waiting_reasons {
+            bump(&mut self.waiting_by_reason, reason.clone());
+        }
     }
 }
 

@@ -130,39 +130,6 @@ pub struct ProviderLimitFailure {
 }
 
 impl ProviderLimitFailure {
-    /// `[provider_limit] provider=<p> [model=<m>] [window=<w>]
-    /// [resets_at=<rfc3339>] <detail>`: the step failure text of a limit.
-    #[must_use]
-    pub fn text(&self, provider: &str, detail: &str) -> String {
-        let mut tokens = String::new();
-        let single = |value: &str| value.split_whitespace().collect::<Vec<_>>().join("_");
-        if let Some(model) = self
-            .model
-            .as_deref()
-            .filter(|model| !model.trim().is_empty())
-        {
-            tokens.push_str(&format!("{LIMIT_MODEL_TOKEN}{} ", single(model)));
-        }
-        if let Some(window) = self
-            .window
-            .as_deref()
-            .filter(|window| !window.trim().is_empty())
-        {
-            tokens.push_str(&format!("{LIMIT_WINDOW_TOKEN}{} ", single(window)));
-        }
-        if let Some(resets_at) = self.resets_at {
-            tokens.push_str(&format!(
-                "{LIMIT_RESETS_AT_TOKEN}{} ",
-                resets_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-            ));
-        }
-        provider_failure_text(
-            ProviderFailureClass::Limit,
-            provider,
-            &format!("{tokens}{}", detail.trim()),
-        )
-    }
-
     /// The limit a step failure carries, if it is a usage-limit failure.
     #[must_use]
     pub fn from_text(message: &str) -> Option<Self> {
@@ -194,6 +161,39 @@ impl ProviderLimitFailure {
             }
         }
         Some(limit)
+    }
+
+    /// `[provider_limit] provider=<p> [model=<m>] [window=<w>]
+    /// [resets_at=<rfc3339>] <detail>`: the step failure text of a limit.
+    #[must_use]
+    pub fn text(&self, provider: &str, detail: &str) -> String {
+        let mut tokens = String::new();
+        let single = |value: &str| value.split_whitespace().collect::<Vec<_>>().join("_");
+        if let Some(model) = self
+            .model
+            .as_deref()
+            .filter(|model| !model.trim().is_empty())
+        {
+            tokens.push_str(&format!("{LIMIT_MODEL_TOKEN}{} ", single(model)));
+        }
+        if let Some(window) = self
+            .window
+            .as_deref()
+            .filter(|window| !window.trim().is_empty())
+        {
+            tokens.push_str(&format!("{LIMIT_WINDOW_TOKEN}{} ", single(window)));
+        }
+        if let Some(resets_at) = self.resets_at {
+            tokens.push_str(&format!(
+                "{LIMIT_RESETS_AT_TOKEN}{} ",
+                resets_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            ));
+        }
+        provider_failure_text(
+            ProviderFailureClass::Limit,
+            provider,
+            &format!("{tokens}{}", detail.trim()),
+        )
     }
 }
 
@@ -229,13 +229,6 @@ pub struct ProviderFailureHold {
 }
 
 impl ProviderFailureHold {
-    /// `detail` prefixed with the marker and this hold, the history note form.
-    #[must_use]
-    pub fn text(&self, detail: &str) -> String {
-        let hold = serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string());
-        format!("{PROVIDER_FAILURE_HOLD_MARKER} {hold} {}", detail.trim())
-    }
-
     /// The hold a history note carries, if any. A hold may exclude no crew
     /// (the failed run resolved none); its backoff still stands.
     #[must_use]
@@ -246,6 +239,13 @@ impl ProviderFailureHold {
             .into_iter::<Self>()
             .next()?
             .ok()
+    }
+
+    /// `detail` prefixed with the marker and this hold, the history note form.
+    #[must_use]
+    pub fn text(&self, detail: &str) -> String {
+        let hold = serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string());
+        format!("{PROVIDER_FAILURE_HOLD_MARKER} {hold} {}", detail.trim())
     }
 
     /// Whether the hold still excludes its crews at `now`.
@@ -297,6 +297,40 @@ impl ProviderFailureHold {
         Some(seen)
     }
 
+    /// `a, b` for an unscoped hold; `a on <machine>; b everywhere` for a
+    /// scoped one.
+    #[must_use]
+    pub fn describe_crews(&self) -> String {
+        let Some(machine) = &self.machine else {
+            return self.excluded_crews.join(", ");
+        };
+        let scoped = format!("{} on {machine}", self.excluded_crews.join(", "));
+        if self.carried_crews.is_empty() {
+            scoped
+        } else {
+            format!("{scoped}; {} everywhere", self.carried_crews.join(", "))
+        }
+    }
+
+    /// The crews excluded on one machine, with it, and those excluded on
+    /// every machine.
+    fn scopes(&self) -> (Option<(String, Vec<String>)>, Vec<String>) {
+        match &self.machine {
+            Some(machine) => (
+                Some((machine.clone(), self.excluded_crews.clone())),
+                self.carried_crews.clone(),
+            ),
+            None => (
+                None,
+                self.excluded_crews
+                    .iter()
+                    .chain(&self.carried_crews)
+                    .cloned()
+                    .collect(),
+            ),
+        }
+    }
+
     /// [ORB-16379] Keep the crews a still-standing `previous` hold excluded,
     /// each in the scope it was excluded in: crews excluded on every machine
     /// stay excluded everywhere, and crews excluded on one machine stay
@@ -336,40 +370,6 @@ impl ProviderFailureHold {
             }
         }
         self.not_before = self.not_before.max(previous.not_before);
-    }
-
-    /// The crews excluded on one machine, with it, and those excluded on
-    /// every machine.
-    fn scopes(&self) -> (Option<(String, Vec<String>)>, Vec<String>) {
-        match &self.machine {
-            Some(machine) => (
-                Some((machine.clone(), self.excluded_crews.clone())),
-                self.carried_crews.clone(),
-            ),
-            None => (
-                None,
-                self.excluded_crews
-                    .iter()
-                    .chain(&self.carried_crews)
-                    .cloned()
-                    .collect(),
-            ),
-        }
-    }
-
-    /// `a, b` for an unscoped hold; `a on <machine>; b everywhere` for a
-    /// scoped one.
-    #[must_use]
-    pub fn describe_crews(&self) -> String {
-        let Some(machine) = &self.machine else {
-            return self.excluded_crews.join(", ");
-        };
-        let scoped = format!("{} on {machine}", self.excluded_crews.join(", "));
-        if self.carried_crews.is_empty() {
-            scoped
-        } else {
-            format!("{scoped}; {} everywhere", self.carried_crews.join(", "))
-        }
     }
 }
 

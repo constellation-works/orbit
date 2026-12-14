@@ -95,39 +95,6 @@ pub enum DeliveryRefusal {
 }
 
 impl DeliveryRefusal {
-    /// The stable diagnostic code of this refusal.
-    #[must_use]
-    pub const fn error_code(self) -> &'static str {
-        match self {
-            Self::HeadChanged => "delivery_head_changed",
-            Self::EvidenceStale => "delivery_evidence_stale",
-            Self::RepairDispatched => "delivery_repair_dispatched",
-            Self::PullRequestDraft => "delivery_pr_draft",
-            Self::PullRequestClosed => "delivery_pr_closed",
-            Self::TaskNotPromotable => "delivery_task_not_promotable",
-            Self::LandingConflict => "delivery_landing_conflict",
-            Self::CompletionConflict => "delivery_completion_conflict",
-            Self::RequirementsUnsatisfied => "delivery_requirements_unsatisfied",
-            Self::BaseChecksPending => "delivery_base_checks_pending",
-            Self::CompletionBudgetExpired => "delivery_completion_budget_expired",
-            Self::MergeInProgress => "delivery_merge_in_progress",
-            Self::MergeQuotaUnsent => "delivery_merge_quota_unsent",
-            Self::BaseChaseExhausted => "base_chase_exhausted",
-            Self::CheckEvidenceInconclusive => "delivery_check_evidence_inconclusive",
-            Self::ForgeObservationUnavailable => "delivery_forge_observation_unavailable",
-            Self::OriginUnavailable => "delivery_origin_unavailable",
-            Self::DependencyNotDelivered => "delivery_dependency_not_delivered",
-            Self::VisualNotEstablished => "delivery_visual_not_established",
-            Self::VisualReviewUnresolved => "delivery_visual_review_unresolved",
-            Self::CheckRepairActivityAbsent => "delivery_check_repair_activity_absent",
-            Self::CheckRunsAbsent => "delivery_check_runs_absent",
-            Self::LandingRepairRequeue => "delivery_landing_repair_requeue",
-            Self::ReviewBudgetExhausted => "review_budget_exhausted",
-            Self::SourceRepairDecision => "delivery_source_repair_decision",
-            Self::StaleBranch => "delivery_stale_branch",
-        }
-    }
-
     /// Read a recorded diagnostic code, never a diagnostic message or prefix.
     #[must_use]
     pub fn from_error_code(code: &str) -> Option<Self> {
@@ -159,6 +126,39 @@ impl DeliveryRefusal {
             "delivery_source_repair_decision" => Some(Self::SourceRepairDecision),
             "delivery_stale_branch" => Some(Self::StaleBranch),
             _ => None,
+        }
+    }
+
+    /// The stable diagnostic code of this refusal.
+    #[must_use]
+    pub const fn error_code(self) -> &'static str {
+        match self {
+            Self::HeadChanged => "delivery_head_changed",
+            Self::EvidenceStale => "delivery_evidence_stale",
+            Self::RepairDispatched => "delivery_repair_dispatched",
+            Self::PullRequestDraft => "delivery_pr_draft",
+            Self::PullRequestClosed => "delivery_pr_closed",
+            Self::TaskNotPromotable => "delivery_task_not_promotable",
+            Self::LandingConflict => "delivery_landing_conflict",
+            Self::CompletionConflict => "delivery_completion_conflict",
+            Self::RequirementsUnsatisfied => "delivery_requirements_unsatisfied",
+            Self::BaseChecksPending => "delivery_base_checks_pending",
+            Self::CompletionBudgetExpired => "delivery_completion_budget_expired",
+            Self::MergeInProgress => "delivery_merge_in_progress",
+            Self::MergeQuotaUnsent => "delivery_merge_quota_unsent",
+            Self::BaseChaseExhausted => "base_chase_exhausted",
+            Self::CheckEvidenceInconclusive => "delivery_check_evidence_inconclusive",
+            Self::ForgeObservationUnavailable => "delivery_forge_observation_unavailable",
+            Self::OriginUnavailable => "delivery_origin_unavailable",
+            Self::DependencyNotDelivered => "delivery_dependency_not_delivered",
+            Self::VisualNotEstablished => "delivery_visual_not_established",
+            Self::VisualReviewUnresolved => "delivery_visual_review_unresolved",
+            Self::CheckRepairActivityAbsent => "delivery_check_repair_activity_absent",
+            Self::CheckRunsAbsent => "delivery_check_runs_absent",
+            Self::LandingRepairRequeue => "delivery_landing_repair_requeue",
+            Self::ReviewBudgetExhausted => "review_budget_exhausted",
+            Self::SourceRepairDecision => "delivery_source_repair_decision",
+            Self::StaleBranch => "delivery_stale_branch",
         }
     }
 
