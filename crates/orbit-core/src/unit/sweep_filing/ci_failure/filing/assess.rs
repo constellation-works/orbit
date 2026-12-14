@@ -95,12 +95,13 @@ where
             // Only the disproven cover (or its owner) loses coverage. A
             // later completed repair remains a valid duplicate owner.
             if existing.as_ref().is_some_and(|matched| {
-                operator.failed_covers.iter().any(|cover| {
-                    cover["cover"].as_str() == Some(matched.task_id.as_str())
-                        || cover["task_id"].as_str() == Some(matched.task_id.as_str())
-                }) && lookup
-                    .get_task(&matched.task_id)
-                    .is_ok_and(|task| task.status == TaskStatus::Done)
+                let disproven = operator.failed_covers.iter().any(|cover| {
+                    cover.cover == matched.task_id || cover.task_id == matched.task_id
+                });
+                disproven
+                    && lookup
+                        .get_task(&matched.task_id)
+                        .is_ok_and(|task| task.status == TaskStatus::Done)
             }) {
                 existing = None;
             }
