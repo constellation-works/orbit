@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
-use orbit_types::task::{Task, TaskPilotState, TaskStatus, footprint_rule_applies};
+use orbit_types::task::{
+    Task, TaskPilotState, TaskStatus, footprint_rule_applies, is_no_diff_expected,
+};
 use std::collections::{BTreeMap, HashMap};
 
 use super::model::ForecastAdmission;
@@ -55,16 +57,24 @@ pub(crate) fn forecast_admission(
         })
         .collect();
     let held_by = active_task_lock_holders(&as_running, workspace_root, unlocked);
+    // Selectors stay on `surfaces` for reporting. Only editing tasks enter
+    // `declared` and `edits`: a no-diff task adds nothing to a wave, as
+    // `select_admissions` inserts no selectors for it.
     let mut declared: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut surfaces = Vec::with_capacity(len);
+    let mut edits = Vec::with_capacity(len);
     for task in &tasks {
         let selectors = lock_context_files_for_task(task, workspace_root, unlocked);
-        for selector in &selectors {
-            declared
-                .entry(selector.clone())
-                .or_default()
-                .push(task.id.clone());
+        let edit = !is_no_diff_expected(&task.tags) && !selectors.is_empty();
+        if edit {
+            for selector in &selectors {
+                declared
+                    .entry(selector.clone())
+                    .or_default()
+                    .push(task.id.clone());
+            }
         }
+        edits.push(edit);
         surfaces.push(selectors);
     }
     let review: Vec<&Task> = workspace
@@ -166,10 +176,6 @@ pub(crate) fn forecast_admission(
             no_footprint_set.insert(index);
         }
     }
-    let edits = surfaces
-        .iter()
-        .map(|selectors| !selectors.is_empty())
-        .collect();
     let reserves = tasks.iter().map(reserves_surface).collect();
 
     ForecastAdmission {
