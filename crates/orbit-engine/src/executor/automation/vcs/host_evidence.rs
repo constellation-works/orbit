@@ -154,9 +154,12 @@ fn execute<H: HostEnvironment + ?Sized>(
             .push((REQUIRE_SANDBOX_EXEC.to_string(), "1".to_string()));
     }
     let record = environment_record(&environment);
-    // Cargo commands are limited to their admitted forms; exact owner-required
-    // commands can use allowed shell syntax (for example, `MODE=ci ./check`)
-    // to run a relative path from the checkout without a PATH lookup.
+    // The built-in branch runs only the two `cargo test` forms, whose `cargo`
+    // resolves on the validation PATH. An exact owner-required command is
+    // admitted verbatim, whatever program it names: a bare name, even one
+    // outside the Cargo forms such as `cargo check --workspace`, resolves on
+    // that PATH, while a slash-qualified path such as `./check` (as in
+    // `MODE=ci ./check`) runs relative to the checkout without a PATH lookup.
     let outcome = run_process(
         process_env.command_inputs(),
         &ExecRequest {
