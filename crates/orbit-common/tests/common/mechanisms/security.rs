@@ -9,7 +9,7 @@ use orbit_common::security::operator_env::{
     SecretFileError, parse_env_text, read_env_file, read_secret_file,
 };
 use orbit_common::security::redaction::{
-    argv_redactor, is_high_confidence_single_token_credential, redact_all,
+    argv_redactor, is_high_confidence_single_token_credential, is_sensitive_env_name, redact_all,
     redact_all_json_with_keys, redact_secret_values_text, redact_secret_values_with_redactor,
     redact_sensitive_env_text,
 };
@@ -343,6 +343,7 @@ fn env_redaction_preserves_session_metadata_and_small_counters() {
         "XDG_SESSION_CLASS",
         "DBUS_SESSION_BUS_ADDRESS",
         "CLAUDE_CODE_SESSION_ID",
+        "CODEX_SESSION_ID",
         "ORBIT_SESSION_ID",
         "SESSION_MANAGER",
         "TERM_SESSION_ID",
@@ -379,6 +380,8 @@ fn env_redaction_preserves_session_metadata_and_small_counters() {
         "XDG_SESSION_TOKEN",
         "XDG_SESSION_KEY_ID",
         "MY_SESSION_ID",
+        "CODEX_SESSION_KEY",
+        "CODEX_SESSION_TOKEN",
     ] {
         let _env = scoped([(name, Some("realistic-credential-value-a8b92c6d"))]);
         assert_eq!(
@@ -386,6 +389,23 @@ fn env_redaction_preserves_session_metadata_and_small_counters() {
             "prefix [REDACTED_ENV] suffix",
             "credential still scrubbed: {name}"
         );
+    }
+}
+
+/// The metadata exclusion names `CODEX_SESSION_ID` and nothing wider: credential
+/// words and unlisted `SESSION` names stay sensitive under the same predicate.
+#[test]
+fn session_metadata_exclusion_keeps_credential_and_unlisted_session_names_sensitive() {
+    assert!(!is_sensitive_env_name("CODEX_SESSION_ID"));
+    for name in [
+        "CODEX_SESSION_KEY",
+        "CODEX_SESSION_TOKEN",
+        "MY_SESSION_TOKEN",
+        "SESSION_SECRET",
+        "FOO_SESSION",
+        "XDG_SESSION_TOKEN",
+    ] {
+        assert!(is_sensitive_env_name(name), "must stay sensitive: {name}");
     }
 }
 

@@ -297,6 +297,7 @@ pub fn is_sensitive_env_name(name: &str) -> bool {
         || matches!(
             upper.as_str(),
             env_vars::CLAUDE_CODE_SESSION_ID
+                | env_vars::CODEX_SESSION_ID
                 | env_vars::DBUS_SESSION_BUS_ADDRESS
                 | env_vars::ORBIT_SESSION_ID
                 | "SESSION_MANAGER"

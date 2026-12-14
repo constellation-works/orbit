@@ -871,6 +871,44 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
     assert_eq!(stored, record, "safe checkpoint text stays verbatim");
 }
 
+/// Codex exports its native conversation identifier as `CODEX_SESSION_ID`, and
+/// a resumed cycle copies that same value into `conversation_ref`. Session
+/// metadata is not a credential, so the checkpoint is admitted, not refused.
+fn resident_checkpoint_admits_conversation_ref_exported_as_codex_session_id() {
+    use chrono::{Duration, Utc};
+    use orbit_types::workflow::ResidentLiveCycle;
+
+    let conversation = "codex-conversation-7f3a9c21d4e8";
+    let _env = orbit_common::test_env::scoped([("CODEX_SESSION_ID", Some(conversation))]);
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    let (id, _) = mandate(&runtime, "2030-01-01T00:00:00Z");
+    let live = ResidentLiveCycle {
+        cycle: "rcy-live".into(),
+        run_id: "jrun-live".into(),
+        expires_at: Utc::now() + Duration::hours(1),
+    };
+    resident::set_resident_live_cycle(&runtime, &id, None, Some(&live)).unwrap();
+    let record = json!({"kind": "resident.checkpoint", "schema": 1, "mandate": id,
+        "cycle": live.cycle, "run_id": live.run_id, "crew": "sol", "recovery_of": null,
+        "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
+        "authority": {"rights": [], "observe_only": true, "narrowed_by": null},
+        "actions": [], "decisions": [], "requests": [], "notes": "",
+        "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
+        "continuity": "resumed", "outcome": "idle", "probe": false,
+        "conversation_ref": conversation});
+    let written = call(
+        &runtime,
+        "orbit.resident.checkpoint",
+        json!({"task_id": id, "record": record, "model": "codex"}),
+        &orchestrator(),
+    )
+    .unwrap();
+    // Core settles `continuity` on admission (no saved conversation here), so
+    // assert the reference the checkpoint must carry rather than the whole record.
+    assert_eq!(written["checkpoint"]["conversation_ref"], conversation);
+}
+
 fn relay_returns_comment_and_answer_matching_the_advertised_output() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
@@ -1397,6 +1435,7 @@ crate::scenario_table!(
     stopped_mandate_refuses_pending_grant_but_allows_rejection,
     stopped_mandate_refuses_new_widening_and_allows_narrowing,
     resident_sensitive_checkpoint_is_refused_without_writes,
+    resident_checkpoint_admits_conversation_ref_exported_as_codex_session_id,
     resident_stale_comment_is_refused_without_writes,
     agent_widening_is_a_request_the_human_answers,
     dashboard_grant_splits_a_mixed_form_and_answers_its_request,
