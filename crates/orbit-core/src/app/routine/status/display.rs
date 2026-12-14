@@ -60,9 +60,12 @@ impl RoutineStatus {
             .filter(|breaker| breaker.state == RoutineBreakerState::Open)
     }
 
-    /// When the open breaker next admits a trial fire: now when an operator
-    /// bypass or trial is pending, else its backoff time. A new Orbit build
-    /// admits one earlier.
+    /// Backoff expiry while the breaker waits out its backoff; the admission
+    /// time (`updated_at`) while a trial runs (`trial_started_at`) or a bypass
+    /// is pending (`bypass_requested_at`), not a future trial — possibly past
+    /// for an event-driven trial. Readers looking for the upcoming trial use
+    /// `breaker_trial_phase` and `breaker_trial_expected_at`. A new Orbit
+    /// build admits one earlier.
     pub fn next_trial_at(&self) -> Option<String> {
         let breaker = self.tripped()?;
         if breaker.bypass_requested_at.is_some() || breaker.trial_started_at.is_some() {

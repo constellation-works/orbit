@@ -1099,7 +1099,11 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   run is executing) and `trial_expected_at` (the expected fire instant for an
   armed cron trial — `next_trial_at` during backoff, `next_due` after
   scheduled admission, or current time for a bypass — and `null` when
-  `trial_phase` is not `armed` or the routine waits for an event). The
+  `trial_phase` is not `armed` or the routine waits for an event).
+  `next_trial_at` holds the backoff expiry during backoff, but the admission
+  time (`updated_at`) while a trial runs or a bypass is pending — not a future
+  trial — and may already be past for an event-driven trial. Readers looking
+  for the upcoming trial use `trial_phase` and `trial_expected_at`. The
   dashboard Next hour timeline, routine row, history text and details render
   breaker trials solely from `trial_phase` and `trial_expected_at`
   ([ORB-26124]): a trial that waits for an event shows no time, and a running
