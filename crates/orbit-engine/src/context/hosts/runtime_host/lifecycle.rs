@@ -7,7 +7,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{JobRun, JobRunStartOutcome, JobRunState, PipelineState};
 
 use crate::context::hosts::{
-    PluginBrokerHandle, PluginBrokerRun, TaskActivityUpdate, TaskAutomationUpdate,
+    PluginBrokerHandle, PluginBrokerRun, TaskActivityUpdate, TaskAutomationUpdate, WorkerClaim,
 };
 
 /// Run, job-run and task records: plugin broker and worker registration,
@@ -32,7 +32,10 @@ pub trait RunLifecycle: Send + Sync {
 
     fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError>;
 
-    fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation>;
+    /// The claim this process executes when it is a claimed worker,
+    /// resolved from its role. `None` for an operator or drain owner.
+    fn worker_claim(&self) -> Option<WorkerClaim>;
+
     /// Record a direct landing's intent before it lands. A host without a
     /// scheduler store observes nothing.
     fn record_direct_landing_intent(

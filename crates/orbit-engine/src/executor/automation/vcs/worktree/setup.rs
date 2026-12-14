@@ -110,7 +110,7 @@ pub(in crate::executor::automation) fn setup_worktree<
             // run finalizer can move them through failure handling. A claimed
             // leaf uses its claim settlement for the same outcome.
             for (task_id, task) in task_ids.iter().zip(&tasks) {
-                if task.status == TaskStatus::InProgress && host.worker_invocation().is_none() {
+                if task.status == TaskStatus::InProgress && host.worker_claim().is_none() {
                     host.apply_task_automation_update(
                         task_id,
                         TaskAutomationUpdate {

@@ -121,7 +121,9 @@ fn metadata_fixture() -> (ReviewedLeaf, Arc<MetadataWire>, Run, BTreeSet<String>
     });
     let bound = orbit_core::runtime::with_worker_invocation(
         leaf.bound.clone(),
-        orbit_core::runtime::worker_invocation(&leaf.bound)
+        leaf.bound
+            .claim_owner()
+            .map(|owner| owner.binding())
             .unwrap()
             .clone(),
         wire.clone(),
@@ -333,7 +335,9 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
         "unrelated oversized rows cannot affect keyed reads"
     );
 
-    let mut binding = orbit_core::runtime::worker_invocation(&bound)
+    let mut binding = bound
+        .claim_owner()
+        .map(|owner| owner.binding())
         .unwrap()
         .clone();
     binding.owner_workspace_id = "ws_wrong".into();

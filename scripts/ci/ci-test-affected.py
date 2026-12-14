@@ -152,7 +152,6 @@ FILE_READERS = (
     # full 20-crate build and full suite.
     (Path("scripts/architecture/too-many-arguments-baseline.json"), ()),
     (Path("scripts/rust-style/rust-source-order-baseline.tsv"), ()),
-    (Path("scripts/architecture/architecture-ratchet-baseline.json"), ()),
     (Path("scripts/test-guards/test-child-runner-allowlist.json"), ()),
     (Path("scripts/test-guards/test-shell-waits-allowlist.json"), ()),
     (Path("scripts/dashboard/dashboard-css-literals-baseline.json"), ()),

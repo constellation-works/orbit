@@ -328,7 +328,7 @@ pub(super) fn prepare_provider_environment<H: HostEnvironment + RunLifecycle + ?
     child_env.extend(dispatch_env);
     default_python_cache_prefix(child_env, python_cache_directory.path());
     add_browser_kit_env(child_env);
-    if host.worker_invocation().is_some() {
+    if host.worker_claim().is_some() {
         child_env.push((env_vars::ORBIT_WORKER_CONTEXT_REQUIRED.into(), "1".into()));
     }
     Ok(PreparedProviderEnvironment {

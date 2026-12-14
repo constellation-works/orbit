@@ -186,7 +186,7 @@ pub(super) fn claimed_attempt_summary<H: RunLifecycle + ?Sized>(
     input: &Value,
     task: &Task,
 ) -> Option<Option<String>> {
-    let binding = host.worker_invocation()?;
+    let binding = host.worker_claim()?;
     if binding.task_id != task.id || !carries_implementer_output(input) {
         return None;
     }
@@ -324,7 +324,7 @@ pub(super) fn record_failed_handoff<H: RunLifecycle + RuntimeHostRunSettings + ?
     // a summary, settles the claim, and the leaf's later Candidate-class Fail
     // then finds the claim already finished. The comment is enough: the owner
     // blocks the task; the failed step retains the error and recovery recipe.
-    let block = repair.is_some() && host.worker_invocation().is_none();
+    let block = repair.is_some() && host.worker_claim().is_none();
 
     let (operation_id, legacy_prefix) = match repair.as_deref().and_then(review_repair_comment_key)
     {

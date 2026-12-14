@@ -8,6 +8,12 @@ use std::sync::Arc;
 use super::binding::WorkspaceRuntimeBinding;
 use crate::base::Base;
 
+/// A claimed worker's authenticated invocation. Its field is private to this
+/// module, so code outside `orbit-runtime` asks the role's facts
+/// ([`Role::claimed_run`], [`Role::claimed_task`]) instead of reading it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerBinding(Arc<WorkerInvocation>);
+
 /// What kind of process this runtime serves, resolved once when [`Base`]
 /// is built from the workspace binding and the worker invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +23,7 @@ pub enum Role {
     /// A registered owner checkout that serves local commands and drains.
     DrainOwner,
     /// A claimed managed worker, carrying its authenticated invocation.
-    Worker(Arc<WorkerInvocation>),
+    Worker(WorkerBinding),
     /// A replica checkout whose coordination state belongs to another machine.
     Replica {
         /// Stable machine id of the host that owns this workspace.
@@ -43,7 +49,7 @@ impl Role {
         replica_owner_override: Option<Option<String>>,
     ) -> Self {
         if let Some(invocation) = worker_invocation {
-            return Self::Worker(invocation);
+            return Self::Worker(WorkerBinding(invocation));
         }
         match replica_owner_override {
             Some(Some(owner_machine_id)) => Self::Replica {
@@ -78,7 +84,7 @@ impl Role {
         owner_machine_id: Option<String>,
     ) -> Self {
         let worker_invocation = match self {
-            Self::Worker(invocation) => Some(Arc::clone(invocation)),
+            Self::Worker(WorkerBinding(invocation)) => Some(Arc::clone(invocation)),
             Self::Operator | Self::DrainOwner | Self::Replica { .. } => None,
         };
         Self::resolve_inputs(binding, worker_invocation, Some(owner_machine_id))
@@ -89,7 +95,7 @@ impl Role {
     /// run's claim owner.
     pub(crate) fn invocation(&self) -> Option<&WorkerInvocation> {
         match self {
-            Self::Worker(invocation) => Some(invocation.as_ref()),
+            Self::Worker(WorkerBinding(invocation)) => Some(invocation.as_ref()),
             Self::Operator | Self::DrainOwner | Self::Replica { .. } => None,
         }
     }
@@ -131,7 +137,9 @@ impl Role {
     ) -> CoordinationAccess<W> {
         match self {
             Self::Operator | Self::DrainOwner => CoordinationAccess::Local,
-            Self::Worker(invocation) => CoordinationAccess::Claimed(bind_worker(invocation)),
+            Self::Worker(WorkerBinding(invocation)) => {
+                CoordinationAccess::Claimed(bind_worker(invocation))
+            }
             Self::Replica { owner_machine_id } => {
                 CoordinationAccess::Replica(owner_machine_id.clone())
             }

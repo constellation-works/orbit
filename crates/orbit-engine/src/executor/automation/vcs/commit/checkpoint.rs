@@ -78,7 +78,7 @@ pub(super) fn verify_clean_tree<H: RunLifecycle + HostEnvironment + ?Sized>(
                         super::summary::commit_implementation_input(host, run_id, input)?
                         && super::implementer::admit_implementer_already_resolved(
                             &output["implementation"],
-                            host.worker_invocation().is_some(),
+                            host.worker_claim().is_some(),
                         )?
                         && let Some(evidence) =
                             already_resolved::evidence_from_implementation(&output)?

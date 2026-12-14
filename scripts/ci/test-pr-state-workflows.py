@@ -1869,7 +1869,6 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         for path in ("scripts/test-guards/unit-test-baseline.json",
                      "scripts/architecture/too-many-arguments-baseline.json",
                      "scripts/rust-style/rust-source-order-baseline.tsv",
-                     "scripts/architecture/architecture-ratchet-baseline.json",
                      "scripts/test-guards/test-child-runner-allowlist.json",
                      "scripts/test-guards/test-shell-waits-allowlist.json",
                      "scripts/dashboard/dashboard-css-literals-baseline.json",

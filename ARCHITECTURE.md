@@ -98,7 +98,9 @@ Edge rules the guard enforces beyond the table:
 - **Single environment capture and composition-only store opens.** `clippy.toml` disallows
   `std::env` readers outside `Env::capture` and `Store::open` outside composition;
   [`scripts/architecture/check-architecture-ratchet.py`](scripts/architecture/check-architecture-ratchet.py)
-  unconditionally bans global environment accessors and ratchets `worker_or_owner_reads`.
+  unconditionally bans global environment accessors. The worker invocation and coordination
+  owner stay private to `orbit-runtime` by Rust visibility; the engine host sees only the
+  resolved claim.
 - Dependencies declared in `[workspace.dependencies]` are inherited in member manifests with
   `workspace = true`.
 

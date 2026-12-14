@@ -37,7 +37,7 @@ pub use hosts::{
     ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun, SteeringGateReading,
     SteeringRoundAdmission, StepRecoveryDecisionRead, StepRecoveryDecisionRequest,
     StepRecoveryDecisionSlot, StepRecoveryVerdict, TaskActivityUpdate, TaskAutomationUpdate,
-    UnlockedPathValidation, ValidatedTree, WORKTREE_PARKED_RECLAIM_AFTER_HOURS,
+    UnlockedPathValidation, ValidatedTree, WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorkerClaim,
     WorktreeGcTaskLookup, admit_published_completion_observation,
 };
 pub use outcome::{

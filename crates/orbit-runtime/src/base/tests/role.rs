@@ -74,7 +74,7 @@ fn resolves_each_process_role_and_its_accessor_answers() {
     let invocation = worker_invocation();
     let replica_binding = binding(Some(WorkspaceCheckoutRole::Replica), Some("hm_owner"));
     let worker = Role::resolve(Some(&replica_binding), Some(Arc::clone(&invocation)));
-    assert_eq!(worker, Role::Worker(Arc::clone(&invocation)));
+    assert!(worker.is_worker());
     assert_eq!(worker.invocation(), Some(invocation.as_ref()));
     assert_eq!(worker.replica_owner(), None);
     assert!(worker.task_reads_visible());

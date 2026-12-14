@@ -137,7 +137,10 @@ fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {
             .is_err()
         );
         // The owner also refuses scope widening if a worker bypasses the broker.
-        let binding = orbit_core::runtime::worker_invocation(&leaf.bound)
+        let binding = leaf
+            .bound
+            .claim_owner()
+            .map(|owner| owner.binding())
             .unwrap()
             .clone();
         input["workspace"] = json!(binding.owner_workspace_id);
@@ -474,7 +477,10 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
     assert!(std::env::var_os("ORBIT_MANAGED_RUN_CONTEXT").is_none());
     let leaf = ReviewedLeaf::admit();
     let owner = &leaf.pair.wire.owner;
-    let binding = orbit_core::runtime::worker_invocation(&leaf.bound)
+    let binding = leaf
+        .bound
+        .claim_owner()
+        .map(|owner| owner.binding())
         .unwrap()
         .clone();
     let local = orbit_core::runtime::with_worker_invocation(
@@ -704,7 +710,9 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
     let owner = leaf.pair.wire.owner.clone();
     let bound = leaf.bound.clone();
     let task = leaf.task.clone();
-    let binding = orbit_core::runtime::worker_invocation(&bound)
+    let binding = bound
+        .claim_owner()
+        .map(|owner| owner.binding())
         .unwrap()
         .clone();
     let source = leaf.pair.follower_repo.join(".orbit/tmp/forged.json");

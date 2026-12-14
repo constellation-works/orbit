@@ -201,9 +201,9 @@ pub(crate) fn dispatch_cli_invocation(
     require_conflict_recovery_target(activity_name, &task_ids, input, run_id)?;
     // A worker binding constrains every agent step, including recovery hooks.
     // An input claim flag can also narrow the tools a step receives.
-    let worker = host.worker_invocation();
+    let worker = host.worker_claim();
     let claimed = worker.is_some() || input.get("claimed").and_then(Value::as_bool) == Some(true);
-    let bound_claim = worker.is_some_and(|worker| worker.bound_run_id == run_id);
+    let bound_claim = worker.is_some_and(|worker| worker.run_id == run_id);
     let mut grant =
         resolve_activity_tool_grant(host, spec, run_id, activity_name, claimed, &task_ids)?;
     // A live experiment arm's tool delta applies after the grant, so the

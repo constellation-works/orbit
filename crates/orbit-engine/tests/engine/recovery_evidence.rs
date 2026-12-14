@@ -69,20 +69,11 @@ impl_test_host! { impl RuntimeHostRunSettings for Host {} }
 
 impl_test_host! {
     impl RunLifecycle for Host {
-        fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
-            self.worker_run
-                .map(|run_id| orbit_types::tool::WorkerInvocation {
-                    owner_machine_id: "owner".into(),
-                    owner_workspace_id: "workspace".into(),
-                    owner_destination: "owner".into(),
-                    task_id: "fixture-task".into(),
-                    claim_id: "fixture-claim".into(),
-                    execution: orbit_types::task::ExecutionLocation {
-                        machine_id: "follower".into(),
-                        machine_name: None,
-                    },
-                    bound_run_id: run_id.into(),
-                })
+        fn worker_claim(&self) -> Option<orbit_engine::WorkerClaim> {
+            self.worker_run.map(|run_id| orbit_engine::WorkerClaim {
+                run_id: run_id.into(),
+                task_id: "fixture-task".into(),
+            })
         }
 
         fn get_task(&self, _: &str) -> Result<orbit_types::task::Task, OrbitError> {

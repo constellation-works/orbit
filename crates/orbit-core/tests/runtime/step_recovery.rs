@@ -27,8 +27,7 @@ use orbit_engine::{
     resolve_job_catalog_refs_for_execution,
 };
 use orbit_engine::{Recovery, ReviewGate};
-use orbit_types::task::{ContextWideningStep, ExecutionLocation};
-use orbit_types::tool::WorkerInvocation;
+use orbit_types::task::ContextWideningStep;
 use orbit_types::workflow::activity_job::{
     JobV2, StepRecoveryDecisionRecord, V2AuditEvent, V2AuditEventKind,
 };
@@ -331,18 +330,10 @@ impl_test_host! { impl RuntimeHostRunSettings for RecoveryHost<'_> {} }
 
 impl_test_host! {
     impl RunLifecycle for RecoveryHost<'_> {
-        fn worker_invocation(&self) -> Option<WorkerInvocation> {
-            self.claimed.then(|| WorkerInvocation {
-                owner_machine_id: "hm_owner".to_string(),
-                owner_workspace_id: "ws_owner".to_string(),
-                owner_destination: "owner".to_string(),
+        fn worker_claim(&self) -> Option<orbit_engine::WorkerClaim> {
+            self.claimed.then(|| orbit_engine::WorkerClaim {
+                run_id: "leaf".to_string(),
                 task_id: TASK.to_string(),
-                claim_id: "claim-1".to_string(),
-                execution: ExecutionLocation {
-                    machine_id: "hm_follower".to_string(),
-                    machine_name: None,
-                },
-                bound_run_id: "leaf".to_string(),
             })
         }
 

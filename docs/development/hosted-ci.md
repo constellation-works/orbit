@@ -280,7 +280,7 @@ Cargo metadata cannot see a test reading files from another crate or from the re
 The zero-reader guard baselines and allowlists in `FILE_READERS` are:
 
 - `scripts/test-guards/unit-test-baseline.json`, `scripts/test-guards/test-child-runner-allowlist.json`, and `scripts/test-guards/test-shell-waits-allowlist.json`;
-- `scripts/architecture/too-many-arguments-baseline.json` and `scripts/architecture/architecture-ratchet-baseline.json`;
+- `scripts/architecture/too-many-arguments-baseline.json`;
 - `scripts/rust-style/rust-source-order-baseline.tsv` and `scripts/dashboard/dashboard-css-literals-baseline.json`;
 - `scripts/docs/removed-dashboard-labels-allowlist.json` and `scripts/docs/removed-code-identifiers-allowlist.json`.
 

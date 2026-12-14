@@ -300,7 +300,7 @@ pub(super) fn record_light_delivery<H: RunLifecycle + ?Sized>(
     task_ids: &[String],
     decision: &LightDeliveryDecision,
 ) -> Result<(), OrbitError> {
-    if host.worker_invocation().is_some() {
+    if host.worker_claim().is_some() {
         return Ok(());
     }
     let record = RecordedLightDeliveryDecision::from_decision(decision);

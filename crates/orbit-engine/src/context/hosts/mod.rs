@@ -20,6 +20,7 @@ pub use auto_task::{
 };
 pub use claim::{
     ClaimExecutionContext, HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate,
+    WorkerClaim,
 };
 pub use config::{CrewConfig, PrConfig};
 pub use plugin_broker::{PLUGIN_BROKER_ENV, PluginBrokerHandle, PluginBrokerRun};

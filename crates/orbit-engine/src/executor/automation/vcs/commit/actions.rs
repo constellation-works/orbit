@@ -259,7 +259,7 @@ where
     // ORB-13756: the claim's worker binding, not step input, marks a claimed
     // leaf, whose new paths the owner must be able to accept as widening.
     let new_path_policy = if host
-        .worker_invocation()
+        .worker_claim()
         .is_some_and(|binding| binding.task_id == task.id)
     {
         NewPathPolicy::Claimed

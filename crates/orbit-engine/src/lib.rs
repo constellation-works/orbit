@@ -70,8 +70,8 @@ pub use context::{
     SteeringRoundAdmission, StepRecoveryDecisionRead, StepRecoveryDecisionRequest,
     StepRecoveryDecisionSlot, StepRecoveryVerdict, TaskActivityUpdate, TaskAutomationUpdate,
     UnlockedPathValidation, ValidatedTree, VcsEnvironment, WORKFLOW_RUN_FAILED_EVENT,
-    WORKFLOW_RUN_INTERRUPTED_EVENT, WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorktreeGcTaskLookup,
-    admit_published_completion_observation, baseline_red_hold_update,
+    WORKFLOW_RUN_INTERRUPTED_EVENT, WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorkerClaim,
+    WorktreeGcTaskLookup, admit_published_completion_observation, baseline_red_hold_update,
     blocked_workflow_failure_update, blocked_workflow_interruption_update,
     blocked_workflow_owner_signoff_update,
 };

@@ -20,7 +20,7 @@ macro_rules! __orbit_test_host_lifecycle {
                 &self,
                 _pid: u32,
             ) -> Result<(), fixture::OrbitError> {
-                if $crate::RunLifecycle::worker_invocation(self).is_some() {
+                if $crate::RunLifecycle::worker_claim(self).is_some() {
                     return Err(fixture::OrbitError::Execution(
                         "worker namespace authority unavailable".into(),
                     ));
@@ -32,7 +32,7 @@ macro_rules! __orbit_test_host_lifecycle {
                 &self,
                 _pid: u32,
             ) -> Result<(), fixture::OrbitError> {
-                if $crate::RunLifecycle::worker_invocation(self).is_some() {
+                if $crate::RunLifecycle::worker_claim(self).is_some() {
                     return Err(fixture::OrbitError::Execution(
                         "worker process authority unavailable".into(),
                     ));
@@ -40,7 +40,7 @@ macro_rules! __orbit_test_host_lifecycle {
                 Ok(())
             }
 
-            fn worker_invocation(&self) -> Option<fixture::orbit_types::tool::WorkerInvocation> {
+            fn worker_claim(&self) -> Option<$crate::WorkerClaim> {
                 None
             }
 

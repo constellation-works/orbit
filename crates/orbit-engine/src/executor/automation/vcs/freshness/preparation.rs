@@ -465,7 +465,7 @@ fn persist<H: RunLifecycle + ReviewGate + Recovery + ?Sized>(
                 "immutable preparation artifact already has different bytes",
             ));
         }
-        if host.worker_invocation().is_some() {
+        if host.worker_claim().is_some() {
             host.attach_claim_validation_log(&path, content.clone())?;
         } else {
             host.attach_task_validation_log(&task.id, &context.batch_id, &path, content.clone())?;

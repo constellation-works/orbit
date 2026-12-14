@@ -206,7 +206,10 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         },
     )
     .expect("deploy the shipped jobs and activities");
-    let binding = orbit_core::runtime::worker_invocation(&owner.bound(&next))
+    let binding = owner
+        .bound(&next)
+        .claim_owner()
+        .map(|owner| owner.binding())
         .cloned()
         .unwrap();
     let refusals = [

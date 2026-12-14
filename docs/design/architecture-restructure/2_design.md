@@ -17,7 +17,7 @@ related_artifacts: [ORB-28318, ORB-28362, ORB-28364, ORB-28455, ORB-28456, ORB-2
 
 # Architecture Restructure — Design
 
-This doc describes Orbit's built architecture after phases 0–7 of the restructure ([ORB-28362] through [ORB-28457]). Three follow-up cleanups remain in backlog ([ORB-36485], [ORB-36486], [ORB-36487]) and are noted in §8, §10 and §12. The decisions are in [4_decisions.md](./4_decisions.md), the proposal-time alternatives in [3_vision.md](./3_vision.md), and the pre-restructure baseline measurements in [1_overview.md](./1_overview.md).
+This doc describes Orbit's built architecture after phases 0–7 of the restructure ([ORB-28362] through [ORB-28457]). Follow-ups [ORB-36485] and [ORB-36486] are done; [ORB-36487] remains in backlog and is noted in §10. The decisions are in [4_decisions.md](./4_decisions.md), the proposal-time alternatives in [3_vision.md](./3_vision.md), and the pre-restructure baseline measurements in [1_overview.md](./1_overview.md).
 
 ## 1. The architecture in one picture
 
@@ -301,11 +301,11 @@ Each architectural rule is held by the strongest mechanism available (STD-02 §R
 | Only SQLite-owning crates depend on `rusqlite` in production | `rusqlite` in `[dependencies]` restricted to `orbit-store`, `orbit-search`, `orbit-auth`, `orbit-common` | `check-dependency-direction.sh` ([ORB-28386]) |
 | A flow reaches only its runtime layer and below | each layer struct holds only the layer below with no `Deref`; `OrbitRuntime`/`RuntimeKernel`/`ApplicationPort` deleted | Rust types and visibility ([ORB-28395], [ORB-28455]) |
 | Runtime layers follow one order with no extra top-level modules | `base < stored < host < run` chain and no other top-level module in `orbit-runtime/src` | `check-dependency-direction.sh` ([ORB-28388], [ORB-28389], [ORB-28456]) |
-| The process role is resolved once and worker/owner handles stay private | `Role` in `base/role.rs`, `Stored::task()`, `Run::claim_owner()`; remaining 18 engine/host reads ratcheted | visibility + ratchet `worker_or_owner_reads` (follow-up [ORB-36486]) |
+| The process role is resolved once and worker/owner handles stay private | `Role` in `base/role.rs` keeps the worker invocation in a private field and answers facts (`is_worker`, `claimed_run`, `claimed_task`); task access through `Stored::task()`, owner routing through `Run::claim_owner()`; the engine host exposes only the resolved `WorkerClaim` (bound run and task) | Rust visibility ([ORB-36486]) |
 | The store is opened in composition only | `Store::open` disallowed outside composition | `clippy.toml` ([ORB-28383]) |
 | The environment is captured once at startup and resolved values flow down | `std::env` readers disallowed outside `Env::capture`; global static accessors banned; the engine host exposes resolved settings | `clippy.toml` ([ORB-28371]), `check-architecture-ratchet.py` ([ORB-36432]), and Rust types ([ORB-36485]) |
 
-**Retired ratchets and remaining baseline.** [ORB-28456] retired all six counts that reached zero (`impl_orbit_runtime_files`, `orbit_runtime_ref_param_fns`, `application_port_methods`, `from_kernel_ref_uses`, `runtime_top_level_modules_outside_layers`, `app_wrong_direction_places`), adding the top-level runtime module rule to `check-dependency-direction.sh` so every retired count is held by a hard gate or the compiler. Earlier phases retired the store and surface counts ([ORB-28386], [ORB-28417]). `scripts/architecture/check-architecture-ratchet.py` now unconditionally bans global environment accessor calls ([ORB-36432]) and holds `worker_or_owner_reads` (18, [ORB-36486]) in `scripts/architecture/architecture-ratchet-baseline.json`. [ORB-36485] retired the process-environment method count at zero.
+**Retired ratchets.** [ORB-28456] retired all six counts that reached zero (`impl_orbit_runtime_files`, `orbit_runtime_ref_param_fns`, `application_port_methods`, `from_kernel_ref_uses`, `runtime_top_level_modules_outside_layers`, `app_wrong_direction_places`), adding the top-level runtime module rule to `check-dependency-direction.sh` so every retired count is held by a hard gate or the compiler. Earlier phases retired the store and surface counts ([ORB-28386], [ORB-28417]). [ORB-36485] retired the process-environment method count at zero. [ORB-36486] retired `worker_or_owner_reads` at zero: the engine reads a resolved `WorkerClaim` instead of the worker invocation, the core forwarder is gone, and Rust visibility refuses a new read outside `orbit-runtime`. No count is left, so the baseline file is deleted; `scripts/architecture/check-architecture-ratchet.py` remains only as the unconditional ban on global environment accessor calls ([ORB-36432]).
 
 ## 11. Delivery history
 
@@ -322,13 +322,13 @@ All eight planned phases are complete, each landing independently without changi
 | 6 | Engine host split (`RuntimeHost` five traits, `RunSettings`, `EngineHost`, delete `NullRuntimeHost`) | [ORB-28408]–[ORB-28414] | done |
 | 7 | Delete `OrbitRuntime`/`RuntimeKernel`, build layers on demand, retire ratchets to gates, mark docs shipped | [ORB-28455], [ORB-28456], [ORB-28457] | done |
 
-Open follow-ups filed from [ORB-28456] (backlog): [ORB-36486] (make worker invocation and coordination owner private to `orbit-runtime` and remove the 18 remaining reads), and [ORB-36487] (make `app/exec/` the sole caller of authorization and audit functions).
+Open follow-up filed from [ORB-28456] (backlog): [ORB-36487] (make `app/exec/` the sole caller of authorization and audit functions). [ORB-36485] and [ORB-36486] are done.
 
 ## 12. Concerns & Honest Limitations
 
 - **A layer bounds mechanisms, not records.** A flow holding `&Stored` cannot start a process or reach the forge, but it can read any record in the store. Narrower per-app handles were not chosen (decision 3) and can be introduced selectively later.
 - **Nothing mechanically stops a flow from taking a higher layer than it needs.** Taking `&Run` on a read compiles. `scripts/architecture/report-runtime-layers.py --narrowable` reports functions whose calls only reach a lower layer; keeping flows on their lowest layer remains a review rule.
-- **Worker write routing keeps per-site branches, and 18 engine reads remain.** Routed worker tool calls use `Run::claim_owner()` rather than `Stored::task()`, so write paths still branch between worker owner-calls and local flows ([4_decisions.md](./4_decisions.md#a-workers-routed-tool-calls-get-their-own-path-in-run)). Eighteen `worker_invocation` reads remain in `orbit-engine`/`orbit-core` pending [ORB-36486].
+- **Worker write routing keeps per-site branches.** Routed worker tool calls use `Run::claim_owner()` rather than `Stored::task()`, so write paths still branch between worker owner-calls and local flows ([4_decisions.md](./4_decisions.md#a-workers-routed-tool-calls-get-their-own-path-in-run)). `orbit-core`'s claimed-owner bridge and claimed-leaf admission still read the bound claim through `ClaimOwner::binding()`, because they compare every field of it; the engine sees only the resolved `WorkerClaim` [ORB-36486].
 - **Pure decisions are not enforced (STD-02 §R41).** Phase 5 moved operations without decomposing mixed I/O-and-decision functions into load/decide/effect/commit. Bringing individual subjects to pure decision functions is ongoing follow-up work (restated in [orbit-core/4_decisions.md](../orbit-core/4_decisions.md#post-restructure-standing-against-std-02)).
 - **Inter-app ports remain a coupling symptom.** Rebinding the ~30 port traits in `app/port.rs` enforces acyclic imports without untangling the underlying coupling between `task`, `run`, `automation` and `review`.
 - **Execution-claim rules remain in `orbit-store::claim` (STD-02 §R40).** `TaskCoordination` still owns ten execution-claim rule families inside `orbit-store` pending the operator choice in [Store boundary spec](./specs/store-boundary.md#choices-for-the-operator).
@@ -402,7 +402,7 @@ Open follow-ups filed from [ORB-28456] (backlog): [ORB-36486] (make worker invoc
 - [ORB-32784] — completed the `orbit-store` boundary split (`TaskCoordination` in `claim/`).
 - [ORB-36432] — passed entry `Env` through composition and deleted static snapshot accessors.
 - [ORB-36485] — supplied resolved environment inputs to engine and runtime consumers and retired the method-call count.
-- [ORB-36486] — follow-up: make worker invocation and coordination owner private to `orbit-runtime`.
+- [ORB-36486] — gave the engine a resolved `WorkerClaim`, made the worker invocation private to `orbit-runtime` and retired the last ratchet count.
 - [ORB-36487] — follow-up: make `app/exec/` the sole caller of authorization and audit functions.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
