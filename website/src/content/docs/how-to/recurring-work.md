@@ -70,7 +70,7 @@ ticks stop while `orbit clock status` can still report the clock as enabled.
 | `task-pilot` | Enabled | Pilots eligible new tasks. |
 | `store-gc` | Disabled | Daily audit, run-state and applied journal retention (14-day fixed journal window), plus pruning stored backlog forecasts older than 90 days. See the retention note below. |
 | `ci-failure-sweep` | Disabled | Files failing CI runs as proposed repair tasks. |
-| `dependabot-alert-sweep` | Disabled | Files dependency alerts as tasks. |
+| `dependabot-alert-sweep` | Disabled | Files Dependabot, code-scanning, and secret-scanning alerts as tasks. See [Security alert sweeps](#security-alert-sweeps). |
 | `resident-cycle` | Disabled | Runs a cycle for each [resident](/reference/resident-mandates/) that is due. |
 | `act-council` | Disabled | Seats a council of models on each open act request the host's `[acts]` table lets one approve. It starts nothing while `acts.machine_approval` is `off`. |
 | `task-publication` | Disabled | [Publishes task snapshots](/how-to/task-publication/#scheduled-publication) weekly, Sunday at 04:47 host-local time. Leave it off until you opt into publishing task prose. |
@@ -139,6 +139,49 @@ orbit routine resume <name>
 ```
 
 Pauses stay on that machine, are never synced, and survive reboots.
+
+### Security alert sweeps
+
+The `dependabot-alert-sweep` routine watches three alert families on your Git
+host — Dependabot, code scanning, and secret scanning — and files one bounded
+set of remediation tasks per run. It ships disabled and fires once a day after
+you enable it. It is separate from the
+[`dependency-freshness`](#built-in-maintenance-sweeps) auto-task, which skips
+dependencies under a security advisory and leaves them to this sweep.
+
+Each run collects up to 100 open alerts per family, then files at most 10
+tasks. Dependabot alerts are grouped by package, and code-scanning alerts that
+share a cause are filed as one group. An alert that an open sweep task already
+covers stays with that task, and the skip names the covering task. Dependabot
+and code-scanning alerts below moderate severity are left out; secret-scanning
+alerts are always filed.
+
+Each family reports collection and capability on its own. A family the host
+cannot read is reported as unavailable coverage, never as a clean bill of
+health. Collection runs on the host, outside worker sandboxes: host
+credentials never reach workers, and secret values are stripped from the
+snapshot before anything is filed.
+
+The seeded routine name carries your workspace name
+(`dependabot-alert-sweep-<workspace>`); `orbit routine list` shows the full
+name. The shortest route from inspection to filed tasks is:
+
+```bash
+orbit routine show <name>   # installed definition, effective state, recent fires
+orbit clock status          # the clock must be installed and enabled (see above)
+orbit routine enable <name>
+orbit clock enable
+```
+
+Scheduled runs need the host's GitHub access, so set it up under
+[Scheduled credentials](#scheduled-credentials) first. Then find what the
+sweep filed:
+
+```bash
+orbit task list --tag security            # every task the sweep files
+orbit task list --tag dependabot-sweep    # or code-scanning-sweep, secret-scanning-sweep
+orbit run history                         # recent runs, including sweep runs
+```
 
 ## 3. Define recurring chores as auto-tasks
 
