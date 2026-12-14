@@ -6,7 +6,7 @@ use orbit_types::workflow::automation::*;
 
 use super::adopt::{Adoption, adopt};
 use super::reconcile::{reconcile, retire_covered_prefix};
-use super::{DEFINITION_CHANGED, DeliveryHost, Evaluation, input_digest, observe, stall};
+use super::{DEFINITION_CHANGED, DeliveryHost, Evaluation, input_digest, observe, risk, stall};
 use crate::checkpoint::{commit, diagnostic};
 use crate::{AutomationError, DeferredReason};
 
@@ -53,6 +53,7 @@ fn evaluate_pass(
     } = request;
 
     trigger.validate().map_err(orbit_common::OrbitError::from)?;
+    risk::validate_policy(trigger.security_policy.as_ref())?;
 
     // The first evaluation pins a baseline at the branch head; nothing before it is debt.
     let mut state = match store
@@ -87,6 +88,7 @@ fn evaluate_pass(
                 unresolved: Default::default(),
                 associations: Default::default(),
                 lookup_retries: Default::default(),
+                risk_classifications: Default::default(),
                 active: None,
                 stall: None,
             };
@@ -217,7 +219,13 @@ fn evaluate_pass(
     // Backpressure pauses observation, never admission of already retained debt.
     if state.pending.len() < 950 && state.pending_commits.len() <= 4800 {
         let page = host.observe(&trigger.branch, &state)?;
-        let next = observe::apply(&state, page, trigger.coverage, now)?;
+        let next = observe::apply(
+            &state,
+            page,
+            trigger.coverage,
+            trigger.security_policy.as_ref(),
+            now,
+        )?;
         state = if dry_run {
             next
         } else {
@@ -234,39 +242,47 @@ fn evaluate_pass(
         return diagnostic(store, consumer, reason, Some(state));
     }
 
-    let due_count = state.pending.len() >= trigger.threshold;
-    let due_age = state.pending.first().is_some_and(|d| {
-        now.signed_duration_since(d.landed_at).num_minutes() >= i64::from(trigger.max_wait_minutes)
-    });
+    let security_trigger_risk = if trigger.classifies_security_risk() {
+        highest_pending_security_risk(&state)
+    } else {
+        None
+    };
+    let due_security =
+        security_trigger_risk.is_some_and(SecurityRiskLevel::requires_security_review);
+    let due_count = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
+        && state.pending.len() >= trigger.threshold;
+    let due_age = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
+        && state.pending.first().is_some_and(|d| {
+            now.signed_duration_since(d.landed_at).num_minutes()
+                >= i64::from(trigger.max_wait_minutes)
+        });
 
-    if !due_count && !due_age {
-        return diagnostic(
-            store,
-            consumer,
-            if state.unresolved.is_empty() {
-                "not_due"
-            } else {
-                "evidence_unavailable"
-            },
-            Some(state),
-        );
+    if !due_security && !due_count && !due_age {
+        let reason = if !state.unresolved.is_empty() {
+            "evidence_unavailable"
+        } else if trigger.coverage == CoverageClass::ScopedSecurityReviewV1
+            && !state.pending.is_empty()
+        {
+            "low_risk_only"
+        } else {
+            "not_due"
+        };
+        return diagnostic(store, consumer, reason, Some(state));
     }
+
+    let due_reason = match security_trigger_risk {
+        Some(SecurityRiskLevel::TrustBoundary) => "security_boundary_triggered",
+        Some(SecurityRiskLevel::Unmapped) => "unmapped_security_change",
+        _ if due_count => "threshold_reached",
+        _ => "max_wait_reached",
+    };
 
     if let Some(reason) = host.admission_deferral()? {
         return diagnostic(store, consumer, &reason, Some(state));
     }
 
     if dry_run {
-        return diagnostic(
-            store,
-            consumer,
-            if due_count {
-                "threshold_reached"
-            } else {
-                "max_wait_reached"
-            },
-            Some(state),
-        );
+        return diagnostic(store, consumer, due_reason, Some(state));
     }
 
     // Freeze an oldest prefix. Unattributed neighbors remain explicit obligations.
@@ -320,6 +336,10 @@ fn evaluate_pass(
         .cloned()
         .collect::<Vec<_>>();
 
+    let security = trigger
+        .classifies_security_risk()
+        .then(|| risk::build_batch_scope(&deliveries, &commits, &state.risk_classifications));
+
     let mut batch = CoverageBatch {
         schema_version: 1,
         id: String::new(),
@@ -336,6 +356,7 @@ fn evaluate_pass(
         created_at: now,
         max_attempts: trigger.retries + 1,
         retry_until: now + chrono::Duration::hours(24),
+        security,
     };
 
     // The identity digest covers the batch before it carries an id; the frozen input
@@ -372,16 +393,22 @@ fn evaluate_pass(
         Admission::Held(held) => return Ok(held),
     };
 
-    diagnostic(
-        store,
-        consumer,
-        if due_count {
-            "threshold_reached"
-        } else {
-            "max_wait_reached"
-        },
-        Some(state),
-    )
+    diagnostic(store, consumer, due_reason, Some(state))
+}
+
+/// Highest security risk level among still-pending deliveries; missing
+/// classification entries fail closed as [`SecurityRiskLevel::Unmapped`].
+fn highest_pending_security_risk(state: &AutomationState) -> Option<SecurityRiskLevel> {
+    state
+        .pending
+        .iter()
+        .map(|delivery| {
+            state
+                .risk_classifications
+                .get(&delivery.key)
+                .map_or(SecurityRiskLevel::Unmapped, |entry| entry.risk)
+        })
+        .max()
 }
 
 /// Hand the claimed attempt to Core and record the durable action id it

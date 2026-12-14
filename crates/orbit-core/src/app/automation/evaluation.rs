@@ -20,6 +20,8 @@ enum Action<'a> {
 struct Host<'a> {
     runtime: &'a Run,
     action: Action<'a>,
+    coverage: CoverageClass,
+    classifies_security_risk: bool,
     dry_run: bool,
     source: source::Source<'a>,
 }
@@ -90,6 +92,9 @@ impl DeliveryHost for Host<'_> {
             .and_then(|snapshot| snapshot.automation().receipt_count(&state.consumer))?;
         let (mut page, record) = self.source.replay_history(branch, state, receipts)?;
         provider::attribute(self.runtime.stored(), &mut page.deliveries)?;
+        if self.classifies_security_risk {
+            self.source.populate_delivery_paths(&mut page)?;
+        }
 
         Ok(delivery::recovery::HistoryReplayInput { page, record })
     }
@@ -148,15 +153,25 @@ impl DeliveryHost for Host<'_> {
             &mut page,
         )?;
         provider::attribute(self.runtime.stored(), &mut page.deliveries)?;
-        // [ORB-11333] Accepted before-PR certificates become exclusions only
-        // after the shared rule proves the landed trees; the evaluator then
-        // applies them for review consumers alone.
-        crate::app::port::AutomationReview(self.runtime).certified_review_exclusions(
-            &self.source,
-            state,
-            &mut page,
-            self.dry_run,
-        )?;
+        if self.coverage == CoverageClass::ScopedSecurityReviewV1 {
+            // Scoped security review includes unattributed/manual commits and
+            // never excludes landings on ordinary before-PR or skip-review tags.
+            self.source
+                .promote_unattributed_commits(branch, state, &mut page)?;
+        } else {
+            // [ORB-11333] Accepted before-PR certificates become exclusions only
+            // after the shared rule proves the landed trees; the evaluator then
+            // applies them for review consumers alone.
+            crate::app::port::AutomationReview(self.runtime).certified_review_exclusions(
+                &self.source,
+                state,
+                &mut page,
+                self.dry_run,
+            )?;
+        }
+        if self.classifies_security_risk {
+            self.source.populate_delivery_paths(&mut page)?;
+        }
 
         Ok(page)
     }
@@ -315,6 +330,8 @@ fn evaluate(
     let host = Host {
         runtime,
         action,
+        coverage: request.trigger.coverage,
+        classifies_security_risk: request.trigger.classifies_security_risk(),
         dry_run: request.dry_run,
         source: match cache {
             Some(cache) => source::Source::with_cache(
@@ -362,9 +379,16 @@ pub(super) fn auto_task_action_liveness(
     let Some(state) = state else {
         return orbit_automation::delivery::ActionLiveness::default();
     };
+    let (coverage, classifies_security_risk) = state
+        .trigger
+        .as_ref()
+        .map(|trigger| (trigger.coverage, trigger.classifies_security_risk()))
+        .unwrap_or((CoverageClass::LandedCodeReviewV1, false));
     let host = Host {
         runtime,
         action: Action::Task(definition),
+        coverage,
+        classifies_security_risk,
         dry_run: true,
         source: source::Source::read_only(
             &runtime.base().paths().repo_root,

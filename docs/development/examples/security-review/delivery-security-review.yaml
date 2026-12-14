@@ -1,0 +1,70 @@
+# Disabled example, not a seeded default. Install into `.orbit/auto_tasks/`
+# only after verifying behavior and overhead in the target workspace.
+# Keeps ordinary `delivery-code-review`, weekly `security-review`, and the
+# independent Daybreak pass intact.
+schemaVersion: 1
+name: delivery-security-review
+description: Trigger a scoped security review when landed changes touch trust boundaries or unmapped paths
+enabled: false
+schedule:
+  deliveries_landed:
+    branch: __ORBIT_BASE_BRANCH__
+    threshold: 1
+    max_wait_minutes: 10080
+    coverage: scoped_security_review_v1
+    max_items: 20
+    retries: 1
+template:
+  title: Scoped security review of landed trust-boundary changes
+  description: |-
+    Perform a scoped security review of the frozen delivery batch appended to this task.
+    Examine every captured commit, including manual or unattributed commits, renames
+    (both old and new paths), and shipped procedures (skills, runbooks, auto-tasks,
+    activities, routines, workflows).
+
+    Check every host-classified boundary in `batch.security.affected_boundaries`:
+    - `authority`: role, room, and operation authorization, claims, grants, ownership, policy gates.
+    - `secret_handling`: credentials, tokens, redaction, env filtering, and secret handling in shipped procedures.
+    - `installers`: install/update scripts, update provenance, packaging, lockfiles, and CI workflows.
+    - `command_execution`: command rendering, subprocess spawn/exec, sandboxes, supervisors, and runners.
+    - `generated_context`: generated prompts/context, agent instructions, templates, skills, and directives.
+    - `unmapped`: fail-closed paths matching neither a named boundary nor an explicit low-risk allowlist;
+      verify whether they touch a trust boundary and note any boundary-map follow-up.
+
+    Search for duplicate open tasks with `orbit.search` (`"kind":"task"`) before filing.
+    File every confirmed finding as a private Orbit bug task tagged `security-review`
+    with reproducible evidence, severity, impact, canonical selectors, `spawned_from`
+    targeting this review task, and `regression_from` when a captured delivery introduced it.
+    Never expose private finding details, exploit steps, or undisclosed advisories in public CI.
+
+    Complete the supplied `automation-coverage.json` template (including `delivery_examinations`
+    and the full `security` object: exact `base` and `head`, `affected_boundaries`,
+    `boundary_evidence` with `property`, `examined_paths`, `supporting_evidence`, and `status`,
+    `unresolved_gaps`, `decision`, `follow_up_owners`, and `commit_coverage`), attach it with
+    `orbit.task.artifact` action `put`, and persist an execution summary via `orbit.task.update`.
+    A `skipped`, `failed`, or `incomplete` decision, or any unresolved gap, leaves security
+    coverage unadvanced.
+  acceptance_criteria:
+  - Every captured commit (including unattributed/manual commits and shipped procedures) is examined at its exact frozen base and head revisions.
+  - Every affected trust boundary has supporting test or source evidence in `security.boundary_evidence` or an explicit gap in `security.unresolved_gaps`.
+  - Confirmed findings are filed only as durable private Orbit tasks with follow-up owners; no private finding details are exposed in public CI.
+  - Valid `automation-coverage.json` evidence and an execution summary are persisted.
+  task_type: chore
+  tags:
+  - security-review
+  - no-diff-expected
+  required_tools:
+  - orbit.search
+  - orbit.task.add
+  - orbit.task.artifact:put
+  - orbit.task.list
+  - orbit.task.show
+  - orbit.task.update
+  priority: high
+  complexity: hard
+  status: backlog
+dedupe: skip_if_open
+created_by: system
+created_at: 2026-12-14T00:00:00Z
+updated_by: system
+updated_at: 2026-12-14T00:00:00Z

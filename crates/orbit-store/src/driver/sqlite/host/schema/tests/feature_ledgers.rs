@@ -236,6 +236,7 @@ fn pilot_state(generation: u64, members: MemberState) -> AutomationState {
         unresolved: Default::default(),
         associations: Default::default(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
         active: None,
         stall: None,
     }

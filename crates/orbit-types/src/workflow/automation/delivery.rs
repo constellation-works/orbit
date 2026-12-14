@@ -13,11 +13,16 @@ pub const UNATTRIBUTED_NO_LANDING_TASK: &str = "no_landing_task";
 /// This checkout cannot read the task records that would attribute the landing.
 pub const UNATTRIBUTED_TASKS_UNREADABLE: &str = "task_records_unreadable";
 
+/// A commit landed directly on the watched branch with neither a merged pull
+/// request nor an Orbit direct-landing intent.
+pub const UNATTRIBUTED_MANUAL_COMMIT: &str = "manual_commit";
+
 /// Examination contract stored on a delivery trigger, frozen batch, and
 /// coverage evidence.
 ///
-/// [`CoverageClass::LandedCodeReviewV1`] is the coverage a new definition may
-/// select. [`CoverageClass::IntegratedQaV1`] is retired: serde still decodes
+/// [`CoverageClass::LandedCodeReviewV1`] and
+/// [`CoverageClass::ScopedSecurityReviewV1`] are the coverages a new definition
+/// may select. [`CoverageClass::IntegratedQaV1`] is retired: serde still decodes
 /// it so historical batches, evidence, automation state, and a not-yet-refreshed
 /// workspace copy of the old delivery definition keep loading, and the
 /// evaluator still applies that contract (exclusions are ignored). Auto-task
@@ -30,6 +35,10 @@ pub enum CoverageClass {
     /// Review of landed deliveries. A passed before-PR certificate excludes
     /// a landing from the obligations.
     LandedCodeReviewV1,
+    /// Scoped security review of landed commits touching trust boundaries or
+    /// unmapped paths, including unattributed/manual commits and shipped
+    /// procedures. Before-PR code-review exclusions never bypass security coverage.
+    ScopedSecurityReviewV1,
 }
 
 impl std::fmt::Display for CoverageClass {
@@ -37,6 +46,7 @@ impl std::fmt::Display for CoverageClass {
         let wire_name = match self {
             Self::IntegratedQaV1 => "integrated_qa_v1",
             Self::LandedCodeReviewV1 => "landed_code_review_v1",
+            Self::ScopedSecurityReviewV1 => "scoped_security_review_v1",
         };
 
         formatter.write_str(wire_name)
@@ -60,6 +70,10 @@ pub struct DeliveryTrigger {
     pub max_items: usize,
     #[serde(default)]
     pub retries: u32,
+    /// Optional workspace extensions for trust-boundary and low-risk path
+    /// classification. Omitted when unset so existing trigger epochs stay identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_policy: Option<super::SecurityRiskPolicy>,
 }
 
 impl DeliveryTrigger {
@@ -78,7 +92,17 @@ impl DeliveryTrigger {
             ));
         }
 
+        if let Some(policy) = &self.security_policy {
+            policy.validate()?;
+        }
+
         Ok(())
+    }
+
+    /// Whether risk classification runs on observed deliveries for this trigger.
+    #[must_use]
+    pub fn classifies_security_risk(&self) -> bool {
+        self.coverage == CoverageClass::ScopedSecurityReviewV1 || self.security_policy.is_some()
     }
 }
 
@@ -128,9 +152,14 @@ pub struct SourcePage {
     /// Accepted before-PR review coverage keyed by delivery key, supplied by
     /// Core from verified certificates [ORB-11333]. Only a
     /// `landed_code_review_v1` consumer excludes on it. A decoded
-    /// `integrated_qa_v1` record ignores it.
+    /// `integrated_qa_v1` record or `scoped_security_review_v1` consumer ignores it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub exclusions: BTreeMap<String, DeliveryExclusion>,
+    /// Changed paths (`git diff --name-only --no-renames`, listing both sides of
+    /// renames) keyed by delivery key, supplied by Core when risk classification
+    /// is active. Empty on non-classified consumers.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub delivery_paths: BTreeMap<String, Vec<String>>,
     pub complete: bool,
 }
 

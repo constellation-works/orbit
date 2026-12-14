@@ -461,6 +461,7 @@ fn seed_open_delivery_batch_attempt(
         created_at: now,
         max_attempts: 2,
         retry_until: now + chrono::Duration::hours(4),
+        security: None,
     };
     let attempt = BatchAttempt {
         batch,
@@ -491,6 +492,7 @@ fn seed_open_delivery_batch_attempt(
         unresolved: Default::default(),
         associations: Default::default(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
         active: None,
         stall: None,
     };

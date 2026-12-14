@@ -49,6 +49,7 @@ impl Host {
                 associations: Default::default(),
                 lookup_retries: Default::default(),
                 exclusions: Default::default(),
+                delivery_paths: Default::default(),
                 complete: true,
             }),
             actions: Mutex::new(BTreeMap::new()),
@@ -75,6 +76,7 @@ impl Host {
             associations: Default::default(),
             lookup_retries: Default::default(),
             exclusions: Default::default(),
+            delivery_paths: Default::default(),
             complete: true,
         };
     }
@@ -118,6 +120,7 @@ impl Host {
                 observation: "all tests passed; finding recorded".into(),
             }],
             findings: vec!["A finding may remain open".into()],
+            security: None,
         });
     }
 }
@@ -219,6 +222,7 @@ pub(super) fn trigger() -> DeliveryTrigger {
         coverage: CoverageClass::IntegratedQaV1,
         max_items: 2,
         retries: 1,
+        security_policy: None,
     }
 }
 
@@ -573,6 +577,7 @@ fn a_lost_baseline_race_defers_instead_of_reporting_its_unwritten_state() {
         unresolved: Default::default(),
         associations: Default::default(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
         active: None,
         stall: None,
     };
@@ -705,6 +710,7 @@ fn excluded_prefix_planner_picks_longest_prefix_and_first_closing_boundary() {
             },
         )]
         .into(),
+        risk_classifications: Default::default(),
         active: None,
         stall: None,
     };
@@ -721,6 +727,7 @@ fn excluded_prefix_planner_picks_longest_prefix_and_first_closing_boundary() {
         associations: Default::default(),
         lookup_retries: Default::default(),
         exclusions: Default::default(),
+        delivery_paths: Default::default(),
         complete: true,
     };
 
@@ -807,6 +814,7 @@ fn excluded_prefix_validator_accepts_shorter_prefixes_and_enforces_exact_rules()
             },
         )]
         .into(),
+        risk_classifications: Default::default(),
         active: None,
         stall: None,
     };

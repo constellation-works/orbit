@@ -35,6 +35,9 @@ pub mod refusal {
     /// The examination contract differs; QA and review never share coverage.
     pub const COVERAGE_CHANGED: &str = "coverage_changed";
 
+    /// The configured security risk policy differs from the recorded one.
+    pub const SECURITY_POLICY_CHANGED: &str = "security_policy_changed";
+
     /// Nothing proves which examination contract the retained debt was for.
     pub const COVERAGE_UNVERIFIABLE: &str = "coverage_unverifiable";
 

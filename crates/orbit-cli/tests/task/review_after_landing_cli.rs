@@ -631,6 +631,7 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
             created_at: now,
             max_attempts: 2,
             retry_until: now + chrono::Duration::hours(24),
+            security: None,
         },
         input_digest: "fixture-input".into(),
         attempt: 1,

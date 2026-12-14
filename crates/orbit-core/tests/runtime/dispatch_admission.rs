@@ -615,6 +615,7 @@ pub(super) fn admitted_frozen_batch(
         unresolved: Default::default(),
         associations: Default::default(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
         active: None,
         stall: None,
     };
@@ -645,6 +646,7 @@ pub(super) fn admitted_frozen_batch(
             created_at: Utc::now() - chrono::Duration::hours(8),
             max_attempts: 1,
             retry_until: Utc::now() + remaining,
+            security: None,
         },
         input_digest: "input-digest".into(),
         attempt: 1,

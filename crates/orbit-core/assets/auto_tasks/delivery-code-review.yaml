@@ -96,6 +96,7 @@ template:
     re-put the corrected file inside this run. Do not change the version or
     frozen identity to bypass a refusal.
     Set examination_complete only after all obligations are examined.
+    When the frozen batch carries `security`, also complete `security` (`base`, `head`, `affected_boundaries`, `boundary_evidence`, `unresolved_gaps`, `decision`, `follow_up_owners`, `commit_coverage`): skipped, failed, incomplete, or gap-carrying reviews never advance security coverage. Keep undisclosed security findings in private Orbit tasks, never public CI.
     Persist an execution summary of what you examined with `orbit.task.update`:
     a review whose agent records none leaves its batch owed, even with valid
     evidence. Task status and successful process exit do not certify coverage.

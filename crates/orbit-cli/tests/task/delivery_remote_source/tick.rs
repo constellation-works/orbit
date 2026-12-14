@@ -303,6 +303,7 @@ fn clock_tick_leaves_two_parked_consumers_with_24_obligations_untouched() {
                 created_at: Utc::now(),
                 max_attempts: 1,
                 retry_until: Utc::now(),
+                security: None,
             },
             input_digest: "parked-input".into(),
             attempt: 1,

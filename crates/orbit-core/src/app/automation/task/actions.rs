@@ -54,6 +54,11 @@ pub(crate) fn mint(
     params.description.push_str(&format!(
         "\n\nGive every frozen delivery one delivery_examinations entry. Its examined_paths is an array of path strings, and its skipped_paths is an array of {{\"path\": ..., \"reason\": ...}} objects. Together they must be exactly the paths `git diff --name-only --no-renames <before.commit> <after.commit>` lists for that delivery. Its verdict is \"clean\" or {{\"findings\": [\"<finding task ID>\", ...]}}, and its rationale (at least {MIN_RATIONALE_CHARS} characters, different for each delivery) says why the verdict holds for that change. Persist an execution summary of what you examined: a review whose agent records none leaves its batch owed."
     ));
+    if attempt.batch.security.is_some() {
+        params.description.push_str(
+            "\n\nSecurity coverage contract: complete the `security` object in automation-coverage.json with the exact frozen `base` and `head`, every host-classified `affected_boundaries` entry, `boundary_evidence` (naming the security `property`, `examined_paths`, `supporting_evidence`, and `status`: \"verified\", \"finding_filed\", or \"gap\"), `unresolved_gaps`, `decision` (\"clean\", \"findings_recorded\", \"incomplete\", \"skipped\", or \"failed\"), `follow_up_owners`, and `commit_coverage`. A skipped, failed, incomplete, stale, or gap-carrying review never advances security coverage. File confirmed security findings only as private Orbit tasks and never expose undisclosed finding details in public CI output.",
+        );
+    }
     params.description.push_str(&format!(
         "\n\nEvidence template (replace action_id with this task ID and fill actual checks/findings):\n```json\n{evidence_template}\n```"
     ));

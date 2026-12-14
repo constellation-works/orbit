@@ -9,6 +9,7 @@ mod evidence;
 pub mod members;
 mod ownership;
 pub mod recovery;
+mod security;
 mod state;
 
 pub use action_key::attempt_action_key;
@@ -29,7 +30,8 @@ pub use condition_state::{
 };
 pub use delivery::{
     CoverageClass, Delivery, DeliveryExclusion, DeliveryTrigger, ExcludedDelivery, SourcePage,
-    SourceRevision, UNATTRIBUTED_NO_LANDING_TASK, UNATTRIBUTED_TASKS_UNREADABLE,
+    SourceRevision, UNATTRIBUTED_MANUAL_COMMIT, UNATTRIBUTED_NO_LANDING_TASK,
+    UNATTRIBUTED_TASKS_UNREADABLE,
 };
 pub use evidence::{
     AcceptedCoverage, COVERAGE_ARTIFACT, COVERAGE_EVIDENCE_SCHEMA_VERSION, ClaimedSubmission,
@@ -38,4 +40,9 @@ pub use evidence::{
     evidence_template,
 };
 pub use ownership::{DeliveryAssociation, DeliveryOwnership, DirectLandingRequest, OwnerAuthority};
+pub use security::{
+    BatchSecurityScope, BoundaryCheckStatus, BoundaryEvidence, CommitSecurityCoverage,
+    DeliveryRiskClassification, PublicSecurityStatus, SecurityBoundary, SecurityCoverageReport,
+    SecurityGap, SecurityReviewDecision, SecurityRiskLevel, SecurityRiskPolicy,
+};
 pub use state::{AssociationLookupRetry, AutomationDiagnostic, AutomationState};

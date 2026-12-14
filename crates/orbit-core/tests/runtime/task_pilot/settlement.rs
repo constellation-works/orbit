@@ -447,6 +447,7 @@ fn a_delivery_routine_settles_held_and_timed_out_jobs_without_retrying() {
             created_at: now,
             max_attempts: 2,
             retry_until: now + Duration::hours(1),
+            security: None,
         };
         let mut attempt = BatchAttempt {
             input_digest: input_digest(&batch).unwrap(),

@@ -59,6 +59,7 @@ fn state(fixture: &Fixture, kind: &str, name: &str) -> AutomationState {
         unresolved: BTreeMap::new(),
         associations: BTreeMap::new(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
     }
 }
 
