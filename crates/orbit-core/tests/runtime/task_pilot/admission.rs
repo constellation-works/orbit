@@ -475,6 +475,26 @@ fn assess(workspace: &Workspace, task: &Task, finding: Option<&str>) {
     assess_disposition(workspace, task, finding, "selectors");
 }
 
+fn apply_resolved_utility_recheck(
+    workspace: &Workspace,
+    task: &Task,
+    prepared: serde_json::Value,
+    evidence: &str,
+) -> serde_json::Value {
+    workspace.action(
+        "apply_task_pilot_results",
+        json!({
+            "workspace_path": workspace.repo, "prepared": prepared,
+            "results": [{"partition_index": 0, "task_ids": [task.id], "tasks": [{
+                "task_id": task.id,
+                "recheck_findings": [{
+                    "id": "utility_warnings[0]", "status": "resolved", "evidence": evidence,
+                }],
+            }]}],
+        }),
+    )
+}
+
 pub(super) fn assess_disposition(
     workspace: &Workspace,
     task: &Task,
@@ -620,9 +640,7 @@ fn host_operational_holds_human_approved_work_until_a_current_operator_decision(
 
 fn host_operational_material_and_newer_dispositions_control_admission() {
     for release in ["selectors", "verified_no_diff", "rescope"] {
-        let workspace = Workspace::new();
-        let task =
-            human_approved_validation_task(&workspace, "The owner-side repair is observable.");
+        let (workspace, task) = fresh_validation("The owner-side repair is observable.");
         assess_disposition(&workspace, &task, None, "host_operational");
         assert_admission(&workspace, &task, Some("host_operational_handoff"));
         if release == "rescope" {
@@ -641,12 +659,16 @@ fn host_operational_material_and_newer_dispositions_control_admission() {
     }
 }
 
-fn legacy_host_operational_receipt_is_backfilled_once_and_tracks_its_material() {
-    let (workspace, task) = fresh_validation("The owner-side repair is observable.");
-    let audit = json!({"assessment": {
+fn legacy_host_audit() -> serde_json::Value {
+    json!({"assessment": {
         "disposition": "host_operational", "evidence": "The operator must repair the owner-side definition.",
         "duplicate_of": null, "already_landed": null,
-    }});
+    }})
+}
+
+fn legacy_host_operational_receipt_is_backfilled_once_and_tracks_its_material() {
+    let (workspace, task) = fresh_validation("The owner-side repair is observable.");
+    let audit = legacy_host_audit();
     seed_legacy(&workspace, &task, &audit, "legacy-host-pilot");
     // Old receipts must not mistake metadata edits before the first admission
     // for a re-scope of the host-operational work.
@@ -677,10 +699,7 @@ fn legacy_host_operational_receipt_is_backfilled_once_and_tracks_its_material() 
 /// it records is not posted a second time.
 fn legacy_note_only_host_operational_handoff_is_recovered_and_not_recorded_again() {
     let criterion = "The owner-side repair is observable.";
-    let audit = json!({"assessment": {
-        "disposition": "host_operational", "evidence": "The operator must repair the owner-side definition.",
-        "duplicate_of": null, "already_landed": null,
-    }});
+    let audit = legacy_host_audit();
     // A current binary records the handoff with a typed decision; the same
     // task material in another store yields the same hold material.
     let (typed, typed_task) = fresh_validation(criterion);
@@ -822,8 +841,7 @@ fn latest_pilot_finding_holds_backlog_until_a_clear_assessment() {
 }
 
 fn changing_pilot_feasibility_rules_holds_old_receipts_until_reassessment() {
-    let workspace = Workspace::new();
-    let task = human_approved_validation_task(&workspace, "The fixture repair is observable.");
+    let (workspace, task) = fresh_validation("The fixture repair is observable.");
     hu(
         &workspace,
         &task,
@@ -925,20 +943,30 @@ fn human_pilot_decisions_release_only_the_current_assessment() {
             ("duplicate_of", "pilot_duplicate"),
             ("already_landed", "pilot_already_landed"),
         ] {
-            let (workspace, task) = fresh_backlog();
-            let comment = format!("task-pilot-admission: {decision}\nReviewed the finding.");
-            // A decision made before an assessment cannot approve future findings.
-            human_comment(&workspace, &task, comment.clone());
-            assess(&workspace, &task, Some(field));
-            // Canonical agent provenance cannot forge the human release path.
-            agent_comment(&workspace, &task, comment.clone());
-            assert_admission(&workspace, &task, Some(reason));
-            human_comment(&workspace, &task, comment);
-            assert_admission(&workspace, &task, None);
-            assess(&workspace, &task, Some(field));
-            assert_admission(&workspace, &task, Some(reason));
+            assert_current_assessment_decision(decision, "finding", reason, |workspace, task| {
+                assess(workspace, task, Some(field));
+            });
         }
     }
+}
+
+fn assert_current_assessment_decision(
+    decision: &str,
+    finding: &str,
+    reason: &str,
+    assess_hold: impl Fn(&Workspace, &Task),
+) {
+    let (workspace, task) = fresh_backlog();
+    let comment = format!("task-pilot-admission: {decision}\nReviewed the {finding}.");
+    // A prior decision and an agent comment cannot release this assessment.
+    human_comment(&workspace, &task, comment.clone());
+    assess_hold(&workspace, &task);
+    agent_comment(&workspace, &task, comment.clone());
+    assert_admission(&workspace, &task, Some(reason));
+    human_comment(&workspace, &task, comment);
+    assert_admission(&workspace, &task, None);
+    assess_hold(&workspace, &task);
+    assert_admission(&workspace, &task, Some(reason));
 }
 
 /// A pilot that applied a partial file selector and could not read the
@@ -998,17 +1026,12 @@ fn an_unresolved_footprint_holds_a_backlog_task_until_a_bounded_assessment_or_de
 
 fn an_operator_decision_releases_only_the_current_unresolved_footprint() {
     for decision in ["approve-anyway", "clear"] {
-        let (workspace, task) = fresh_backlog();
-        let comment = format!("task-pilot-admission: {decision}\nReviewed the footprint.");
-        // A decision made before the assessment cannot release a future one.
-        human_comment(&workspace, &task, comment.clone());
-        assess_unresolved_footprint(&workspace, &task);
-        agent_comment(&workspace, &task, comment.clone());
-        assert_admission(&workspace, &task, Some("pilot_footprint_unresolved"));
-        human_comment(&workspace, &task, comment);
-        assert_admission(&workspace, &task, None);
-        assess_unresolved_footprint(&workspace, &task);
-        assert_admission(&workspace, &task, Some("pilot_footprint_unresolved"));
+        assert_current_assessment_decision(
+            decision,
+            "footprint",
+            "pilot_footprint_unresolved",
+            assess_unresolved_footprint,
+        );
     }
 }
 
@@ -1205,8 +1228,7 @@ fn repairable_tool_findings_and_expected_denials_remain_advisory() {
             false,
         ),
     ] {
-        let workspace = Workspace::new();
-        let task = human_approved_validation_task(&workspace, criterion);
+        let (workspace, task) = fresh_validation(criterion);
         assess(&workspace, &task, None);
         let audit = last_audit(&workspace, &task);
         assert_eq!(
@@ -1321,21 +1343,15 @@ fn repilot_clears_sign_off_warning_after_criteria_rewrite_despite_operator_descr
 
     // Full repilot path: initial pilot flags the real sign-off requirement;
     // rewriting criteria to name no sign-off clears it despite the description.
-    let task = task::add_task(
-        &workspace.runtime,
-        TaskAddParams {
-            title: "Settle merged operator-started delivery".into(),
-            description: operator_history_desc.into(),
-            acceptance_criteria: vec![
-                "Record the operator sign-off as a decision before promotion.".into(),
-            ],
-            status: Some(TaskStatus::Proposed),
-            complexity: TaskComplexity::Low,
-            context_files: vec!["file:README.md".into()],
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let task = add_fixture_task(
+        &workspace,
+        "Settle merged operator-started delivery",
+        operator_history_desc,
+        "Record the operator sign-off as a decision before promotion.",
+        TaskStatus::Proposed,
+        TaskComplexity::Low,
+        "file:README.md",
+    );
     assess(&workspace, &task, None);
     assert_eq!(sign_off_warning_count(&last_audit(&workspace, &task)), 1);
 
@@ -1358,19 +1374,15 @@ fn repilot_clears_sign_off_warning_after_criteria_rewrite_despite_operator_descr
 
     // Recheck path: when another holding finding triggers `recheck` mode,
     // `validation_tool_warnings` is recomputed and never carried from prior_assessment.
-    let held_task = task::add_task(
-        &workspace.runtime,
-        TaskAddParams {
-            title: "Settle merged delivery with prior utility hold".into(),
-            description: operator_history_desc.into(),
-            acceptance_criteria: vec!["Obtain operator approval before merge.".into()],
-            status: Some(TaskStatus::Proposed),
-            complexity: TaskComplexity::Low,
-            context_files: vec!["file:README.md".into()],
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let held_task = add_fixture_task(
+        &workspace,
+        "Settle merged delivery with prior utility hold",
+        operator_history_desc,
+        "Obtain operator approval before merge.",
+        TaskStatus::Proposed,
+        TaskComplexity::Low,
+        "file:README.md",
+    );
     assess(&workspace, &held_task, Some("utility_warnings"));
     assert_eq!(
         sign_off_warning_count(&last_audit(&workspace, &held_task)),
@@ -1389,24 +1401,11 @@ fn repilot_clears_sign_off_warning_after_criteria_rewrite_despite_operator_descr
         json!([]),
         "{prepared}"
     );
-    let applied = workspace.action(
-        "apply_task_pilot_results",
-        json!({
-            "workspace_path": workspace.repo,
-            "prepared": prepared,
-            "results": [{
-                "partition_index": 0,
-                "task_ids": [held_task.id],
-                "tasks": [{
-                    "task_id": held_task.id,
-                    "recheck_findings": [{
-                        "id": "utility_warnings[0]",
-                        "status": "resolved",
-                        "evidence": "The utility check now passes.",
-                    }],
-                }],
-            }],
-        }),
+    let applied = apply_resolved_utility_recheck(
+        &workspace,
+        &held_task,
+        prepared,
+        "The utility check now passes.",
     );
     assert_eq!(applied["status"], "succeeded", "{applied}");
     let recheck_audit = last_audit(&workspace, &held_task);
@@ -1550,18 +1549,11 @@ fn recheck_after_subject_to_invoke_criteria_edit_still_holds() {
     );
     // The re-check pilot judges only the prior holding finding and returns
     // no classifications; apply must not reuse the stale `subject` entry.
-    let applied = workspace.action(
-        "apply_task_pilot_results",
-        json!({
-            "workspace_path": workspace.repo, "prepared": prepared,
-            "results": [{"partition_index": 0, "task_ids": [task.id], "tasks": [{
-                "task_id": task.id,
-                "recheck_findings": [{
-                    "id": "utility_warnings[0]", "status": "resolved",
-                    "evidence": "The fixture utility check now passes.",
-                }],
-            }]}],
-        }),
+    let applied = apply_resolved_utility_recheck(
+        &workspace,
+        &task,
+        prepared,
+        "The fixture utility check now passes.",
     );
     assert_eq!(applied["status"], "succeeded", "{applied}");
     assert_eq!(applied["applied_count"], 1, "{applied}");
@@ -1959,16 +1951,7 @@ fn an_evaluated_answer_still_listed_on_an_older_request_is_refused() {
         message.contains("answer_not_applicable") && message.contains("nothing was applied"),
         "{message}"
     );
-    assert_eq!(
-        task_comments(&workspace, &task),
-        comments_before,
-        "a refused answer writes no comment"
-    );
-    assert_eq!(
-        hist(&workspace, &task),
-        history_before,
-        "a refused answer writes no resolution or answered marker"
-    );
+    assert_snapshot_unchanged(&workspace, &task, &comments_before, &history_before);
     let still = decision_requests(&workspace, &task);
     assert_open(&still[1]);
     assert!(still[1].resolution.is_none());
