@@ -31,6 +31,8 @@ SCHEMA_VERSION = 1
 CONTRACT = "release-readiness/v1"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+TASK_ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+TAG_RE = re.compile(r"v\d+\.\d+\.\d+(?:[-+][A-Za-z0-9._-]+)?")
 # Writer classes the owner stamps from the write path itself: an operator
 # surface outside any agent run, or Orbit's own machinery. An agent-attached
 # artifact has no class, whatever its content says about its origin.
@@ -49,6 +51,29 @@ QA_FORECAST_SCENARIOS = ("legacy-history", "forecast-contract", "rendered-behavi
 
 SECURITY_EVIDENCE = "security-review-evidence.json"
 SECURITY_AREAS = ("application-code", "dependencies", "secret-handling", "configuration")
+SECURITY_BOUNDARIES = (
+    "role-and-room-authorization",
+    "secret-handling-in-shipped-procedures",
+    "update-provenance",
+    "command-rendering",
+    "generated-context-trust",
+)
+SEGMENT_BOUNDARIES = set(SECURITY_BOUNDARIES) | {
+    "authority",
+    "secret_handling",
+    "installers",
+    "command_execution",
+    "generated_context",
+    "unmapped",
+}
+SECURITY_CLEARING_OUTCOMES = {"clean", "findings_filed"}
+SECURITY_NON_CLEARING_OUTCOMES = {"incomplete", "skipped", "failed"}
+SEGMENT_CERTIFYING_DECISIONS = {"clean", "findings_recorded", "findings_filed"}
+SEGMENT_NON_CERTIFYING_DECISIONS = {"incomplete", "skipped", "failed"}
+SEGMENT_KINDS = {"scoped_review", "full_review", "fresh_review"}
+BASELINE_KINDS = {"release_tag", "accepted_review", "missing", "unrelated"}
+BOUNDARY_STATUSES = {"verified", "finding", "gap", "not_applicable"}
+PRIOR_MISS_GUARD_STATUSES = {"verified", "missing", "regressed"}
 BLOCKING_PRIORITIES = {"high", "critical"}
 RESOLVED_STATUSES = {"done", "rejected"}
 
@@ -62,11 +87,12 @@ OPEN_STATUSES = {"backlog", "proposed", "in-progress", "review", "blocked"}
 class Verdict(Exception):
     """Stop judging with one normalized result."""
 
-    def __init__(self, status, code, detail):
+    def __init__(self, status, code, detail, reasons=None):
         super().__init__(detail)
         self.status = status
         self.code = code
         self.detail = detail
+        self.reasons = reasons if reasons is not None else [{"code": code, "detail": detail}]
 
 
 def unavailable(code, detail):
@@ -75,6 +101,26 @@ def unavailable(code, detail):
 
 def blocked(code, detail):
     raise Verdict("blocked", code, detail)
+
+
+def is_sha(value):
+    return isinstance(value, str) and bool(SHA_RE.fullmatch(value))
+
+
+def is_task_id(value):
+    return isinstance(value, str) and bool(TASK_ID_RE.fullmatch(value))
+
+
+def extract_commit_sha(value):
+    """Accept either a plain 40-char SHA or a SourceRevision object `{commit, tree}`."""
+    if isinstance(value, dict):
+        value = value.get("commit")
+    return value if is_sha(value) else None
+
+
+def format_commit_sample(commits):
+    sample = ", ".join(commit[:12] for commit in commits[:5])
+    return f"{sample} (and {len(commits) - 5} more)" if len(commits) > 5 else sample
 
 
 def artifact_json(request, path):
@@ -492,63 +538,604 @@ def judge_qa(request):
     judge_qa_forecast(request, candidate_id, revision)
 
 
+def trusted_security_survey(trusted):
+    """Pinned release survey for security-review coverage verification."""
+    survey = trusted.get("release_survey")
+    if not isinstance(survey, dict):
+        unavailable("trusted-survey-missing",
+                    "the owner supplied no independently verified release survey")
+    if survey.get("head") != trusted.get("source_revision"):
+        unavailable("trusted-survey-malformed", "the trusted survey does not end at the pinned revision")
+    commits = survey.get("commits")
+    if not isinstance(commits, list) or not all(is_sha(commit) for commit in commits):
+        unavailable("trusted-survey-malformed", "the trusted survey has no valid commit range")
+    latest_tag = survey.get("latest_tag")
+    if latest_tag is not None and (not isinstance(latest_tag, str) or not latest_tag.strip()):
+        unavailable("trusted-survey-malformed", "the trusted survey has an invalid latest tag")
+    tag_rev = survey.get("latest_tag_revision")
+    if tag_rev is not None and (latest_tag is None or not is_sha(tag_rev)):
+        unavailable("trusted-survey-malformed", "the trusted survey has an invalid latest tag revision")
+    return survey
+
+
+def trusted_security_baseline(trusted):
+    """Optional owner-verified prior accepted security baseline."""
+    baseline = trusted.get("security_baseline")
+    if baseline is None:
+        return None
+    if not isinstance(baseline, dict):
+        unavailable("trusted-baseline-malformed", "the trusted security baseline is not an object")
+    if not is_sha(baseline.get("revision")) or type(baseline.get("related")) is not bool:
+        unavailable("trusted-baseline-malformed", "the trusted security baseline has invalid revision or ancestry")
+    commits = baseline.get("commits")
+    if not isinstance(commits, list) or not all(is_sha(commit) for commit in commits):
+        unavailable("trusted-baseline-malformed", "the trusted security baseline has an invalid commit range")
+    task_id = baseline.get("task_id")
+    if task_id is not None and not is_task_id(task_id):
+        unavailable("trusted-baseline-malformed", "the trusted security baseline has an invalid task_id")
+    return baseline
+
+
+def check_security_refs(request, refs, where, gaps):
+    """Verify evidence refs exist in the manifest without echoing untrusted text."""
+    listed = request["evidence"]["artifacts"]
+    if not isinstance(refs, list) or not refs:
+        gaps.append({"code": "evidence-missing", "detail": f"{where} cites no evidence"})
+        return False
+    for ref in refs:
+        if not isinstance(ref, str) or ref not in listed:
+            gaps.append({"code": "evidence-missing",
+                         "detail": f"{where} cites an artifact not listed in the manifest"})
+            return False
+    return True
+
+
+def prior_segment_artifact_matches(request, refs, seg_base, seg_head, seg_commits):
+    """Verify at least one listed artifact independently proves a prior segment's range."""
+    listed = request["evidence"]["artifacts"]
+    for ref in refs:
+        entry = listed.get(ref) if isinstance(ref, str) else None
+        body = entry.get("json") if isinstance(entry, dict) else None
+        if not isinstance(body, dict):
+            continue
+        proof = body.get("security") if isinstance(body.get("security"), dict) else body
+        if extract_commit_sha(proof.get("base")) != seg_base:
+            continue
+        if extract_commit_sha(proof.get("head")) != seg_head:
+            continue
+        decision = proof.get("decision") if "decision" in proof else proof.get("outcome")
+        if decision not in SEGMENT_CERTIFYING_DECISIONS:
+            continue
+        seg_gaps = proof.get("unresolved_gaps", [])
+        if not isinstance(seg_gaps, list) or seg_gaps:
+            continue
+        if "commit_coverage" in proof:
+            entries = proof["commit_coverage"]
+            if not isinstance(entries, list) or [
+                item.get("commit") if isinstance(item, dict) else None for item in entries
+            ] != seg_commits:
+                continue
+        elif "commits" in proof and proof["commits"] != seg_commits:
+            continue
+        return True
+    return False
+
+
+def judge_security_segments(request, coverage, expected_base, required_commits, referenced, gaps):
+    """Validate continuous segment chain, commit completeness and fresh/prior proof."""
+    trusted = request["trusted"]
+    pinned, bound = trusted["source_revision"], trusted["task_id"]
+    segments = coverage.get("segments")
+    if not isinstance(segments, list):
+        gaps.append({"code": "coverage-malformed", "detail": "continuous coverage requires a segments list"})
+        return
+    if required_commits == []:
+        if expected_base != pinned:
+            if not segments:
+                gaps.append({"code": "fresh-review-required",
+                             "detail": f"candidate advanced from {expected_base} to {pinned}; "
+                                       f"a fresh review segment through {pinned} is required"})
+                return
+        else:
+            if coverage.get("commits") not in (None, []):
+                gaps.append({"code": "coverage-incomplete",
+                             "detail": "coverage commits do not match the empty range since baseline"})
+            if not segments:
+                return
+    if required_commits and not segments:
+        gaps.append({"code": "coverage-incomplete",
+                     "detail": f"no coverage segments cover the {len(required_commits)} commit(s) "
+                               f"since baseline {expected_base}"})
+        return
+
+    covered_commits = []
+    prev_head = expected_base
+    for idx, seg in enumerate(segments):
+        label = f"coverage segment {idx + 1}"
+        if not isinstance(seg, dict):
+            gaps.append({"code": "coverage-malformed", "detail": f"{label} is not an object"})
+            continue
+        seg_base, seg_head = seg.get("base"), seg.get("head")
+        if not is_sha(seg_base) or not is_sha(seg_head):
+            gaps.append({"code": "coverage-malformed",
+                         "detail": f"{label} must record 40-character base and head SHAs"})
+            continue
+        if idx == 0 and seg_base != expected_base:
+            gaps.append({"code": "coverage-incomplete",
+                         "detail": f"{label} starts at {seg_base}, not baseline {expected_base}"})
+        elif idx > 0 and seg_base != prev_head:
+            gaps.append({"code": "coverage-incomplete",
+                         "detail": f"coverage chain breaks between {prev_head} and {seg_base}"})
+        prev_head = seg_head
+
+        seg_commits = seg.get("commits")
+        if not isinstance(seg_commits, list) or not all(is_sha(c) for c in seg_commits):
+            gaps.append({"code": "coverage-malformed",
+                         "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) has an invalid commits list"})
+            seg_commits = []
+        elif (required_commits or seg_base != seg_head) and not seg_commits:
+            gaps.append({"code": "coverage-incomplete",
+                         "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) covers no commits"})
+        covered_commits.extend(seg_commits)
+
+        if seg.get("kind") not in SEGMENT_KINDS:
+            gaps.append({"code": "coverage-malformed",
+                         "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) has an unknown kind"})
+        decision = seg.get("decision")
+        if decision in SEGMENT_NON_CERTIFYING_DECISIONS:
+            gaps.append({"code": "coverage-incomplete",
+                         "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) has non-certifying "
+                                   f"decision `{decision}`"})
+        elif decision not in SEGMENT_CERTIFYING_DECISIONS:
+            gaps.append({"code": "coverage-malformed",
+                         "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) has an unknown decision"})
+        seg_gaps = seg.get("unresolved_gaps", [])
+        if not isinstance(seg_gaps, list):
+            gaps.append({"code": "coverage-malformed",
+                         "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) unresolved_gaps is not a list"})
+        elif seg_gaps:
+            gaps.append({"code": "coverage-gap",
+                         "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) has "
+                                   f"{len(seg_gaps)} unresolved gap(s)"})
+        seg_boundaries = seg.get("affected_boundaries")
+        if not isinstance(seg_boundaries, list) or not all(
+            isinstance(item, str) and item in SEGMENT_BOUNDARIES for item in seg_boundaries
+        ):
+            gaps.append({"code": "coverage-malformed",
+                         "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) has invalid affected_boundaries"})
+        refs_ok = check_security_refs(
+            request, seg.get("evidence"), f"{label} ({seg_base[:12]}..{seg_head[:12]})", gaps)
+        seg_task_id = seg.get("review_task_id")
+        if not is_task_id(seg_task_id):
+            gaps.append({"code": "coverage-unverified",
+                         "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) names no valid review_task_id"})
+        elif seg_task_id != bound:
+            task = referenced.get(seg_task_id)
+            if (task is None or task.get("status") != "done"
+                    or "security-review" not in (task.get("tags") or [])):
+                gaps.append({"code": "coverage-unverified",
+                             "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) cites task "
+                                       f"{seg_task_id}, which is not a completed security-review task"})
+            elif refs_ok and not prior_segment_artifact_matches(
+                request, seg.get("evidence"), seg_base, seg_head, seg_commits
+            ):
+                gaps.append({"code": "coverage-unverified",
+                             "detail": f"{label} ({seg_base[:12]}..{seg_head[:12]}) has no matching "
+                                       f"prior coverage proof artifact for task {seg_task_id}"})
+
+    if segments and is_sha(prev_head) and prev_head != pinned:
+        gaps.append({"code": "evidence-stale",
+                     "detail": f"coverage segments end at {prev_head}, not pinned candidate {pinned}"})
+
+    if len(covered_commits) != len(set(covered_commits)):
+        gaps.append({"code": "coverage-malformed", "detail": "coverage segments contain duplicate commits"})
+    if required_commits is not None:
+        covered_set = set(covered_commits)
+        missing = [c for c in required_commits if c not in covered_set]
+        extra = [c for c in covered_commits if c not in set(required_commits)]
+        if missing:
+            gaps.append({"code": "coverage-incomplete",
+                         "detail": f"coverage omits {len(missing)} commit(s) through {pinned}: "
+                                   f"{format_commit_sample(missing)}"})
+        elif extra:
+            gaps.append({"code": "coverage-incomplete",
+                         "detail": f"coverage includes {len(extra)} commit(s) outside the pinned range"})
+        elif covered_commits != required_commits:
+            gaps.append({"code": "coverage-incomplete",
+                         "detail": "coverage commits are not in chronological order matching the trusted survey"})
+        if coverage.get("commits") is not None and coverage.get("commits") != required_commits:
+            gaps.append({"code": "coverage-incomplete",
+                         "detail": "coverage commits list does not match the trusted range"})
+
+
+def judge_security_coverage(request, body, trusted_survey, trusted_baseline, referenced, gaps):
+    """Verify continuous commit coverage from the last verified baseline through pinned HEAD."""
+    trusted = request["trusted"]
+    pinned, bound = trusted["source_revision"], trusted["task_id"]
+    coverage = body.get("coverage")
+    if coverage is None:
+        gaps.append({"code": "coverage-missing", "detail": "the security review has no coverage record"})
+        return
+    if not isinstance(coverage, dict):
+        gaps.append({"code": "coverage-malformed", "detail": "the security review coverage must be an object"})
+        return
+    mode = coverage.get("mode")
+    if mode not in ("full", "continuous"):
+        gaps.append({"code": "coverage-malformed", "detail": "coverage mode must be `full` or `continuous`"})
+        return
+    cov_head = coverage.get("head")
+    if not is_sha(cov_head):
+        gaps.append({"code": "coverage-malformed", "detail": "coverage head must be a 40-character commit SHA"})
+    elif cov_head != pinned:
+        gaps.append({"code": "evidence-stale",
+                     "detail": f"coverage ends at {cov_head}, not pinned candidate {pinned}"})
+
+    baseline = coverage.get("baseline")
+    if not isinstance(baseline, dict):
+        gaps.append({"code": "baseline-missing", "detail": "coverage has no baseline record"})
+        return
+    b_kind = baseline.get("kind")
+    b_rev = baseline.get("revision")
+    b_ref = baseline.get("ref")
+    b_task = baseline.get("task_id")
+    if b_kind not in BASELINE_KINDS:
+        gaps.append({"code": "coverage-malformed", "detail": "coverage baseline has an unknown kind"})
+        return
+    if b_rev is not None and not is_sha(b_rev):
+        gaps.append({"code": "coverage-malformed",
+                     "detail": "coverage baseline revision must be a 40-character commit SHA or null"})
+        return
+
+    if mode == "continuous":
+        if b_kind == "missing" or b_rev is None:
+            gaps.append({"code": "baseline-missing",
+                         "detail": "continuous coverage requires a verified baseline; "
+                                   "run a full security review when the baseline is missing"})
+            return
+        if b_kind == "unrelated":
+            gaps.append({"code": "baseline-unrelated",
+                         "detail": "continuous coverage cannot use an unrelated baseline; "
+                                   "run a full security review"})
+            return
+        if b_kind == "release_tag":
+            if trusted_survey["latest_tag"] is None:
+                gaps.append({"code": "baseline-missing",
+                             "detail": "no reachable release tag baseline exists; run a full security review"})
+                return
+            if b_ref != trusted_survey["latest_tag"]:
+                tag_name = (trusted_survey["latest_tag"]
+                            if TAG_RE.fullmatch(trusted_survey["latest_tag"]) else "the pinned release tag")
+                gaps.append({"code": "baseline-unrelated",
+                             "detail": f"coverage baseline tag does not match {tag_name}"})
+                return
+            tag_rev = trusted_survey.get("latest_tag_revision")
+            if tag_rev is not None and b_rev != tag_rev:
+                gaps.append({"code": "baseline-unrelated",
+                             "detail": f"coverage baseline revision {b_rev} does not match "
+                                       f"release tag revision {tag_rev}"})
+                return
+            required_commits = list(trusted_survey["commits"])
+            if b_rev in required_commits:
+                gaps.append({"code": "baseline-unrelated",
+                             "detail": f"coverage baseline revision {b_rev} lies inside the surveyed range"})
+                return
+        else:  # accepted_review
+            if trusted_baseline is None:
+                gaps.append({"code": "baseline-missing",
+                             "detail": "no owner-verified prior accepted security baseline exists; "
+                                       "use a release tag baseline or run a full security review"})
+                return
+            self_revalidation = (
+                trusted_baseline.get("task_id") == bound and trusted_baseline.get("revision") == pinned
+            )
+            if self_revalidation:
+                prior_task = referenced.get(b_task) if is_task_id(b_task) else None
+                if (prior_task is None or prior_task.get("status") != "done"
+                        or "security-review" not in (prior_task.get("tags") or [])):
+                    gaps.append({"code": "baseline-unverified",
+                                 "detail": "accepted_review baseline task is not a completed security-review task"})
+                    return
+                if trusted_survey.get("latest_tag_revision") is not None and b_rev == trusted_survey["latest_tag_revision"]:
+                    required_commits = list(trusted_survey["commits"])
+                elif b_rev in trusted_survey["commits"]:
+                    idx = trusted_survey["commits"].index(b_rev)
+                    required_commits = list(trusted_survey["commits"][idx + 1:])
+                elif b_rev == pinned and not trusted_survey["commits"]:
+                    required_commits = []
+                elif trusted_survey["latest_tag"] is None:
+                    required_commits = None
+                else:
+                    gaps.append({"code": "baseline-unrelated",
+                                 "detail": f"accepted_review baseline {b_rev} is unrelated to the pinned survey"})
+                    return
+            else:
+                if not trusted_baseline["related"]:
+                    gaps.append({"code": "baseline-unrelated",
+                                 "detail": f"prior accepted security baseline {trusted_baseline['revision']} "
+                                           f"is unrelated to pinned candidate {pinned}; run a full security review"})
+                    return
+                if b_rev != trusted_baseline["revision"]:
+                    gaps.append({"code": "baseline-unrelated",
+                                 "detail": f"coverage baseline revision {b_rev} does not match "
+                                           f"trusted security baseline {trusted_baseline['revision']}"})
+                    return
+                if trusted_baseline.get("task_id") is not None and b_task != trusted_baseline["task_id"]:
+                    gaps.append({"code": "baseline-unverified",
+                                 "detail": "coverage baseline task_id does not match the trusted security baseline"})
+                    return
+                if trusted_survey["latest_tag"] is not None:
+                    survey_commits = trusted_survey["commits"]
+                    baseline_commits = set(trusted_baseline["commits"])
+                    if (b_rev != trusted_survey.get("latest_tag_revision")
+                            and b_rev not in survey_commits
+                            and not set(survey_commits).issubset(baseline_commits)):
+                        gaps.append({"code": "baseline-unrelated",
+                                     "detail": f"accepted_review baseline {b_rev} is unrelated to the release tag range"})
+                        return
+                required_commits = list(trusted_baseline["commits"])
+        judge_security_segments(request, coverage, b_rev, required_commits, referenced, gaps)
+        return
+
+    # mode == "full"
+    if b_kind == "missing" and b_rev is not None:
+        gaps.append({"code": "coverage-malformed",
+                     "detail": "missing baseline must record revision as null"})
+    elif b_kind == "release_tag":
+        if trusted_survey["latest_tag"] is None or b_ref != trusted_survey["latest_tag"]:
+            gaps.append({"code": "baseline-unrelated",
+                         "detail": "full review baseline tag does not match the pinned release survey"})
+        elif trusted_survey.get("latest_tag_revision") is not None and b_rev != trusted_survey["latest_tag_revision"]:
+            gaps.append({"code": "baseline-unrelated",
+                         "detail": f"full review baseline revision {b_rev} does not match "
+                                   f"release tag revision {trusted_survey['latest_tag_revision']}"})
+    elif b_kind == "accepted_review":
+        self_revalidation = (
+            trusted_baseline is not None
+            and trusted_baseline.get("task_id") == bound
+            and trusted_baseline.get("revision") == pinned
+        )
+        if trusted_baseline is None or (
+            not self_revalidation and (not trusted_baseline["related"] or b_rev != trusted_baseline["revision"])
+        ):
+            gaps.append({"code": "baseline-unrelated",
+                         "detail": "full review accepted_review baseline does not match a related trusted baseline"})
+    survey_commits = trusted_survey["commits"]
+    if survey_commits:
+        cov_commits = coverage.get("commits")
+        if not isinstance(cov_commits, list) or not all(is_sha(c) for c in cov_commits):
+            gaps.append({"code": "coverage-incomplete",
+                         "detail": f"full review must list all {len(survey_commits)} surveyed commit(s) "
+                                   f"through {pinned}"})
+        else:
+            missing = [c for c in survey_commits if c not in set(cov_commits)]
+            if missing:
+                gaps.append({"code": "coverage-incomplete",
+                             "detail": f"full review omits {len(missing)} commit(s) through {pinned}: "
+                                       f"{format_commit_sample(missing)}"})
+            elif cov_commits != survey_commits:
+                gaps.append({"code": "coverage-incomplete",
+                             "detail": "full review commits do not match the trusted survey range"})
+    segments = coverage.get("segments")
+    if segments is not None:
+        if not isinstance(segments, list):
+            gaps.append({"code": "coverage-malformed", "detail": "coverage segments must be a list"})
+        else:
+            for idx, seg in enumerate(segments):
+                if not isinstance(seg, dict):
+                    gaps.append({"code": "coverage-malformed", "detail": f"coverage segment {idx + 1} is not an object"})
+                    continue
+                decision = seg.get("decision")
+                if decision in SEGMENT_NON_CERTIFYING_DECISIONS:
+                    gaps.append({"code": "coverage-incomplete",
+                                 "detail": f"coverage segment {idx + 1} has non-certifying decision `{decision}`"})
+                elif decision not in SEGMENT_CERTIFYING_DECISIONS:
+                    gaps.append({"code": "coverage-malformed",
+                                 "detail": f"coverage segment {idx + 1} has an unknown decision"})
+                seg_gaps = seg.get("unresolved_gaps", [])
+                if not isinstance(seg_gaps, list) or seg_gaps:
+                    gaps.append({"code": "coverage-gap",
+                                 "detail": f"coverage segment {idx + 1} has unresolved gaps"})
+                check_security_refs(request, seg.get("evidence"), f"coverage segment {idx + 1}", gaps)
+
+
+def judge_security_boundaries(request, body, cited_findings, gaps):
+    """Verify all five calibrated trust boundaries have evidence or explicit non-applicability."""
+    boundaries = body.get("boundaries")
+    if boundaries is None:
+        gaps.append({"code": "boundaries-missing", "detail": "the security review has no trust-boundary evaluations"})
+        return
+    if not isinstance(boundaries, list):
+        gaps.append({"code": "evidence-malformed", "detail": "the security review boundaries must be a list"})
+        return
+    by_id = {item.get("id"): item for item in boundaries if isinstance(item, dict)}
+    for name in SECURITY_BOUNDARIES:
+        entry = by_id.get(name)
+        if entry is None:
+            gaps.append({"code": "boundary-missing", "detail": f"trust boundary `{name}` is not covered"})
+            continue
+        applicable = entry.get("applicable")
+        status = entry.get("status")
+        if type(applicable) is not bool or status not in BOUNDARY_STATUSES:
+            gaps.append({"code": "boundary-malformed",
+                         "detail": f"trust boundary `{name}` has invalid applicable or status fields"})
+            continue
+        if not applicable:
+            if status != "not_applicable":
+                gaps.append({"code": "boundary-malformed",
+                             "detail": f"non-applicable trust boundary `{name}` must have status `not_applicable`"})
+            check_security_refs(request, entry.get("evidence"), f"trust boundary `{name}`", gaps)
+            continue
+        if status == "not_applicable":
+            gaps.append({"code": "boundary-malformed",
+                         "detail": f"applicable trust boundary `{name}` cannot have status `not_applicable`"})
+        elif status == "gap":
+            gaps.append({"code": "boundary-gap",
+                         "detail": f"trust boundary `{name}` has an unresolved coverage gap"})
+        elif status == "verified":
+            if entry.get("gap"):
+                gaps.append({"code": "boundary-gap",
+                             "detail": f"trust boundary `{name}` records an unresolved coverage gap"})
+            check_security_refs(request, entry.get("evidence"), f"trust boundary `{name}`", gaps)
+        elif status == "finding":
+            check_security_refs(request, entry.get("evidence"), f"trust boundary `{name}`", gaps)
+            linked = entry.get("finding_task_ids")
+            if not isinstance(linked, list) or not linked or not all(is_task_id(tid) for tid in linked):
+                gaps.append({"code": "boundary-malformed",
+                             "detail": f"trust boundary `{name}` with status `finding` must list finding_task_ids"})
+            elif not set(linked).issubset(cited_findings):
+                gaps.append({"code": "finding-omitted",
+                             "detail": f"trust boundary `{name}` cites finding tasks omitted from findings"})
+
+
+def judge_security_prior_misses(body, gaps):
+    """Verify every recorded prior confirmed miss has a checklist update and surviving guard."""
+    prior_misses = body.get("prior_misses", [])
+    if not isinstance(prior_misses, list):
+        gaps.append({"code": "evidence-malformed", "detail": "the security review prior_misses must be a list"})
+        return
+    for idx, entry in enumerate(prior_misses):
+        if not isinstance(entry, dict):
+            gaps.append({"code": "evidence-malformed", "detail": f"prior_misses entry {idx + 1} is not an object"})
+            continue
+        miss_ref = entry.get("miss_ref")
+        if not is_task_id(miss_ref):
+            gaps.append({"code": "evidence-malformed",
+                         "detail": f"prior_misses entry {idx + 1} must carry an opaque task ID in miss_ref"})
+            continue
+        if entry.get("checklist_updated") is not True:
+            gaps.append({"code": "prior-miss-unverified",
+                         "detail": f"prior confirmed miss `{miss_ref}` has no verified checklist update"})
+        checklist_ev = entry.get("checklist_evidence")
+        if not ((isinstance(checklist_ev, str) and checklist_ev.strip())
+                or (isinstance(checklist_ev, list) and checklist_ev)):
+            gaps.append({"code": "prior-miss-unverified",
+                         "detail": f"prior confirmed miss `{miss_ref}` has no checklist evidence"})
+        guard_status = entry.get("guard_status")
+        if guard_status not in PRIOR_MISS_GUARD_STATUSES:
+            gaps.append({"code": "evidence-malformed",
+                         "detail": f"prior confirmed miss `{miss_ref}` has an unknown guard_status"})
+        elif guard_status != "verified":
+            gaps.append({"code": "prior-miss-unverified",
+                         "detail": f"prior confirmed miss `{miss_ref}` regression guard is `{guard_status}`"})
+        guard_ev = entry.get("guard_evidence")
+        if not ((isinstance(guard_ev, str) and guard_ev.strip())
+                or (isinstance(guard_ev, list) and guard_ev)):
+            gaps.append({"code": "prior-miss-unverified",
+                         "detail": f"prior confirmed miss `{miss_ref}` has no regression guard evidence"})
+
+
 def judge_security(request):
     trusted = request["trusted"]
+    pinned = trusted["source_revision"]
+    bound = trusted["task_id"]
     body = artifact_json(request, SECURITY_EVIDENCE)
-    expect_revision(body.get("source_revision"), trusted["source_revision"], "the security review")
+    trusted_survey = trusted_security_survey(trusted)
+    trusted_baseline = trusted_security_baseline(trusted)
+
+    gaps = []
+    actual_rev = body.get("source_revision")
+    if not is_sha(actual_rev):
+        gaps.append({"code": "evidence-malformed",
+                     "detail": "the security review does not record a valid 40-character source_revision"})
+    elif actual_rev != pinned:
+        gaps.append({"code": "evidence-stale",
+                     "detail": f"the security review covers revision {actual_rev}, not {pinned}"})
+
+    spawned = {task["id"]: task for task in request["tasks"].get("spawned", []) if isinstance(task, dict)}
+    referenced = {task["id"]: task for task in request["tasks"].get("referenced", []) if isinstance(task, dict)}
+
+    judge_security_coverage(request, body, trusted_survey, trusted_baseline, referenced, gaps)
+
     scope = body.get("scope")
     if not isinstance(scope, list):
-        unavailable("evidence-malformed", "the security review has no scope")
-    reviewed = {area.get("area"): area for area in scope if isinstance(area, dict)}
-    for name in SECURITY_AREAS:
-        area = reviewed.get(name)
-        if area is None:
-            unavailable("scope-incomplete", f"review area {name} is not covered")
-        if not area.get("summary"):
-            unavailable("scope-incomplete", f"review area {name} has no summary")
-        expect_refs_listed(request, area.get("evidence"), f"review area {name}")
+        gaps.append({"code": "evidence-malformed", "detail": "the security review has no scope"})
+    else:
+        reviewed = {area.get("area"): area for area in scope if isinstance(area, dict)}
+        for name in SECURITY_AREAS:
+            area = reviewed.get(name)
+            if area is None:
+                gaps.append({"code": "scope-incomplete", "detail": f"review area `{name}` is not covered"})
+                continue
+            if not (isinstance(area.get("summary"), str) and area["summary"].strip()):
+                gaps.append({"code": "scope-incomplete", "detail": f"review area `{name}` has no summary"})
+            check_security_refs(request, area.get("evidence"), f"review area `{name}`", gaps)
+
     findings = body.get("findings")
-    if not isinstance(findings, list):
-        unavailable("evidence-malformed", "the security review has no findings list")
-    bound = trusted["task_id"]
-    spawned = {task["id"]: task for task in request["tasks"]["spawned"]}
-    referenced = {task["id"]: task for task in request["tasks"]["referenced"]}
     cited = set()
     unresolved = []
-    for finding in findings:
-        if not isinstance(finding, dict) or not finding.get("task_id"):
-            unavailable("finding-malformed", "a finding names no task")
-        disposition = finding.get("disposition", "new")
-        if disposition not in ("new", "duplicate"):
-            unavailable("finding-malformed", "a finding has an unknown disposition")
-        task_id = finding["task_id"]
-        cited.add(task_id)
-        task = referenced.get(task_id) if disposition == "duplicate" else (
-            spawned.get(task_id) or referenced.get(task_id)
-        )
-        if task is None or task.get("status") == "missing":
-            unavailable("finding-unresolved", f"finding task {task_id} does not exist")
-        edge = any(
-            relation.get("type") == "spawned_from" and relation.get("target") == bound
-            for relation in task.get("relations", [])
-        )
-        if disposition == "duplicate":
-            # Duplicates are read back through task_refs, retaining their
-            # original provenance. A current-review spawn cannot opt out of
-            # the new-finding contract by calling itself a duplicate.
-            if task_id in spawned or edge:
-                unavailable("finding-not-duplicate", f"finding task {task_id} belongs to this review")
-        elif not edge:
-            unavailable("finding-unlinked", f"finding task {task_id} is not spawned from this review")
-        severity = str(finding.get("severity", "")).lower()
-        if (severity in BLOCKING_PRIORITIES or task.get("priority") in BLOCKING_PRIORITIES) and (
-            task.get("status") not in RESOLVED_STATUSES
-        ):
-            unresolved.append(task_id)
-    # Trusted spawned work the review omitted is a gap in the evidence itself.
-    omitted = sorted(set(spawned) - cited)
-    if omitted:
-        unavailable("finding-omitted", f"spawned tasks are not reported as findings: {omitted}")
+    if not isinstance(findings, list):
+        gaps.append({"code": "evidence-malformed", "detail": "the security review has no findings list"})
+    else:
+        for idx, finding in enumerate(findings):
+            if not isinstance(finding, dict) or not is_task_id(finding.get("task_id")):
+                gaps.append({"code": "finding-malformed",
+                             "detail": f"finding {idx + 1} names no valid opaque task_id"})
+                continue
+            disposition = finding.get("disposition", "new")
+            if disposition not in ("new", "duplicate"):
+                gaps.append({"code": "finding-malformed",
+                             "detail": f"finding task {finding['task_id']} has an unknown disposition"})
+                continue
+            task_id = finding["task_id"]
+            cited.add(task_id)
+            task = referenced.get(task_id) if disposition == "duplicate" else (
+                spawned.get(task_id) or referenced.get(task_id)
+            )
+            if task is None or task.get("status") == "missing":
+                gaps.append({"code": "finding-unresolved",
+                             "detail": f"finding task {task_id} does not exist"})
+                continue
+            edge = any(
+                relation.get("type") == "spawned_from" and relation.get("target") == bound
+                for relation in task.get("relations", [])
+            )
+            if disposition == "duplicate":
+                # Duplicates are read back through task_refs, retaining their
+                # original provenance. A current-review spawn cannot opt out of
+                # the new-finding contract by calling itself a duplicate.
+                if task_id in spawned or edge:
+                    gaps.append({"code": "finding-not-duplicate",
+                                 "detail": f"finding task {task_id} belongs to this review"})
+                    continue
+            elif not edge:
+                gaps.append({"code": "finding-unlinked",
+                             "detail": f"finding task {task_id} is not spawned from this review"})
+                continue
+            severity = str(finding.get("severity", "")).lower()
+            if (severity in BLOCKING_PRIORITIES or task.get("priority") in BLOCKING_PRIORITIES) and (
+                task.get("status") not in RESOLVED_STATUSES
+            ):
+                unresolved.append(task_id)
+        # Trusted spawned work the review omitted is a gap in the evidence itself.
+        raw_omitted = set(spawned) - cited
+        if raw_omitted:
+            safe_omitted = sorted(tid for tid in raw_omitted if is_task_id(tid))
+            detail = (
+                f"spawned tasks are not reported as findings: {safe_omitted}"
+                if len(safe_omitted) == len(raw_omitted)
+                else f"{len(raw_omitted)} spawned task(s) are not reported as findings"
+            )
+            gaps.append({"code": "finding-omitted", "detail": detail})
+
+    outcome = body.get("outcome")
+    if outcome in SECURITY_NON_CLEARING_OUTCOMES:
+        gaps.append({"code": "outcome-incomplete",
+                     "detail": f"the security review outcome `{outcome}` cannot clear release readiness"})
+    elif outcome not in SECURITY_CLEARING_OUTCOMES:
+        gaps.append({"code": "evidence-malformed",
+                     "detail": "the security review outcome must be `clean` or `findings_filed`"})
+    elif outcome == "clean" and (cited or spawned):
+        gaps.append({"code": "outcome-inconsistent",
+                     "detail": "a security review reporting or spawning findings cannot claim outcome `clean`"})
+    elif outcome == "findings_filed" and not cited and not spawned:
+        gaps.append({"code": "outcome-inconsistent",
+                     "detail": "a security review with zero findings must record outcome `clean`"})
+
+    judge_security_boundaries(request, body, cited, gaps)
+    judge_security_prior_misses(body, gaps)
+
+    if gaps:
+        raise Verdict("unavailable", gaps[0]["code"], gaps[0]["detail"], reasons=gaps)
     if unresolved:
         blocked("unresolved-findings", f"release-blocking findings are open: {sorted(unresolved)}")
 
@@ -679,10 +1266,15 @@ def verdict_for(request):
     try:
         judge(request)
     except Verdict as verdict:
-        status, reasons = verdict.status, [{"code": verdict.code, "detail": verdict.detail}]
+        status, reasons = verdict.status, verdict.reasons
     except (KeyError, TypeError, AttributeError, ValueError) as error:
         status = "unavailable"
-        reasons = [{"code": "evidence-malformed", "detail": f"the evidence has an unexpected shape: {error!r}"}]
+        detail = (
+            "the security review evidence has an unexpected shape"
+            if request.get("form") == "security-review"
+            else f"the evidence has an unexpected shape: {error!r}"
+        )
+        reasons = [{"code": "evidence-malformed", "detail": detail}]
     trusted = request.get("trusted") if isinstance(request.get("trusted"), dict) else {}
     return {
         "schema_version": SCHEMA_VERSION,

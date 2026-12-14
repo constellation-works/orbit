@@ -19,9 +19,10 @@ pub(crate) struct SurveyedCommit {
     pub(crate) subject: String,
 }
 
-/// The pinned release survey: latest reachable tag and its no-merge range.
+/// The pinned release survey: latest reachable tag, its commit SHA, and its no-merge range.
 pub(crate) struct PinnedReleaseSurvey {
     pub(crate) latest_tag: Option<String>,
+    pub(crate) latest_tag_revision: Option<String>,
     pub(crate) commits: Vec<SurveyedCommit>,
 }
 
@@ -125,6 +126,25 @@ impl<'a> Source<'a> {
         #[cfg(test)]
         expire_source_after_head(self);
         Ok((repository, head))
+    }
+
+    /// Non-merge commit SHAs in `<base>..<head>`, oldest first. Both endpoints
+    /// are resolved to verified commit SHAs before invoking `git log`.
+    pub(crate) fn no_merge_commits_between(
+        &self,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<String>, AutomationError> {
+        let base_sha = self.revision(base)?.commit;
+        let head_sha = self.revision(head)?.commit;
+        let range = format!("{base_sha}..{head_sha}");
+        let log = self.git(&["log", "--no-merges", "--reverse", "--pretty=%H", &range])?;
+        Ok(log
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(ToOwned::to_owned)
+            .collect())
     }
 
     fn fetched_head(&self, branch: &str) -> Result<SourceRevision, AutomationError> {
@@ -326,10 +346,12 @@ impl<'a> Source<'a> {
         let Some(latest_tag) = tags.lines().map(str::trim).find(|line| !line.is_empty()) else {
             return Ok(PinnedReleaseSurvey {
                 latest_tag: None,
+                latest_tag_revision: None,
                 commits: Vec::new(),
             });
         };
         let latest_tag = latest_tag.to_string();
+        let latest_tag_revision = Some(self.revision(&latest_tag)?.commit);
         let range = format!("{latest_tag}..{pinned}");
         let log = self.git(&[
             "log",
@@ -351,6 +373,7 @@ impl<'a> Source<'a> {
             .collect();
         Ok(PinnedReleaseSurvey {
             latest_tag: Some(latest_tag),
+            latest_tag_revision,
             commits,
         })
     }
