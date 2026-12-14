@@ -217,6 +217,7 @@ fn render_wait(
     doc["error"] = json!(entry.error);
     doc["pipeline"] = json!(entry.pipeline);
     doc["delivery_holds"] = json!(entry.delivery_holds);
+    doc["delivery_hold_scan_errors"] = json!(entry.delivery_hold_scan_errors);
     let payload = Payload::detail(doc, wait_lines(invoke, entry, wait_timeout).join("\n"));
     if wait_timeout || !entry.status.is_success() {
         return Ok(payload.with_exit_code(1).into());
@@ -270,6 +271,13 @@ fn wait_lines(
             hold["code"].as_str().unwrap_or("held"),
             hold["message"].as_str().unwrap_or(""),
             hold["next"].as_str().unwrap_or("")
+        ));
+    }
+    for error in &entry.delivery_hold_scan_errors {
+        lines.push(format!(
+            "Delivery hold scan incomplete for {}: {}",
+            error["run_id"].as_str().unwrap_or("-"),
+            error["error"].as_str().unwrap_or("unknown error")
         ));
     }
     lines.push(inspect_line(invoke));

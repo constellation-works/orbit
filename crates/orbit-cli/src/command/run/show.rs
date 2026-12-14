@@ -97,6 +97,7 @@ pub(crate) fn run_show_payload(
         display_steps,
         root_causes,
         delivery_holds,
+        delivery_hold_scan_errors,
         lock_holders,
         drain_summary,
         catalog_layers,
@@ -164,6 +165,7 @@ pub(crate) fn run_show_payload(
         "waiting_on_lock_holders": lock_holders,
         "root_cause": root_causes.first().map(RunFailureCause::to_leaf_json),
         "delivery_holds": delivery_holds,
+        "delivery_hold_scan_errors": delivery_hold_scan_errors,
         "additional_root_causes": root_causes
             .get(1..)
             .unwrap_or_default()
@@ -381,6 +383,13 @@ pub(crate) fn run_show_payload(
             hold["code"].as_str().unwrap_or("held"),
             hold["message"].as_str().unwrap_or(""),
             hold["next"].as_str().unwrap_or("")
+        ));
+    }
+    for error in &delivery_hold_scan_errors {
+        header.push_str(&format!(
+            "\nDelivery hold scan incomplete for {}: {}",
+            error["run_id"].as_str().unwrap_or("-"),
+            error["error"].as_str().unwrap_or("unknown error")
         ));
     }
     if let Some(leaf) = resumable_leaf {

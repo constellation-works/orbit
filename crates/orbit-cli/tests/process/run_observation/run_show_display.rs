@@ -1654,6 +1654,63 @@ fn successful_wrapper_reports_held_delivery() {
     assert!(json["delivery_holds"].as_array().unwrap().is_empty());
     let (json, _) = fixture.show_pair(WRAPPER);
     assert_eq!(json["delivery_holds"].as_array().unwrap().len(), 1);
+    let clean = fixture.json(&[
+        "tool",
+        "run",
+        "orbit.pipeline.wait",
+        "--input",
+        &json!({"run_ids": [SUCCESS], "timeout_seconds": 0}).to_string(),
+    ]);
+    assert!(
+        clean["results"][0]
+            .get("delivery_hold_scan_errors")
+            .is_none()
+    );
+    assert!(clean["results"][0].get("delivery_holds").is_none());
+    assert!(
+        json["delivery_hold_scan_errors"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // A readable sibling remains visible even when the wrapper's subtree cannot be scanned.
+    fixture.set_run_state(SUCCESS, "held");
+    fixture
+        .db()
+        .execute(
+            "UPDATE job_run_states SET pipeline_state_json='{' WHERE workspace_id=?1 AND run_id=?2",
+            params![fixture.workspace_id(), WRAPPER],
+        )
+        .expect("corrupt wrapper checkpoint");
+    let (incomplete, text) = fixture.show_pair(PARENT);
+    assert_eq!(incomplete["run"]["state"], "success");
+    assert_eq!(incomplete["delivery_holds"][0]["run_id"], SUCCESS);
+    assert_eq!(
+        incomplete["delivery_hold_scan_errors"][0]["run_id"],
+        WRAPPER
+    );
+    assert!(
+        !incomplete["delivery_hold_scan_errors"][0]["error"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        text.contains(&format!("Delivery hold scan incomplete for {WRAPPER}")),
+        "{text}"
+    );
+    let waited = fixture.json(&["tool", "run", "orbit.pipeline.wait", "--input", &wait_input]);
+    assert_eq!(waited["results"][0]["status"], "success");
+    assert_eq!(waited["results"][0]["delivery_holds"][0]["run_id"], SUCCESS);
+    assert_eq!(
+        waited["results"][0]["delivery_hold_scan_errors"][0]["run_id"],
+        WRAPPER
+    );
+    assert_eq!(
+        waited["results"][0]["delivery_hold_scan_errors"][0]["error"],
+        incomplete["delivery_hold_scan_errors"][0]["error"]
+    );
+    fixture.set_run_state(SUCCESS, "success");
     let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
     assert_eq!(
         readiness["tasks"][0]["latest_delivery_hold"]["run_id"],
