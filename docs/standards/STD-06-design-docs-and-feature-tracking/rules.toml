@@ -98,6 +98,15 @@ origin = "direction"
 refs = ["ORB-33222"]
 check = "review"
 
+[R17]
+state = "live"
+cluster = "Decisions"
+added = { version = 7, date = "2026-12-13" }
+origin = "incident"
+refs = ["ORB-25099"]
+check = "review"
+moved_from = ["STD-08 §R1"]
+
 [R12]
 state = "live"
 cluster = "Tasks and progress"

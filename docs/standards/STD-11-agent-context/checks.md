@@ -34,3 +34,5 @@ One script can carry the gates for R1, R3, R4, R8, R10, R11, R16, R17, R20 and R
 | R26 | review-only; a public repository MAY scan tracked context files for dated chat attributions such as `<Name> (YYYY-MM-DD): "` |
 | R27 | review-only |
 | R28 | review-only |
+| R29 | A test that builds the context after many synthetic repetitions (for example 50 cycles) and asserts its size stays under a fixed budget. Orbit: none for the resident brief; it once had a prompt token-budget test (ORB-12753, ORB-12864). |
+| R30 | review-only; the weekly prompt audit looks for restated protocols. |

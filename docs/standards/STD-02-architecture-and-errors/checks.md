@@ -29,6 +29,7 @@ The gate that enforces each common rule in [STD-02](STD-02.md), or `review-only`
 | R33 | A test per documented partial state that seeds it and asserts the recovery path completes or undoes it |
 | R34 | A test per rejected input asserting the fixture root is unchanged afterwards; dry-run/real-run code sharing is review-only |
 | R16 | Round-trip tests on persisted fixtures (old document deserializes; removed key warns; write → read → write is byte-stable); grep ban on `serde(default = "…now")` |
+| R56 | review-only: a change that shortens a message must keep the full diagnostic in a field, and a change that drops a logged or audited field needs a stated reason. |
 
 ## Architecture-map check (R43)
 

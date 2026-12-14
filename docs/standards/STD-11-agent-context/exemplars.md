@@ -21,3 +21,4 @@ Paths are relative to `codebases/orbit/`, and skill paths to `crates/orbit-core/
 - R24, followed in part — `CLAUDE.md` orders `Rules`, `Branching`, `Gates` and `Code`, then its own `Tests and QA` section, and puts the managed standards block last (line 70).
 - R25, counter-example — at `9c6c390d3e`, root `CLAUDE.md` was 13,383 bytes and `crates/orbit-engine/CLAUDE.md` was 6,363 bytes, over the respective budgets.
 - R17, followed in part — `scripts/docs/check-doc-links.py`, run by `scripts/ci/ci-guardrails.sh`, checks Markdown links.
+- R29, followed — `crates/orbit-core/src/app/notice/limit.rs` (`BRIEF_MAX_ITEMS`, `BRIEF_BODY_CHARS`) and `crates/orbit-core/src/app/resident/step.rs` (`RESIDENT_BRIEF_CHECKPOINTS`, `RESIDENT_CHECKPOINT_NOTES_MAX_CHARS`): fixed item count and per-item character caps.

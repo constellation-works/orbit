@@ -13,3 +13,8 @@ Version history of [STD-05](STD-05.md). Adopting repos pin the `version:` in its
 - **Editorial (2026-11-29, version unchanged):** Frontmatter `binds` set to the values the owner approved (ORB-29717, from ORB-29563's proposed diff); editorial, version unchanged.
 - **Editorial (2026-11-29, version unchanged):** the R10, R13, R15 and R20 rationale and exemplars cite Orbit's renumbered principles pages, `docs/principles/01-positioning.md` and `02-data-handling.md` (orbit#12149).
 - **Editorial (2026-12-09, version unchanged):** the R24 exemplar cites Orbit's `check-dashboard-vendor.py` at its folder since orbit#13718 (7b5cdf5dcd). No rule changed (ORB-34370).
+- **v2 (2026-12-14):** Require evidence for changed trust boundaries (ORB-37207)
+  - Preserve trust boundaries across sessions (ORB-37210)
+  - Keep untrusted values out of shell syntax (ORB-37210)
+  - Authenticate updates before execution (ORB-37209)
+  - Feed missed defects back into review and testing (ORB-37206)

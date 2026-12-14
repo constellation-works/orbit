@@ -31,3 +31,8 @@ Each gate below is real and can be adopted. "Orbit:" says what Orbit runs today.
 | R23 | `cargo build --locked` (or `npm ci`, `pip install --require-hashes`); `cargo deny check sources` with `unknown-registry = "deny"` and `unknown-git = "deny"`; `sha256sum -c` on every downloaded tool. Pinning CI actions by SHA is review-only unless a linter enforces it (optional: `zizmor`). Orbit: all of these except the linter. |
 | R24 | `cargo deny check advisories` in CI (Orbit: `make audit`, `scripts/ci/ci-guardrails.sh`); Dependabot or an equivalent for each ecosystem; a digest check for vendored files (Orbit: `scripts/dashboard/check-dashboard-vendor.py` in `make ci-fast`). |
 | R25 | review-only. Rust: `clippy::disallowed_methods` in `clippy.toml` can ban non-cryptographic generators in token code. Orbit: not configured. |
+| R26 | Review a mixed change and verify that each affected boundary has evidence or an explicit gap. |
+| R27 | Test that replayed content cannot supply trusted instructions or grant permission. |
+| R28 | Check argument round trips with spaces, quotes and shell metacharacters, or verify the output separates untrusted data from executable text. |
+| R29 | Test that missing or invalid authentication blocks execution before any installation hook runs. |
+| R30 | Trace each confirmed miss to a checklist change and test evidence on the affected boundary. |

@@ -77,3 +77,13 @@ Browsers omit `Origin` on same-origin `GET`, so only a `Host` check stops a read
 **R24.** *Candidate S6.* ORB-12684: vendored copies of DOMPurify and marked in the dashboard had no dependency record, so no advisory service could see them. A dependency that nothing records is one a published advisory never reaches. Orbit added a package manifest that Dependabot watches, plus a vendor manifest whose digests CI checks against the served files.
 
 **R25.** *Candidate S6.* ORB-11065: the SSH MCP acceptance token was the random part of a temporary-file name, drawn from a non-cryptographic generator with a predictable seed. That token was the only thing between an ordinary remote command and a forged MCP identity. Temporary-name, hashing and simulation generators are built to be fast, not unguessable. *Rust:* `getrandom::fill`, or `rand::rngs::OsRng`. *Python:* the `secrets` module, never `random`.
+
+**R26.** A weekly review can miss changes that ship between reviews (ORB-37207).
+
+**R27.** A later reader can otherwise mistake an untrusted suggestion for an operator decision (ORB-37210).
+
+**R28.** A user following recovery guidance can otherwise execute unintended commands (ORB-37210).
+
+**R29.** A check after installation cannot prevent earlier code execution (ORB-37209).
+
+**R30.** A fix alone leaves the next reviewer with the same blind spot (ORB-37206).

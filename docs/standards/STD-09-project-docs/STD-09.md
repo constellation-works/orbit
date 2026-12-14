@@ -7,9 +7,9 @@ version: 8
 status: active
 concern: "Can a reader outside the project use the repository's documents?"
 created_date: 2026-11-21
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 last_validated: 2026-11-21
-related: [STD-04-testing-and-verification, STD-08-economy]
+related: [STD-04-testing-and-verification, STD-11-agent-context]
 ---
 
 # Project docs
@@ -23,7 +23,7 @@ Orbit is the worked example, not the audience. Orbit paths are relative to `code
 Other standards own the neighbouring rules, and this one does not repeat them:
 - **Code architecture** is [STD-02](../STD-02-architecture-and-errors/STD-02.md); **feature designs** are [STD-06](../STD-06-design-docs-and-feature-tracking/STD-06.md).
 - **Commands and examples that run as written** are [STD-04](../STD-04-testing-and-verification/STD-04.md) §R14, and a README claim the code does not uphold is STD-04 §R13.
-- **Each fact once, detail reachable by reference** is [STD-08](../STD-08-economy/STD-08.md). This standard applies it to the README.
+- **Each fact once, detail reachable by reference** is [CP-4](../principles/principles.md) and [STD-11](../STD-11-agent-context/STD-11.md) §R30. This standard applies it to the README.
 
 Lessons and RCAs have no rules of their own here until a second repository keeps them.
 
@@ -129,7 +129,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 - A **guide** helps someone use, run or change the project as it is now. Runbooks, reference pages, and architecture and development pages are guides.
 - A **record** keeps what was decided or what happened: a design document, a standard, a principle, an incident review or a lesson. Its words are never rewritten to meet these rules.
 
-Any other page is neither: the start page, a folder's list, a generated or vendored file, and a page that agents load, which STD-08 and STD-11 govern.
+Any other page is neither: the start page, a folder's list, a generated or vendored file, and a page that agents load, which STD-11 governs.
 
 ## Deviations
 

@@ -3,11 +3,11 @@ id: STD-05-security-boundaries
 title: Security boundaries — authority, filesystem containment, child environments, redaction, local network surfaces, supply chain and consent
 summary: Normative trust-boundary rules for constellation CLIs and small local services — authority from host-owned state, symlink-safe path containment, private local state, allowlisted child environments, value-based redaction at the durability boundary, loopback surfaces that check Host and Origin, no phoning home, digest-bound consent, pinned and verified supply chain, CSPRNG tokens; follow it in any tool that runs untrusted children, persists state, or listens on a socket.
 tags: [standard]
-version: 1
+version: 2
 status: active
 concern: "Does this keep authority, files, secrets and the network inside their boundaries?"
 created_date: 2026-09-26
-updated_date: 2026-11-25
+updated_date: 2026-12-14
 last_validated: 2026-09-26
 related: [STD-01-cli-surface, STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification]
 binds:
@@ -37,6 +37,9 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R3.** Whether a surface lists or hides an operation MUST NOT be used as a permission check. Permission is decided by one authorization function that every entry surface calls before the operation runs.
 - **R4.** An escape hatch that raises a caller's authority MUST be explicit and named, and every use MUST be audited with its own provenance, so an override is never indistinguishable from an ordinary call.
 - **R5.** A guard that the subject can bypass (for example, one enforced against a process running as the same OS user) MUST be documented as an accident guard, not a security boundary. No other control may be relaxed because that guard exists.
+- **R26.** A change that affects a trust boundary MUST trigger a review of each affected security guarantee, including changes in shipped scripts and procedures. Record the revision, reviewer, expected behavior, supporting evidence and unresolved gaps.
+- **R27.** Stored or generated content from an untrusted source MUST remain data when read back, including across sessions. It MUST NOT acquire the authority of instructions or approvals through storage, summarization or replay.
+- **R30.** For each confirmed security defect that escaped review, the owner MUST record the missed guarantee, update the review checklist and link a verified regression test for that guarantee. Reuse an existing test when it covers the failure.
 
 ### Filesystem boundaries
 
@@ -50,6 +53,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R10.** A child process that is not fully trusted MUST get an environment composed from one explicit allowlist: a documented non-credential baseline, the names the operator configured, and the names the child's integration declares it needs. The child launches from a cleared environment. Never filter the parent environment with a denylist or with name or value heuristics.
 - **R11.** Privilege-bearing variables in the tool's own namespace (operator overrides, claim tokens, callback credentials) MUST NOT reach an untrusted child, even when a caller-supplied pass list names them explicitly.
 - **R12.** A secret MUST NOT be passed to a child in argv, and MUST NOT sit in an environment that children inherit without needing it. Hand a secret over through a private file, an inherited descriptor or stdin.
+- **R28.** A command presented for a user to run MUST preserve untrusted values as literal arguments in the intended shell. If that cannot be guaranteed, the tool MUST present the values separately from the command.
 
 ### Secrets and redaction
 
@@ -72,6 +76,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R23.** Build, CI and install inputs MUST be pinned to immutable identifiers and verified when they are fetched: a committed lockfile, CI actions pinned by full commit SHA, and downloaded tools and release artifacts checked against a recorded checksum or signature.
 - **R24.** Every third-party dependency, including code vendored or copied into the repository, MUST have a machine-readable record that advisory monitoring reads.
 - **R25.** Every token, nonce or session identifier with security meaning MUST be drawn from the operating system's cryptographically secure random source.
+- **R29.** An installer or updater MUST authenticate downloaded code against a trust anchor established independently of the download before any of that code runs, including package lifecycle scripts. Failed or unavailable verification MUST stop execution.
 
 ## Applies to
 

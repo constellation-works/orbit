@@ -65,6 +65,14 @@ changed = { version = 2, date = "2026-10-03" }
 origin = "unrecorded"
 check = "review"
 
+[R31]
+state = "live"
+cluster = "Test design"
+added = { version = 4, date = "2026-12-14" }
+origin = "incident"
+refs = ["F2026-12-027"]
+check = "review"
+
 [R6]
 state = "live"
 cluster = "Hermeticity and isolation"
@@ -126,6 +134,14 @@ changed = { version = 2, date = "2026-10-03" }
 origin = "unrecorded"
 check = "local"
 partial = true
+
+[R32]
+state = "live"
+cluster = "Gates and CI"
+added = { version = 5, date = "2026-12-14" }
+origin = "incident"
+refs = ["F2026-12-028"]
+check = "review"
 
 [R13]
 state = "live"

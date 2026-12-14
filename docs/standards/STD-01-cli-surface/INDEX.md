@@ -34,6 +34,7 @@
 - R12 · local · stdout MUST carry only the payload.
 - R13 · local · A closed stdout (`EPIPE`, as in `tool list | head -1`) MUST end the process silently with exit code `0`: no panic and n…
 - R34 · local · A list that returns fewer records than matched, because of a default or explicit limit, MUST say so explicitly in its m…
+- R39 · review · A read tool MUST return a compact default and offer a projection (fields, ids, a limit) for more.
 
 ### Tables
 
@@ -53,6 +54,7 @@
 - R19 · local · Errors MUST go to stderr in every mode.
 - R20 · local · Exit codes MUST be `0` for success, `1` for a command failure, and `2` for a usage error (bad flag, unknown subcommand,…
 - R21 · review · An error message MUST be actionable.
+- R40 · review · An error or failure shown to a reader MUST say in one plain line what failed, why, and the next step.
 
 ### Help and public-surface stability
 

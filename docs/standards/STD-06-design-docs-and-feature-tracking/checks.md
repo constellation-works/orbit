@@ -22,3 +22,4 @@ Each gate below is real and can be adopted. "Orbit:" says whether Orbit enforces
 | R14 | review-only. The generator lists `_archived/` separately. Orbit: yes. |
 | R15 | review-only; optionally scan new or changed design-doc lines in public repositories for dated chat quotes |
 | R16 | review-only. A lint can flag a `##` entry in `4_decisions.md` with no `**Principles:**` line, or a `CP-n` the vendored `principles.md` does not define. Orbit: none. |
+| R17 | review-only: the task or design doc names the readers and gives the steady-state and repeated size. |

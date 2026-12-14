@@ -3,11 +3,11 @@ id: STD-16-release-engineering
 title: Release engineering
 summary: Verify and publish a tagged release, then promote its exact source to the production branch.
 tags: [standard]
-version: 1
+version: 2
 status: active
 concern: "Does the release pipeline publish verified artifacts from the reviewed tag and promote exactly that source?"
 created_date: 2026-12-12
-updated_date: 2026-12-12
+updated_date: 2026-12-14
 last_validated: 2026-12-12
 related: [STD-04-testing-and-verification, STD-09-project-docs]
 binds:
@@ -28,6 +28,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R1.** For a normal release, the release guide MUST require a preparation pull request into `agent-main` and successful required checks on its merged commit before tagging.
 - **R2.** The release job MUST build the commit identified by the pushed version tag and verify that the packaged version matches the tag.
 - **R3.** Only an authorized version tag push MAY create a public release. Pull requests, branch pushes including merges to `main`, and manual validation runs MUST NOT publish a new release.
+- **R11.** Before tagging, the release owner MUST verify security review coverage through the exact candidate commit. Account for every change since the last verified ancestor, including manual merges and hotfixes. Without a verified baseline, review the full candidate. Missing evidence, gaps or unresolved release blockers MUST prevent clearance. A changed candidate requires a new verdict and review of any uncovered changes.
 
 ### Publication
 

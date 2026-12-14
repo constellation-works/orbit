@@ -28,6 +28,7 @@ The **Gate** column names what an adopting repo wires up. The **Orbit instance**
 | R12 | Integration test: stdout is empty or pure payload, and notices land on stderr | `tests/task_list.rs#task_list_truncation_notice_reaches_stderr_…`; `src/output/tests/gating.rs#progress_needs_a_terminal_and_a_human_facing_mode` |
 | R13 | Test: a broken-pipe write is treated as a silent exit 0 | `src/output/tests/pipe.rs` |
 | R34 | Test with more matches than the limit: `--json` carries `total` and `truncated: true`; the stderr notice appears in every mode | `orbit-core/…/tool_host/tests/task_tools.rs#task_list_tool_is_status_aware_and_bounded`; `orbit-web/src/api/tests/tasks.rs` (`truncated` assertions); `tests/task_list.rs#task_list_truncation_notice_reaches_stderr_in_json_and_ndjson_modes` |
+| R39 | review-only | — |
 | R14 | Rendering unit tests at a pinned width (never read the width from the environment in tests) | `src/output/tests/table.rs`; `tests/table_rendering.rs` |
 | R15 | Rendering unit test for `…`, and one that an unknown width does not truncate; detail-command coverage is review-only (keep a table of truncatable columns and their detail commands) | `src/output/tests/table.rs#overflow_is_truncated_with_a_single_ellipsis`; `src/output/tests/sink.rs#absent_width_disables_truncation_rather_than_defaulting_to_eighty`; `references/detail-commands.md` |
 | R16 | Integration test: an empty result gives empty stdout (or exactly `[]` under `--json`), a stderr line, and exit 0 | `tests/table_rendering.rs#a_list_with_no_matches_…`; `tests/json_output_stability.rs#empty_list_json_is_exactly_an_empty_array` |
@@ -38,6 +39,7 @@ The **Gate** column names what an adopting repo wires up. The **Orbit instance**
 | R19 | Integration test: a failing `--json` call puts `{error, code}` on stderr and nothing on stdout; a usage error's first stderr line starts with `error:` | review-only in Orbit (no CLI test pins `print_error`) |
 | R20 | Integration test with explicit `.code(1)` / `.code(2)` assertions | partial: `tests/plugin_cli_group.rs` asserts `.code(1)`; code 2 is clap's default and unpinned |
 | R21 | review-only | — |
+| R40 | review-only: trigger the failure and read it where operators see it. A candidate test that fails when an error's `Display` contains a serialized object (`{"`) or exceeds one line. | — |
 | R22 | Help goldens make every help change visible in the diff; quality is review-only | `make goldens` |
 | R23 | Test that renders the whole help tree recursively and rejects tracker-ID patterns | `command/tests/mod.rs#recursive_cli_help_uses_only_placeholder_artifact_ids` |
 | R24 | Help and output golden suite in CI, with an explicit update switch | `make goldens` → `scripts/test-guards/check-goldens.sh` (`ORBIT_UPDATE_HELP_GOLDENS`, `ORBIT_UPDATE_OUTPUT_GOLDENS`, `ORBIT_MCP_UPDATE_SNAPSHOT`) |

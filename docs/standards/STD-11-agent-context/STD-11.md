@@ -1,22 +1,22 @@
 ---
 id: STD-11-agent-context
-title: Agent context files — skills and instruction files loaded by an agent harness
-summary: Normative rules for the skills and instruction files an agent harness loads — their source, content, structure, size, links and checks; follow them in every repository agents work in.
+title: Agent context — skills, instruction files, and any context an agent rereads
+summary: Normative rules for the context an agent loads — skills and instruction files (source, content, structure, size, links and checks) plus any prompt, wake brief, digest or tool result an agent rereads (fixed upper size and each fact stated once); follow them in every repository agents work in.
 tags: [standard, docs]
-version: 6
+version: 7
 status: active
-concern: "Will an agent harness load the right instructions, and only those?"
+concern: "Will an agent load the right context, bounded in size, and only what it needs?"
 created_date: 2026-11-22
-updated_date: 2026-11-29
+updated_date: 2026-12-13
 last_validated: 2026-11-22
-related: [STD-08-economy, STD-09-project-docs]
+related: [STD-09-project-docs]
 binds:
   globs: ["**/SKILL.md", "AGENTS.md", "CLAUDE.md", "**/AGENTS.md", "**/CLAUDE.md", "**/GEMINI.md"]
 ---
 
-# Agent context files
+# Agent context
 
-These rules cover a context file: a skill or an instruction file that an agent's harness loads. A skill is a directory with a `SKILL.md`; instruction files include `AGENTS.md`, `CLAUDE.md` and `GEMINI.md`. These rules apply to every harness the repositories use (Claude Code, Codex, an Orbit plugin).
+These rules cover the context an agent loads: a skill or an instruction file loaded by an agent's harness (R1–R28), and any context an agent rereads such as a prompt, wake brief, digest or tool result a program builds (R29–R30). A skill is a directory with a `SKILL.md`; instruction files include `AGENTS.md`, `CLAUDE.md` and `GEMINI.md`. These rules apply to every harness the repositories use (Claude Code, Codex, an Orbit plugin).
 
 An instruction file is loaded as standing context. A skill loads in three steps, and each rule below protects one of them:
 
@@ -29,7 +29,6 @@ Every rule is portable. A skill's minimum is a directory named as the skill, hol
 Orbit is the worked example, not the audience. Orbit paths are relative to `codebases/orbit/`.
 
 Other standards own the neighbouring rules, and this one does not repeat them:
-- **Each fact once, and a size budget for context an agent rereads** is [STD-08](../STD-08-economy/STD-08.md) §R3 and §R4. This standard applies them to context files and sets their size limits.
 - **The front page for people** is [STD-09](../STD-09-project-docs/STD-09.md). An instruction file is not a README: it does not introduce, sell or teach the project.
 
 The keywords MUST, MUST NOT, SHOULD and MAY are normative. A rule marked *review-only* in [`checks.md`](checks.md) has no automated gate, so a reviewer enforces it.
@@ -75,10 +74,12 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R15.** A step that writes outside the working tree, deletes, sends, publishes or spends MUST be marked as such, with the confirmation it needs and from whom. A skill grants no authority: it points at the document or person that does.
 - **R26.** *No quoted people in published context.* A published context file (a skill, bundled reference or brief, or instruction file tracked in a public repository or shipped in a public plugin) MUST NOT quote a named person's chat words or carry a dated attribution such as `<Name> (YYYY-MM-DD): "…"`. State the rule in its own words and name a role (the operator, the owner), not a person; keep quotes and attributions in private records (the scribe entry, the task, or a private skill).
 - **R27.** *Every sentence carries an instruction.* Every sentence of a context file outside code fences MUST carry a rule, a condition, an exception, a command, a pointer or the reason for a rule. It MUST NOT hedge (`generally`, `it is recommended`), announce (`note that`, `it is important to`), say again what the sentence before it said, or summarise the section it closes. A reason is at most one clause, on the rule it explains. A sentence stays whole: a trim removes sentences and words that carry nothing, never the articles, verbs and connectives that make a rule readable.
+- **R30.** A context MUST state each fact once. It refers to a document, record or schema the agent can open by path or id instead of restating it, and it does not repeat what an earlier part of the same context already says.
 
 ### Size
 
 - **R16.** Every context file MUST have a size budget, and CI MUST check it. `SKILL.md` is at most 16,000 bytes and 500 lines and each reference at most 16,000 bytes; an instruction file's budget is §R25. Content over the budget is split by task (§R9) or, for an instruction file, moved to a document and left as a pointer, not trimmed of the steps an agent needs.
+- **R29.** Context an agent rereads (a prompt, a wake brief, a digest, a tool result) MUST have a fixed upper size that does not grow with the age or history of the thing it describes. History past the bound is summarised in a bounded form or left for the agent to fetch by id.
 
 ### Staying true
 
@@ -98,7 +99,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 
 ## Applies to
 
-`universal`: every skill and instruction file of every repository agents work in, for any harness. A vendored third-party skill is outside this standard. A harness's own configuration and a user's skills or instruction files outside the repository are outside it too.
+`universal`: every skill and instruction file (R1–R28) and every program-built prompt, wake brief, digest or tool result an agent rereads (R29–R30) in every repository agents work in, for any harness. A vendored third-party skill is outside this standard. A harness's own configuration and a user's skills or instruction files outside the repository are outside it too.
 
 ## Deviations
 

@@ -99,10 +99,11 @@ realizes = ["R3", "R5"]
 state = "live"
 cluster = "Rust profile"
 added = { version = 1, date = "2026-11-25" }
-changed = { version = 11, date = "2026-12-10" }
+changed = { version = 12, date = "2026-12-14" }
 origin = "unrecorded"
 refs = ["scribe standard-49", "ORB-34460", "ORB-34724"]
-check = "local"
+check = "portable"
+script = "checks/source_style.py"
 subgroup = "rust"
 realizes = ["R4"]
 
@@ -110,8 +111,10 @@ realizes = ["R4"]
 state = "live"
 cluster = "Rust profile"
 added = { version = 1, date = "2026-11-25" }
+changed = { version = 12, date = "2026-12-14" }
 origin = "unrecorded"
-check = "local"
+check = "portable"
+script = "checks/source_style.py"
 subgroup = "rust"
 realizes = ["R5"]
 
@@ -136,8 +139,10 @@ subgroup = "rust"
 state = "live"
 cluster = "Rust profile"
 added = { version = 1, date = "2026-11-25" }
+changed = { version = 12, date = "2026-12-14" }
 origin = "unrecorded"
-check = "local"
+check = "portable"
+script = "checks/source_style.py"
 subgroup = "rust"
 
 [R17]
@@ -161,8 +166,10 @@ subgroup = "rust"
 state = "live"
 cluster = "Rust profile"
 added = { version = 1, date = "2026-11-25" }
+changed = { version = 12, date = "2026-12-14" }
 origin = "unrecorded"
-check = "local"
+check = "portable"
+script = "checks/source_style.py"
 subgroup = "rust"
 
 [R20]
@@ -180,18 +187,22 @@ realizes = ["R6"]
 state = "live"
 cluster = "Rust profile"
 added = "unknown"
+changed = { version = 12, date = "2026-12-14" }
 origin = "direction"
 refs = ["standard-26"]
-check = "local"
+check = "portable"
+script = "checks/source_style.py"
 subgroup = "rust"
 
 [R22]
 state = "live"
 cluster = "Rust profile"
 added = "unknown"
+changed = { version = 12, date = "2026-12-14" }
 origin = "direction"
 refs = ["standard-26"]
-check = "local"
+check = "portable"
+script = "checks/source_style.py"
 subgroup = "rust"
 
 [R23]
@@ -207,17 +218,20 @@ subgroup = "rust"
 state = "live"
 cluster = "Rust profile"
 added = "unknown"
+changed = { version = 12, date = "2026-12-14" }
 origin = "direction"
 refs = ["standard-27"]
-check = "local"
+check = "portable"
+script = "checks/source_style.py"
 subgroup = "rust"
 
 [R27]
 state = "live"
 cluster = "Rust profile"
 added = { version = 6, date = "2026-11-29" }
-changed = { version = 7, date = "2026-11-29" }
+changed = { version = 12, date = "2026-12-14" }
 origin = "direction"
 refs = ["standard-35", "ORB-30673", "ORB-30596", "ORB-30794"]
-check = "local"
+check = "portable"
+script = "checks/source_style.py"
 subgroup = "rust"
