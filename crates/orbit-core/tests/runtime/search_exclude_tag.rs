@@ -175,7 +175,8 @@ fn exclude_tag_folds_non_ascii_case_like_stored_tags() {
     ] {
         let error = search(&runtime, task, tags, exclude).unwrap_err();
         assert!(
-            matches!(&error, OrbitError::InvalidInput(message) if message.contains("`exclude_tag`")),
+            matches!(&error, OrbitError::InvalidInput(message)
+                if message.contains("`exclude_tag`")),
             "requiring and dropping equivalent spellings is invalid input: {error}"
         );
     }
