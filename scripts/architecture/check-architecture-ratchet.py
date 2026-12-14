@@ -4,8 +4,10 @@
 The restructure (docs/design/architecture-restructure/2_design.md §10) ratcheted
 counts of its old shape down to zero against a baseline. Every count has now
 reached zero and been retired to a hard gate or to Rust visibility; the last,
-`worker_or_owner_reads`, retired when the worker invocation and the coordination
-owner became private to `orbit-runtime` [ORB-36486]. What stays here is the
+`worker_or_owner_reads`, retired when the `Role` worker field and the underlying
+owner route became crate-private to `orbit-runtime` while the public claimed-owner
+routing API (`Run::claim_owner()` / `ClaimOwner::binding()`) keeps exposing the
+full binding [ORB-36486]. What stays here is the
 unconditional ban on calls of the former global environment accessors
 (`composition_env`, `captured_env`, `process_env`) [ORB-36432].
 
