@@ -2,8 +2,8 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-13
-last_validated: 2026-12-13
+updated_date: 2026-12-14
+last_validated: 2026-12-14
 status: Accepted
 feature: architecture-restructure
 doc_role: decisions
@@ -637,7 +637,7 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 The raw `require`, `authorize_session` and `record_audit_event` functions are no longer exported from `app/exec/`. Admission and row writing are private children of that boundary. The global dashboard audit guard is also visible only inside it. Another app cannot reach those functions even through their implementation modules.
 
 - A run's replay or resume flow reads its source, then declares the completion requirement on a nested run command. That operation has no command governance row, tool row or invocation audit row: its enclosing command retains the original row and error mapping. This preserves the former record-dependent check's timing and grants. Drain readiness projects each start control through the same kind of row-free run command, preserving its short-circuit order and boolean result.
-- Host edits declare their requirement and row to `run_global`, which admits the session before the edit and settles its one global row afterward. Pre-body host admission records only a denied attempt and only with a validated audit root. Replica registration uses the same row executor without a second requirement: its existing pre-body session preview already decided it. The registration handler passes the global root directly to that preview for refusal auditing; it does not first validate the root with `validated_host_root` as host edits do.
+- Host edits declare their requirement and row to `run_global`, which admits the session before the edit and settles its one global row afterward. Pre-body host admission records only a denied attempt and only with a validated audit root. Replica registration admits twice against the same requirement through the same row executor: `register_workspace` calls `admit_register_replica` before reading the body, which passes the unvalidated global root to `exec::admit_global_request` with an operation requiring `DASHBOARD_WORKSPACE_REGISTER` and returns an `AdmittedRegistration` capability token; it does not first validate the root with `validated_host_root` as host edits do. `register_replica` then declares `.requires(&DASHBOARD_WORKSPACE_REGISTER)` on its own operation before calling `exec::run_global`, which admits the session again before settling its one global row.
 - Invocation settlement lives in `exec/audit/scope.rs`; `app/invocation.rs` only exports its types. CLI dispatch, rendering, unwind, streaming and the already-recorded marker retain their existing order.
 - Council delegation and child lifecycle evidence use the closed `RecordedOperation` variants. They are records of already-admitted internal work, not new user commands: re-admitting them or running a normal command audit would change authority or add a row. Their row constructors and raw writer now live in `exec`; callers can supply only the variant's event fields, not arbitrary command names or row attribution. Council persistence remains required before delegation proceeds. Child dispatch keeps its existing fatal versus best-effort error handling.
 
