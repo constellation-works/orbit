@@ -1,15 +1,9 @@
 [adopt]
 canon = "https://github.com/constellation-works/constellation-hub.git"
-standards = ["STD-01", "STD-02", "STD-03", "STD-04", "STD-05", "STD-06", "STD-07", "STD-08", "STD-11", "STD-12", "STD-16"]
+standards = ["STD-01", "STD-02", "STD-03", "STD-04", "STD-05", "STD-06", "STD-07", "STD-08", "STD-11", "STD-12", "STD-16", "STD-09"]
 
 format = 2
 profile = ["cli", "rust", "service", "stateful", "ui"]
-
-[[adopt.declined]]
-standard = "STD-09"
-version = 8
-reason = "Orbit has its own documentation index, release guards and doc-duty checks pending a dedicated migration"
-decision = "docs/design/orbit-core/4_decisions.md"
 
 [[adopt.deviation]]
 rule = "STD-01@6 §R17"
@@ -160,3 +154,55 @@ rule = "STD-01@6 §R7"
 decision = "docs/design/terminal-interface/4_decisions.md"
 kind = "waiver"
 scope = "legacy --json keeps pretty printing even on pipes"
+
+[[adopt.deviation]]
+rule = "STD-09@8 §R15"
+decision = "docs/design/doc-layout/4_decisions.md"
+kind = "waiver"
+scope = "Root CHANGELOG.md, LICENSE.md and CODE_OF_CONDUCT.md omit YAML frontmatter"
+
+[[adopt.deviation]]
+rule = "STD-09@8 §R17"
+decision = "docs/design/doc-layout/4_decisions.md"
+kind = "waiver"
+scope = "Historical records in check-doc-links.py EXCLUSIONS retain links to earlier revisions"
+
+[[adopt.deviation]]
+rule = "STD-09@8 §R18"
+decision = "docs/design/doc-layout/4_decisions.md"
+kind = "waiver"
+scope = "Released changelog headings keep their original separator"
+
+[[adopt.deviation]]
+rule = "STD-09@8 §R18"
+decision = "docs/design/doc-layout/4_decisions.md"
+kind = "debt"
+scope = "The release heading template still uses an em dash"
+until = "ORB-34412"
+
+[[adopt.deviation]]
+rule = "STD-09@8 §R19"
+decision = "docs/design/doc-layout/4_decisions.md"
+kind = "debt"
+scope = "Breaking Changes sections use a theme bullet and a separate migration line"
+until = "ORB-34411"
+
+[[adopt.deviation]]
+rule = "STD-09@8 §R24"
+decision = "docs/design/doc-layout/4_decisions.md"
+kind = "debt"
+scope = "RB-32, RB-33 and RB-48 open with three sentences before the first command"
+until = "ORB-34413"
+
+[[adopt.deviation]]
+rule = "STD-09@8 §R29"
+decision = "docs/design/doc-layout/4_decisions.md"
+kind = "waiver"
+scope = "Use Git history instead of requiring updated_date on every edit"
+
+[[adopt.deviation]]
+rule = "STD-09@8 §R29"
+decision = "docs/design/doc-layout/4_decisions.md"
+kind = "debt"
+scope = "Backfill created_date and replace legacy date keys in existing documentation"
+until = "ORB-34414"

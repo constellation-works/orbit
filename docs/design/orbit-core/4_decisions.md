@@ -21,6 +21,26 @@ This document preserves the feature's non-obvious decisions and their reasoning.
 
 ---
 
+<!-- contents: written by scripts/write-contents.py -->
+
+**Contents**
+
+- [Extract the CLI-facing command layer into orbit-cmd](#extract-the-cli-facing-command-layer-into-orbit-cmd)
+- [North-star architecture bearing: operations as data behind an operation registry](#north-star-architecture-bearing-operations-as-data-behind-an-operation-registry)
+- [Pilot outcome — bearing 1, friction noun [ORB-10358]](#pilot-outcome--bearing-1-friction-noun-orb-10358)
+- [Exact-id ADR restore repaired abandoned allocations](#exact-id-adr-restore-repaired-abandoned-allocations)
+- [Published superseded ADR bodies as durable decision history](#published-superseded-adr-bodies-as-durable-decision-history)
+- [Remove operation mode rather than keep an unused authorization layer](#remove-operation-mode-rather-than-keep-an-unused-authorization-layer)
+- [Standing against STD-02@5 (R2, R6, R18, R39–R44)](#standing-against-std-025-r2-r6-r18-r39r44)
+- [CLI boundary deviation under STD-02@8 §R7](#cli-boundary-deviation-under-std-028-r7)
+- [Policy YAML decoder deviation under STD-02@8 §R47](#policy-yaml-decoder-deviation-under-std-028-r47)
+- [Parameter-count deviation under STD-02@10 §R51](#parameter-count-deviation-under-std-0210-r51)
+- [Post-restructure standing against STD-02](#post-restructure-standing-against-std-02)
+- [Task References](#task-references)
+- [Canon format-2 profile and documentation decline](#canon-format-2-profile-and-documentation-decline)
+
+<!-- contents end -->
+
 ## Extract the CLI-facing command layer into orbit-cmd
 
 **Recorded:** 2026-07-04 10:17:48.375334Z · [ORB-10016]
@@ -664,10 +684,10 @@ Retire the two resolved deviations (`STD-02@5 §R42` and `STD-02@10 §R51`) from
 
 **Recorded:** 2026-12-13 · delegated owner decision dr-6644258690fd0222
 
-Orbit adopts the `cli`, `rust`, `service`, `stateful` and `ui` profiles and
-retains its eleven adopted standards. It declines STD-09@8 pending a separate
-documentation migration: Orbit already maintains its own generated index,
-release guards and doc-duty checks. No applicable subgroup is declined.
+The initial format-2 profile covered `cli`, `rust`, `service`, `stateful` and `ui`.
+It retained eleven standards and deferred STD-09@8 until the documentation migration.
+Orbit now adopts STD-09@8 with the [approved documentation deviations](../doc-layout/4_decisions.md).
+No applicable subgroup is declined.
 The approved Canon revision is `99e9bcaf1ad46cc3b8ae7a1620766b1ebfc5c7cc`.
 
 The standing STD-02@5 R6 and R43 deviations refer to the historical rules

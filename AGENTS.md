@@ -16,10 +16,10 @@ Orbit is a local-first Rust coding-agent runtime. `CLAUDE.md` imports this file;
 - Historical ADRs are not an authority; judge from current code, tests and requirements.
 - Don't touch `CHANGELOG.md`; compiled at release time ([`RELEASING.md`](RELEASING.md)).
 - For [breaking changes](RELEASING.md#versioning), tag the task `breaking-change` and add one execution-summary line `Breaking: <x removed → use y>`; the reviewer confirms both.
-- Update affected docs in the code PR. Stale docs block review.
-- Edit `AGENTS.md` only to add, revise or remove an affected rule, command or pointer. Delete or rewrite rules whose subject disappears. Give new features their own docs.
-- On code tasks, never list `docs/config/` pages in a task's `context_files`: the implementer updates them in the same PR. Docs-only tasks whose edit target is under `docs/config/` may list those pages.
-- The `doc-duties` auto-task validates root `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `ARCHITECTURE.md` and `RELEASING.md`; keep their `last_validated` frontmatter.
+- Update affected docs in the code PR. Stale docs block review. Document new features separately.
+- Edit `AGENTS.md` only for affected rules, commands or pointers. Remove obsolete guidance.
+- List `docs/config/` in `context_files` only for docs-only edits there. Code tasks update those pages in the same PR.
+- Keep `last_validated` for `doc-duties` in root `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `ARCHITECTURE.md` and `RELEASING.md`.
 - At handoff list commands as passed, failed or not run. Never say "tested" or count unavailable checks as passes.
 
 ## Branching
@@ -67,6 +67,7 @@ This repository adopts these standards from the `constellation` canon, vendored 
 - `STD-06@6` — [STD-06.md](docs/standards/STD-06-design-docs-and-feature-tracking/STD-06.md): Design docs and feature tracking — one folder per feature, a delivery stage separate from doc approval, a generated…
 - `STD-07@20` — [STD-07.md](docs/standards/STD-07-ui-ux/STD-07.md): UI and UX — consistent spacing, shared edges, one type scale, minimal words, show each thing once, honest charts…
 - `STD-08@4` — [STD-08.md](docs/standards/STD-08-economy/STD-08.md): Economy — bounded agent context, delta-only records, one channel per ask, bookkeeping off the page, one-line errors…
+- `STD-09@8` — [STD-09.md](docs/standards/STD-09-project-docs/STD-09.md): Project docs — a shared structure for the README and common repository documentation
 - `STD-11@6` — [STD-11.md](docs/standards/STD-11-agent-context/STD-11.md): Agent context files — skills and instruction files loaded by an agent harness
 - `STD-12@11` — [STD-12.md](docs/standards/STD-12-source-style/STD-12.md): Language and source style — names, layout and idiom, as a common core with one subgroup per language
 - `STD-16@1` — [STD-16.md](docs/standards/STD-16-release-engineering/STD-16.md): Release engineering

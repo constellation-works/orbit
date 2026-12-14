@@ -1,0 +1,337 @@
+[R1]
+state = "live"
+cluster = "Scope and size"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R2]
+state = "live"
+cluster = "Scope and size"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "local"
+
+[R3]
+state = "live"
+cluster = "Header"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R4]
+state = "live"
+cluster = "Header"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R5]
+state = "live"
+cluster = "Header"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R6]
+state = "live"
+cluster = "Header"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R7]
+state = "live"
+cluster = "Body"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R8]
+state = "live"
+cluster = "Body"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R9]
+state = "live"
+cluster = "Body"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R10]
+state = "live"
+cluster = "Body"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R11]
+state = "live"
+cluster = "Body"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R12]
+state = "live"
+cluster = "Staying true"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "local"
+
+[R13]
+state = "live"
+cluster = "Staying true"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R14]
+state = "live"
+cluster = "Staying true"
+added = { version = 1, date = "2026-11-21" }
+origin = "unrecorded"
+check = "review"
+
+[R15]
+state = "live"
+cluster = "Shared docs"
+added = { version = 2, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809"]
+check = "review"
+
+[R16]
+state = "live"
+cluster = "Shared docs"
+added = { version = 2, date = "2026-11-25" }
+changed = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809", "ORB-34975"]
+check = "local"
+
+[R17]
+state = "live"
+cluster = "Shared docs"
+added = { version = 2, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809"]
+check = "local"
+
+[R27]
+state = "live"
+cluster = "Shared docs"
+added = "unknown"
+origin = "direction"
+refs = ["standard-19"]
+check = "local"
+
+[R29]
+state = "live"
+cluster = "Shared docs"
+added = "unknown"
+changed = { version = 4, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-10", "ORB-28209"]
+check = "review"
+
+[R30]
+state = "live"
+cluster = "Shared docs"
+added = "unknown"
+changed = { version = 4, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-10", "ORB-28209"]
+check = "review"
+
+[R31]
+state = "live"
+cluster = "Finding a page"
+added = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "local"
+partial = true
+
+[R32]
+state = "live"
+cluster = "Finding a page"
+added = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "local"
+partial = true
+
+[R33]
+state = "live"
+cluster = "Finding a page"
+added = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "local"
+partial = true
+
+[R34]
+state = "live"
+cluster = "The page"
+added = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "local"
+partial = true
+
+[R35]
+state = "live"
+cluster = "The page"
+added = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "local"
+partial = true
+
+[R36]
+state = "live"
+cluster = "The page"
+added = { version = 7, date = "2026-12-10" }
+changed = { version = 8, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "portable"
+script = "checks/project-docs.py"
+
+[R37]
+state = "live"
+cluster = "The page"
+added = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "review"
+
+[R38]
+state = "live"
+cluster = "The writing"
+added = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "review"
+
+[R39]
+state = "live"
+cluster = "The writing"
+added = { version = 7, date = "2026-12-10" }
+changed = { version = 8, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "portable"
+script = "checks/project-docs.py"
+
+[R40]
+state = "live"
+cluster = "The writing"
+added = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "review"
+
+[R41]
+state = "live"
+cluster = "The writing"
+added = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "review"
+
+[R42]
+state = "live"
+cluster = "The writing"
+added = { version = 7, date = "2026-12-10" }
+changed = { version = 8, date = "2026-12-10" }
+origin = "direction"
+refs = ["ORB-34975"]
+check = "review"
+
+[R18]
+state = "live"
+cluster = "Changelog"
+added = { version = 2, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809"]
+check = "review"
+
+[R19]
+state = "live"
+cluster = "Changelog"
+added = { version = 2, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809"]
+check = "review"
+
+[R20]
+state = "live"
+cluster = "Changelog"
+added = { version = 2, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809"]
+check = "review"
+
+[R21]
+state = "live"
+cluster = "Architecture"
+added = { version = 2, date = "2026-11-25" }
+changed = { version = 6, date = "2026-11-30" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809"]
+check = "review"
+
+[R22]
+state = "live"
+cluster = "Architecture"
+added = { version = 2, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809"]
+check = "local"
+
+[R23]
+state = "live"
+cluster = "Architecture"
+added = { version = 2, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809"]
+check = "review"
+
+[R24]
+state = "live"
+cluster = "Runbooks"
+added = { version = 2, date = "2026-11-25" }
+changed = { version = 7, date = "2026-12-10" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809", "ORB-34975"]
+check = "review"
+
+[R28]
+state = "live"
+cluster = "Runbooks"
+added = "unknown"
+changed = { version = 4, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-10", "ORB-28209"]
+check = "review"
+
+[R25]
+state = "live"
+cluster = "Contributing and security"
+added = { version = 2, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809"]
+check = "review"
+
+[R26]
+state = "live"
+cluster = "Contributing and security"
+added = { version = 2, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-9", "ORB-27809"]
+check = "review"

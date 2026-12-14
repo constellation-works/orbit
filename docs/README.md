@@ -14,7 +14,7 @@ Use this page to find a repository guide by subject. The [Orbit documentation we
 
 | Subject | Learn | Set up | Fix |
 |---|---|---|---|
-| Configuration: Orbit's settings | [Configuration guide](config/README.md) | — | — |
+| Configuration: Orbit's settings | [Configuration guide](config/README.md) | [Settings index](CONFIG.md) | — |
 | Operations: procedures for running Orbit | [Runbooks by subject](runbooks/README.md) | — | — |
 | Contributor workflow | [Developing Orbit](DEVELOPMENT.md) | — | — |
 | Tasks: units of work an agent delivers | [Task lifecycle](https://orbit-cli.com/concepts/tasks/) | [Workflow defaults](config/03-workflow.md), [Task tags](config/04-workflow-tags.md) | [Stuck and held runs](runbooks/RB-18-stuck-job-runs.md) |

@@ -2,7 +2,7 @@
 title: Doc Layout — Decisions
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-12-09
+updated_date: 2026-12-13
 status: Draft
 feature: doc-layout
 doc_role: decisions
@@ -17,7 +17,7 @@ Record non-obvious decisions here by title. Task references carry provenance; su
 
 Other layout choices are design prose in [2_design.md](./2_design.md).
 
-## Licence, conduct and changelog files carry no frontmatter (STD-09@6 §R15)
+## Licence, conduct and changelog files carry no frontmatter (STD-09@8 §R15)
 
 **Recorded:** 2026-12-09 · [ORB-34409]
 **Paths:** `CHANGELOG.md`, `LICENSE.md`, `CODE_OF_CONDUCT.md`
@@ -34,7 +34,7 @@ STD-09 §R15 asks every Markdown file at the repository root to open with frontm
 
 - Cost: these three files have no summary row in `docs/INDEX.md`; readers reach them from the README.
 
-## The link check skips historical records (STD-09@6 §R17)
+## The link check skips historical records (STD-09@8 §R17)
 
 **Recorded:** 2026-12-09 · [ORB-34409]
 **Code anchors:** `scripts/docs/check-doc-links.py::EXCLUSIONS`
@@ -51,7 +51,7 @@ STD-09 §R17 asks CI to resolve every relative link and heading anchor in the do
 
 - Cost: links in those files rot unseen. When recorded, checking them reported 143 broken links in 26 files.
 
-## Released changelog headings stay as released (STD-09@6 §R18)
+## Released changelog headings stay as released (STD-09@8 §R18)
 
 **Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34412]
 **Paths:** `CHANGELOG.md`, `RELEASING.md`
@@ -68,7 +68,7 @@ Released `## <version> — <date>` headings are frozen history and stay as relea
 
 - Cost: the changelog mixes two heading separators. A reader or tool that parses it must accept both.
 
-## Breaking changes keep their current shape until the next release (STD-09@6 §R19)
+## Breaking changes keep their current shape until the next release (STD-09@8 §R19)
 
 **Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34411]
 **Paths:** `RELEASING.md`, `scripts/release/release-breaking-changes.py`, `scripts/release/check-changelog-style.sh`
@@ -79,30 +79,30 @@ STD-09 §R19 asks for a `### Breaking` heading with one line per change, in the 
 
 ### Decision
 
-This is debt, not a waiver. After the next release, [ORB-34411] moves RELEASING.md, the draft script and the style check to the §R19 shape. Released sections keep the shape they shipped with.
+After the next release, [ORB-34411] moves RELEASING.md, the draft script and the style check to the §R19 shape. Released sections keep the shape they shipped with.
 
 ### Consequences
 
 - Cost: until [ORB-34411] lands, each release adds a section in the old shape.
 
-## Runbooks open with a sentence before the command (STD-09@6 §R24)
+## Three runbooks need shorter openings (STD-09@8 §R24)
 
 **Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34413]
 **Paths:** `docs/runbooks/`
 
 ### Context
 
-STD-09 §R24 asks that a runbook lead with the command. When recorded, 23 of Orbit's 24 runbooks opened with a "Use this runbook when…" sentence.
+Version 8 permits up to two opening sentences before the first command. Of the 48 runbooks checked on 2026-12-13, RB-32, RB-33 and RB-48 have three.
 
 ### Decision
 
-This is debt. [ORB-34413] restructures each runbook to lead with its command. New runbooks lead with the command now.
+[ORB-34413] will shorten those three openings. New runbooks follow the two-sentence limit.
 
 ### Consequences
 
 - Cost: until [ORB-34413] lands, a reader scans a paragraph before reaching the command.
 
-## Docs carry no updated_date (STD-09@6 §R29)
+## Docs carry no updated_date (STD-09@8 §R29)
 
 **Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34414]
 **Paths:** `docs/`

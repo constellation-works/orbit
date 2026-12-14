@@ -16,6 +16,7 @@ This directory holds read-only copies of the standards this repository adopts fr
 | STD-06 | 6 | Design docs and feature tracking — one folder per feature, a delivery stage separate from doc approval, a generated feature board, admitted decisions, and tasks tagged with their feature | [STD-06-design-docs-and-feature-tracking/STD-06.md](STD-06-design-docs-and-feature-tracking/STD-06.md) |
 | STD-07 | 20 | UI and UX — consistent spacing, shared edges, one type scale, minimal words, show each thing once, honest charts, stable layouts, visible state | [STD-07-ui-ux/STD-07.md](STD-07-ui-ux/STD-07.md) |
 | STD-08 | 4 | Economy — bounded agent context, delta-only records, one channel per ask, bookkeeping off the page, one-line errors, complete stored records, size stated at design time | [STD-08-economy/STD-08.md](STD-08-economy/STD-08.md) |
+| STD-09 | 8 | Project docs — a shared structure for the README and common repository documentation | [STD-09-project-docs/STD-09.md](STD-09-project-docs/STD-09.md) |
 | STD-11 | 6 | Agent context files — skills and instruction files loaded by an agent harness | [STD-11-agent-context/STD-11.md](STD-11-agent-context/STD-11.md) |
 | STD-12 | 11 | Language and source style — names, layout and idiom, as a common core with one subgroup per language | [STD-12-source-style/STD-12.md](STD-12-source-style/STD-12.md) |
 | STD-16 | 1 | Release engineering | [STD-16-release-engineering/STD-16.md](STD-16-release-engineering/STD-16.md) |
@@ -57,9 +58,9 @@ Principles v1: [principles.md](principles/principles.md)
 - STD-06: common
 - STD-07: common
 - STD-08: common
+- STD-09: common
 - STD-11: common
 - STD-12: common, rust
 - STD-16: common
-- Declined STD-09: Orbit has its own documentation index, release guards and doc-duty checks pending a dedicated migration
 
-25 deviations recorded in canon.toml.
+33 deviations recorded in canon.toml.
