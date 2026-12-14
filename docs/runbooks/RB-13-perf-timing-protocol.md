@@ -98,7 +98,7 @@ Before creating a snapshot, restore root, pristine copy, builds directory or res
 
 For `--candidate-worktree`, `build-pair.sh` checks the filesystem holding the temporary index and objects (`TMPDIR`, or `/tmp` when unset) before creating them. It still checks the builds directory on its own filesystem, which may differ.
 
-Each script removes its scratch directories on exit: exported sources, target directories and `paired.py`'s `.work/` (fixed root, pristine copy and control binary). On failure, each script removes its output directory too. A refused parity check keeps `parity.json`, and a refused fixture reset keeps both `parity.json` and `paired-summary.json` for diagnosis. Pass `--keep` to retain separate full restores for debugging.
+Each script removes its scratch directories on exit: exported sources, target directories and `paired.py`'s `.work/` (fixed root, pristine copy and control binary). On failure, each script removes its output directory too. A refused parity check keeps `parity.json`. A refusal handled by the fixture reset reporter during initialization or a later reset keeps both `parity.json` and `paired-summary.json` for diagnosis; refusals before that handler runs, such as the pristine-copy disk gate, can leave only stderr and no output directory. Pass `--keep` to retain separate full restores for debugging.
 
 ## Choose the baseline and candidate
 
@@ -564,7 +564,7 @@ Reset records name the target `label` and report `status`, `bytes_hashed`, `file
 | `network`, `host_pressure` | Network isolation (`isolated`, `method` or `reason`) and per-round `before`/`after` `loadavg` and `orbit_leaf_processes`. |
 | `lane`, `host`, `machine_id` | Perf lane holder record, hostname and machine id. |
 
-When setup or reset refuses the run, `paired-summary.json` records `verdict: refused`, the reason and the reset evidence. In that case `parity.json` also includes the reset attempts up to the refusal.
+When reset initialization or a later reset is refused inside the fixture reset reporter, `paired-summary.json` records `verdict: refused`, the reason and the reset evidence. In those cases `parity.json` also includes the reset attempts up to the refusal. Earlier setup refusals before the reporter runs, including the pristine-copy disk gate on the first parity restore, do not produce these reports; see [Disk gate and cleanup](#disk-gate-and-cleanup) for output cleanup.
 
 <a id="refusals"></a>
 
