@@ -140,10 +140,19 @@ re-init does not overwrite a workspace-authored definition of the same name.
   friction records, re-verifies survivors against current behavior, resolves
   records that no longer reproduce, and files non-duplicate fix tasks for
   verified-real issues (ORB-10440, embedded by ORB-10549).
-- `security-review` — disabled-by-default weekly evidence-backed review of
-  applicable application code, dependencies, secret handling, and configuration;
-  each actionable finding is filed as a durable Orbit task, and a clean review
-  is a successful no-op (ORB-10950).
+- `security-review` — disabled-by-default weekly evidence-backed review pinned
+  to one clean commit (`source_revision`), evaluating five calibrated trust
+  boundaries (`role-and-room-authorization`,
+  `secret-handling-in-shipped-procedures`, `update-provenance`,
+  `command-rendering`, and `generated-context-trust`) plus `application-code`,
+  `dependencies`, `secret-handling`, and `configuration`. Each applicable
+  guarantee requires supporting tests or source evidence, a linked finding task,
+  or an explicit gap with a follow-up owner. The pass consumes prior confirmed
+  misses from private owner records (keeping undisclosed details private),
+  verifies both a checklist change and a surviving regression guard for every
+  miss, attaches `security-review-evidence.json`, and distinguishes `clean`
+  zero-finding coverage from `incomplete` coverage (ORB-10950, ORB-37206). Live
+  workspace adoption is recorded separately from source delivery.
 - `code-review` — disabled-by-default six-hourly review of the tracked tree in
   a two-module rotation, choosing the least recently reviewed modules. For each
   behavior change, it uses tracked files to locate the repository's
@@ -577,6 +586,15 @@ encode this repository's branches and gates. Re-init preserves them:
   friction tool invocations on the registered `orbit tool run` surface.
 - ORB-10950 — Added the disabled weekly `security-review` default to the
   embedded catalog so new workspaces can opt into a recurring security review.
+- ORB-37206 — Upgraded the shipped weekly `security-review` default to pin the
+  reviewed commit, require supporting evidence or an explicit gap and follow-up
+  owner for five calibrated trust boundaries (role and room authorization,
+  secret handling in shipped procedures, update provenance, command rendering,
+  and generated context trust) alongside the four core review areas, consume
+  prior confirmed misses from private owner records to verify both a checklist
+  change and a surviving regression guard while keeping undisclosed details
+  private, distinguish `clean` from `incomplete` coverage in
+  `security-review-evidence.json`, and preserve local body forks on upgrade.
 - ORB-11054 — Split this overview so repo-local workspace-authored definitions
   are no longer listed as if they were embedded defaults.
 - ORB-11095 — Added centralized finding-title provenance and established the

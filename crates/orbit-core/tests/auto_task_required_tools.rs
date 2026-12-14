@@ -715,3 +715,108 @@ fn escalation_triage_holds_no_operator_only_tool() {
         "the triager records pilot-warning dispositions and Orbit-defect frictions: {disallowed:?}"
     );
 }
+
+/// The weekly `security-review` default keeps its weekly disabled cadence,
+/// declares artifact and task tools, requires a pinned commit and evidence or
+/// explicit gaps with follow-up owners across all five calibrated trust
+/// boundaries plus prior confirmed misses from private owner records, and
+/// distinguishes clean zero-finding coverage from incomplete coverage.
+#[test]
+fn security_review_template_requires_boundary_evidence_and_prior_miss_guards() {
+    let source = BUNDLED_AUTO_TASKS
+        .iter()
+        .find_map(|(name, source)| (*name == "security-review").then_some(*source))
+        .unwrap_or_else(|| panic!("security-review is a bundled auto-task"));
+    let definition = parse_template("security-review", source);
+    assert!(!definition.enabled, "security-review ships disabled");
+    assert!(
+        matches!(
+            &definition.schedule,
+            AutoTaskSchedule::Cron { cron, .. } if cron == "0 8 * * 1"
+        ),
+        "security-review keeps the weekly Monday 08:00 cadence: {:?}",
+        definition.schedule
+    );
+    for tag in ["security-review", "no-diff-expected"] {
+        assert!(
+            definition
+                .template
+                .tags
+                .iter()
+                .any(|existing| existing == tag),
+            "security-review must carry tag {tag}"
+        );
+    }
+    for tool in [
+        "orbit.search",
+        "orbit.task.add",
+        "orbit.task.artifact:get",
+        "orbit.task.artifact:put",
+        "orbit.task.list",
+        "orbit.task.show",
+    ] {
+        assert!(
+            has_required_tool(&definition, tool),
+            "security-review calls {tool} and must declare it in required_tools"
+        );
+    }
+
+    let description = &definition.template.description;
+    for required_clause in [
+        "source_revision",
+        "role-and-room-authorization",
+        "secret-handling-in-shipped-procedures",
+        "update-provenance",
+        "command-rendering",
+        "generated-context-trust",
+        "follow_up_owner",
+        "prior_misses",
+        "checklist_updated",
+        "guard_status",
+        "security-review-evidence.json",
+        "\"clean\"",
+        "\"incomplete\"",
+        "private",
+    ] {
+        assert!(
+            description.contains(required_clause),
+            "security-review template description must specify {required_clause}"
+        );
+    }
+
+    let criteria = definition.template.acceptance_criteria.join("\n");
+    for required_criterion in [
+        "role-and-room-authorization",
+        "secret-handling-in-shipped-procedures",
+        "update-provenance",
+        "command-rendering",
+        "generated-context-trust",
+        "private owner records",
+        "checklist change",
+        "surviving regression guard",
+        "security-review-evidence.json",
+        "incomplete",
+        "clean",
+    ] {
+        assert!(
+            criteria.contains(required_criterion),
+            "security-review acceptance criteria must require {required_criterion}"
+        );
+    }
+
+    let attachments = tool_payloads(description, "orbit.task.artifact");
+    assert!(
+        attachments.iter().any(|payload| {
+            payload["action"] == "get" && payload["path"] == "security-review-evidence.json"
+        }),
+        "security-review must carry a valid artifact get payload: {attachments:?}"
+    );
+    assert!(
+        attachments.iter().any(|payload| {
+            payload["action"] == "put"
+                && payload["path"] == "security-review-evidence.json"
+                && payload["source_path"] == ".orbit/tmp/security-review-evidence.json"
+        }),
+        "security-review must carry a valid artifact put payload: {attachments:?}"
+    );
+}

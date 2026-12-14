@@ -2,63 +2,71 @@
 # unchanged, plus the `completion` declaration at the end. See ../README.md.
 schemaVersion: 1
 name: security-review
-description: Weekly evidence-backed review of application, dependency, secret-handling, and configuration risks
+description: Weekly evidence-backed review of trust boundaries, dependencies, secret handling, configuration, and prior missed findings
 enabled: false
 schedule:
   cron: 0 8 * * 1
 template:
   title: Review workspace security
   description: |-
-    Perform a weekly security review of this workspace. The durable output is filed Orbit tasks for every actionable finding; the execution summary is only an audit trail. Narrative-only output does not count as delivery.
+    Perform a weekly evidence-backed security review of this workspace at one pinned commit. Durable outputs are filed Orbit tasks for every actionable non-duplicate finding and the attached `security-review-evidence.json` artifact; the execution summary is only an audit trail. Narrative-only output does not count as delivery.
+
+    ## Privacy and non-disclosure
+
+    Keep undisclosed vulnerability details, reproducers, private advisory text, and unpatched exploit specifics private in owner-only Orbit task records and artifacts. Never copy undisclosed details into public repository files, commit messages, PR bodies, or public logs. Reference private owner miss records by opaque task ID and boundary class only.
 
     ## Rules and command surfaces
 
-    - Use the registered Orbit tool surface. Search coverage with `orbit tool run orbit.search --input '{"query":"<distinctive symptom, component, or CVE terms>","kind":"task","all":true,"model":"<agent-family>"}'`. List open security-review work with `orbit tool run orbit.task.list --input '{"status":["backlog","in-progress","proposed","blocked"],"tag":"security-review","model":"<agent-family>"}'`. Inspect a candidate with `orbit tool run orbit.task.show --input '{"id":"<id>","model":"<agent-family>"}'`. File a finding with `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown>","acceptance_criteria":["<observable outcome>"],"complexity":"medium","tags":["security-review"],"context_files":["symbol:<evidence source path>#<name>:<kind>","file:<matching test path>"],"priority":"<low|medium|high|critical>","type":"bug","relations":[{"type":"spawned_from","target":"<this task ID>"}],"workspace":"<current workspace path>","model":"<agent-family>"}'`. Derive canonical selectors from every evidenced source location, removing the line suffix: `symbol:<path>#<name>:<kind>` for the function, method or type that holds it (`<name>` qualified by its type for a member, e.g. `Store::claim:method`), or `file:<path>` when the defect is file-wide or the file has no symbols. Add the matching regression-test location as `file:`. Use existing paths where possible; for a test file that must be created, set `allow_missing_context: true` and identify that intended path. Never file a finding without context selectors. Do not use direct lifecycle CLI subcommands; they skip agent provenance.
-    - Before filing anything, check for duplicate open tasks covering the same underlying issue, including open tasks tagged `security-review`. Skip duplicates. If an open or done task already covers the finding, record the `<finding> -> <task-id>` mapping in the execution summary instead of filing another copy.
-    - Every actionable finding must be a durable, deduplicated Orbit task with reproducible evidence and severity/impact. Include the exact file paths, commands, dependency names and versions, configuration keys, or secret-handling locations that demonstrate the issue, plus a severity rating and an impact statement. Do not leave findings in narrative-only output.
-    - Fail open. A clean review with no findings is a successful no-op. Do not invent work to justify the run.
+    - Use the registered Orbit tool surface. Search coverage with `orbit tool run orbit.search --input '{"query":"<one distinctive symptom, component, or advisory token>","kind":"task","all":true,"model":"<agent-family>"}'`. List open security work with `orbit tool run orbit.task.list --input '{"status":["backlog","in-progress","proposed","blocked"],"tag":"security-review","model":"<agent-family>"}'`. Find the prior completed review with `orbit tool run orbit.task.list --input '{"status":["done"],"type":"chore","tag":["security-review","no-diff-expected","auto-task:security-review"],"limit":1,"model":"<agent-family>"}'`. Inspect a task with `orbit tool run orbit.task.show --input '{"id":"<id>","model":"<agent-family>"}'`. List artifacts with `orbit tool run orbit.task.show --input '{"id":"<id>","field":"artifacts","model":"<agent-family>"}'` before reading one with `orbit tool run orbit.task.artifact --input '{"action":"get","id":"<id>","path":"security-review-evidence.json","model":"<agent-family>"}'`. File a finding with `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown>","acceptance_criteria":["<observable outcome>"],"complexity":"medium","tags":["security-review"],"context_files":["symbol:<evidence source path>#<name>:<kind>","file:<matching test path>"],"priority":"<low|medium|high|critical>","type":"bug","relations":[{"type":"spawned_from","target":"<this task ID>"}],"workspace":"<current workspace path>","model":"<agent-family>"}'`. Derive canonical selectors from every evidenced source location, removing the line suffix: `symbol:<path>#<name>:<kind>` for the function, method or type that holds it (`<name>` qualified by its type for a member, e.g. `Store::claim:method`), or `file:<path>` when the defect is file-wide or the file has no symbols. Add the matching regression-test location as `file:` (set `allow_missing_context: true` when the test file must be created). Never file a finding without context selectors. Do not use direct lifecycle CLI subcommands; they skip agent provenance.
+    - Before filing, check open and closed tasks for overlapping coverage, including `security-review` and `security` tasks. Skip duplicates and record `<finding> -> <task-id>` in the evidence artifact and execution summary.
+    - Every actionable finding must be a durable, deduplicated Orbit task with reproducible evidence (exact paths, symbols, commands, package versions, advisory IDs, or config keys), severity, and impact.
+    - A review can conclude with zero findings; do not invent filler work. Distinguish incomplete coverage from a clean result: report `outcome: "clean"` only when every applicable trust boundary, core review area, and prior confirmed miss has concrete evidence at the reviewed commit and zero open gaps remain. If any applicable guarantee or prior-miss guard is unverified or lacks evidence, report `outcome: "incomplete"` with each explicit gap and follow-up owner.
 
-    ## Review scope
+    ## Pinned commit and trust-boundary scope
 
-    Review only what applies to this workspace. Cite evidence from the current tree, lockfiles, configuration, and tests. Do not guess.
+    Pin the clean checkout with `git rev-parse HEAD` (full 40-character SHA) and record it as `source_revision`. Cite evidence from the current tree, lockfiles, shipped procedures, configuration, and tests at that commit. Do not guess.
 
-    1. Application code. Inspect authentication, authorization, input validation, injection, unsafe deserialization, SSRF, path traversal, and other applicable code-level risks in the paths this workspace actually ships.
-    2. Dependencies. Inspect manifests and lockfiles for known-vulnerable, unpinned, abandoned, or unexpectedly added packages. Record the package, version, and advisory source.
-    3. Secret handling. Inspect how credentials, tokens, keys, and other secrets are stored, loaded, logged, and excluded from version control. Flag hardcoded secrets, secrets in logs, world-readable secret files, and missing ignore rules.
-    4. Configuration. Inspect service, sandbox, CI, and deployment configuration for overly permissive access, debug or insecure defaults on production paths, and missing hardening this workspace is expected to have.
+    Evaluate every trust boundary below. If a boundary does not apply to this workspace, mark `applicable: false` with concrete repository evidence rather than omitting it. For every applicable guarantee, record supporting tests or source evidence (`status: "verified"`), a linked finding task (`status: "finding"`), or an explicit gap with a follow-up owner (`status: "gap"`):
 
-    ## Pass
+    1. `role-and-room-authorization`: Caller identity, roles, room/workspace/session membership, and privilege or grant checks derive from host-owned or authenticated state (never self-declared labels, env vars, or unverified payloads) and are enforced consistently across every read and write entry point.
+    2. `secret-handling-in-shipped-procedures`: Shipped procedures — skills, runbooks, prompt templates, hooks, scripts, and helper commands — as well as runtime redaction, file modes, and ignore rules never print, interpolate into argv/logs/prompts/artifacts, copy into local state, or instruct agents or users to expose credentials, tokens, or private keys.
+    3. `update-provenance`: Self-update, installer, plugin/asset fetch, and manual failure-recovery paths fetch only from verified HTTPS origins and verify pinned checksums or signatures before execution, never recommending or executing unverified fetched code.
+    4. `command-rendering`: Subprocess execution, shell/terminal rendering, hook/command templates, and user-facing command suggestions pass untrusted input as structured argv rather than shell strings, escape or neutralize terminal control sequences, and reject injectable or ambiguous arguments.
+    5. `generated-context-trust`: Generated prompts, instructions, summaries, transcripts, inbox/mail payloads, and embedded artifacts separate untrusted data from authoritative instructions, bound and sanitize untrusted text, and verify provenance before trusting generated records.
 
-    1. Snapshot existing open `security-review` tasks and search for overlapping coverage of each candidate finding.
-    2. Review the four areas above and collect evidence-backed findings only.
-    3. For each actionable, non-duplicate finding, file exactly one Orbit task through `orbit tool run orbit.task.add` with reproduction evidence, severity, impact, and a `{"type":"spawned_from","target":"<this task ID>"}` relation targeting this review chore. Read it back with `orbit tool run orbit.task.show` and verify that exact edge before recording it as delivered; if missing or incorrect, report the linkage error and do not count it as delivered.
-    4. If there are no findings, persist an execution summary that the review was clean and succeed. Do not file filler tasks.
+    Also cover the four workspace review areas in `scope` (`application-code`, `dependencies`, `secret-handling`, `configuration`):
 
-    When the finding is a regression a landed task introduced (squash-merge
-    subjects carry its ID as `[<task-id>]`; confirm with `orbit.task.show`), add
-    `{"type":"regression_from","target":"<culprit task ID>","regression":{"nature":"<nature>","escape":"<escape>","severity":"<severity>","sites":["<defect site selector>"]}}`
-    to its `relations` alongside the required `spawned_from` edge and name the
-    culprit commit in its description. A
-    claimed run cannot record that relation: name the culprit, nature, escape and severity
-    in the description instead. Never blame a bystander task.
-    `sites` names where the defect lives, not everything the culprit touched:
-    the `symbol:<path>#<name>:<kind>` of the function, method or type that is
-    wrong, or `file:<path>` when the file has no symbols, usually the
-    finding's source selector. Never list tests, goldens, docs or wiring the
-    culprit only touched alongside.
-    `severity` is how much the defect matters, on the one scale findings and
-    regression links share; a new link without it is refused. Rate the worst
-    real impact the evidence shows, not the size of the fix, and take the lower
-    level when torn. Choose `unclassified` rather than guess. The scale is the
-    Severity rubric in the installed `orbit` skill's
-    `references/task-fields-review.md`, and the `nature` and `escape` values are
-    the `regression_from` fields in `references/task-fields-relations.md`; use
-    only those values.
+    - `application-code`: Auth/authz, input validation, injection, unsafe deserialization, SSRF, path traversal, and applicable trust boundaries above.
+    - `dependencies`: Manifests, lockfiles, vendored/copied third-party code, and advisory checks (package, version, advisory source).
+    - `secret-handling`: Runtime credential storage, loading, durability-boundary redaction, owner-only modes, ignore rules, and shipped procedures above.
+    - `configuration`: Service, sandbox, CI, deployment, and update/installer provenance and hardening.
+
+    ## Prior confirmed misses (private owner records)
+
+    Inspect private owner records for prior confirmed security misses (closed/open tasks tagged `security`, `security-review`, or `security-miss`, plus the prior `security-review` chore's `security-review-evidence.json` artifact when present). For every confirmed miss, check at the reviewed commit and record in `prior_misses`:
+
+    1. **Checklist change**: confirm the workspace's active security-review checklist or local override covers that miss class (cite the item). If absent, record an explicit gap with a follow-up owner and file a checklist update task.
+    2. **Surviving regression guard**: confirm a new or existing regression test, static guard, or invariant check still exists and protects the boundary at the reviewed commit (cite the test/source selector and check evidence). If missing, weakened, or regressed, file a non-duplicate finding task (or record an explicit gap with a follow-up owner) and do not report `clean`.
+
+    ## Pass and evidence artifact
+
+    1. Pin `source_revision` (`git rev-parse HEAD`) and verify a clean checkout.
+    2. Snapshot open `security-review` tasks and load prior confirmed misses from private owner records.
+    3. Evaluate all five trust boundaries and four review areas with supporting tests or source evidence, explicit gaps, and follow-up owners.
+    4. Verify the checklist change and surviving regression guard for every prior confirmed miss.
+    5. File each actionable, non-duplicate finding via `orbit.task.add` with `{"type":"spawned_from","target":"<this task ID>"}`, read it back with `orbit.task.show`, and verify that exact edge before counting it as delivered.
+    6. Write `.orbit/tmp/security-review-evidence.json` and attach it with `orbit tool run orbit.task.artifact --input '{"action":"put","id":"<this task ID>","source_path":".orbit/tmp/security-review-evidence.json","path":"security-review-evidence.json","model":"<agent-family>"}'` (in a claimed run, return it in `task_artifacts`):
+       ```json
+       {"schema_version":1,"source_revision":"<40-char SHA>","outcome":"<clean|findings_filed|incomplete>","scope":[{"area":"<application-code|dependencies|secret-handling|configuration>","summary":"<what was reviewed>","evidence":["<path/test/command ref>"]}],"boundaries":[{"id":"<boundary-id>","applicable":true,"status":"<verified|finding|gap|not_applicable>","evidence":["<source/test/command ref>"],"gap":null,"follow_up_owner":null,"finding_task_ids":[]}],"prior_misses":[{"miss_ref":"<private owner task ID>","checklist_updated":true,"checklist_evidence":"<checklist ref>","guard_status":"<verified|missing|regressed>","guard_evidence":"<test/source ref>","follow_up_owner":null}],"findings":[{"task_id":"<task ID>","severity":"<severity>","disposition":"<new|duplicate>"}]}
+       ```
+    7. Persist an execution summary naming the reviewed commit, `outcome`, boundary coverage, prior-miss checks, explicit gaps with follow-up owners, and filed or duplicate findings. A clean review (`outcome: "clean"`, zero findings, zero gaps) finishes with status `success` and files no task.
+
+    When a finding is a regression a landed task introduced (squash-merge subjects carry its ID as `[<task-id>]`; confirm with `orbit.task.show`), add `{"type":"regression_from","target":"<culprit task ID>","regression":{"nature":"<nature>","escape":"<escape>","severity":"<severity>","sites":["<defect site selector>"]}}` to its `relations` alongside `spawned_from` and name the culprit commit in its description. In a claimed run, return each culprit task ID in the implementer output's `regression_from` field for the owner to record. Never blame a bystander task. `sites` names the defect-holding `symbol:<path>#<name>:<kind>` (or `file:<path>` when the file has no symbols), never companion tests, goldens, docs, or wiring. Rate `severity`, `nature`, and `escape` using the Severity rubric and `regression_from` values in the installed `orbit` skill's `references/task-fields-review.md` and `references/task-fields-relations.md`; choose `unclassified` rather than guess.
   acceptance_criteria:
-  - Applicable application code, dependencies, secret handling, and configuration were reviewed with evidence from the current workspace.
-  - Existing open tasks were searched and duplicate findings were not filed.
-  - Every actionable finding was filed as a durable Orbit task with reproducible evidence, severity, impact, and a read-back-verified `spawned_from` relation to this review chore alongside any justified `regression_from` relation; narrative-only output is not delivery.
-  - A review with no findings finishes with status `success` and files no task.
+  - The review records the exact 40-character reviewed commit SHA in `security-review-evidence.json` and evaluates `role-and-room-authorization`, `secret-handling-in-shipped-procedures`, `update-provenance`, `command-rendering`, `generated-context-trust`, `application-code`, `dependencies`, `secret-handling`, and `configuration` with supporting tests or source evidence, or an explicit gap and follow-up owner for every applicable guarantee.
+  - Every prior confirmed miss from private owner records is checked at the reviewed commit for both a checklist change and a new or existing surviving regression guard with evidence (or recorded as an explicit gap with follow-up owner), keeping undisclosed details private in owner records.
+  - Existing open and closed tasks were searched and duplicate findings were not filed; every actionable non-duplicate finding was filed as a durable Orbit task with reproducible evidence, context selectors, severity, impact, and a read-back-verified `spawned_from` relation alongside any justified `regression_from` relation.
+  - The attached `security-review-evidence.json` artifact and execution summary distinguish `clean` from `incomplete` coverage; a zero-finding review finishes with `outcome` set to `clean` and files no task only when every applicable guarantee and prior-miss guard has evidence and zero gaps remain, and any unverified boundary or missing guard records `incomplete` with explicit gaps and follow-up owners.
   task_type: chore
   tags:
   - security-review
@@ -66,6 +74,8 @@ template:
   required_tools:
   - orbit.search
   - orbit.task.add
+  - orbit.task.artifact:get
+  - orbit.task.artifact:put
   - orbit.task.list
   - orbit.task.show
   priority: medium
