@@ -12,6 +12,7 @@ pub use query::{
     delivery_attention, delivery_attention_map, newest_delivery_run,
     newest_single_task_delivery_run,
 };
+pub(crate) use query::{delivery_hold, latest_delivery_holds};
 pub use review_gate::LANDING_REVIEW_SETTLE_STEP;
 pub use review_gate::landing_review_gate_facts;
 pub(crate) use stalled_review::StalledReviewDelivery;

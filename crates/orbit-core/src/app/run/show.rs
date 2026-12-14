@@ -36,6 +36,7 @@ pub struct RunDetail {
     pub tag_instructions: RunTagInstructions,
     pub display_steps: RunDisplaySteps,
     pub root_causes: Vec<RunFailureCause>,
+    pub delivery_holds: Vec<Value>,
     pub lock_holders: LockHolders,
     pub drain_summary: Option<DrainLeafSummary>,
     pub catalog_layers: Vec<CatalogReferenceLayer>,
@@ -151,6 +152,7 @@ fn inspect_run(
 
     let display_steps = run_display_steps(&run, || audit.steps);
     let root_causes = collect_failed_leaf_causes(runtime, &run, state.as_ref(), read, warn)?;
+    let delivery_holds = collect_delivery_holds(runtime.stored(), &run, state.as_ref());
     // Who holds the locks a waiting run is blocked on, read live: the run
     // only persists the selectors.
     let lock_holders = waiting_lock_holders(runtime, &run, state.as_ref());
@@ -242,6 +244,7 @@ fn inspect_run(
         tag_instructions,
         display_steps,
         root_causes,
+        delivery_holds,
         lock_holders,
         drain_summary,
         catalog_layers,
@@ -256,6 +259,43 @@ fn inspect_run(
         url,
         binding,
     })))
+}
+
+pub(super) fn collect_delivery_holds(
+    rt: &crate::runtime::Stored,
+    run: &JobRun,
+    state: Option<&PipelineState>,
+) -> Vec<Value> {
+    let mut pending = vec![(run.clone(), state.cloned())];
+    let mut visited = HashSet::new();
+    let mut holds = Vec::new();
+    while let Some((run, state)) = pending.pop() {
+        if !visited.insert(run.run_id.clone()) {
+            continue;
+        }
+        if orbit_types::workflow::DELIVERY_LEAF_JOBS.contains(&run.job_id.as_str()) {
+            if let Some(hold) = crate::app::run::delivery_hold(&run) {
+                holds.push(hold);
+            }
+            continue;
+        }
+        for child in state.iter().flat_map(|state| &state.child_dispatches) {
+            match crate::app::run::show_job_run_observed(rt, &child.child_run_id) {
+                Ok(run) => {
+                    let state =
+                        crate::app::run::read_run_state(rt, &run.run_id).unwrap_or_default();
+                    pending.push((run, state));
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        %error, run_id = %child.child_run_id,
+                        "delivery hold descendant unavailable"
+                    )
+                }
+            }
+        }
+    }
+    holds
 }
 
 /// Activity step ids whose workflow definition invokes an agent. This only

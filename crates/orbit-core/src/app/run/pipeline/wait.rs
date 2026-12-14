@@ -107,6 +107,8 @@ pub struct PipelineWaitEntry {
     pub pipeline: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivery_holds: Vec<Value>,
 }
 
 /// A wait answer with the typed state its public [`PipelineWaitResult`]
@@ -387,6 +389,7 @@ fn collect_pipeline_wait_entries(
                             duration_ms: None,
                             pipeline: None,
                             error: Some("unknown run".to_string()),
+                            delivery_holds: Vec::new(),
                         },
                         failure_code: None,
                     });
@@ -403,11 +406,17 @@ fn collect_pipeline_wait_entries(
             } else {
                 run.state.into()
             };
-            let pipeline = if wait_incomplete {
+            let state = if wait_incomplete {
                 None
             } else {
-                crate::app::run::read_run_state(rt, run_id)?.map(|state| state.pipeline)
+                crate::app::run::read_run_state(rt, run_id)?
             };
+            let delivery_holds = if wait_incomplete {
+                Vec::new()
+            } else {
+                crate::app::run::show::collect_delivery_holds(rt, &run, state.as_ref())
+            };
+            let pipeline = state.map(|state| state.pipeline);
             let failed_step = matches!(
                 run.state,
                 JobRunState::Failed
@@ -438,6 +447,7 @@ fn collect_pipeline_wait_entries(
                     duration_ms: run.duration_ms,
                     pipeline,
                     error,
+                    delivery_holds,
                 },
                 failure_code: failed_step.and_then(JobRunStep::failure_code_with_legacy_markers),
             })

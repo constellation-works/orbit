@@ -216,6 +216,7 @@ fn render_wait(
     doc["duration_ms"] = json!(entry.duration_ms);
     doc["error"] = json!(entry.error);
     doc["pipeline"] = json!(entry.pipeline);
+    doc["delivery_holds"] = json!(entry.delivery_holds);
     let payload = Payload::detail(doc, wait_lines(invoke, entry, wait_timeout).join("\n"));
     if wait_timeout || !entry.status.is_success() {
         return Ok(payload.with_exit_code(1).into());
@@ -253,6 +254,23 @@ fn wait_lines(
     }
     if let Some(error) = &entry.error {
         lines.push(format!("Error: {}", single_line(error)));
+    }
+    for hold in &entry.delivery_holds {
+        let tasks = hold["task_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!(
+            "Delivery held: {} run {} ({})\n  {}\n  {}",
+            tasks,
+            hold["run_id"].as_str().unwrap_or("-"),
+            hold["code"].as_str().unwrap_or("held"),
+            hold["message"].as_str().unwrap_or(""),
+            hold["next"].as_str().unwrap_or("")
+        ));
     }
     lines.push(inspect_line(invoke));
     lines
