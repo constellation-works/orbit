@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_common::text::unicode_lower;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{DecisionRequestState, TaskStatus};
 use std::str::FromStr;
@@ -94,8 +95,10 @@ impl SearchStatusFilters {
 ///
 /// An entry ending in `:*` names a namespace and drops every tag that starts
 /// with the text before the `*`; any other entry drops only that exact tag.
-/// Matching ignores case with Unicode lowercasing, the normalization stored
-/// task tags get.
+/// Matching folds case with `unicode_lower`, the fold friction SQL applies to
+/// stored tags, so task and friction searches drop the same tags. Entries are
+/// folded before a trailing `*` is split off, so the namespace prefix folds the
+/// way the tags it matches do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct ExcludeTags {
     exact: Vec<String>,
@@ -110,7 +113,7 @@ impl ExcludeTags {
     pub(super) fn parse(tags: &[String], excluded: &[String]) -> Result<Self, OrbitError> {
         let mut parsed = Self::default();
         for raw in excluded {
-            let entry = raw.trim().to_lowercase();
+            let entry = unicode_lower(raw.trim());
             if let Some(namespace) = entry.strip_suffix('*') {
                 if namespace.len() < 2 || !namespace.ends_with(':') || namespace.contains('*') {
                     return Err(invalid_exclude_entry(raw));
@@ -123,7 +126,7 @@ impl ExcludeTags {
             }
         }
         for tag in tags {
-            let tag = tag.trim().to_lowercase();
+            let tag = unicode_lower(tag.trim());
             if tag.is_empty() {
                 continue;
             }
@@ -150,15 +153,15 @@ impl ExcludeTags {
 
     /// Whether `tags` holds a tag this filter drops.
     pub(super) fn excludes(&self, tags: &[String]) -> bool {
-        !self.is_empty() && tags.iter().any(|tag| self.matches_tag(&tag.to_lowercase()))
+        !self.is_empty() && tags.iter().any(|tag| self.matches_tag(&unicode_lower(tag)))
     }
 
-    fn matches_tag(&self, lowercase_tag: &str) -> bool {
-        self.exact.iter().any(|exact| exact == lowercase_tag)
+    fn matches_tag(&self, folded_tag: &str) -> bool {
+        self.exact.iter().any(|exact| exact == folded_tag)
             || self
                 .namespaces
                 .iter()
-                .any(|namespace| lowercase_tag.starts_with(namespace.as_str()))
+                .any(|namespace| folded_tag.starts_with(namespace.as_str()))
     }
 }
 
