@@ -43,7 +43,9 @@ Agent sessions read them through the read-only tools `orbit.decision` action
 
 The dashboard's **Why stuck** card links each blocked or held task to the run or
 finding that stopped it, with one-click requeue, settle-merged and
-pilot-admission actions; answer the request as below.
+pilot-admission actions; answer the request as below. When a blocked task's
+delivery history cannot be read, the card says its run evidence is unavailable
+and why, instead of disappearing.
 
 ### Answer requests (operator only)
 

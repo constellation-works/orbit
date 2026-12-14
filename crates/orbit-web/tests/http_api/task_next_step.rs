@@ -7,6 +7,7 @@ use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::blocked_workflow_failure_update;
 use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
 use super::support::{Fixture, error_code, isolated, json_ok};
@@ -180,6 +181,68 @@ fn next_step_press_shows_the_card_and_runs_the_call_once_as_the_operator() {
             assert_eq!(status(&fixture, &id), TaskStatus::Backlog);
             let after: Value = json_ok(operator.get(&format!("/api/tasks/{id}{WS}")));
             assert!(after["why_stuck"].is_null(), "{after}");
+        },
+    );
+}
+
+/// A blocked task with no PR and no linked stage run, whose single-task
+/// delivery history cannot be read, still opens: the detail carries an
+/// identified `why_stuck_error` and no card, so the dashboard can say why.
+#[test]
+fn unreadable_delivery_history_opens_with_an_identified_error() {
+    isolated(
+        "task_next_step::unreadable_delivery_history_opens_with_an_identified_error",
+        || {
+            let fixture = Fixture::new();
+            let id = run_blocked(&fixture, "history cannot be read");
+            let readable = run_blocked(&fixture, "history can be read");
+            fixture.seed_run(
+                "jrun-unreadable-history",
+                "task_pr_pipeline",
+                JobRunState::Held,
+            );
+            let mut run = fixture
+                .runtime
+                .stored()
+                .stores()
+                .jobs()
+                .get_job_run("jrun-unreadable-history")
+                .unwrap()
+                .unwrap();
+            run.input = Some(json!({ "task_ids": [id] }));
+            fixture.save_run(&run);
+            fixture
+                .runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .with_transaction(|tx| {
+                    tx.connection()
+                        .execute(
+                            "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, agent_response_json) VALUES ('ws_http_fixture', 'jrun-unreadable-history', 0, 'activity', 'worktree_setup', 'held', '{')",
+                            [],
+                        )
+                        .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+                    Ok(())
+                })
+                .unwrap();
+            let server = fixture.server(true);
+
+            let detail = json_ok(server.get(&format!("/api/tasks/{id}{WS}")));
+            assert_eq!(detail["status"], "blocked", "{detail}");
+            assert!(detail["why_stuck"].is_null(), "{detail}");
+            assert_eq!(detail["why_stuck_error"]["task_id"], id, "{detail}");
+            assert!(
+                detail["why_stuck_error"]["error"]
+                    .as_str()
+                    .is_some_and(|message| !message.is_empty()),
+                "{detail}"
+            );
+
+            // Another task's detail is unaffected by that history.
+            let other = json_ok(server.get(&format!("/api/tasks/{readable}{WS}")));
+            assert!(other["why_stuck_error"].is_null(), "{other}");
+            assert!(other["why_stuck"]["next_steps"].is_array(), "{other}");
         },
     );
 }
