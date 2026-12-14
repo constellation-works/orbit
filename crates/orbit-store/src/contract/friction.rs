@@ -137,10 +137,12 @@ pub struct IdentifiedFriction {
 pub struct FrictionReadFilter {
     pub page: FrictionListFilter,
     pub applicable_workspace_id: Option<String>,
-    /// Tags a record must carry. Needle and stored tag both take the
-    /// per-character Unicode lowercase before comparison.
+    /// Tags a record must carry. The requested and stored tags both use the
+    /// shared per-character case fold (`unicode_lower`) for comparison, so
+    /// `Σ`, `σ` and `ς` compare equal in friction tag filters.
     pub tags: Vec<String>,
-    /// Tags a record must not carry, matched the same way as `tags`.
+    /// Tags a record must not carry, matched with the same shared case fold
+    /// as `tags`.
     pub exclude_tags: Vec<String>,
     /// Lowercase tag prefixes, each ending in `:`; a record carrying a tag
     /// that starts with one is dropped.
