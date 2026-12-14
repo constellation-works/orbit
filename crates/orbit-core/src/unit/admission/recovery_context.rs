@@ -392,8 +392,14 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
     Ok(updated)
 }
 
-/// The published tip of `branch` on `origin`, or `None` when the branch is
-/// absent there. Runs under the repository Git environment from the startup
+/// The published tip of `branch` on `origin`, or `None` when no head is
+/// confirmed. `None` covers a branch missing from origin, a completed Git
+/// command that exits unsuccessfully (an unreachable origin, for example) and
+/// output without a SHA; `reconcile_task` then returns no update and the
+/// recovery selectors stay. Spawn failures and deadline expiries return `Err`
+/// (`OrbitError::ProcessTimeout` on expiry), which `reconcile_recovery_context`
+/// logs and also keeps the selectors for: a timeout is never read as Git's
+/// answer. Runs under the repository Git environment from the startup
 /// snapshot so transport variables (`GIT_SSH_COMMAND`, proxies, ...) reach
 /// the child; the stripped delivery projection drops them, and a host that
 /// reaches origin through one of them would silently report every
