@@ -37,6 +37,7 @@ pub struct RunDetail {
     pub display_steps: RunDisplaySteps,
     pub root_causes: Vec<RunFailureCause>,
     pub delivery_holds: Vec<Value>,
+    pub delivery_hold_scan_errors: Vec<Value>,
     pub lock_holders: LockHolders,
     pub drain_summary: Option<DrainLeafSummary>,
     pub catalog_layers: Vec<CatalogReferenceLayer>,
@@ -105,9 +106,9 @@ fn inspect_run(
     // An unreadable checkpoint is one section, as on HTTP and MCP. The run
     // record, steps, and provider processes stay readable; failing the whole
     // command hid them behind a store error.
-    let (state, checkpoint_unreadable) =
+    let (state, checkpoint_error) =
         match crate::app::run::read_run_state(runtime.stored(), &run.run_id) {
-            Ok(state) => (state, false),
+            Ok(state) => (state, None),
             Err(error) => {
                 tracing::warn!(
                     target: "orbit.cli.run",
@@ -119,7 +120,7 @@ fn inspect_run(
                     "warning: pipeline checkpoint unreadable for {}; run shown without it: {error}",
                     run.run_id
                 ));
-                (None, true)
+                (None, Some(error.to_string()))
             }
         };
 
@@ -152,7 +153,11 @@ fn inspect_run(
 
     let display_steps = run_display_steps(&run, || audit.steps);
     let root_causes = collect_failed_leaf_causes(runtime, &run, state.as_ref(), read, warn)?;
-    let delivery_holds = collect_delivery_holds(runtime.stored(), &run, state.as_ref());
+    let (delivery_holds, mut delivery_hold_scan_errors) =
+        collect_delivery_holds(runtime.stored(), &run, state.as_ref());
+    if let Some(error) = &checkpoint_error {
+        delivery_hold_scan_errors.push(serde_json::json!({"run_id": run.run_id, "error": error}));
+    }
     // Who holds the locks a waiting run is blocked on, read live: the run
     // only persists the selectors.
     let lock_holders = waiting_lock_holders(runtime, &run, state.as_ref());
@@ -237,7 +242,7 @@ fn inspect_run(
     Ok(ShownRun::Full(Box::new(RunDetail {
         run,
         state,
-        checkpoint_unreadable,
+        checkpoint_unreadable: checkpoint_error.is_some(),
         provider_processes,
         script_executions,
         recovery,
@@ -245,6 +250,7 @@ fn inspect_run(
         display_steps,
         root_causes,
         delivery_holds,
+        delivery_hold_scan_errors,
         lock_holders,
         drain_summary,
         catalog_layers,
@@ -265,7 +271,8 @@ pub(super) fn collect_delivery_holds(
     rt: &crate::runtime::Stored,
     run: &JobRun,
     state: Option<&PipelineState>,
-) -> Vec<Value> {
+) -> (Vec<Value>, Vec<Value>) {
+    let mut errors = Vec::new();
     let mut pending = vec![(run.clone(), state.cloned())];
     let mut visited = HashSet::new();
     let mut holds = Vec::new();
@@ -281,21 +288,24 @@ pub(super) fn collect_delivery_holds(
         }
         for child in state.iter().flat_map(|state| &state.child_dispatches) {
             match crate::app::run::show_job_run_observed(rt, &child.child_run_id) {
-                Ok(run) => {
-                    let state =
-                        crate::app::run::read_run_state(rt, &run.run_id).unwrap_or_default();
-                    pending.push((run, state));
-                }
+                Ok(run) => match crate::app::run::read_run_state(rt, &run.run_id) {
+                    Ok(state) => pending.push((run, state)),
+                    Err(error) => {
+                        errors.push(serde_json::json!({
+                            "run_id": run.run_id, "error": error.to_string()
+                        }));
+                        pending.push((run, None));
+                    }
+                },
                 Err(error) => {
-                    tracing::warn!(
-                        %error, run_id = %child.child_run_id,
-                        "delivery hold descendant unavailable"
-                    )
+                    errors.push(serde_json::json!({
+                        "run_id": child.child_run_id, "error": error.to_string()
+                    }));
                 }
             }
         }
     }
-    holds
+    (holds, errors)
 }
 
 /// Activity step ids whose workflow definition invokes an agent. This only

@@ -231,6 +231,7 @@ fn close_child_wait(
             pipeline: None,
             error: None,
             delivery_holds: Vec::new(),
+            delivery_hold_scan_errors: Vec::new(),
         });
     let (entry, cancelled) = if is_unfinished(&entry.status) && cancels_child_on_timeout(input) {
         stop_unfinished_child(runtime, input, parent_run_id, child_run_id, entry)
