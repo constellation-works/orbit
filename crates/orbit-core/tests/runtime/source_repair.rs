@@ -1,6 +1,8 @@
 //! Cancelled owner-local source recovery through the public tool/runtime carrier.
 #![cfg(unix)]
 
+#[path = "admission_recovery_context.rs"]
+mod admission_recovery_context;
 #[path = "source_repair/admission_write_back.rs"]
 mod admission_write_back;
 #[path = "source_repair/adoption_conflict.rs"]
