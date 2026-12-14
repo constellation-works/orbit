@@ -118,6 +118,12 @@ pub struct PullRequestBlockers {
     /// (`Some(false)` when neither branch protection nor rulesets require any).
     /// `None` means the complete policy could not be read, even if a check reported.
     pub requires_status_checks: Option<bool>,
+    /// Why the base branch's rulesets could not be read (the provider call
+    /// failed or answered unparseably), when that left
+    /// `requires_status_checks` unknown. An outage says nothing about the
+    /// candidate; a policy the forge read but could not interpret leaves
+    /// this `None`.
+    pub policy_read_failure: Option<String>,
 }
 
 /// A base branch's tip and whether every required check passed there.
@@ -1057,6 +1063,7 @@ fn pull_request_blockers_from_json(number: u64, pull: &Value) -> Option<PullRequ
         inconclusive_required_checks,
         unreported_required_checks,
         requires_status_checks,
+        policy_read_failure: None,
     })
 }
 
@@ -1130,16 +1137,19 @@ fn populate_requires_status_checks(
     else {
         return;
     };
-    let Ok(stdout) = task_forge_gh_request(
+    let rules = task_forge_gh_request(
         env,
         orbit_tools::github_cli::branch_protection_rules_request(base_branch),
         repo_root,
         "gh api rules/branches",
-    ) else {
-        return;
-    };
-    let Ok(rules) = orbit_tools::github_cli::parse_gh_json(&stdout, "gh api rules/branches") else {
-        return;
+    )
+    .and_then(|stdout| orbit_tools::github_cli::parse_gh_json(&stdout, "gh api rules/branches"));
+    let rules = match rules {
+        Ok(rules) => rules,
+        Err(error) => {
+            blockers.policy_read_failure = Some(error.to_string());
+            return;
+        }
     };
     let Some(configured) = ruleset_required_contexts(&rules) else {
         return;

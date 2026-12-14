@@ -427,6 +427,14 @@ fn require_green_required_checks(
         )));
     }
     if blockers.requires_status_checks.is_none() {
+        // A ruleset the forge could not be asked about is an outage, not a
+        // finding about the candidate: a verdict-bound read reports it as
+        // itself, while ordinary requeue still fails closed below.
+        if observational && let Some(failure) = &blockers.policy_read_failure {
+            return Err(OrbitError::Execution(format!(
+                "required check policy of pull request #{number} could not be read: {failure}"
+            )));
+        }
         return Err(refuse("required check policy is unreadable"));
     }
     if blockers.passed_required_checks.is_empty() && blockers.requires_status_checks != Some(false)
