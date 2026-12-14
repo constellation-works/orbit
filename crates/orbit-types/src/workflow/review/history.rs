@@ -60,6 +60,16 @@ impl ReviewReportHistory {
         Ok(history)
     }
 
+    /// Revisions recorded for `attempt_id`, oldest first.
+    pub fn for_attempt<'a>(
+        &'a self,
+        attempt_id: &'a str,
+    ) -> impl Iterator<Item = &'a ReviewReportRevision> + 'a {
+        self.revisions
+            .iter()
+            .filter(move |revision| revision.attempt_id == attempt_id)
+    }
+
     /// Append `revision`. Re-recording a revision of the same attempt with
     /// the same bytes changes nothing and returns `false`, so a retried put
     /// after a lost response is idempotent. At the limit the oldest revision
@@ -87,16 +97,6 @@ impl ReviewReportHistory {
         }
         self.revisions.push(revision);
         Ok(true)
-    }
-
-    /// Revisions recorded for `attempt_id`, oldest first.
-    pub fn for_attempt<'a>(
-        &'a self,
-        attempt_id: &'a str,
-    ) -> impl Iterator<Item = &'a ReviewReportRevision> + 'a {
-        self.revisions
-            .iter()
-            .filter(move |revision| revision.attempt_id == attempt_id)
     }
 }
 

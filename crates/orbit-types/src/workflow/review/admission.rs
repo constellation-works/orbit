@@ -111,6 +111,28 @@ pub enum ReviewLayer {
 }
 
 impl ReviewLayer {
+    /// The layer a captured timing is, if it is one before landing.
+    pub fn from_timing(timing: ReviewTiming) -> Option<Self> {
+        match timing {
+            ReviewTiming::BeforePr => Some(ReviewLayer::BeforePr),
+            ReviewTiming::BeforeLanding => Some(ReviewLayer::BeforeLanding),
+            ReviewTiming::None | ReviewTiming::AfterLanding => None,
+        }
+    }
+
+    /// Read the layer a run input requests under [`REVIEW_REQUEST_KEY`]. A
+    /// present value that names no layer is an error, never ignored.
+    pub fn from_run_input(input: &Value) -> Result<Option<Self>, ReviewAdmissionError> {
+        match input.get(REVIEW_REQUEST_KEY) {
+            None | Some(Value::Null) => Ok(None),
+            Some(raw) => serde_json::from_value(raw.clone()).map(Some).map_err(|_| {
+                ReviewAdmissionError::MalformedRequest {
+                    found: raw.to_string(),
+                }
+            }),
+        }
+    }
+
     /// Whether this run-request layer is deprecated but still honoured.
     pub fn is_deprecated(self) -> bool {
         matches!(self, ReviewLayer::BeforePr)
@@ -129,33 +151,11 @@ impl ReviewLayer {
         }
     }
 
-    /// The layer a captured timing is, if it is one before landing.
-    pub fn from_timing(timing: ReviewTiming) -> Option<Self> {
-        match timing {
-            ReviewTiming::BeforePr => Some(ReviewLayer::BeforePr),
-            ReviewTiming::BeforeLanding => Some(ReviewLayer::BeforeLanding),
-            ReviewTiming::None | ReviewTiming::AfterLanding => None,
-        }
-    }
-
     /// The workspace setting that applies this layer, as `key = value`.
     pub fn config_setting(self) -> &'static str {
         match self {
             ReviewLayer::BeforePr => "review.timing = before_pr",
             ReviewLayer::BeforeLanding => "review.timing = before_landing",
-        }
-    }
-
-    /// Read the layer a run input requests under [`REVIEW_REQUEST_KEY`]. A
-    /// present value that names no layer is an error, never ignored.
-    pub fn from_run_input(input: &Value) -> Result<Option<Self>, ReviewAdmissionError> {
-        match input.get(REVIEW_REQUEST_KEY) {
-            None | Some(Value::Null) => Ok(None),
-            Some(raw) => serde_json::from_value(raw.clone()).map(Some).map_err(|_| {
-                ReviewAdmissionError::MalformedRequest {
-                    found: raw.to_string(),
-                }
-            }),
         }
     }
 }

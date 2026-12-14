@@ -48,18 +48,6 @@ pub enum ResidentComment {
 }
 
 impl ResidentComment {
-    /// Recognize the reserved kinds without interpreting ordinary task prose.
-    pub fn is_resident_comment(message: &str) -> bool {
-        serde_json::from_str::<serde_json::Value>(message)
-            .ok()
-            .is_some_and(|value| {
-                matches!(
-                    value.get("kind").and_then(|kind| kind.as_str()),
-                    Some("resident.checkpoint" | "resident.request" | "resident.answer")
-                )
-            })
-    }
-
     /// Parse stored memory, retaining the historical checkpoint notes bound.
     pub fn parse(message: &str) -> Result<Self, ResidentCommentError> {
         let record = Self::decode_resident_comment(message)?;
@@ -99,6 +87,18 @@ impl ResidentComment {
             return Err(invalid_field("record", "record exceeds 64 KiB"));
         }
         serde_json::from_str(message).map_err(|e| invalid(e.to_string()))
+    }
+
+    /// Recognize the reserved kinds without interpreting ordinary task prose.
+    pub fn is_resident_comment(message: &str) -> bool {
+        serde_json::from_str::<serde_json::Value>(message)
+            .ok()
+            .is_some_and(|value| {
+                matches!(
+                    value.get("kind").and_then(|kind| kind.as_str()),
+                    Some("resident.checkpoint" | "resident.request" | "resident.answer")
+                )
+            })
     }
 
     pub fn mandate(&self) -> &str {

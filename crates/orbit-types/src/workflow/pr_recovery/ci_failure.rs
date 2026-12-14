@@ -40,6 +40,10 @@ impl CiFailureClass {
     /// Every class, in display order.
     pub const ALL: [Self; 4] = [Self::Code, Self::Flaky, Self::Infrastructure, Self::Unknown];
 
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|class| class.as_str() == raw)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Code => "code",
@@ -47,10 +51,6 @@ impl CiFailureClass {
             Self::Infrastructure => "infrastructure",
             Self::Unknown => "unknown",
         }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|class| class.as_str() == raw)
     }
 
     /// Only an `unknown` class is upgraded by later evidence; an established

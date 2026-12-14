@@ -73,6 +73,24 @@ pub struct CiRerunPlan {
 }
 
 impl CiRerunPlan {
+    /// The plan a `ci_check_rerun_reserved` entry reserved. Reads the typed
+    /// decision; an entry with no decision was written before it and is read
+    /// from its JSON note. `None` for another event, a foreign decision or an
+    /// unreadable legacy note.
+    pub fn from_reservation_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != CI_RERUN_RESERVED_EVENT {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::CiRerunReserved(plan)) => Some(plan.as_ref().clone()),
+            Some(_) => None,
+            None => entry
+                .note
+                .as_deref()
+                .and_then(|note| serde_json::from_str::<Self>(note).ok()),
+        }
+    }
+
     /// The one-line note people read on the `ci_check_rerun_reserved`
     /// event, at most 200 characters. The complete plan rides on the
     /// entry's [`TaskDecision::CiRerunReserved`].
@@ -117,24 +135,6 @@ impl CiRerunPlan {
         TaskHistoryEntry::new(at, "system", CI_RERUN_RESERVED_EVENT)
             .with_note(Some(self.reservation_note()))
             .with_decision(Some(TaskDecision::CiRerunReserved(Box::new(self.clone()))))
-    }
-
-    /// The plan a `ci_check_rerun_reserved` entry reserved. Reads the typed
-    /// decision; an entry with no decision was written before it and is read
-    /// from its JSON note. `None` for another event, a foreign decision or an
-    /// unreadable legacy note.
-    pub fn from_reservation_entry(entry: &TaskHistoryEntry) -> Option<Self> {
-        if entry.event != CI_RERUN_RESERVED_EVENT {
-            return None;
-        }
-        match &entry.decision {
-            Some(TaskDecision::CiRerunReserved(plan)) => Some(plan.as_ref().clone()),
-            Some(_) => None,
-            None => entry
-                .note
-                .as_deref()
-                .and_then(|note| serde_json::from_str::<Self>(note).ok()),
-        }
     }
 }
 

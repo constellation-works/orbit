@@ -205,21 +205,6 @@ impl ReviewLedger {
         }
     }
 
-    /// Attempts on `candidate` under `task_meaning_digest` since the last
-    /// reset: together they are that candidate's one review.
-    fn review_attempts<'a>(
-        &'a self,
-        candidate: &'a SourceRevision,
-        task_meaning_digest: &'a str,
-    ) -> impl Iterator<Item = &'a ReviewAttempt> + 'a {
-        let reset_through = self.reset_through();
-        self.attempts.iter().filter(move |attempt| {
-            attempt.index > reset_through
-                && attempt.candidate == *candidate
-                && attempt.task_meaning_digest == task_meaning_digest
-        })
-    }
-
     /// Whether `candidate` already had its review: an attempt on it settled
     /// with a reviewer verdict rather than being released unfinished. A
     /// reviewer that exited with only its initial provisional report is
@@ -326,6 +311,21 @@ impl ReviewLedger {
         self.attempts
             .iter()
             .find(|attempt| attempt.state == ReviewAttemptState::Open)
+    }
+
+    /// Attempts on `candidate` under `task_meaning_digest` since the last
+    /// reset: together they are that candidate's one review.
+    fn review_attempts<'a>(
+        &'a self,
+        candidate: &'a SourceRevision,
+        task_meaning_digest: &'a str,
+    ) -> impl Iterator<Item = &'a ReviewAttempt> + 'a {
+        let reset_through = self.reset_through();
+        self.attempts.iter().filter(move |attempt| {
+            attempt.index > reset_through
+                && attempt.candidate == *candidate
+                && attempt.task_meaning_digest == task_meaning_digest
+        })
     }
 }
 
