@@ -421,59 +421,15 @@ fn decision_raise_preflight(
 
     let targets = orbit_mcp::federated::decision_raise_task_targets(&input_val);
     if !targets.is_empty() {
-        let primary_route = match hosts::route_task_id(global_root, &targets[0]) {
-            Ok(route) => route,
-            Err(error)
-                if error.host_registry_code()
-                    == Some(orbit_common::HostRegistryCode::UnknownTaskPrefix) =>
-            {
-                TaskIdRoute::Local
-            }
-            Err(error) => return Err(error),
-        };
+        let primary_route =
+            hosts::decision_raise_route(global_root, &targets, requested_host.as_deref())?
+                .ok_or_else(|| OrbitError::InvalidInput("missing task target".into()))?;
         match primary_route {
             TaskIdRoute::Remote(holder) => {
-                for other in &targets[1..] {
-                    match hosts::route_task_id(global_root, other)? {
-                        TaskIdRoute::Remote(other_holder)
-                            if other_holder.machine_id == holder.machine_id => {}
-                        _ => {
-                            return Err(OrbitError::InvalidInput(format!(
-                                "an act request runs on one host, and its tasks do not all live \
-                                 on '{}'",
-                                holder.name
-                            )));
-                        }
-                    }
-                }
-                if let Some(ref host) = requested_host {
-                    let registry = orbit_registry::hosts::load_host_registry(global_root)?;
-                    match registry.resolve(host)? {
-                        orbit_registry::hosts::ResolvedHost::Entry(entry)
-                            if entry.machine_id == holder.machine_id => {}
-                        _ => {
-                            return Err(OrbitError::InvalidInput(format!(
-                                "task {} is held by host '{}', not '{host}'",
-                                targets[0], holder.name
-                            )));
-                        }
-                    }
-                }
                 check_plugin_remote(&targets[0])?;
                 return deliver(cli, global_root, &holder, None, env);
             }
             TaskIdRoute::Local => {
-                if let Some(ref host) = requested_host {
-                    let registry = orbit_registry::hosts::load_host_registry(global_root)?;
-                    if let orbit_registry::hosts::ResolvedHost::Entry(other) =
-                        registry.resolve(host)?
-                    {
-                        return Err(OrbitError::InvalidInput(format!(
-                            "task {} is held by this machine, not host '{}'",
-                            targets[0], other.name
-                        )));
-                    }
-                }
                 match orbit_cmd::task_owner::resolve_task_owner(global_root, &targets[0]) {
                     Ok(selected) => {
                         set_workspace_value(cli, selected.workspace.id)?;

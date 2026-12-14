@@ -26,9 +26,10 @@ pub use attention::{
 };
 pub use probe::local_host_facts;
 pub use route::{
-    HostWorkspaceRoute, TaskIdRoute, checkout_owned_by_local_host, host_ssh_target,
-    local_mirror_workspace, pull_selector, remote_task_holder, resolve_acts_host_workspace,
-    resolve_host_workspace, route_task_id, routed_client, selector_remote_host, task_prefix_remote,
+    HostWorkspaceRoute, TaskIdRoute, checkout_owned_by_local_host, decision_raise_route,
+    host_ssh_target, local_mirror_workspace, pull_selector, remote_task_holder,
+    resolve_acts_host_workspace, resolve_host_workspace, route_task_id, routed_client,
+    selector_remote_host, task_prefix_remote,
 };
 
 /// Host adapters bound to the invoking command or service.

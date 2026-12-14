@@ -54,6 +54,108 @@ fn route_in(registry: &HostRegistry, task_id: &str) -> Result<TaskIdRoute, Orbit
     }
 }
 
+/// Select the owner of a workspace-less decision raise before delivery.
+/// An unregistered primary keeps the CLI's local fallback.
+pub fn decision_raise_route(
+    global_root: &Path,
+    targets: &[String],
+    requested_host: Option<&str>,
+) -> Result<Option<TaskIdRoute>, OrbitError> {
+    use orbit_mcp::federated::{DecisionOwnerError, decision_raise_owner};
+    let mut primary_local = None;
+    let mut unknown_primary = false;
+    let owner = |task: &str| {
+        // An unknown primary historically falls back to the ambient workspace;
+        // it supplies no owner fact against which later targets can be compared.
+        if unknown_primary {
+            return Ok(TaskIdRoute::Local);
+        }
+        let result = match route_task_id(global_root, task) {
+            Err(error)
+                if error.host_registry_code() == Some(HostRegistryCode::UnknownTaskPrefix)
+                    && primary_local != Some(false) =>
+            {
+                unknown_primary = primary_local.is_none();
+                Ok(TaskIdRoute::Local)
+            }
+            result => result,
+        };
+        if primary_local.is_none() {
+            primary_local = result
+                .as_ref()
+                .ok()
+                .map(|route| matches!(route, TaskIdRoute::Local));
+        }
+        result
+    };
+    let requested = || {
+        requested_host
+            .map(|host| {
+                let registry = load_host_registry(global_root)?;
+                Ok(match registry.resolve(host)? {
+                    ResolvedHost::Local(_) => TaskIdRoute::Local,
+                    ResolvedHost::Entry(entry) => TaskIdRoute::Remote(entry.clone()),
+                })
+            })
+            .transpose()
+    };
+    // Compare machine IDs, not aliases or SSH configuration.
+    let mut routes = Vec::new();
+    let mut owner = owner;
+    let lookup = |task: &str| {
+        let route = owner(task)?;
+        let id = match &route {
+            TaskIdRoute::Local => None,
+            TaskIdRoute::Remote(entry) => Some(entry.machine_id.clone()),
+        };
+        routes.push(route);
+        Ok::<_, OrbitError>(id)
+    };
+    let requested_id = || {
+        requested().map(|route| {
+            route.map(|route| match route {
+                TaskIdRoute::Local => None,
+                TaskIdRoute::Remote(entry) => Some(entry.machine_id),
+            })
+        })
+    };
+    match decision_raise_owner(targets, lookup, requested_id) {
+        Ok(None) => Ok(None),
+        Ok(Some(_)) => Ok(routes.into_iter().next()),
+        Err(DecisionOwnerError::Resolve(error)) => Err(error),
+        Err(DecisionOwnerError::Mixed { .. }) => {
+            let host = match &routes[0] {
+                TaskIdRoute::Local => "this machine",
+                TaskIdRoute::Remote(entry) => &entry.name,
+            };
+            Err(OrbitError::InvalidInput(format!(
+                "an act request runs on one host, and its tasks do not all live on '{host}'"
+            )))
+        }
+        Err(DecisionOwnerError::Requested { .. }) => {
+            let host = requested_host.unwrap_or_default();
+            let message = match &routes[0] {
+                TaskIdRoute::Local => {
+                    let registry = load_host_registry(global_root)?;
+                    let name = match registry.resolve(host)? {
+                        ResolvedHost::Entry(entry) => &entry.name,
+                        ResolvedHost::Local(_) => host,
+                    };
+                    format!(
+                        "task {} is held by this machine, not host '{name}'",
+                        targets[0]
+                    )
+                }
+                TaskIdRoute::Remote(entry) => format!(
+                    "task {} is held by host '{}', not '{host}'",
+                    targets[0], entry.name
+                ),
+            };
+            Err(OrbitError::InvalidInput(message))
+        }
+    }
+}
+
 /// The v1 MCP refusal for an id-only call whose prefix is another host's.
 /// v1 servers do not relay, so the caller is told where the task lives.
 pub fn task_prefix_remote(task_id: &str, holder: &HostEntry) -> OrbitError {
