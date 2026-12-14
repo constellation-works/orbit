@@ -33,7 +33,7 @@ use std::path::Path;
 
 use super::filing::{
     CODE_GROUP_KEY_PREFIX, CODE_KEY_PREFIX, CODE_TITLE_PREFIX, alert_number,
-    append_collection_bounds, field, line_suffix, priority_for_rank, severity_rank,
+    append_collection_bounds, field, priority_for_rank, severity_rank,
 };
 use super::snapshot::UNKNOWN_REPOSITORY;
 use crate::app::task::TaskAddParams;
@@ -54,11 +54,191 @@ const MAX_INLINE_LOCATIONS: usize = 5;
 
 const ARTIFACT_ATTACHMENT_TOOL: &str = "orbit.task.artifact:put";
 
+/// One Code scanning line coordinate, preserving the raw display text,
+/// parsed line number, and numeric JSON sort key independently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AlertLine {
+    /// Numeric JSON `u64` value when present as a JSON number; `0` otherwise.
+    numeric: u64,
+    /// Parsed line number from a JSON number or numeric string.
+    parsed: Option<u64>,
+    /// Trimmed display text as `field` renders it; empty when absent or non-scalar.
+    raw: String,
+}
+
+impl AlertLine {
+    pub(super) fn from_line(line: Option<u64>) -> Self {
+        match line {
+            Some(number) => Self {
+                numeric: number,
+                parsed: Some(number),
+                raw: number.to_string(),
+            },
+            None => Self::absent(),
+        }
+    }
+
+    fn from_value(value: Option<&Value>) -> Self {
+        match value {
+            Some(Value::Number(number)) => {
+                let parsed = number.as_u64();
+                Self {
+                    numeric: parsed.unwrap_or_default(),
+                    parsed,
+                    raw: number.to_string(),
+                }
+            }
+            Some(Value::String(text)) => {
+                let trimmed = text.trim();
+                Self {
+                    numeric: 0,
+                    parsed: trimmed.parse().ok(),
+                    raw: trimmed.to_string(),
+                }
+            }
+            Some(Value::Bool(flag)) => Self {
+                numeric: 0,
+                parsed: None,
+                raw: flag.to_string(),
+            },
+            _ => Self::absent(),
+        }
+    }
+
+    fn absent() -> Self {
+        Self {
+            numeric: 0,
+            parsed: None,
+            raw: String::new(),
+        }
+    }
+
+    pub(super) fn parsed(&self) -> Option<u64> {
+        self.parsed
+    }
+
+    fn numeric(&self) -> u64 {
+        self.numeric
+    }
+
+    fn raw(&self) -> &str {
+        &self.raw
+    }
+}
+
+/// Typed grouping, dedupe and filing view of one Code scanning alert.
+///
+/// Decoded once from a fresh provider snapshot row, projected directly from
+/// persisted [`CodeScanningAlertEvidence`], or constructed directly by the
+/// legacy markdown reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CodeScanningFilingAlert {
+    pub(super) number: u64,
+    pub(super) rule_id: String,
+    pub(super) rule_name: String,
+    pub(super) security_severity: String,
+    pub(super) tool_name: String,
+    pub(super) tool_version: String,
+    pub(super) tool_guid: String,
+    pub(super) message: String,
+    pub(super) git_ref: String,
+    pub(super) commit_sha: String,
+    pub(super) path: String,
+    pub(super) start_line: AlertLine,
+    pub(super) end_line: AlertLine,
+    pub(super) created_at: String,
+    pub(super) updated_at: String,
+    pub(super) html_url: String,
+}
+
+impl CodeScanningFilingAlert {
+    /// Decode one provider snapshot alert row once at the filing boundary.
+    pub(super) fn from_row(alert: &Value) -> Self {
+        Self {
+            number: alert_number(alert),
+            rule_id: field(alert, "rule_id"),
+            rule_name: field(alert, "rule_name"),
+            security_severity: field(alert, "security_severity"),
+            tool_name: field(alert, "tool_name"),
+            tool_version: field(alert, "tool_version"),
+            tool_guid: field(alert, "tool_guid"),
+            message: field(alert, "message"),
+            git_ref: field(alert, "ref"),
+            commit_sha: field(alert, "commit_sha"),
+            path: field(alert, "path"),
+            start_line: AlertLine::from_value(alert.get("start_line")),
+            end_line: AlertLine::from_value(alert.get("end_line")),
+            created_at: field(alert, "created_at"),
+            updated_at: field(alert, "updated_at"),
+            html_url: field(alert, "html_url"),
+        }
+    }
+
+    /// Project persisted typed evidence into the filing view, normalizing an
+    /// empty `tool_guid` through [`display`] so typed and legacy records with
+    /// a missing GUID compute the same cause key.
+    pub(super) fn from_evidence(evidence: &CodeScanningAlertEvidence) -> Self {
+        Self {
+            number: evidence.number,
+            rule_id: evidence.rule_id.trim().to_string(),
+            rule_name: evidence.rule_name.trim().to_string(),
+            security_severity: evidence.security_severity.trim().to_string(),
+            tool_name: evidence.tool_name.trim().to_string(),
+            tool_version: evidence.tool_version.trim().to_string(),
+            tool_guid: display(&evidence.tool_guid).trim().to_string(),
+            message: evidence.message.trim().to_string(),
+            git_ref: evidence.git_ref.trim().to_string(),
+            commit_sha: evidence.commit_sha.trim().to_string(),
+            path: evidence.path.trim().to_string(),
+            start_line: AlertLine::from_line(evidence.start_line),
+            end_line: AlertLine::from_line(evidence.end_line),
+            created_at: evidence.created_at.trim().to_string(),
+            updated_at: evidence.updated_at.trim().to_string(),
+            html_url: evidence.html_url.trim().to_string(),
+        }
+    }
+
+    /// Project this alert into persisted typed creation-history evidence.
+    pub(super) fn to_evidence(&self, repository: &str) -> CodeScanningAlertEvidence {
+        CodeScanningAlertEvidence {
+            repository: repository.to_string(),
+            number: self.number,
+            rule_id: self.rule_id.clone(),
+            rule_name: self.rule_name.clone(),
+            security_severity: self.security_severity.clone(),
+            tool_name: self.tool_name.clone(),
+            tool_version: self.tool_version.clone(),
+            tool_guid: self.tool_guid.clone(),
+            message: self.message.clone(),
+            git_ref: self.git_ref.clone(),
+            commit_sha: self.commit_sha.clone(),
+            path: self.path.clone(),
+            start_line: self.start_line.parsed(),
+            end_line: self.end_line.parsed(),
+            created_at: self.created_at.clone(),
+            updated_at: self.updated_at.clone(),
+            html_url: self.html_url.clone(),
+        }
+    }
+
+    /// Line suffix rendered from raw start/end coordinates, preserving
+    /// non-numeric or unnormalized raw display values.
+    pub(super) fn line_suffix(&self) -> String {
+        let start = self.start_line.raw();
+        let end = self.end_line.raw();
+        match (start.is_empty(), end.is_empty(), start == end) {
+            (true, _, _) => String::new(),
+            (false, true, _) | (false, false, true) => format!(" line {start}"),
+            (false, false, false) => format!(" lines {start}-{end}"),
+        }
+    }
+}
+
 /// A set of Code scanning alerts that the collected evidence says share one
 /// repair.
 pub(super) struct CodeAlertGroup {
     pub(super) cause_key: String,
-    pub(super) alerts: Vec<Value>,
+    pub(super) alerts: Vec<CodeScanningFilingAlert>,
 }
 
 /// An alert of the same cause that an open task already owns.
@@ -86,32 +266,31 @@ pub(super) struct CodeGroupTaskRequest<'a> {
 /// The generated per-alert coverage key. This is the identity the sweep has
 /// always deduplicated on, so a group task carrying it covers exactly the
 /// alerts it lists and nothing else.
-pub(super) fn alert_key(repository: &str, alert: &Value) -> String {
-    digest(&[
-        "code-scanning",
-        repository,
-        &alert_number(alert).to_string(),
-    ])
+pub(super) fn alert_key(repository: &str, alert: &CodeScanningFilingAlert) -> String {
+    digest(&["code-scanning", repository, &alert.number.to_string()])
 }
 
 /// The shared-repair identity: scan provenance, rule, and canonical scanner
 /// message together. Every component must agree for two alerts to group.
-pub(super) fn cause_key(repository: &str, alert: &Value) -> String {
+pub(super) fn cause_key(repository: &str, alert: &CodeScanningFilingAlert) -> String {
     digest(&[
         "code-scanning-cause",
         repository,
-        &field(alert, "tool_name").to_ascii_lowercase(),
-        &field(alert, "tool_guid").to_ascii_lowercase(),
-        &field(alert, "ref"),
-        &field(alert, "rule_id"),
-        &canonical_message(&field(alert, "message")),
+        &alert.tool_name.to_ascii_lowercase(),
+        &alert.tool_guid.to_ascii_lowercase(),
+        &alert.git_ref,
+        &alert.rule_id,
+        &canonical_message(&alert.message),
     ])
 }
 
 /// Partition `alerts` into bounded groups, ordered by their lowest alert
 /// number so a snapshot and its reordering produce the same sequence.
-pub(super) fn group_code_alerts(repository: &str, alerts: Vec<Value>) -> Vec<CodeAlertGroup> {
-    let mut by_cause: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+pub(super) fn group_code_alerts(
+    repository: &str,
+    alerts: Vec<CodeScanningFilingAlert>,
+) -> Vec<CodeAlertGroup> {
+    let mut by_cause: BTreeMap<String, Vec<CodeScanningFilingAlert>> = BTreeMap::new();
     for alert in alerts {
         by_cause
             .entry(cause_key(repository, &alert))
@@ -137,74 +316,23 @@ pub(super) fn group_paths(group: &CodeAlertGroup) -> Vec<String> {
 }
 
 pub(super) fn group_alert_numbers(group: &CodeAlertGroup) -> Vec<u64> {
-    let mut numbers = group.alerts.iter().map(alert_number).collect::<Vec<_>>();
+    let mut numbers = group
+        .alerts
+        .iter()
+        .map(|alert| alert.number)
+        .collect::<Vec<_>>();
     numbers.sort_unstable();
     numbers
-}
-
-/// Parse one provider snapshot alert into typed evidence, once, at the
-/// filing boundary. Every later reader matches on this struct.
-pub(super) fn evidence_from_alert(repository: &str, alert: &Value) -> CodeScanningAlertEvidence {
-    CodeScanningAlertEvidence {
-        repository: repository.to_string(),
-        number: alert_number(alert),
-        rule_id: field(alert, "rule_id"),
-        rule_name: field(alert, "rule_name"),
-        security_severity: field(alert, "security_severity"),
-        tool_name: field(alert, "tool_name"),
-        tool_version: field(alert, "tool_version"),
-        tool_guid: field(alert, "tool_guid"),
-        message: field(alert, "message"),
-        git_ref: field(alert, "ref"),
-        commit_sha: field(alert, "commit_sha"),
-        path: field(alert, "path"),
-        start_line: alert_line(alert, "start_line"),
-        end_line: alert_line(alert, "end_line"),
-        created_at: field(alert, "created_at"),
-        updated_at: field(alert, "updated_at"),
-        html_url: field(alert, "html_url"),
-    }
-}
-
-pub(super) fn alert_line(alert: &Value, key: &str) -> Option<u64> {
-    match alert.get(key) {
-        Some(Value::Number(number)) => number.as_u64(),
-        Some(Value::String(text)) => text.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-/// The alert shape the group builder consumes, rebuilt from typed
-/// evidence so grouping semantics stay exactly as they were.
-pub(super) fn evidence_to_alert(evidence: &CodeScanningAlertEvidence) -> Value {
-    json!({
-        "number": evidence.number,
-        "rule_id": evidence.rule_id,
-        "rule_name": evidence.rule_name,
-        "security_severity": evidence.security_severity,
-        "tool_name": evidence.tool_name,
-        "tool_version": evidence.tool_version,
-        "tool_guid": display(&evidence.tool_guid),
-        "message": evidence.message,
-        "ref": evidence.git_ref,
-        "commit_sha": evidence.commit_sha,
-        "path": evidence.path,
-        "start_line": evidence.start_line,
-        "end_line": evidence.end_line,
-        "created_at": evidence.created_at,
-        "updated_at": evidence.updated_at,
-        "html_url": evidence.html_url,
-    })
 }
 
 pub(super) fn code_group_task_params(request: &CodeGroupTaskRequest<'_>) -> TaskAddParams {
     let repository = request.repository.unwrap_or(UNKNOWN_REPOSITORY);
     let alerts = &request.group.alerts;
-    let rule = field(&alerts[0], "rule_id");
+    let rule = alerts[0].rule_id.as_str();
     // A per-alert (single-alert) task carries its evidence as a typed
     // creation decision; a group task carries its typed group identity.
     let single_evidence = match alerts.as_slice() {
-        [alert] => Some(evidence_from_alert(repository, alert)),
+        [alert] => Some(alert.to_evidence(repository)),
         _ => None,
     };
     let creation_decision = match &single_evidence {
@@ -234,9 +362,9 @@ pub(super) fn code_group_task_params(request: &CodeGroupTaskRequest<'_>) -> Task
         seeded_file_selectors(distinct_paths(&request.group.alerts), request.repo_root);
 
     TaskAddParams {
-        title: group_title(&rule, request.group),
+        title: group_title(rule, request.group),
         description: group_description(request, single_evidence.as_ref()),
-        acceptance_criteria: group_acceptance_criteria(&rule, request.group),
+        acceptance_criteria: group_acceptance_criteria(rule, request.group),
         relations: covering_relations(request.covered_siblings),
         tags,
         required_tools: vec![ARTIFACT_ATTACHMENT_TOOL.to_string()],
@@ -251,7 +379,7 @@ pub(super) fn code_group_task_params(request: &CodeGroupTaskRequest<'_>) -> Task
     }
 }
 
-/// Parse a group into its typed identity, once, at the filing boundary.
+/// Build a group's typed identity from its typed alerts.
 /// Post-fix-scan deferral and rejected-owner suppression match on it; the
 /// shared-cause and ledger prose stay for people and pre-typing readers.
 /// An unnamed repository stays empty here rather than taking the prose's
@@ -262,12 +390,12 @@ fn group_evidence(request: &CodeGroupTaskRequest<'_>) -> CodeScanningGroupEviden
     CodeScanningGroupEvidence {
         git_ref: alerts
             .first()
-            .map(|alert| field(alert, "ref"))
+            .map(|alert| alert.git_ref.clone())
             .unwrap_or_default(),
         cause_key: request.group.cause_key.clone(),
         alerts: alerts
             .iter()
-            .map(|alert| evidence_from_alert(&repository, alert))
+            .map(|alert| alert.to_evidence(&repository))
             .collect(),
         repository,
     }
@@ -275,16 +403,23 @@ fn group_evidence(request: &CodeGroupTaskRequest<'_>) -> CodeScanningGroupEviden
 
 /// Locations of one cause are ordered file by file so a bound-forced split
 /// lands on a file boundary whenever the bounds allow it.
-fn split_within_bounds(cause_key: String, mut alerts: Vec<Value>) -> Vec<CodeAlertGroup> {
-    alerts.sort_by_key(|alert| (field(alert, "path"), start_line(alert), alert_number(alert)));
+fn split_within_bounds(
+    cause_key: String,
+    mut alerts: Vec<CodeScanningFilingAlert>,
+) -> Vec<CodeAlertGroup> {
+    alerts.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then_with(|| start_line(left).cmp(&start_line(right)))
+            .then_with(|| left.number.cmp(&right.number))
+    });
 
     let mut groups = Vec::new();
-    let mut members: Vec<Value> = Vec::new();
+    let mut members: Vec<CodeScanningFilingAlert> = Vec::new();
     let mut paths: BTreeSet<String> = BTreeSet::new();
     for alert in alerts {
-        let path = field(&alert, "path");
         let bound_reached = members.len() >= MAX_GROUP_ALERTS
-            || (paths.len() >= MAX_GROUP_PATHS && !paths.contains(&path));
+            || (paths.len() >= MAX_GROUP_PATHS && !paths.contains(&alert.path));
         if bound_reached {
             groups.push(CodeAlertGroup {
                 cause_key: cause_key.clone(),
@@ -292,7 +427,7 @@ fn split_within_bounds(cause_key: String, mut alerts: Vec<Value>) -> Vec<CodeAle
             });
             paths.clear();
         }
-        paths.insert(path);
+        paths.insert(alert.path.clone());
         members.push(alert);
     }
     if !members.is_empty() {
@@ -308,35 +443,32 @@ fn lowest_alert_number(group: &CodeAlertGroup) -> u64 {
     group
         .alerts
         .iter()
-        .map(alert_number)
+        .map(|alert| alert.number)
         .min()
         .unwrap_or_default()
 }
 
-fn highest_severity_rank(alerts: &[Value]) -> u8 {
+fn highest_severity_rank(alerts: &[CodeScanningFilingAlert]) -> u8 {
     alerts
         .iter()
-        .filter_map(|alert| severity_rank(&field(alert, "security_severity").to_ascii_lowercase()))
+        .filter_map(|alert| severity_rank(&alert.security_severity.to_ascii_lowercase()))
         .max()
         .unwrap_or(1)
 }
 
-fn distinct_paths(alerts: &[Value]) -> Vec<String> {
+fn distinct_paths(alerts: &[CodeScanningFilingAlert]) -> Vec<String> {
     let mut paths = alerts
         .iter()
-        .map(|alert| field(alert, "path"))
-        .filter(|path| !path.is_empty())
+        .filter(|alert| !alert.path.is_empty())
+        .map(|alert| alert.path.clone())
         .collect::<Vec<_>>();
     paths.sort();
     paths.dedup();
     paths
 }
 
-fn start_line(alert: &Value) -> u64 {
-    alert
-        .get("start_line")
-        .and_then(Value::as_u64)
-        .unwrap_or_default()
+fn start_line(alert: &CodeScanningFilingAlert) -> u64 {
+    alert.start_line.numeric()
 }
 
 /// Lowercase the scanner message into a token sequence. Punctuation and
@@ -365,7 +497,7 @@ fn group_title(rule: &str, group: &CodeAlertGroup) -> String {
         _ if count == 1 => format!(
             "Fix {} in {}",
             display(rule),
-            display(&field(&group.alerts[0], "path"))
+            display(&group.alerts[0].path)
         ),
         [path] => format!("Fix {} at {count} locations in {path}", display(rule)),
         paths => format!(
@@ -382,8 +514,8 @@ fn group_acceptance_criteria(rule: &str, group: &CodeAlertGroup) -> Vec<String> 
         format!(
             "Remediate Code scanning rule `{}` at `{}`{} with a real code or configuration fix; do not suppress, dismiss, or exclude the finding.",
             display(rule),
-            display(&field(alert, "path")),
-            line_suffix(alert),
+            display(&alert.path),
+            alert.line_suffix(),
         )
     } else {
         format!(
@@ -404,11 +536,11 @@ fn group_acceptance_criteria(rule: &str, group: &CodeAlertGroup) -> Vec<String> 
     ]
 }
 
-fn inline_locations(alerts: &[Value]) -> String {
+fn inline_locations(alerts: &[CodeScanningFilingAlert]) -> String {
     let mut rendered = alerts
         .iter()
         .take(MAX_INLINE_LOCATIONS)
-        .map(|alert| format!("`{}`{}", display(&field(alert, "path")), line_suffix(alert)))
+        .map(|alert| format!("`{}`{}", display(&alert.path), alert.line_suffix()))
         .collect::<Vec<_>>()
         .join(", ");
     if alerts.len() > MAX_INLINE_LOCATIONS {
@@ -485,20 +617,20 @@ fn evidence_line_suffix(evidence: &CodeScanningAlertEvidence) -> String {
     }
 }
 
-fn append_shared_cause(out: &mut String, repository: &str, alerts: &[Value]) {
+fn append_shared_cause(out: &mut String, repository: &str, alerts: &[CodeScanningFilingAlert]) {
     let lead = &alerts[0];
     let paths = distinct_paths(alerts);
     let severity = severity_name(highest_severity_rank(alerts));
     out.push_str(&format!(
         "## Shared cause\n\n- Repository: `{}`\n- Rule: `{}` ({})\n- Highest open security severity: `{severity}`\n- Tool: `{}` (version `{}`, guid `{}`)\n- Ref: `{}`\n- Message: {}\n- Grouped because: {} alerts across {} report this rule with this message from the same analysis, so the evidence puts them behind one repair. Their line and column offsets differ; the construct to repair does not.\n",
         repository,
-        display(&field(lead, "rule_id")),
-        display(&field(lead, "rule_name")),
-        display(&field(lead, "tool_name")),
-        display(&field(lead, "tool_version")),
-        display(&field(lead, "tool_guid")),
-        display(&field(lead, "ref")),
-        display(&field(lead, "message")),
+        display(&lead.rule_id),
+        display(&lead.rule_name),
+        display(&lead.tool_name),
+        display(&lead.tool_version),
+        display(&lead.tool_guid),
+        display(&lead.git_ref),
+        display(&lead.message),
         alerts.len(),
         match paths.len() {
             0 => "an unreported location".to_string(),
@@ -510,19 +642,19 @@ fn append_shared_cause(out: &mut String, repository: &str, alerts: &[Value]) {
 
 /// One bullet per alert. Rejected-owner matching reads each bullet as that
 /// alert's own number and location, so both stay on this single line.
-fn append_alert_ledger(out: &mut String, alerts: &[Value]) {
+fn append_alert_ledger(out: &mut String, alerts: &[CodeScanningFilingAlert]) {
     out.push_str("\n## Per-alert evidence ledger\n\n");
     for alert in alerts {
         out.push_str(&format!(
             "- **Alert `#{}`** — location `{}`{}; security severity `{}`; analyzed commit `{}`; created `{}`; updated `{}`; alert URL: {}\n",
-            field(alert, "number"),
-            display(&field(alert, "path")),
-            line_suffix(alert),
-            display(&field(alert, "security_severity")),
-            display(&field(alert, "commit_sha")),
-            display(&field(alert, "created_at")),
-            display(&field(alert, "updated_at")),
-            display(&field(alert, "html_url")),
+            alert.number,
+            display(&alert.path),
+            alert.line_suffix(),
+            display(&alert.security_severity),
+            display(&alert.commit_sha),
+            display(&alert.created_at),
+            display(&alert.updated_at),
+            display(&alert.html_url),
         ));
     }
 }

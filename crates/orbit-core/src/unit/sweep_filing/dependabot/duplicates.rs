@@ -18,7 +18,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::code_groups::{alert_key, alert_line};
+use super::code_groups::{CodeScanningFilingAlert, alert_key};
 use super::filing::{
     CODE_KEY_PREFIX, DEPENDABOT_KEY_PREFIX, SECRET_KEY_PREFIX, alert_number, field, line_suffix,
 };
@@ -119,7 +119,7 @@ impl<'a> CodeScanningDeferralChecker<'a> {
         &mut self,
         lookup: &L,
         repository: &str,
-        alert: &Value,
+        alert: &CodeScanningFilingAlert,
     ) -> Result<Option<AwaitingPostFixScan>, OrbitError>
     where
         L: DuplicateTaskLookup + ?Sized,
@@ -127,16 +127,16 @@ impl<'a> CodeScanningDeferralChecker<'a> {
         if repository.trim().is_empty() || repository == "unknown repository" {
             return Ok(None);
         }
-        let number = alert_number(alert);
+        let number = alert.number;
         if number == 0 {
             return Ok(None);
         }
-        let alert_ref = field(alert, "ref");
-        let Some(alert_branch) = branch_name(&alert_ref).map(str::to_owned) else {
+        let alert_ref = alert.git_ref.as_str();
+        let Some(alert_branch) = branch_name(alert_ref).map(str::to_owned) else {
             return Ok(None);
         };
-        let analyzed_sha = field(alert, "commit_sha");
-        if !full_revision(&analyzed_sha) {
+        let analyzed_sha = alert.commit_sha.as_str();
+        if !full_revision(analyzed_sha) {
             return Ok(None);
         }
 
@@ -185,12 +185,12 @@ impl<'a> CodeScanningDeferralChecker<'a> {
             }
             let landed_sha = delivery.landed_sha.clone();
             let covering_revision = entry.covering_revision.clone();
-            if !self.strict_ancestor(&analyzed_sha, &landed_sha) {
+            if !self.strict_ancestor(analyzed_sha, &landed_sha) {
                 continue;
             }
             if let Some(cover) = covering_revision
-                && (cover.eq_ignore_ascii_case(&analyzed_sha)
-                    || self.strict_ancestor(&cover, &analyzed_sha))
+                && (cover.eq_ignore_ascii_case(analyzed_sha)
+                    || self.strict_ancestor(&cover, analyzed_sha))
             {
                 continue;
             }
@@ -198,8 +198,8 @@ impl<'a> CodeScanningDeferralChecker<'a> {
                 key,
                 alert_number: number,
                 repository: repository.to_string(),
-                git_ref: alert_ref,
-                analyzed_sha,
+                git_ref: alert_ref.to_string(),
+                analyzed_sha: analyzed_sha.to_string(),
                 covering_task_id: task.id,
                 landed_sha,
                 disposition,
@@ -269,10 +269,13 @@ pub(super) fn dependabot_duplicate_candidate(
     )
 }
 
-pub(super) fn code_duplicate_candidate(key: &str, alert: &Value) -> DuplicateCandidate {
-    let number = alert_number(alert);
-    let rule = field(alert, "rule_id");
-    let path = field(alert, "path");
+pub(super) fn code_duplicate_candidate(
+    key: &str,
+    alert: &CodeScanningFilingAlert,
+) -> DuplicateCandidate {
+    let number = alert.number;
+    let rule = alert.rule_id.as_str();
+    let path = alert.path.as_str();
     let alert_anchor = format!("alert {number}");
     // Alert number and location are one bullet in a grouped ledger. They are
     // colocated so a rejected group cannot suppress an alert whose location
@@ -284,14 +287,17 @@ pub(super) fn code_duplicate_candidate(key: &str, alert: &Value) -> DuplicateCan
     // still match across the whole task text.
     let colocated = ColocatedAlert::new(
         number,
-        path.as_str(),
-        alert_line(alert, "start_line"),
-        alert_line(alert, "end_line"),
+        path,
+        alert.start_line.parsed(),
+        alert.end_line.parsed(),
     );
     let fields = vec![
         CoverageAnchor::new("alert_number", alert_anchor),
         CoverageAnchor::new("rule", format!("rule {rule}")),
-        CoverageAnchor::new("location", format!("location {path}{}", line_suffix(alert))),
+        CoverageAnchor::new(
+            "location",
+            format!("location {path}{}", alert.line_suffix()),
+        ),
     ];
     DuplicateCandidate::new(
         format!("{CODE_KEY_PREFIX}{key}"),

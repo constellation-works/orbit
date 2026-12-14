@@ -27,7 +27,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use super::filing::field;
+use super::code_groups::CodeScanningFilingAlert;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::runtime::Host;
@@ -91,24 +91,22 @@ impl LocalCodeqlBundle {
     /// `None` when the installed bundle offers the alert's rule, else the
     /// hold to file the group behind. Only CodeQL alerts are checked: other
     /// tools are not confirmed with the local CodeQL procedure.
-    pub(super) fn hold_for(&mut self, alert: &Value) -> Option<BundleHold> {
-        if !field(alert, "tool_name").eq_ignore_ascii_case("codeql") {
+    pub(super) fn hold_for(&mut self, alert: &CodeScanningFilingAlert) -> Option<BundleHold> {
+        if !alert.tool_name.eq_ignore_ascii_case("codeql") {
             return None;
         }
-        let rule_id = field(alert, "rule_id");
-        if rule_id.is_empty() || self.offers(&rule_id) {
+        if alert.rule_id.is_empty() || self.offers(&alert.rule_id) {
             return None;
         }
-        let hosted_version = field(alert, "tool_version");
         Some(BundleHold {
             host: self.host.clone(),
-            hosted_version: if hosted_version.is_empty() {
+            hosted_version: if alert.tool_version.is_empty() {
                 "unknown".to_string()
             } else {
-                hosted_version
+                alert.tool_version.clone()
             },
             local_version: self.version.clone(),
-            rule_id,
+            rule_id: alert.rule_id.clone(),
         })
     }
 
