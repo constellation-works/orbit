@@ -41,7 +41,7 @@ Keep the Cargo workspace version, Claude/Codex/Cursor plugin manifests, `@orbit-
 
 Run `scripts/release/release-breaking-changes.py --range v<prev>..HEAD` first, replacing `<prev>` with the last release version ([RELEASING.md step 1](../../RELEASING.md#1-survey-commits-since-the-last-tag)).
 
-The script reports **minor** when a landed task carries the `breaking-change` tag or the detector finds a breaking signal. Otherwise it reports **patch**. It also drafts Breaking Changes bullets from each task's `Breaking:` execution-summary note ([RELEASING.md breaking records](../../RELEASING.md#the-breaking-change-tag-and-breaking-notes)).
+The script reports **minor** when a landed task carries the `breaking-change` tag or the detector finds a breaking signal. Otherwise it reports **patch**. It also drafts the `### Breaking` section with one line per change in the form `X -> do Y`, from each task's `Breaking:` execution-summary note ([RELEASING.md breaking records](../../RELEASING.md#the-breaking-change-tag-and-breaking-notes)).
 
 The detector flags these mechanical signals:
 
