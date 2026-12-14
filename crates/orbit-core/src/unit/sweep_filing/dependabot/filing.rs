@@ -198,6 +198,7 @@ where
                 task_id,
                 match_kind,
                 evidence,
+                ..
             }) = find_covering_task(
                 &lookup,
                 &dependabot_duplicate_candidate(&key, &package, &manifest_path),
@@ -332,6 +333,7 @@ where
             task_id,
             match_kind,
             evidence,
+            ..
         }) = find_covering_task(&lookup, &code_duplicate_candidate(&key, &alert))
             .map_err(|error| duplicate_lookup_error("code_scanning", &key, &error))?
         {
@@ -459,6 +461,7 @@ where
             task_id,
             match_kind,
             evidence,
+            ..
         }) = find_covering_task(&lookup, &secret_duplicate_candidate(&key, &alert))
             .map_err(|error| duplicate_lookup_error("secret_scanning", &key, &error))?
         {
