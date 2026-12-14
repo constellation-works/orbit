@@ -1007,3 +1007,142 @@ fn a_coinciding_sweep_does_not_skip_when_attention_is_capped() {
     assert_eq!(result["skip_reason"], "unchanged", "{result}");
     fx.stop_run(&run, JobRunState::Success);
 }
+
+/// A held condition the last checkpoint recorded stays in the baseline across a
+/// degraded read, so the next complete read neither wakes the mandate nor
+/// re-delivers it.
+#[test]
+fn a_degraded_read_keeps_held_conditions_in_the_baseline() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_degraded_read_keeps_held_conditions_in_the_baseline",
+    ) {
+        return;
+    }
+    use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
+    use std::sync::Arc;
+
+    let mut fx = fixture();
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let other_global = root.path().join("other-global");
+    let other_repo = root.path().join("other-repo");
+    std::fs::create_dir_all(&other_global).unwrap();
+    std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
+    std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
+    let other_raw =
+        orbit_core::composition::from_roots(&other_global, &other_repo.join(".orbit")).unwrap();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    let other_id = other_raw.base().workspace_id().unwrap();
+    let catalog = Arc::new(super::would_wake::TwoWorkspaces {
+        targets: vec![
+            FederatedWorkspaceTarget {
+                workspace_id: home_id.clone(),
+                name: fx.runtime.base().workspace_label(),
+                repo_root: fx.repo.clone(),
+            },
+            FederatedWorkspaceTarget {
+                workspace_id: other_id.clone(),
+                name: "other".into(),
+                repo_root: other_repo.clone(),
+            },
+        ],
+        runtimes: vec![fx.runtime.clone(), other_raw.clone()],
+    });
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog.clone());
+    let other_runtime = orbit_core::runtime::with_workspace_catalog(other_raw, catalog);
+    let add_other = |title: &str| {
+        task::add_task(
+            &other_runtime,
+            TaskAddParams {
+                title: title.into(),
+                description: "A task in the other covered workspace.".into(),
+                acceptance_criteria: vec!["Done".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    };
+    let held = add_other("Held blocked task");
+    let journaled = add_other("Task with a pending commit");
+
+    let mandate = fx.add_task(TaskAddParams {
+        title: "[orchestration]: multi-ws condition baseline - sol".into(),
+        tags: vec!["resident".into()],
+        ..Default::default()
+    });
+    fx.update_task(
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                json!({
+                    "schema": "resident.mandate/v1",
+                    "goal": "Keep both workspaces moving",
+                    "exit_criteria": ["The operator ends the mandate"],
+                    "workspaces": [home_id, other_id],
+                    "crew": "sol",
+                    "cadence": {"floor_minutes": 5, "heartbeat_minutes": 60}
+                })
+                .to_string(),
+            )],
+            ..Default::default()
+        },
+    );
+    fx.operator_call(
+        "orbit.resident.grant",
+        json!({"task_id": mandate, "add": ["dispatch"], "workspaces": [home_id, other_id]}),
+    );
+    super::would_wake::block_with_final_recovery(
+        &other_runtime,
+        &other_repo,
+        &held,
+        Some(&super::would_wake::escalate_without_options()),
+    );
+
+    // The first cycle sees the held condition and records it in its baseline.
+    let now = Utc::now() + Duration::minutes(11);
+    let run = fx.cycle_run(&mandate, "cond-baseline-1");
+    let brief = fx.begin_cycle(&run, now);
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+    assert_eq!(brief["condition_items_total"], 1, "{brief}");
+    fx.append_history_at(
+        &mandate,
+        "resident_model_launched",
+        brief["cycle"].as_str().unwrap().into(),
+        now,
+    );
+    fx.checkpoint(&brief, &run);
+    fx.finish_cycle(&run);
+
+    // A pending task commit degrades the other workspace's read.
+    let connection = rusqlite::Connection::open(other_global.join("orbit.db")).unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_commit_journal \
+                 (journal_id, workspace_id, task_id, state, intent_json, created_at) \
+             VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
+            rusqlite::params![
+                "condition-baseline-pending",
+                other_id,
+                journaled,
+                Utc::now().to_rfc3339()
+            ],
+        )
+        .unwrap();
+    let run = fx.cycle_run(&mandate, "cond-baseline-2");
+    let skipped = fx.begin_cycle(&run, now + Duration::minutes(61));
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "unchanged", "{skipped}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    // The degraded read is gone: the condition the resident already saw
+    // starts no cycle and is not delivered again.
+    connection
+        .execute("DELETE FROM task_commit_journal", [])
+        .unwrap();
+    let run = fx.cycle_run(&mandate, "cond-baseline-3");
+    let complete = fx.begin_cycle(&run, now + Duration::minutes(122));
+    assert_eq!(complete["cycle_count"], 0, "{complete}");
+    assert_eq!(complete["skip_reason"], "unchanged", "{complete}");
+    fx.stop_run(&run, JobRunState::Success);
+}

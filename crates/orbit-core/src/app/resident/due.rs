@@ -533,17 +533,19 @@ pub(crate) fn resident_due(
                 None
             }
         };
-    let condition_items = qualifying_attention
-        .as_ref()
-        .map(|attention| {
-            super::would_wake::apply_condition_wakes(
-                &attention.items,
-                baseline.as_ref(),
-                now,
-                &mut wake_observation,
-            )
-        })
-        .unwrap_or_default();
+    // A failed read shows no items and cannot clear a condition: it carries
+    // the baseline's held conditions forward like an incomplete one.
+    let condition_items = super::would_wake::apply_condition_wakes(
+        qualifying_attention
+            .as_ref()
+            .map_or(&[][..], |attention| attention.items.as_slice()),
+        qualifying_attention
+            .as_ref()
+            .is_some_and(|attention| attention.complete),
+        baseline.as_ref(),
+        now,
+        &mut wake_observation,
+    );
     let digest = digest_of(&json!(wake_observation.to_legacy()));
 
     let mut reasons = Vec::new();

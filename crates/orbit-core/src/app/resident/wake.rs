@@ -33,7 +33,7 @@ pub(super) enum ResidentWakeItemKey {
 }
 
 impl ResidentWakeItemKey {
-    fn from_legacy(key: String) -> Self {
+    pub(super) fn from_legacy(key: String) -> Self {
         match key.as_str() {
             "mandate" => Self::Mandate,
             "authority" => Self::Authority,
@@ -337,6 +337,25 @@ impl ResidentWakeObservation {
 
     pub(super) fn condition_baseline(&self) -> Option<&BTreeMap<String, String>> {
         self.1.as_ref()
+    }
+
+    /// Every held condition this baseline recorded, as `(legacy key,
+    /// fingerprint)`: the full snapshot when one was stored, else the
+    /// condition items of the capped grant.
+    pub(super) fn condition_entries(&self) -> BTreeMap<String, String> {
+        if let Some(items) = &self.1 {
+            return items.clone();
+        }
+        self.0
+            .iter()
+            .filter_map(|(key, item)| match (key, item) {
+                (
+                    ResidentWakeItemKey::AttentionCondition { .. },
+                    ResidentWakeItem::Opaque(fingerprint),
+                ) => Some((key.to_legacy(), fingerprint.clone())),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The digest of the qualifying attention the last sweep read saw, when
