@@ -474,7 +474,7 @@ fn rejects_a_template_variable_outside_the_allowed_set() {
 #[test]
 fn rejects_a_missing_backend_command() {
     let temp = scratch_example();
-    std::fs::remove_file(temp.path().join("bin/orbit-graph")).expect("remove backend");
+    std::fs::remove_file(temp.path().join("bin/graph-backend")).expect("remove backend");
     let error = load_plugin_dir(temp.path()).unwrap_err();
     assert_eq!(manifest_field(error), "spec.backend.command");
 }
