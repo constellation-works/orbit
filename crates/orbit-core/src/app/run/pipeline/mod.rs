@@ -26,7 +26,7 @@ use orbit_types::workflow::{
 use orbit_types::workflow::{JobV2, run_input_declares_review_reconciliation};
 use orbit_types::workspace::WorkspacePaths;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 #[cfg(not(unix))]
@@ -149,6 +149,85 @@ impl PipelineInvokeResult {
     #[must_use]
     pub const fn submission_state(&self) -> &'static str {
         if self.queued { "queued" } else { "submitted" }
+    }
+
+    /// Project the accepted submission for a surface's wire contract.
+    #[must_use]
+    pub const fn receipt(
+        &self,
+        profile: PipelineSubmissionProfile,
+    ) -> PipelineSubmissionReceipt<'_> {
+        PipelineSubmissionReceipt {
+            invoke: self,
+            state: self.submission_state(),
+            profile,
+        }
+    }
+}
+
+/// Wire profiles for a successful pipeline submission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PipelineSubmissionProfile {
+    /// The native CLI's detached submission fields.
+    Cli,
+    /// The HTTP catalog submission fields, also used by task triage.
+    HttpCatalog,
+    /// Ordinary and resident-default tool submissions.
+    Tool,
+    /// The compact receipt used by replay and the desktop automation envelope.
+    Compact,
+}
+
+/// A surface projection of an accepted pipeline submission.
+#[derive(Debug)]
+pub struct PipelineSubmissionReceipt<'a> {
+    invoke: &'a PipelineInvokeResult,
+    state: &'static str,
+    profile: PipelineSubmissionProfile,
+}
+
+impl PipelineSubmissionReceipt<'_> {
+    /// The submission state as reported at admission.
+    #[must_use]
+    pub const fn state(&self) -> &'static str {
+        self.state
+    }
+
+    /// Render the fields for this profile.
+    #[must_use]
+    pub fn fields(&self) -> Map<String, Value> {
+        use PipelineSubmissionProfile::{Cli, Compact, HttpCatalog, Tool};
+
+        let invoke = self.invoke;
+        let run_id = json!(invoke.run_id);
+        match self.profile {
+            Cli | HttpCatalog => {
+                let mut fields = Map::from_iter([
+                    ("job_id".into(), json!(invoke.job_name)),
+                    ("run_id".into(), run_id),
+                    ("state".into(), json!(self.state)),
+                ]);
+                if self.profile == Cli {
+                    fields.insert("queued".into(), json!(invoke.queued));
+                }
+                fields.insert("submitted_at".into(), json!(invoke.submitted_at));
+                if self.profile == Cli {
+                    fields.insert("waited".into(), json!(false));
+                }
+                fields
+            }
+            Tool => Map::from_iter([
+                ("run_id".into(), run_id),
+                ("job_name".into(), json!(invoke.job_name)),
+                ("submitted_at".into(), json!(invoke.submitted_at)),
+                ("queued".into(), json!(invoke.queued)),
+                ("queue_position".into(), json!(invoke.queue_position)),
+            ]),
+            Compact => Map::from_iter([
+                ("run_id".into(), run_id),
+                ("state".into(), json!(self.state)),
+            ]),
+        }
     }
 }
 

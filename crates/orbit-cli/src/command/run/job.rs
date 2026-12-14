@@ -6,7 +6,7 @@ use orbit_core::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, ResumeSubmissionProfile,
     ResumeSubmissionReceipt, project_job_run,
 };
-use orbit_core::app::run::{PipelineInvokeResult, PipelineWaitEntry};
+use orbit_core::app::run::{PipelineInvokeResult, PipelineSubmissionProfile, PipelineWaitEntry};
 use orbit_types::workflow::JobRun;
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
@@ -182,16 +182,12 @@ impl ExecuteCore for JobRunPipelineWorkerArgs {
 }
 
 fn render_submission(invoke: &PipelineInvokeResult) -> CommandOut {
-    let state = invoke.submission_state();
-    let doc = json!({
-        "job_id": invoke.job_name,
-        "run_id": invoke.run_id,
-        "state": state,
-        "queued": invoke.queued,
-        "submitted_at": invoke.submitted_at,
-        "waited": false,
-    });
-    Ok(Payload::detail(doc, submission_lines(invoke, state).join("\n")).into())
+    let receipt = invoke.receipt(PipelineSubmissionProfile::Cli);
+    Ok(Payload::detail(
+        Value::Object(receipt.fields()),
+        submission_lines(invoke, receipt.state()).join("\n"),
+    )
+    .into())
 }
 
 fn render_resume_submission(
@@ -212,19 +208,14 @@ fn render_wait(
     entry: &PipelineWaitEntry,
     wait_timeout: bool,
 ) -> CommandOut {
-    let doc = json!({
-        "job_id": invoke.job_name,
-        "run_id": invoke.run_id,
-        "state": entry.status,
-        "queued": invoke.queued,
-        "submitted_at": invoke.submitted_at,
-        "waited": true,
-        "wait_timeout": wait_timeout,
-        "finished_at": entry.finished_at,
-        "duration_ms": entry.duration_ms,
-        "error": entry.error,
-        "pipeline": entry.pipeline,
-    });
+    let mut doc = Value::Object(invoke.receipt(PipelineSubmissionProfile::Cli).fields());
+    doc["state"] = json!(entry.status);
+    doc["waited"] = json!(true);
+    doc["wait_timeout"] = json!(wait_timeout);
+    doc["finished_at"] = json!(entry.finished_at);
+    doc["duration_ms"] = json!(entry.duration_ms);
+    doc["error"] = json!(entry.error);
+    doc["pipeline"] = json!(entry.pipeline);
     let payload = Payload::detail(doc, wait_lines(invoke, entry, wait_timeout).join("\n"));
     if wait_timeout || !entry.status.is_success() {
         return Ok(payload.with_exit_code(1).into());

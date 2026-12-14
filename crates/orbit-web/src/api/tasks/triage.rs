@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::governance::authorization::DASHBOARD_JOB_RUN;
 use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::run::EscalationTriageSubmitError;
+use orbit_core::app::run::{EscalationTriageSubmitError, PipelineSubmissionProfile};
 use serde_json::json;
 
 use crate::api::helpers;
@@ -53,14 +53,13 @@ pub(in crate::api) async fn triage_task_action(
     })
     .await;
     match submitted {
-        Ok(Ok(invoke)) => Json(json!({
-            "task_id": task_id,
-            "job_id": invoke.job_name,
-            "run_id": invoke.run_id,
-            "state": if invoke.queued { "queued" } else { "submitted" },
-            "submitted_at": invoke.submitted_at,
-        }))
-        .into_response(),
+        Ok(Ok(invoke)) => {
+            let mut receipt = invoke
+                .receipt(PipelineSubmissionProfile::HttpCatalog)
+                .fields();
+            receipt.shift_insert(0, "task_id".into(), json!(task_id));
+            Json(receipt).into_response()
+        }
         Ok(Err(EscalationTriageSubmitError::Refused(refusal))) => (
             StatusCode::CONFLICT,
             Json(json!({

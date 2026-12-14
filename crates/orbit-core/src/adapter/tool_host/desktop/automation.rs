@@ -12,7 +12,7 @@ use crate::app::routine::{
     FireField, RoutineField, checkout_routine_statuses, edit_checkout_routine_trigger,
     toggle_checkout_routine,
 };
-use crate::app::run::JobCatalogFilter;
+use crate::app::run::{JobCatalogFilter, PipelineSubmissionProfile};
 use crate::runtime::Run;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 
@@ -268,7 +268,7 @@ pub(in crate::adapter::tool_host) fn control(
                 Some("desktop"),
                 trigger,
             )?;
-            json!({"run_id":r.run_id,"state":if r.queued{"queued"}else{"submitted"}})
+            Value::Object(r.receipt(PipelineSubmissionProfile::Compact).fields())
         }
         _ => unreachable!(),
     };
