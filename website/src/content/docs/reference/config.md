@@ -674,11 +674,69 @@ its rules. Host evidence, tag instructions and review-skip tags are written in
 | [Host evidence](#host-evidence) | `[[review.host_evidence]]` declares checks that run on one OS only, so a leaf on another OS owes them. | [Review and completion](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md#owed-host-evidence) |
 | [Tag instructions](#tag-instructions) | `[workflow.tag_instructions.<tag>]` adds a committed file's guidance to every task carrying a tag. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
 | [Review-skip tags](#review-skip-tags) | `[workflow.review_skip_tags.<tag>]` lets a tag skip agent review for changes within its paths. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
-| <a id="delivery-templates"></a>Delivery templates | The `pr`, `commit` and `branch` templates shape what a single-task delivery publishes. | [Pull requests, commits, and branches](https://github.com/constellation-works/orbit/blob/main/docs/config/12-delivery.md) |
+| Delivery templates | Templates shape a single-task pull request title and body, commit subject and body, and delivery branch. | [Delivery templates](#delivery-templates) |
 | <a id="workspace-build-output"></a>Workspace build output | `workflow.validation_env.build_output_env` points your build's output variable at a host-owned directory. | [Workflow validation](https://github.com/constellation-works/orbit/blob/main/docs/config/05-workflow-validation.md#workspace-build-output) |
 | <a id="deprecated-corpus-setting"></a>Corpus mapping | `[workflow.agent_corpus]` still loads, with a deprecation warning, and adds nothing to prompts. | [Workflow configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/03-workflow.md#deprecated-workflowagent_corpus) |
 | <a id="root-override"></a>Root override | The global `--root` option overrides the Orbit root directory. | [Environment variables](https://github.com/constellation-works/orbit/blob/main/docs/config/01-environment.md) |
 | <a id="retired-backend-selection"></a>Backend selection | Agent activities always run through the provider's CLI; the backend setting was removed. | [Crews and crew selection](https://github.com/constellation-works/orbit/blob/main/docs/config/06-crews.md) |
+
+### Delivery templates
+
+Set these advanced keys in `config.toml` to customize a single-task delivery.
+Workspace values override global ones; `orbit config set <key> <value>` writes
+the workspace setting. Unset keys keep Orbit's defaults. Bundles keep Orbit's
+batch title, body, commit and branch formats.
+
+```toml
+[pr]
+title_template = "{{type}}: {{title}} [{{task_id}}]"
+body_template = "repo"
+
+[commit]
+subject_template = "{{type}}: {{title}} [{{task_id}}]"
+body_template = "{{description}}\n\n{{acceptance_criteria}}"
+
+[branch]
+name_template = "{{prefix}}/{{task_id}}-{{hash}}"
+```
+
+`pr.body_template = "repo"` uses the first `pull_request_template.md` found
+in `.github/`, the repository root, then `docs/`, at the delivery's base
+revision. Use a repository-relative path instead to select a different file;
+it must exist at that base and cannot be absolute or contain a backslash (`\`),
+a colon, or a `.` or `..` path component. With no matching repository template, Orbit uses
+its built-in pull request layout.
+
+Text templates are `pr.title_template`, `pr.body_template`, and both
+`commit.*_template` keys. Use `{{name}}` placeholders (spaces inside the braces
+are allowed):
+
+| Placeholder | Value |
+|---|---|
+| `{{task_id}}` | Task ID; also allowed in branch templates. |
+| `{{title}}` | Task title. |
+| `{{type}}` | Task type as `feat`, `fix`, `refactor` or `chore`. |
+| `{{description}}` | Task description. |
+| `{{acceptance_criteria}}` | Acceptance criteria as a Markdown checklist. |
+| `{{execution_summary}}` | Execution summary, when present. |
+| `{{validation}}` | The fixed line `- Not reported`. |
+| `{{freshness}}` | Base and head refs with behind and ahead counts; empty in commits. |
+| `{{task_url}}` | URL from `pr.task_url_template`, or empty when unset. |
+| `{{ext.<system>}}` | Task's external reference ID; empty when the task has none. Also allowed in branch templates. |
+| `{{prefix}}` | Branch prefix, defaulting to `orbit`; branch templates only. |
+| `{{hash}}` | Eight hex characters of the run ID; branch templates only. |
+
+An unknown or misplaced placeholder is rejected at config load. Placeholders in
+a file-backed pull request body are checked when Orbit renders it, and an
+unterminated `{{` is rejected. A commit subject template must include
+`[{{task_id}}]`; if the rendered subject breaks the commit format or exceeds
+72 characters, Orbit warns and uses its built-in subject. A branch template
+must include `{{task_id}}` and `{{hash}}`. Orbit rejects a rendered branch name
+if it is empty, starts with `-`, ends with `.`, contains whitespace or control
+characters, `..`, `@{`, `~`, `^`, `:`, `?`, `*`, `[`, or a backslash, or has an
+empty component, a component starting with `.` or ending in `.lock`.
+
+See [Pull requests, commits, and branches](https://github.com/constellation-works/orbit/blob/main/docs/config/12-delivery.md#delivery-templates-pr-commit-and-branch) for full rendering and validation rules.
 
 ### Host evidence
 
