@@ -174,13 +174,6 @@ kind = "waiver"
 scope = "Released changelog headings keep their original separator"
 
 [[adopt.deviation]]
-rule = "STD-09@8 §R18"
-decision = "docs/design/doc-layout/4_decisions.md"
-kind = "debt"
-scope = "The release heading template still uses an em dash"
-until = "ORB-34412"
-
-[[adopt.deviation]]
 rule = "STD-09@8 §R24"
 decision = "docs/design/doc-layout/4_decisions.md"
 kind = "debt"
