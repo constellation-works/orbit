@@ -53,16 +53,16 @@ STD-09 §R17 asks CI to resolve every relative link and heading anchor in the do
 
 ## Released changelog headings stay as released (STD-09@8 §R18)
 
-**Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34412]
+**Recorded:** 2026-12-09 · [ORB-34409] · **Resolved:** 2026-12-14 · [ORB-34412]
 **Paths:** `CHANGELOG.md`, `RELEASING.md`
 
 ### Context
 
-STD-09 §R18 asks for release headings in the form `## <version> - <YYYY-MM-DD>`. Orbit's headings use an em dash, and RELEASING.md's template writes one.
+STD-09 §R18 asks for release headings in the form `## <version> - <YYYY-MM-DD>`. Orbit's released headings use an em dash, and RELEASING.md's template documented that separator.
 
 ### Decision
 
-Released `## <version> — <date>` headings are frozen history and stay as released. New releases use a plain hyphen once [ORB-34412] changes RELEASING.md's template. The website parser accepts both forms.
+Released `## <version> — <date>` headings are frozen history and stay as released. The RELEASING.md template and future releases use a plain hyphen. The website parser accepts both forms.
 
 ### Consequences
 
@@ -122,6 +122,7 @@ A document need not carry `updated_date`. If it did, every concurrent change to 
 ## Task References
 
 - [ORB-34409]: adopt STD-09 and record these deviations.
-- [ORB-34411], [ORB-34412], [ORB-34413], [ORB-34414]: the debt these deviations carry.
+- [ORB-34412]: change the R18 release heading template while retaining the released-heading waiver.
+- [ORB-34411], [ORB-34413], [ORB-34414]: address the remaining deviations recorded as debt.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

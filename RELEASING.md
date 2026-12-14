@@ -103,8 +103,8 @@ scripts/release/release-breaking-changes.py --range v<prev>..HEAD
 
 The CHANGELOG is a short consumer-facing release note, not a commit log. Non-release task PRs do not edit it. An explicitly authorized release-preparation task compiles the section at release time from the survey.
 
-Add `## <X.Y.Z> — <YYYY-MM-DD>` at the top of `CHANGELOG.md`, with the release's
-UTC calendar date in the heading (for example, `## 0.28.0 — 2026-10-07`), and:
+Add `## <X.Y.Z> - <YYYY-MM-DD>` at the top of `CHANGELOG.md`, with the release's
+UTC calendar date in the heading (for example, `## 0.28.0 - 2026-10-07`), and:
 
 1. `### Breaking`: minor bumps only. List every breaking change, one line each, with the migration in the form `X -> do Y`. Start from the script's draft: each line comes from the task's `Breaking:` note, and a `TODO` placeholder names a task that has none. Rewrite the theme and fill in every placeholder.
 2. `### Highlights`: 3 to 6 user-facing features or behavior changes. If you're unsure whether something is a highlight, it isn't.
