@@ -1529,11 +1529,16 @@ records as `not_run`, so a broader run's covered deferrals hold for the owner
 and the received owed evidence can settle the held review. Failed required
 checks and open findings still block.
 
-One command outside its allowlist refuses the whole hold with a typed reason
-(`command_not_allowed`, `shell_metacharacter`, `argument_not_allowed`) before
-any host gate, so nothing runs and only the refusal's log is attached. The run
-then re-checks that the hold is current, gates on free disk, and runs each
-command at the fetched held commit. CodeQL runs its script directly, without
+The run first re-checks that the hold is current (`fulfil_evidence` compares
+the run's `hold_key` against the task's current hold before `fulfil_hold`
+runs): a stale queued key refuses as `hold_not_current` even with a disallowed
+command and attaches nothing. For a current hold, path and ownership guards
+precede admission, then one command outside its allowlist refuses the whole
+hold with a typed reason (`command_not_allowed`, `shell_metacharacter`,
+`argument_not_allowed`) before any host gate, so nothing runs and only the
+refusal's log is attached. The run then gates on host (Linux platform and
+Bubblewrap namespaces) and free disk, and runs each command at the fetched
+held commit. CodeQL runs its script directly, without
 a shell, in a standalone shallow checkout holding its own Git metadata,
 confined by Bubblewrap. A sandbox test runs through `/bin/sh -c`, which
 admission keeps to plain words, in a detached worktree with the validation
