@@ -424,22 +424,79 @@ reap_guard() {
   fi
 }
 
+# Seconds the parent waits on the completion fifo before it checks whether a
+# launched guard died without signaling. A long guard never times out: while
+# every unfinished guard is alive the parent keeps waiting.
+done_wait_seconds="${ORBIT_GUARD_POOL_WAIT_SECONDS:-30}"
+if [[ ! "$done_wait_seconds" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ci-guardrails: ORBIT_GUARD_POOL_WAIT_SECONDS must be a positive integer: $done_wait_seconds" >&2
+  exit 1
+fi
+
+# Records one finished pool member. Arguments: launch index, status.
+record_finished_guard() {
+  statuses[$1]=$2
+  finished[$1]=1
+  collected=$((collected + 1))
+}
+
+# Reaps the first launched, unfinished guard whose process has exited and
+# returns 0, or returns 1 when every one of them is alive. A member writes its
+# index before it exits, so the caller has already drained the fifo: a dead
+# member here never signaled (killed by a signal, or a failed write).
+reap_unsignaled_guard() {
+  local index status
+  for ((index = 0; index < launched; index++)); do
+    if [[ -n "${finished[$index]}" ]] || kill -0 "${pids[$index]}" 2>/dev/null; then
+      continue
+    fi
+    status=0
+    wait "${pids[$index]}" || status=$?
+    # A member that exits 0 without signaling is still a lost guard.
+    if [[ "$status" -eq 0 ]]; then status=1; fi
+    printf 'ci-guardrails: %s exited without signaling completion (exit %s)\n' \
+      "${names[$index]}" "$status" >>"$guard_logs/${slots[$index]}.err"
+    record_finished_guard "$index" "$status"
+    return 0
+  done
+  return 1
+}
+
 # Blocks until one pool member reports that it has finished, then reaps that
 # pid. The signal is the member's launch index, written just before it exits.
+# The fifo is held read-write, so it never reaches EOF: each wait is bounded,
+# and a timeout looks for members that exited without signaling.
 collect_finished_guard() {
-  local index="" status=0
-  if ! IFS= read -r index <&3; then
-    echo "ci-guardrails: guard pool lost a completion signal" >&2
-    exit 1
-  fi
+  local index="" status=0 read_status
+  while true; do
+    read_status=0
+    IFS= read -r -t "$done_wait_seconds" index <&3 || read_status=$?
+    if [[ "$read_status" -eq 0 ]]; then
+      break
+    elif [[ "$read_status" -le 128 ]]; then
+      echo "ci-guardrails: guard pool lost a completion signal" >&2
+      exit 1
+    fi
+    # Timed out. A member that signaled and exited just now left its index in
+    # the fifo, so take it before judging any dead member lost.
+    read_status=0
+    IFS= read -r -t 1 index <&3 || read_status=$?
+    if [[ "$read_status" -eq 0 ]]; then
+      break
+    elif [[ "$read_status" -le 128 ]]; then
+      echo "ci-guardrails: guard pool lost a completion signal" >&2
+      exit 1
+    fi
+    if reap_unsignaled_guard; then
+      return 0
+    fi
+  done
   if [[ ! "$index" =~ ^[0-9]+$ ]] || ((index >= launched)) || [[ -n "${finished[$index]}" ]]; then
     echo "ci-guardrails: guard pool completion signal is invalid: $index" >&2
     exit 1
   fi
   wait "${pids[$index]}" || status=$?
-  statuses[$index]=$status
-  finished[$index]=1
-  collected=$((collected + 1))
+  record_finished_guard "$index" "$status"
 }
 
 # Prints finished guards in launch order and records the first failure in

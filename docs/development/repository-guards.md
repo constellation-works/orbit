@@ -64,6 +64,8 @@ A mismatch reports the historical revision to fetch. This comparison does not in
 
 The pool admits a new guard whenever any running member finishes. A slow early guard therefore does not keep the slots of guards that have already exited. At most that many guards run at once.
 
+A pool member that exits without reporting completion, such as one killed by a signal, fails the pool instead of hanging it. The parent checks every `ORBIT_GUARD_POOL_WAIT_SECONDS` seconds (30 by default). A launched guard whose process has exited without reporting is reaped, and the failure names the guard and says it exited without signaling completion. Guards that are still running are waited on with no overall time limit.
+
 ### What it prints
 
 Each script's output is captured separately and printed in launch order, with per-script wall times. Every failing script is named before the first failure's exit code is returned.
