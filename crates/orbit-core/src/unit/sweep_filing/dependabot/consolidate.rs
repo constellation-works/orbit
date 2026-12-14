@@ -312,9 +312,9 @@ fn apply_one(
 }
 
 fn replacement_params(consolidation: &Consolidation, repo_root: &std::path::Path) -> TaskAddParams {
-    let snapshot = json!({"repository": {"full_name": consolidation.repository}});
     let mut params = code_group_task_params(&CodeGroupTaskRequest {
-        snapshot: &snapshot,
+        repository: Some(&consolidation.repository),
+        collection_bounds: None,
         group: &consolidation.group,
         covered_siblings: &[],
         repo_root,

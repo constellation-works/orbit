@@ -33,9 +33,9 @@ use std::path::Path;
 
 use super::filing::{
     CODE_GROUP_KEY_PREFIX, CODE_KEY_PREFIX, CODE_TITLE_PREFIX, alert_number,
-    append_collection_bounds, field, line_suffix, priority_for_rank, repository_name,
-    severity_rank,
+    append_collection_bounds, field, line_suffix, priority_for_rank, severity_rank,
 };
+use super::snapshot::UNKNOWN_REPOSITORY;
 use crate::app::task::TaskAddParams;
 use crate::unit::crew_pool::CODE_SCANNING_TAG;
 use crate::unit::sweep_filing::{digest, display, seeded_file_selectors, truncate_chars};
@@ -70,9 +70,11 @@ pub(super) struct CoveredAlert {
 /// Everything the sweep and the consolidation path both need to render one
 /// group task through the same builder.
 pub(super) struct CodeGroupTaskRequest<'a> {
-    /// A snapshot-shaped value: `repository.full_name` names the repository
-    /// and `code_scanning.truncation`, when present, records collection bounds.
-    pub(super) snapshot: &'a Value,
+    /// The repository the alerts belong to, when the evidence names one.
+    pub(super) repository: Option<&'a str>,
+    /// The Code scanning collection bounds. `None` renders no bounds section;
+    /// an explicit `null` collected from the host is rendered as such.
+    pub(super) collection_bounds: Option<&'a Value>,
     pub(super) group: &'a CodeAlertGroup,
     /// Same-cause alerts left out of this task because open work owns them.
     pub(super) covered_siblings: &'a [CoveredAlert],
@@ -196,7 +198,7 @@ pub(super) fn evidence_to_alert(evidence: &CodeScanningAlertEvidence) -> Value {
 }
 
 pub(super) fn code_group_task_params(request: &CodeGroupTaskRequest<'_>) -> TaskAddParams {
-    let repository = repository_name(request.snapshot);
+    let repository = request.repository.unwrap_or(UNKNOWN_REPOSITORY);
     let alerts = &request.group.alerts;
     let rule = field(&alerts[0], "rule_id");
     // A per-alert (single-alert) task carries its evidence as a typed
@@ -255,12 +257,7 @@ pub(super) fn code_group_task_params(request: &CodeGroupTaskRequest<'_>) -> Task
 /// An unnamed repository stays empty here rather than taking the prose's
 /// placeholder.
 fn group_evidence(request: &CodeGroupTaskRequest<'_>) -> CodeScanningGroupEvidence {
-    let repository = request
-        .snapshot
-        .pointer("/repository/full_name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    let repository = request.repository.unwrap_or_default().to_string();
     let alerts = &request.group.alerts;
     CodeScanningGroupEvidence {
         git_ref: alerts
@@ -433,16 +430,17 @@ fn group_description(
     if let Some(evidence) = single_evidence {
         append_single_alert_evidence(&mut out, evidence);
     } else {
-        append_shared_cause(&mut out, request.snapshot, alerts);
+        append_shared_cause(
+            &mut out,
+            request.repository.unwrap_or(UNKNOWN_REPOSITORY),
+            alerts,
+        );
         append_alert_ledger(&mut out, alerts);
     }
 
     append_disposition_contract(&mut out);
     append_covered_siblings(&mut out, request.covered_siblings);
-    append_collection_bounds(
-        &mut out,
-        request.snapshot.pointer("/code_scanning/truncation"),
-    );
+    append_collection_bounds(&mut out, request.collection_bounds);
 
     out.push_str(if alerts.len() == 1 {
         "\nRemediate the identified rule at the affected location without suppressing or dismissing the finding, then run the repository's normal validation.\n"
@@ -487,13 +485,13 @@ fn evidence_line_suffix(evidence: &CodeScanningAlertEvidence) -> String {
     }
 }
 
-fn append_shared_cause(out: &mut String, snapshot: &Value, alerts: &[Value]) {
+fn append_shared_cause(out: &mut String, repository: &str, alerts: &[Value]) {
     let lead = &alerts[0];
     let paths = distinct_paths(alerts);
     let severity = severity_name(highest_severity_rank(alerts));
     out.push_str(&format!(
         "## Shared cause\n\n- Repository: `{}`\n- Rule: `{}` ({})\n- Highest open security severity: `{severity}`\n- Tool: `{}` (version `{}`, guid `{}`)\n- Ref: `{}`\n- Message: {}\n- Grouped because: {} alerts across {} report this rule with this message from the same analysis, so the evidence puts them behind one repair. Their line and column offsets differ; the construct to repair does not.\n",
-        repository_name(snapshot),
+        repository,
         display(&field(lead, "rule_id")),
         display(&field(lead, "rule_name")),
         display(&field(lead, "tool_name")),
