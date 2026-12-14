@@ -1087,7 +1087,15 @@ fn pilots_report_waits_without_scoring_them_and_grade_misses_and_tiers() {
             assert_eq!(strip["owners"]["pilots"], 1, "{strip}");
             assert_eq!(
                 strip["charged"]["pilots"],
-                json!([{"crew": "pilot-a", "crews": ["pilot-a"], "model": "model-a", "reasoning_effort": "unknown", "effort_label": "effort unknown", "label": "model-a @ effort unknown", "problems": 1}]),
+                json!([{
+                    "crew": "pilot-a",
+                    "crews": ["pilot-a"],
+                    "model": "model-a",
+                    "reasoning_effort": "unknown",
+                    "effort_label": "effort unknown",
+                    "label": "model-a @ effort unknown",
+                    "problems": 1
+                }]),
                 "{strip}"
             );
         },
