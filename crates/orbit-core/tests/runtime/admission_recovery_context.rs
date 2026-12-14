@@ -1,173 +1,120 @@
-//! [ORB-36857] The admission recovery reconcile `ls-remote` probe must run
-//! with the repository Git environment from the startup snapshot, not the
-//! stripped delivery projection. A host that reaches origin through
-//! `GIT_SSH_COMMAND` or a proxy used to see every replacement publication
-//! reported as missing, so the recovery context was silently never
-//! reconciled. The probe below is the exact `ls-remote` the reconciliation
-//! issues, run through the same `Base::run_repository_git_within` the fix
-//! routes it through, against a stand-in `git` that fails closed without
-//! the transport variables, the way such a host fails.
+//! Admission must reconcile a replacement publication using the startup Git transport.
 #![cfg(unix)]
 
-use orbit_common::fs::git::GIT_REMOTE_TIMEOUT;
+use orbit_core::app::task;
+use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
+use orbit_engine::{Dispatch, RunLifecycle};
+use orbit_types::task::ContextWideningStep;
+use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::sync::Arc;
 
-use super::dispatch_admission::isolated;
+use super::{Fixture, git};
 
-const PROBE_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+struct OpenPublication;
+
+impl TaskPrForge for OpenPublication {
+    fn open_pull_requests(
+        &self,
+        _: &Path,
+    ) -> Result<Vec<ForgePullRequest>, orbit_common::OrbitError> {
+        Ok(Vec::new()) // The recorded publication is read separately.
+    }
+
+    fn authenticated_login(&self, _: &Path) -> Result<String, orbit_common::OrbitError> {
+        unreachable!()
+    }
+
+    fn close_pull_request(
+        &self,
+        _: &Path,
+        _: u64,
+        _: &str,
+    ) -> Result<(), orbit_common::OrbitError> {
+        unreachable!()
+    }
+}
 
 #[test]
 fn recovery_ls_remote_probe_runs_with_the_repository_git_environment() {
-    if !isolated(
-        "admission_recovery_context::recovery_ls_remote_probe_runs_with_the_repository_git_environment",
+    if !crate::dispatch_admission::isolated(
+        "task_delivery::source_repair::admission_recovery_context::recovery_ls_remote_probe_runs_with_the_repository_git_environment",
     ) {
         return;
     }
 
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let bin = root.path().join("bin");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::create_dir_all(&repo).unwrap();
-    let seen = root.path().join("seen-env");
-    let real_git = find_real_git();
-    // The stand-in records the transport variables every `git` child
-    // inherits, answers the recovery probe's `ls-remote` only when the
-    // transport variables reached it, and delegates everything else to the
-    // real `git` so fixture setup keeps working.
-    std::fs::write(
-        bin.join("git"),
-        format!(
-            "#!/bin/sh\n\
-             printf 'GIT_SSH_COMMAND=%s\\n' \"$GIT_SSH_COMMAND\" >> '{}'\n\
-             printf 'HTTPS_PROXY=%s\\n' \"$HTTPS_PROXY\" >> '{}'\n\
-             printf 'argv=%s\\n' \"$*\" >> '{}'\n\
-             if [ \"$1\" = ls-remote ] && [ \"$2\" = --exit-code ] && [ \"$3\" = origin ]; then\n\
-             case \"$GIT_SSH_COMMAND:$HTTPS_PROXY\" in\n\
-             *fixture-key*|*proxy.invalid*)\n\
-             printf '{PROBE_SHA}\\t%s\\n' \"$4\"\n\
-             exit 0;;\n\
-             esac\n\
-             echo 'fatal: transport unavailable without SSH/proxy configuration' >&2\n\
-             exit 1\n\
-             fi\n\
-             exec '{}' \"$@\"\n",
-            seen.display(),
-            seen.display(),
-            seen.display(),
-            real_git.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut f = Fixture::drained();
+    f.runtime =
+        orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(OpenPublication));
+    // Publish a replacement that retains one recovery-added path but drops another.
+    std::fs::write(f.repo.join("candidate.txt"), "replacement\n").unwrap();
+    std::fs::write(f.repo.join("stale.txt"), "base file\n").unwrap();
+    git(&f.repo, &["add", "candidate.txt"]);
+    git(&f.repo, &["commit", "-qm", "replacement"]);
+    git(&f.repo, &["push", "-q", "origin", &f.branch]);
+    let head = git(&f.repo, &["rev-parse", "HEAD"]);
+    let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    answer["headRefOid"] = json!(head);
+    std::fs::write(&f.answer, serde_json::to_vec(&answer).unwrap()).unwrap();
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .widen_task_context_files(
+            &f.task,
+            &f.source.run_id,
+            ContextWideningStep::Recovery,
+            "step_failure_recovery",
+            &["candidate.txt".into(), "stale.txt".into()],
+        )
+        .unwrap();
 
-    let path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var_os("PATH")
-            .unwrap_or_default()
-            .to_string_lossy()
-    );
-    let ceiling = std::fs::canonicalize(root.path())
-        .unwrap_or_else(|_| root.path().to_path_buf())
-        .to_string_lossy()
-        .into_owned();
-    // `git_command` spawns a bare `git`, so the stand-in must resolve
-    // through the process PATH too, under the process-wide lock.
-    let _env = orbit_common::test_env::scoped([
-        ("PATH", Some(path.as_str())),
-        ("GIT_CEILING_DIRECTORIES", Some(ceiling.as_str())),
-    ]);
-
-    let global = root.path().join("global");
-    let workspace = repo.join(".orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    // The runtime env carries the fixture's transport variables, the way a
-    // host that reaches origin through them holds them at startup.
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .unwrap();
+    let script = f._root.path().join("bin/git");
+    let seen = f._root.path().join("probe-seen");
+    std::fs::write(&script, format!(
+        "#!/bin/sh\nif [ \"$1\" = ls-remote ] && [ \"$2\" = --exit-code ] && [ \"$3\" = origin ]; then\n  printf '%s\\n' \"$GIT_SSH_COMMAND\" > '{}'\n  [ \"$GIT_SSH_COMMAND\" = fixture-transport ] || exit 1\nfi\nexec '{}' \"$@\"\n",
+        seen.display(), real_git.display()
+    )).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let env = orbit_common::Env::from_vars(
-        runtime
+        f.runtime
             .base()
             .env()
             .vars()
-            .filter(|(name, _)| {
-                let name = name.to_string_lossy();
-                name != "PATH" && name != "GIT_SSH_COMMAND" && name != "HTTPS_PROXY"
-            })
+            .filter(|(name, _)| *name != "GIT_SSH_COMMAND")
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .chain([
-                (
-                    std::ffi::OsString::from("PATH"),
-                    std::ffi::OsString::from(&path),
-                ),
-                (
-                    std::ffi::OsString::from("GIT_SSH_COMMAND"),
-                    std::ffi::OsString::from("ssh -i /tmp/fixture-key"),
-                ),
-                (
-                    std::ffi::OsString::from("HTTPS_PROXY"),
-                    std::ffi::OsString::from("http://proxy.invalid"),
-                ),
-            ]),
+            .chain([(
+                std::ffi::OsString::from("GIT_SSH_COMMAND"),
+                std::ffi::OsString::from("fixture-transport"),
+            )]),
     );
-    let runtime = runtime.map_host(|host| host.with_test_env(env));
-
-    // The delivery projection the probe used to run under drops both
-    // transport variables; the repository environment must keep them.
-    let delivery = runtime.base().environment().delivery_environment();
+    f.runtime = f.runtime.map_host(|host| host.with_test_env(env));
     assert!(
-        delivery.var("GIT_SSH_COMMAND").is_none(),
-        "the delivery projection still drops GIT_SSH_COMMAND"
-    );
-    assert!(
-        delivery.var("HTTPS_PROXY").is_none(),
-        "the delivery projection still drops HTTPS_PROXY"
+        f.runtime
+            .base()
+            .environment()
+            .delivery_environment()
+            .var("GIT_SSH_COMMAND")
+            .is_none()
     );
 
-    let remote = runtime
-        .base()
-        .run_repository_git_within(
-            &repo,
-            &[
-                "ls-remote",
-                "--exit-code",
-                "origin",
-                "refs/heads/orbit/fixture-branch",
-            ],
-            GIT_REMOTE_TIMEOUT,
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .run_deterministic(
+            "list_backlog_tasks",
+            &json!({}),
+            &json!({}),
+            orbit_tools::ToolContext::default(),
         )
         .unwrap();
-    assert!(
-        remote.success,
-        "the probe reaches origin once the transport variables are present: {}",
-        remote.stderr
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(
+        task.context_files,
+        ["file:source.txt", "file:candidate.txt"]
     );
     assert_eq!(
-        remote.stdout.split_whitespace().next(),
-        Some(PROBE_SHA),
-        "the probe parses the ls-remote answer"
+        std::fs::read_to_string(seen).unwrap().trim(),
+        "fixture-transport"
     );
-    let seen = std::fs::read_to_string(&seen).unwrap();
-    assert!(
-        seen.contains("GIT_SSH_COMMAND=ssh -i /tmp/fixture-key"),
-        "GIT_SSH_COMMAND reaches the recovery ls-remote child: {seen}"
-    );
-    assert!(
-        seen.contains("HTTPS_PROXY=http://proxy.invalid"),
-        "the proxy reaches the recovery ls-remote child: {seen}"
-    );
-    assert!(
-        seen.contains("argv=ls-remote --exit-code origin refs/heads/orbit/fixture-branch"),
-        "the recorded child is the recovery ls-remote probe: {seen}"
-    );
-}
-
-/// The `git` the fixture delegations fall through to, resolved before the
-/// stand-in goes on `PATH`.
-fn find_real_git() -> std::path::PathBuf {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join("git"))
-        .find(|git| git.is_file())
-        .expect("a real git on PATH")
 }
