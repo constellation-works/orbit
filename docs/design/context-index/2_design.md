@@ -2,7 +2,7 @@
 title: "Context Index — Design"
 owner: claude
 created_date: 2026-11-14
-updated_date: 2026-11-27
+updated_date: 2026-12-13
 last_validated: 2026-11-15
 status: Draft
 feature: context-index
@@ -129,7 +129,7 @@ Why it matters: in one recorded orbit-graph evaluation case, 92 of 98 changed sy
 
 The tokeniser turns text into a set of terms. It is versioned (`tokenizer_version`), and a generation records the version that built it.
 
-1. **Strip** URLs, task ids (`ORB-12345`), hexadecimal runs of seven or more characters, and bare numbers. Code fences and inline code are kept: they hold the identifiers that matter.
+1. **Strip** URLs, task ids (`ORB-NNNNN`), hexadecimal runs of seven or more characters, and bare numbers. Code fences and inline code are kept: they hold the identifiers that matter.
 2. **Split identifiers.** A token containing `_`, `-`, `.`, `/`, `::` or an internal case change is split at those points, and the parts are kept *together with* the joined whole. `context_files` yields `context`, `files` and `context_files`; `widenContextFiles` yields `widen`, `context`, `files` and `widencontextfiles`; `crates/orbit-core/src/app/task/paths.rs` yields `orbit`, `core`, `app`, `task`, `paths` and the directory-free stem. File extensions are dropped.
 3. **Normalise.** Lowercase; fold a trailing plural `s` (`leases` to `lease`). No heavier stemming by default: a Porter stemmer, which `orbit.search` uses through SQLite ([migration.rs](../../../crates/orbit-search/src/lexical/migration.rs)), mangles identifiers, and is one of the swept variants instead (§10.4).
 4. **Drop** terms shorter than two or longer than forty characters, a fixed English stopword list, and **window stopwords**: any term present in more than `max_term_share` of the window's tasks (default 30%). The window rule finds the boilerplate no fixed list knows (`task`, `acceptance`, `orbit`, `crates`, `src`) and adapts to each workspace.
@@ -169,7 +169,7 @@ The export form, for reading and debugging, is the sketch itself: an export oper
 
 ### 4.2 Storage
 
-A generation is one SQLite file with the tables of §4.1 (`postings` keyed by `(term_id, context_id)`, without a rowid), in the plugin's workspace directory beside the history index: `.orbit-graph/context-index.<format>.<generation>.sqlite3`. SQLite is chosen over one JSON document because the plugin backend starts a process per call: a query should read a few dozen term rows, not parse the whole index. *Estimate*: with n = 4,000 tasks, some tens of distinct terms per task and a handful of contexts per task, a generation holds a few million postings and tens of megabytes. Symbol-first labels add leaf rows in proportion to the symbols changed per task. Task 4 of §13 measures the size under each option.
+A generation is one SQLite file with the tables of §4.1 (`postings` keyed by `(term_id, context_id)`, without a rowid), in the plugin's workspace directory beside the history index: `.orbit-graph/context-index.<format>.<generation>.sqlite3`. The root `.gitignore` excludes that directory ([ORB-24948]), after an index database was auto-committed once. SQLite is chosen over one JSON document because the plugin backend starts a process per call: a query should read a few dozen term rows, not parse the whole index. *Estimate*: with n = 4,000 tasks, some tens of distinct terms per task and a handful of contexts per task, a generation holds a few million postings and tens of megabytes. Symbol-first labels add leaf rows in proportion to the symbols changed per task. Task 4 of §13 measures the size under each option.
 
 Publication is atomic: the build writes a temporary file, validates it, renames it into place, then removes generations beyond `retain_generations` (default 2) by exact file-name grammar only. A reader opens the newest complete generation read-only and is never blocked by a build. The index is a derived cache: deleting it loses nothing that the next build does not recreate. It is not replicated between hosts; the owner of a workspace builds and queries its own.
 
@@ -504,7 +504,7 @@ What replay does not measure: the pilot (replay starts after it) and collisions 
 
 ## 12. Concerns & Honest Limitations
 
-- **It may not work.** A throwaway offline measurement, [ORB-24866], now shows task wording predicting files only weakly in this repository: the best word-index variant reached recall@10 0.217, against 0.415 for paths written in the task text, and [ORB-24898] recovered only part of the candidate-pool headroom with an LLM reranker. That measurement was not the plugin evaluation of §10, so gates G1 to G4 are still unread. That is why tasks 2 to 5 of §13 build only what the evaluation needs.
+- **It may not work.** A throwaway offline measurement, [ORB-24866], now shows task wording predicting files only weakly in this repository: the best word-index variant reached recall@10 0.217, against 0.415 for paths written in the task text, and [ORB-24898] recovered only part of the candidate-pool headroom with an LLM reranker. [ORB-24901] then ran a sixth round with Haiku answering recall-first lists, and Daniel stopped it early: merge conflicts sit below about 3% of tasks, so the extra recall was not worth more model spend. None of these measurements is the plugin evaluation of §10, so gates G1 to G4 are still unread. That is why tasks 2 to 5 of §13 build only what the evaluation needs.
 - **Symbol evidence is thin.** In one recorded orbit-graph evaluation case, 92 of 98 changed symbols were added by the delivery and did not exist beforehand. Symbols that exist and are edited repeatedly are the minority, so symbol granularity, the posting weights and the symbol boost may all show no effect. `presence` with `b = 1` is an acceptable outcome, and §10.1 measures the added share over the whole dataset before anything is concluded from one case.
 - **Line counts are a rough measure of change.** A reformatting, a moved block or a renamed variable changes many lines and little meaning, and both line-based weights read it as a large change. A symbol the commit renamed or moved to another file is recorded as one deleted symbol and one added one (§2.4), so at `added_weight` 0 its new name starts with no history. Neither is corrected; `presence` is immune to the first and is the comparison.
 - **The options multiply what is fitted.** Two options and their parameters are chosen on eight weeks of one workspace. G4 keeps a setting only on held-out evidence and returns to the baseline otherwise.
@@ -517,7 +517,7 @@ What replay does not measure: the pilot (replay starts after it) and collisions 
 - **Staleness.** A weekly build at ws_orbit's rate is a quarter-window behind by the end of the week. The evaluation measures the cost; the remedy is cadence, not incremental counts.
 - **Replay has little power and a narrow task mix.** About 25 bug-fix tasks detect only large differences in pass rate, and bug reports name their site more often than feature requests do. The exploration counts are continuous and paired, which helps, but a null result there is weak evidence.
 - **The plugin is not installed anywhere this was checked**, and its manifest still names an Orbit tool that has since been folded into `orbit.task.show`. Bringing the plugin up to date is the first build task (§13, task 1).
-- **Doc layout.** This folder has an overview and a design, as the task asked, and puts the build order, Daniel's decisions and the open questions after this section (§14.1 holds the decisions until the folder gains the convention's `4_decisions.md`). §15 holds the one deferred idea until the folder gains `3_vision.md`, which is added when the feature has more for it than that.
+- **Doc layout.** This folder has an overview, a design and a decisions doc ([4_decisions.md](./4_decisions.md)), which holds no entry yet. The build order, Daniel's decisions and the open questions follow this section (§13 and §14). §15 holds the one deferred idea until the folder gains `3_vision.md`, which is added when the feature has more for it than that.
 
 ## 13. Build order
 
@@ -654,6 +654,8 @@ The first version's evaluation (§10). Daniel's instruction is to see how the si
 - [ORB-24867] — corrected the remainder length to derive from `named_symbol_covered_lines` in the extended history index (§1.1, §2.4, §5.4, §6, §13)
 - [ORB-24866] — measured the word index offline in throwaway scripts, finding it weak against paths written in the task text (§12)
 - [ORB-24898] — trialled an LLM reranker over the [ORB-24866] candidate pool (§12)
+- [ORB-24901] — ran a sixth measurement round with Haiku recall-first lists, which Daniel stopped early (§12)
+- [ORB-24948] — added the root `.gitignore` entry for the `.orbit-graph/` index directory (§4.2)
 - [ORB-24839] — designed the eval-harness plugin and its replay job, which §11 uses and extends with selector conditions
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

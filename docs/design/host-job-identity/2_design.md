@@ -14,7 +14,7 @@ related_features: [fleet-notices, granted-tools]
 
 # Host Job Identity — Design
 
-This proposal covers a local job calling the Orbit owner on the same Linux host. The scribe relay is the first consumer. It needs `orbit notice post` for an outage and `orbit notice close` for recovery. The relay currently asks for a global incident and runs under the owner account, so the design preserves the incident's visibility and requires moving the unit to a dedicated service account.
+This proposal, the deliverable of [ORB-33904], covers a local job calling the Orbit owner on the same Linux host. The scribe relay is the first consumer. It needs `orbit notice post` for an outage and `orbit notice close` for recovery. Those calls are refused as `capability_denied` ([ORB-33887]) because the operation requires an agent, operator or runner capability and the unidentified caller holds none. The relay currently asks for a global incident and runs under the owner account, so the design preserves the incident's visibility and requires moving the unit to a dedicated service account.
 
 ## 1. Host grants
 
@@ -69,6 +69,6 @@ Exercise requests from an unmapped UID, forged environment and body fields, a re
 ## Task References
 
 - ORB-33904 commissioned the design and named the relay as the first consumer.
-- ORB-33887 recorded the scribe relay's notice refusal in the constellation workspace.
+- ORB-33887 filed the bug that the relay's notice post and close were denied as an unidentified caller.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
