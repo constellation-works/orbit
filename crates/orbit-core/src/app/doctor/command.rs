@@ -71,6 +71,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     })
     .slow(),
     DoctorProbe::one("review", |probe| doctor_check_review(probe.runtime)),
+    DoctorProbe::one("council", |probe| doctor_check_council(probe.runtime)),
     DoctorProbe::one("forge-remote", |probe| {
         doctor_check_forge_remote(probe.runtime.base())
     }),

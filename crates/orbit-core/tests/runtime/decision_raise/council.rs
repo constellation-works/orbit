@@ -1678,4 +1678,59 @@ crate::scenario_table!(
     an_effort_qualified_crew_is_seated_under_its_base_crew,
     an_effort_the_workspace_crew_cannot_run_is_never_seated,
     a_raiser_on_one_effort_of_a_crew_sits_out_for_the_family,
+    doctor_checks_each_council_member_for_inspection,
 );
+
+fn doctor_checks_each_council_member_for_inspection() {
+    use orbit_core::app::doctor::{WorkspaceDoctorStatus, doctor_report_probes};
+    let council = Council::bare("");
+    let row = || {
+        let probe = doctor_report_probes()
+            .find(|probe| probe.name == "council")
+            .unwrap();
+        probe
+            .run(
+                &council.fx.runtime,
+                &orbit_common::Env::capture(),
+                false,
+                &crate::attention_host_health::NoHost,
+            )
+            .remove(0)
+    };
+    std::fs::write(
+        council.fx.global.join("config.toml"),
+        format!("{CREWS}\n[acts]\ncouncil = [\"sol\", \"gem\"]\n"),
+    )
+    .unwrap();
+    let warning = row();
+    assert_eq!(warning.status, WorkspaceDoctorStatus::Warning);
+    let json = orbit_core::app::doctor::doctor_row_json(&warning);
+    assert_eq!(json["check"], "council");
+    assert_eq!(json["status"], "warning");
+    assert!(json["remediation"].is_string());
+    assert!(
+        warning.message.contains("`gem`")
+            && warning.message.contains("`gemini`")
+            && warning.message.contains("`inspection_args`"),
+        "{warning:?}"
+    );
+    assert!(!warning.message.contains("`sol`"), "{warning:?}");
+    council.declare_inspection();
+    assert_eq!(row().status, WorkspaceDoctorStatus::Ok);
+    std::fs::write(council.fx.global.join("config.toml"), CREWS).unwrap();
+    assert_eq!(row().status, WorkspaceDoctorStatus::Skipped);
+    let disabled = CREWS.replace("[crews.opus]\n", "[crews.opus]\nenabled = false\n");
+    std::fs::write(
+        council.fx.global.join("config.toml"),
+        format!("{disabled}\n[acts]\ncouncil = [\"opus@high\"]\n"),
+    )
+    .unwrap();
+    let warning = row();
+    assert_eq!(warning.status, WorkspaceDoctorStatus::Warning);
+    assert!(
+        warning
+            .message
+            .contains(&orbit_config::disabled_crew_message("opus")),
+        "{warning:?}"
+    );
+}
