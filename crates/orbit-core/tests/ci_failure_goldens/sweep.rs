@@ -2945,3 +2945,57 @@ fn large_set_material_coverage_ignores_unrelated_expired_done_task_with_unreadab
         json!(recent_done_id)
     );
 }
+
+/// A repeated sweep hands its reused proposed owner to a pilot, unless the
+/// owner already carries a no-diff tag: its result lies outside the
+/// repository, so the pilot job would only skip it.
+#[test]
+fn reused_owner_tagged_no_diff_is_not_a_pilot_candidate() {
+    if !super::isolated("sweep::reused_owner_tagged_no_diff_is_not_a_pilot_candidate") {
+        return;
+    }
+    let (_root, runtime, commits) = super::operator_commits("", 1);
+    let failure = crafted_job_run(
+        &commits[0],
+        9_500,
+        "thread 'exempt_test' panicked at src/lib.rs:5:1:\nbroke\n",
+    );
+    let first = super::file(&runtime, vec![failure.clone()]);
+    assert_eq!(first["filed_count"], json!(1), "{first:#}");
+    assert_eq!(first["pilot_candidate_count"], json!(1), "{first:#}");
+    let owner = first["filed"][0]["task_id"].as_str().unwrap().to_string();
+
+    let reused = super::file(&runtime, vec![failure.clone()]);
+    assert_eq!(reused["filed_count"], json!(0), "{reused:#}");
+    assert_eq!(reused["pilot_candidate_count"], json!(1), "{reused:#}");
+    assert_eq!(reused["pilot_candidates"][0]["task_id"], json!(owner));
+
+    for tag in ["no-diff-expected", "no-diff-needed"] {
+        let mut tags = task::get_task(runtime.stored(), &owner).unwrap().tags;
+        tags.retain(|existing| !existing.starts_with("no-diff-"));
+        tags.push(tag.to_string());
+        task::update_task_as_human(
+            &runtime,
+            &owner,
+            task::TaskUpdateParams {
+                tags: Some(tags),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
+        let exempt = super::file(&runtime, vec![failure.clone()]);
+        assert_eq!(exempt["filed_count"], json!(0), "{tag}: {exempt:#}");
+        assert_eq!(
+            exempt["pilot_candidate_count"],
+            json!(0),
+            "{tag}: {exempt:#}"
+        );
+        assert_eq!(exempt["pilot_candidates"], json!([]), "{tag}: {exempt:#}");
+        assert_eq!(
+            exempt["skipped_existing"][0]["task_id"],
+            json!(owner),
+            "{tag}: the owner is still reused: {exempt:#}"
+        );
+    }
+}

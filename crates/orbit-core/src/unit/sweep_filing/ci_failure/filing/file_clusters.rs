@@ -221,6 +221,7 @@ where
                 let expected_key_tag =
                     format!("{CI_FAILURE_KEY_TAG_PREFIX}{}", cluster.failure_key);
                 if existing.status == TaskStatus::Proposed
+                    && !crate::app::task::pilot::is_no_diff_task(&existing.tags)
                     && existing.tags.iter().any(|tag| tag == CI_FAILURE_TAG)
                     && existing.tags.iter().any(|tag| tag == &expected_key_tag)
                     && pilot_candidate_ids.insert(task_id.clone())
