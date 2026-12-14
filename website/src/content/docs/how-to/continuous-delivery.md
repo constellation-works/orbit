@@ -208,8 +208,12 @@ orbit run auto --for 4h --approve-proposed
 
 While the window is open, the drain pilots and approves `proposed` tasks,
 including tasks filed after it starts. A task qualifies when it has
-`context_files` and an assessed complexity, or the `no-diff-expected` tag, and
-its pilot reports no duplicate, already-landed, conflict, or warning finding.
+`context_files` and an assessed complexity, and its pilot reports no
+duplicate, already-landed, conflict, or warning finding. A proposal already
+carrying `no-diff-expected` or `no-diff-needed` does not qualify: it stays
+`proposed` with no pilot, no hold, and no warning. A task the approving pilot
+itself tags `no-diff-expected` during its assessment still completes that
+approval.
 
 - Tasks tagged `no-auto-approve` or `no-drain` stay `proposed` until a human
   approves them.
