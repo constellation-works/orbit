@@ -502,6 +502,7 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
             "docs/design/auto-tasks/1_overview.md": self.core_dependents,
             "docs/development/qa.md": ["orbit-cli"],
             "docs/config/01-environment.md": ["orbit-cli"],
+            "website/src/content/docs/reference/resident-mandates.md": self.core_dependents,
             "plugin/skills/orbit-setup/references/auto-tasks-authoring.md": self.core_dependents,
             "crates/orbit-core/assets/skills/orbit/SKILL.md": self.core_dependents,
             "plugin/skills/orbit-orchestrate/references/run-debugging-delivery-holds.md": sorted([*self.core_dependents, "orbit-types"]),

@@ -273,7 +273,7 @@ Cargo metadata cannot see a test reading files from another crate or from the re
 | `crates/orbit-web/assets/dashboard/vendor` | `orbit-mcp` (compiles in vendored dashboard scripts without depending on `orbit-web`) |
 | `crates/orbit-engine/tests/engine/pr_landing/fixtures/base-refresh-forge.sh`, `crates/orbit-tools/tests/fixtures/plugins`, `crates/orbit-agent/tests/provider_invocation/fixtures` | `orbit-core`, `orbit-cli`, and `orbit-engine` respectively |
 | `.github/workflows/{ci,ci-macos,website-check,codeql}.yml`, `scripts/build-budget.py`, `scripts/ci-await-jobs.py`, `scripts/release/release-readiness-adapter.py`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml` | `orbit-engine` |
-| `scripts/ci/ci-test-affected.py`, `scripts/qa/test-qa-full-sweep.py`, `scripts/release/check_npm_package.py`, `docs/design/auto-tasks/1_overview.md`, `docs/README.md` | `orbit-core` |
+| `scripts/ci/ci-test-affected.py`, `scripts/qa/test-qa-full-sweep.py`, `scripts/release/check_npm_package.py`, `docs/design/auto-tasks/1_overview.md`, `docs/README.md`, `website/src/content/docs/reference/resident-mandates.md` | `orbit-core` |
 | `docs/config/01-environment.md`, `docs/development/qa.md`, `website/src/content/docs/reference/config.md`, `plugin/hooks/`, `server.json` | `orbit-cli` |
 | Guard baselines/allowlists (listed below), `scripts/qa/qa-full-sweep-inventory.json`, `plugin/evals/`, and the `scripts/ux-rules/` files above | None (`()`; runs `ALWAYS_RUN` alone) |
 
