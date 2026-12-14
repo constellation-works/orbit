@@ -119,6 +119,9 @@ impl ClaimHolders {
             .filter(|claim| claim.task_id == task.id || !no_diff_holder(&claim.task_id))
             .peekable();
         claims.peek()?;
+        if is_no_diff_expected(&task.tags) {
+            return self.by_task.get(&task.id).map(|claim| (claim, Vec::new()));
+        }
         let footprint = task
             .context_files
             .iter()

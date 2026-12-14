@@ -1,4 +1,4 @@
-//! A no-diff grant checks persistent holders while retaining no files.
+//! A no-diff grant respects explicit reservations while retaining no files.
 
 use orbit_core::app::task;
 use orbit_engine::HostEnvironment;
@@ -62,19 +62,9 @@ fn no_diff_grants_check_frozen_claims_after_reservation_expiry() {
         }
     };
     for pipeline in [false, true] {
-        let refused = grant(pipeline);
-        assert_eq!(refused["reserved"], false, "{refused}");
-        assert!(refused["reservation_id"].is_null());
-        assert!(
-            refused["conflicts"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|conflict| {
-                    conflict["file"] == "file:shared.txt" && conflict["held_by_id"] == holder.id
-                }),
-            "the expired reservation leaves its frozen footprint protected: {refused}"
-        );
+        let granted = grant(pipeline);
+        assert_eq!(granted["reserved"], true, "{granted}");
+        assert_eq!(granted["reserved_files"], json!([]));
     }
     claim.phase = ExecutionClaimPhase::Revoked;
     connection

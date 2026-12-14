@@ -437,8 +437,8 @@ fn list_backlog_tasks_impl(
             tasks.push(task);
         }
         // [ORB-23894] Nor may an override start a task the work-start guard
-        // would refuse for an execution claim over its whole context, no-diff
-        // work included. Known no-diff claim holders lock nothing for other
+        // would refuse for an execution claim over its whole context.
+        // Known no-diff claim holders lock nothing for other
         // tasks; missing metadata does not exempt a frozen claim footprint.
         let holders = ClaimHolders::from_claims(&live_claims);
         let no_diff_holders = if live_claims.is_empty() || tasks.is_empty() {

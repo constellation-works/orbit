@@ -7,6 +7,47 @@ use orbit_store::contract::{
 use super::*;
 
 #[test]
+fn no_diff_and_writer_admission_are_symmetric() {
+    if !isolated("dispatch_admission::follower_claims::no_diff_and_writer_admission_are_symmetric")
+    {
+        return;
+    }
+    for (holder_tags, candidate_tags, expected) in [
+        (&[][..], &["no-diff-expected"][..], true),
+        (&["no-diff-expected"][..], &[][..], true),
+        (&[][..], &[][..], false),
+    ] {
+        let (_root, runtime, repo) = runtime();
+        write_files(&repo, &["shared.rs"]);
+        seed(
+            &runtime,
+            Seed::named("holder")
+                .status(TaskStatus::InProgress)
+                .tags(holder_tags)
+                .files(&["shared.rs"]),
+        );
+        let candidate = seed(
+            &runtime,
+            Seed::named("candidate")
+                .tags(candidate_tags)
+                .files(&["shared.rs"]),
+        );
+        let listing = list_backlog_tasks(&runtime, json!({}));
+        assert_eq!(
+            admitted(&listing).contains(&candidate.id),
+            expected,
+            "{listing:#}"
+        );
+        let readiness = default_readiness(&runtime);
+        assert_eq!(
+            readiness_task(&readiness, &candidate.id)["eligible"],
+            expected,
+            "{readiness:#}"
+        );
+    }
+}
+
+#[test]
 fn follower_claim_holds_admission_and_readiness_until_released() {
     if !isolated(
         "dispatch_admission::follower_claims::follower_claim_holds_admission_and_readiness_until_released",
@@ -17,13 +58,42 @@ fn follower_claim_holds_admission_and_readiness_until_released() {
 }
 
 #[test]
-fn explicit_no_diff_task_waits_for_follower_claim_until_released() {
+fn explicit_no_diff_task_overlaps_follower_claim() {
     if !isolated(
-        "dispatch_admission::follower_claims::explicit_no_diff_task_waits_for_follower_claim_until_released",
+        "dispatch_admission::follower_claims::explicit_no_diff_task_overlaps_follower_claim",
     ) {
         return;
     }
-    assert_follower_claim_holds_admission_until_released(&["no-diff-expected"]);
+    let (_root, runtime, repo) = runtime();
+    write_files(&repo, &["shared.rs", "other.rs"]);
+    let holder = seed(&runtime, Seed::named("writer").files(&["other.rs"]));
+    let queued = seed(
+        &runtime,
+        Seed::named("review")
+            .tags(&["no-diff-expected"])
+            .files(&["shared.rs"]),
+    );
+    seed_follower_claim(&runtime, &holder.id);
+    assert_eq!(
+        admitted(&list_backlog_tasks(
+            &runtime,
+            json!({"task_ids": [queued.id]})
+        )),
+        vec![queued.id.clone()]
+    );
+    assert!(admitted(&list_backlog_tasks(&runtime, json!({}))).contains(&queued.id));
+    assert_eq!(
+        readiness_task(&default_readiness(&runtime), &queued.id)["reason"],
+        "ready"
+    );
+    assert!(
+        RunLifecycle::admit_task_for_workflow(
+            &orbit_core::test_support::EngineHost::new(&runtime),
+            &queued.id,
+            "worktree_setup"
+        )
+        .is_ok()
+    );
     assert_no_diff_follower_claim_allows_admission(&["no-diff-expected"]);
 }
 
@@ -287,6 +357,8 @@ fn assert_no_diff_follower_claim_allows_admission(queued_tags: &[&str]) {
     let entry = readiness_task(&readiness, &queued.id);
     assert_eq!(entry["eligible"], true, "{entry}");
     assert_eq!(entry["reason"], "ready", "{entry}");
+    let grant = reserve_locks(&runtime, &queued.id);
+    assert_eq!(grant["reserved"], true, "{grant}");
     assert_eq!(
         readiness_task(&readiness, &holder.id)["eligible"],
         false,

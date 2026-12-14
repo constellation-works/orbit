@@ -310,6 +310,7 @@ impl TaskV2Store {
         status: Option<TaskStatus>,
         status_event: Option<&str>,
         context_files: Option<&[String]>,
+        tags: Option<&[String]>,
     ) -> Result<(), OrbitError> {
         orbit_types::task::validate_orb_task_id(id)?;
         if !starts_ordinary_work(status_event) {
@@ -325,8 +326,11 @@ impl TaskV2Store {
                 Some(files) => files.to_vec(),
                 None => bundle.envelope.context_files.clone(),
             };
-            self.coordination
-                .guard_ordinary_footprint(target_status, &effective_files)?;
+            let effective_tags = tags.unwrap_or(&bundle.envelope.tags);
+            if !orbit_types::task::is_no_diff_expected(effective_tags) {
+                self.coordination
+                    .guard_ordinary_footprint(target_status, &effective_files)?;
+            }
             Ok(())
         })
     }
@@ -536,7 +540,10 @@ impl TaskV2Store {
         target_status: TaskStatus,
         status_event: Option<&str>,
     ) -> Result<(), OrbitError> {
-        if target_status == TaskStatus::InProgress && starts_ordinary_work(status_event) {
+        if target_status == TaskStatus::InProgress
+            && starts_ordinary_work(status_event)
+            && !orbit_types::task::is_no_diff_expected(&bundle.envelope.tags)
+        {
             self.coordination
                 .guard_ordinary_footprint(target_status, &bundle.envelope.context_files)?;
         }

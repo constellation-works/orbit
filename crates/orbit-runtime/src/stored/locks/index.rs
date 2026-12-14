@@ -5,8 +5,8 @@ use orbit_common::fs::overlap_index::OverlapIndex;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::{TaskLockConflict, TaskLockHolder};
 use orbit_types::task::{
-    EpicHierarchyNode, NO_DIFF_EXPECTED_TAG, Task, TaskEnvelopeV2, TaskRelationType, TaskStatus,
-    inherited_only_epic_roots,
+    EpicHierarchyNode, Task, TaskEnvelopeV2, TaskRelationType, TaskStatus,
+    inherited_only_epic_roots, is_no_diff_expected,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -215,13 +215,13 @@ impl TaskLockIndex {
 }
 
 /// An `in-progress` or `review` task holds its context against other work,
-/// unless it carries [`NO_DIFF_EXPECTED_TAG`] [ORB-14247].
+/// unless it carries `no-diff-expected` [ORB-14247].
 pub(super) fn holds_context_lock(status: TaskStatus, tags: &[String]) -> bool {
     matches!(status, TaskStatus::InProgress | TaskStatus::Review) && !context_lock_exempt(tags)
 }
 
 pub(super) fn context_lock_exempt(tags: &[String]) -> bool {
-    tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG)
+    is_no_diff_expected(tags)
 }
 
 /// Return the effective lock surface for one task.
@@ -264,9 +264,8 @@ pub(super) fn canonical_lock_surface(
 /// and `orbit task eligible` both build this map once and read it rather than
 /// expanding again. Holder lists are sorted and deduplicated.
 ///
-/// A task tagged [`NO_DIFF_EXPECTED_TAG`] is not a holder [ORB-14247]. It
-/// still waits on its own dependencies, on locks other tasks hold, and on
-/// its claim.
+/// A task tagged `no-diff-expected` is not a holder [ORB-14247]. It
+/// still waits on its own dependencies, explicit reservations, and its claim.
 pub fn active_task_lock_holders<'a>(
     tasks: impl IntoIterator<Item = &'a Task>,
     workspace_root: &Path,
@@ -307,6 +306,9 @@ pub fn task_lock_overlaps(
     unlocked: &UnlockedContextPaths,
     lock_modes: &FootprintLockModes,
 ) -> Vec<TaskLockOverlap> {
+    if context_lock_exempt(&task.tags) {
+        return Vec::new();
+    }
     let mut conflicts = Vec::new();
     for requested_file in lock_context_files_for_task(task, workspace_root, unlocked) {
         for (_, locking_task_ids) in holders.overlapping(&requested_file, lock_modes) {

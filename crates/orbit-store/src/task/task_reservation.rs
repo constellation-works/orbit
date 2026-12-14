@@ -92,7 +92,7 @@ impl TaskReservationRepository {
         self.in_boundary(|| {
             let conflicts = self
                 .coordination
-                .frozen_claim_conflicts(&params.requested_files)?;
+                .frozen_claim_conflicts(&params.stored_files)?;
             if !conflicts.is_empty() {
                 return Ok(TaskReservationReserveResult {
                     reserved: false,
