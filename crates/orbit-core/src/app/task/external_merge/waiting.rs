@@ -485,7 +485,10 @@ pub(super) fn land_waiting_delivery(
                 Ok(())
             },
         )?;
-        if matches!(outcome, DeliveryMergeOutcome::ForgeRefused { .. }) {
+        if matches!(
+            outcome,
+            DeliveryMergeOutcome::ForgeRefused { .. } | DeliveryMergeOutcome::NotSent { .. }
+        ) {
             record_operator_merge(rt.stored(), &task.id, OPERATOR_MERGE_REFUSED_EVENT, &intent)?;
             offer.merge_pending = false;
             write_waiter(&path, &offer)?;

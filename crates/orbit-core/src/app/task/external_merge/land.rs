@@ -111,6 +111,10 @@ pub(super) enum DeliveryMergeOutcome {
     CriteriaNotReady { reason: String },
     /// The forge itself refused the merge request.
     ForgeRefused { reason: String },
+    /// A pre-send read or audit failed, so no merge request reached the forge.
+    /// This is not a refusal: nothing was judged, and a later attempt may
+    /// merge the same head.
+    NotSent { reason: String },
 }
 
 impl DeliveryMergeOutcome {
@@ -154,6 +158,9 @@ impl DeliveryMergeOutcome {
                 id,
                 format_args!("the forge refused to merge pull request #{number}: {reason}"),
             )),
+            // Not a landing refusal: the merge was never requested, so the
+            // caller sees the underlying failure.
+            Self::NotSent { reason } => Err(merge_not_sent(number, reason)),
         }
     }
 }
@@ -596,10 +603,10 @@ pub(super) fn merge_delivery_pull_request(
                 pre_merge,
             })
         }
-        PullRequestMergeOutcome::Refused { reason }
-        | PullRequestMergeOutcome::NotSent { reason } => {
+        PullRequestMergeOutcome::Refused { reason } => {
             Ok(DeliveryMergeOutcome::ForgeRefused { reason })
         }
+        PullRequestMergeOutcome::NotSent { reason } => Ok(DeliveryMergeOutcome::NotSent { reason }),
     }
 }
 
@@ -757,6 +764,14 @@ fn head_is_refreshed_past_reviewed_commit(
         return Ok(false);
     };
     Ok(certificate.final_candidate.commit != head_sha)
+}
+
+/// The failure of a merge that was never requested. It is not a landing
+/// refusal, so callers treat it as an ordinary retryable error.
+pub(super) fn merge_not_sent(number: u64, reason: impl std::fmt::Display) -> OrbitError {
+    OrbitError::Execution(format!(
+        "pull request #{number} was not merged; no merge request was sent: {reason}"
+    ))
 }
 
 pub(super) fn landing_refused(id: &str, reason: impl std::fmt::Display) -> OrbitError {
