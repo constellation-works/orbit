@@ -12,7 +12,7 @@ use super::stalled_review::{ReviewDeliveryRead, live_check_repair, stalled_revie
 use super::{history, value};
 use crate::app::run::{run_display_steps, run_error_step};
 use crate::app::task;
-use crate::app::task::TaskRow;
+use crate::app::task::{DeliveryAttentionRead, TaskRow};
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
@@ -157,18 +157,20 @@ pub(crate) fn delivery_hold(run: &JobRun) -> Option<Value> {
 }
 
 /// Attention for one task row, using the same lookup and projection as lists.
-pub fn delivery_attention(rt: &Host, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
-    Ok(delivery_attention_map(rt, [row])?.remove(&row.task.id))
+pub fn delivery_attention(rt: &Host, row: &TaskRow) -> Result<DeliveryAttentionRead, OrbitError> {
+    delivery_attention_map(rt, [row])
 }
 
 /// Attention for a list page: chunked indexed ownership seeks, with an
 /// independent eight-run recency window per eligible task and batched step
 /// reads. Active review deliveries are excluded before the bounded forge
-/// read. Audit reads are only for rows with a failed run.
+/// read. Audit reads are only for rows with a failed run. A task whose stored
+/// delivery history cannot be read is reported in
+/// [`DeliveryAttentionRead::unavailable`] and never fails the other rows.
 pub fn delivery_attention_map<'a>(
     rt: &Host,
     rows: impl IntoIterator<Item = &'a TaskRow>,
-) -> Result<BTreeMap<String, Value>, OrbitError> {
+) -> Result<DeliveryAttentionRead, OrbitError> {
     let rows: Vec<&TaskRow> = rows
         .into_iter()
         .filter(|row| history::eligible(&row.task))
@@ -178,7 +180,7 @@ pub fn delivery_attention_map<'a>(
         .map(|row| row.task.id.clone())
         .collect::<Vec<_>>();
     if ids.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(DeliveryAttentionRead::default());
     }
     let mut review = stalled_review_deliveries(
         rt,
@@ -198,11 +200,33 @@ pub fn delivery_attention_map<'a>(
             "Review delivery coverage is incomplete"
         );
     }
-    let runs = rt.stored().stores().jobs().recent_job_runs_for_tasks(
-        workflow::TASK_PR_PIPELINE_JOB,
-        &ids,
-        8,
-    )?;
+    let read = |ids: &[String]| {
+        rt.stored().stores().jobs().recent_job_runs_for_tasks(
+            workflow::TASK_PR_PIPELINE_JOB,
+            ids,
+            8,
+        )
+    };
+    // Keep the batched read; only isolate tasks if the batch fails.
+    let mut unavailable = BTreeMap::new();
+    let runs = match read(&ids) {
+        Ok(runs) => runs,
+        Err(_) => {
+            let mut isolated = BTreeMap::new();
+            for id in &ids {
+                match read(std::slice::from_ref(id)) {
+                    Ok(runs) => isolated.extend(runs),
+                    Err(error) => {
+                        unavailable.insert(
+                            id.clone(),
+                            serde_json::json!({"task_id": id, "error": error.to_string()}),
+                        );
+                    }
+                }
+            }
+            isolated
+        }
+    };
     let mut map = BTreeMap::new();
     for row in rows {
         if let Some(stalled) = review.stalled.remove(&row.task.id) {
@@ -210,6 +234,9 @@ pub fn delivery_attention_map<'a>(
             continue;
         }
         if review.cleared.contains(&row.task.id) {
+            continue;
+        }
+        if unavailable.contains_key(&row.task.id) {
             continue;
         }
         let runs = runs
@@ -245,7 +272,10 @@ pub fn delivery_attention_map<'a>(
             map.insert(row.task.id.clone(), value);
         }
     }
-    Ok(map)
+    Ok(DeliveryAttentionRead {
+        attention: map,
+        unavailable,
+    })
 }
 
 fn newest_matching_delivery_run(
