@@ -66,6 +66,18 @@ record to judge relevance. `--kind` accepts `task`, `friction`, `decision`, or `
 Repeated `--tag` values use AND. `--status` takes `kind:value` tokens, such as
 `task:open`; explicit statuses override `--all` for that kind.
 
+`--exclude-tag` / `exclude_tag` (repeatable list) drops every task or friction
+hit carrying any listed tag, ignoring case:
+
+- `auto-task:*` (a trailing `:*`) drops the whole namespace, so
+  `exclude_tag: ["auto-task:*"]` removes every auto-task-minted task.
+- Any other entry drops only that exact tag: `design` keeps `design-sync`.
+- It composes with `tag`: a hit carries every `tag` and none of `exclude_tag`.
+- Invalid input: an empty entry, a bare `*`, a `*` outside a trailing
+  `<namespace>:*`, or a tag named in both `tag` and `exclude_tag`.
+- Decisions carry no tags, so it never affects them. It does not stand in for
+  a `query` or `tag`.
+
 Default task searches and `task:open` cover proposed, backlog, in-progress,
 review, and blocked. `--all` / `all: true` adds done, rejected, archived, and
 someday, covering every task status. Before filing a task or concluding a repair

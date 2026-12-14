@@ -83,6 +83,16 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             ),
             &["tags"],
         ),
+        aliased(
+            both(
+                "exclude_tag",
+                ParamType::StringList,
+                "Drop hits carrying any listed tag; `ns:*` drops a namespace.",
+                list_flag("exclude-tag", Some("TAGS")),
+                "Drop results carrying any of these tags\n\nAn entry ending in :* drops every tag in that namespace, e.g. auto-task:*. Matching ignores case. Composes with --tag; a tag in both is refused. Applies to task and friction results; decision requests carry no tags",
+            ),
+            &["exclude_tags"],
+        ),
         both(
             "all",
             ParamType::Switch,

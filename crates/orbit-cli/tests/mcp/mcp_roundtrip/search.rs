@@ -588,3 +588,110 @@ fn shared_friction_search_respects_the_served_operator_grant() {
         )
     );
 }
+
+#[test]
+fn exclude_tag_filters_cli_tool_and_shared_friction_listings() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve_with_args(&["--operator"]);
+    for (title, tags) in [
+        ("exclude probe plain", vec![]),
+        ("exclude probe curated", vec!["auto-task:curation"]),
+        ("exclude probe design", vec!["design"]),
+    ] {
+        client.call_tool_ok(
+            "orbit_task_add",
+            json!({
+                "title": title, "description": "Unrelated fixture", "tags": tags,
+                "complexity": "low", "model": "codex"
+            }),
+        );
+    }
+    let titles = |value: &Value| {
+        let mut titles: Vec<String> = value["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| {
+                hit["title"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("[auto-task] ")
+                    .to_string()
+            })
+            .collect();
+        titles.sort();
+        titles
+    };
+
+    let output = orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+            "search",
+            "exclude probe",
+            "--kind",
+            "task",
+            "--exclude-tag",
+            "auto-task:*",
+            "--exclude-tag",
+            "DESIGN",
+            "--json",
+        ]),
+    );
+    assert_eq!(
+        titles(&serde_json::from_slice(&output.stdout).unwrap()),
+        ["exclude probe plain"]
+    );
+    let found = client.call_tool_ok(
+        "orbit_search",
+        json!({
+            "query": "exclude probe", "kind": "task", "exclude_tag": ["auto-task:*"]
+        }),
+    );
+    assert_eq!(
+        titles(&found),
+        ["exclude probe design", "exclude probe plain"]
+    );
+    let error = client.assert_tool_error(
+        "orbit_search",
+        json!({"query": "exclude probe", "exclude_tag": ["*"]}),
+        "invalid_input",
+    );
+    assert_message_parts(&error, &["namespace such as `auto-task:*`"]);
+
+    // The shared friction branch pages in SQLite, so it filters there too.
+    for tags in ["tooling", "docs"] {
+        cli_ok(
+            &workspace.work,
+            &workspace.home,
+            &[
+                "friction",
+                "add",
+                "--body",
+                "exclude shared probe",
+                "--model",
+                "codex",
+                "--tag",
+                tags,
+            ],
+        );
+    }
+    let mut shared = |exclude: Value| {
+        client.call_tool_ok(
+            "orbit_search",
+            json!({
+                "kind": "friction", "scope": "shared", "exclude_tag": exclude
+            }),
+        )
+    };
+    assert_eq!(shared(json!([]))["results"].as_array().unwrap().len(), 2);
+    let kept = shared(json!(["Tooling"]));
+    let kept = kept["results"].as_array().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0]["record"]["tags"], json!(["docs"]));
+    assert_eq!(
+        shared(json!(["auto-task:*"]))["results"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}

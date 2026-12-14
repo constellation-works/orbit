@@ -31,6 +31,8 @@ pub(super) fn dispatch(
                 limit: optional_u32_alias(input.as_value(), &["limit"])?
                     .map(|limit| limit as usize),
                 tags: optional_string_list_alias(input.as_value(), &["tag"])?.unwrap_or_default(),
+                exclude_tags: optional_string_list_alias(input.as_value(), &["exclude_tag"])?
+                    .unwrap_or_default(),
                 all: input.optional_bool("all")?.unwrap_or(false),
                 status: input.optional_string_list("status")?.unwrap_or_default(),
                 // The shared spec rejects the retired `path` field, so the

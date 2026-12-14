@@ -54,11 +54,12 @@ impl SearchRequestProfile {
                 Some(limit) => limit.min(HTTP_MAX_LIMIT),
             },
         };
-        Ok(GlobalSearchParams {
+        let params = GlobalSearchParams {
             query: request.query,
             kind: request.kind,
             limit,
             tags: request.tags,
+            exclude_tags: request.exclude_tags,
             all: request.all,
             status: request.status,
             path: request.path,
@@ -66,7 +67,11 @@ impl SearchRequestProfile {
                 request.workspace_selectors,
                 request.all_workspaces,
             ),
-        })
+        };
+        // Refuse a malformed `exclude_tag` here, ahead of any per-workspace
+        // fan-out that would only report it as a skipped workspace.
+        params.exclusion()?;
+        Ok(params)
     }
 
     /// The noun CLI's precondition: a nonempty query, unlike the tool's
@@ -103,6 +108,7 @@ pub struct SearchRequest {
     pub kind: GlobalSearchKind,
     pub limit: Option<usize>,
     pub tags: Vec<String>,
+    pub exclude_tags: Vec<String>,
     pub all: bool,
     pub status: Vec<String>,
     pub path: Option<String>,

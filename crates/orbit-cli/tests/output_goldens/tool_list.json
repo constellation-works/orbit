@@ -2906,6 +2906,12 @@
         "required": false
       },
       {
+        "name": "exclude_tag",
+        "description": "Drop hits carrying any listed tag; `ns:*` drops a namespace.",
+        "param_type": "string_list",
+        "required": false
+      },
+      {
         "name": "all",
         "description": "Include all statuses.",
         "param_type": "boolean",

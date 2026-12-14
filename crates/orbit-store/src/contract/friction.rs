@@ -138,6 +138,11 @@ pub struct FrictionReadFilter {
     pub page: FrictionListFilter,
     pub applicable_workspace_id: Option<String>,
     pub tags: Vec<String>,
+    /// Lowercase tags a record must not carry (ASCII case-insensitive).
+    pub exclude_tags: Vec<String>,
+    /// Lowercase tag prefixes, each ending in `:`; a record carrying a tag
+    /// that starts with one is dropped.
+    pub exclude_tag_namespaces: Vec<String>,
 }
 
 /// Friction count for one reporting model label, as `orbit.friction.stats`

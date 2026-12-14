@@ -198,6 +198,7 @@ mod script_env_pass;
 mod script_file_inputs;
 mod script_grant_request;
 mod script_roots;
+mod search_exclude_tag;
 mod search_hydration;
 mod security_alert_sweep;
 mod session_events;
