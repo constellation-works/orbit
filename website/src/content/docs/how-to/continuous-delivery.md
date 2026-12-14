@@ -276,6 +276,10 @@ whose `context_files` overlap cannot run at once;
 Neither approval nor the drain bypasses dependencies or locks, so a window can
 end with tasks still in the backlog.
 
+When a provider refuses a run, Orbit returns its tasks to the backlog and
+temporarily holds the affected crews. Admission can choose another crew or
+wait for the hold to expire.
+
 #### Perf lane holds
 
 A task tagged `performance` or `perf-review` measures with the host-wide perf
