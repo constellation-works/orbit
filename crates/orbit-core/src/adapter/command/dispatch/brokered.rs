@@ -80,7 +80,7 @@ impl RunDispatch {
     /// starts; the call runs, and is audited, at the resolved path instead.
     /// The path is not held open, so a directory swapped along it before the
     /// spawn still moves the backend; this narrows the window, not closes it.
-    pub(super) fn checked_cwd(
+    fn checked_cwd(
         &self,
         cwd: &Path,
         workspace: Option<&str>,

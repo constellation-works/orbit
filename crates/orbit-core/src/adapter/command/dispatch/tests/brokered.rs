@@ -381,9 +381,20 @@ fn a_request_outside_the_run_is_refused_before_the_backend_runs() {
     fixture.plugin("demo", ECHO_BACKEND, None);
     let serving = serve(&fixture, fixture.run(&["demo.hello"]));
     let outside = fixture.global_root.clone();
+    let escape = fixture.worktree.join("escape");
+    std::os::unix::fs::symlink(&outside, &escape).expect("symlink out of the worktree");
+    let missing = fixture.worktree.join("no-such-dir");
 
     for (case, mut request) in [
         ("cwd", request("demo.hello", json!({}), &outside)),
+        (
+            "a symlink resolving outside the worktree",
+            request("demo.hello", json!({}), &escape),
+        ),
+        (
+            "a nonexistent cwd",
+            request("demo.hello", json!({}), &missing),
+        ),
         (
             "workspace",
             request("demo.hello", json!({}), &fixture.worktree),
@@ -407,72 +418,11 @@ fn a_request_outside_the_run_is_refused_before_the_backend_runs() {
         );
     }
     let rows = serving.rows("demo.hello");
-    assert_eq!(rows.len(), 3, "each refusal is audited");
+    assert_eq!(rows.len(), 5, "each refusal is audited");
     assert!(
         rows.iter()
             .all(|row| row.status == AuditEventStatus::Denied && row.brokered)
     );
-}
-
-/// The guard in front of every brokered call: a cwd inside the worktree runs
-/// at its resolved path, and each other request stays a `PolicyDenied`; the
-/// cwd refusal names both the run's worktree and the rejected cwd.
-#[test]
-fn the_cwd_guard_names_the_worktree_and_keeps_every_rejection() {
-    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
-        &the_cwd_guard_names_the_worktree_and_keeps_every_rejection,
-    )) {
-        return;
-    }
-    let fixture = Fixture::new();
-    let mut run = fixture.run(&["demo.hello"]);
-    run.workspace = Some("orbit".to_string());
-    let dispatch = RunDispatch::new(fixture.runtime(), run);
-
-    let nested = fixture.worktree.join("sub/dir");
-    std::fs::create_dir_all(&nested).expect("nested dir");
-    assert_eq!(
-        dispatch
-            .checked_cwd(&nested, Some("orbit"), false)
-            .expect("a cwd inside the worktree is accepted"),
-        nested.canonicalize().expect("canonical nested dir"),
-    );
-
-    let outside = fixture.global_root.clone();
-    let escape = fixture.worktree.join("escape");
-    std::os::unix::fs::symlink(&outside, &escape).expect("symlink out of the worktree");
-    let missing = fixture.worktree.join("no-such-dir");
-
-    for (case, cwd) in [
-        ("a cwd outside the worktree", &outside),
-        ("a symlink resolving outside the worktree", &escape),
-        ("a nonexistent cwd", &missing),
-    ] {
-        let Err(OrbitError::PolicyDenied(message)) =
-            dispatch.checked_cwd(cwd, Some("orbit"), false)
-        else {
-            panic!("{case}: expected a policy denial");
-        };
-        assert!(
-            message.contains(&format!("worktree `{}`", fixture.worktree.display()))
-                && message.contains(&format!("`{}` is not", cwd.display())),
-            "{case}: {message}"
-        );
-    }
-
-    let Err(OrbitError::PolicyDenied(message)) =
-        dispatch.checked_cwd(&fixture.worktree, Some("orbit"), true)
-    else {
-        panic!("a dry run: expected a policy denial");
-    };
-    assert!(message.contains("a dry run is answered by the nested orbit"));
-
-    let Err(OrbitError::PolicyDenied(message)) =
-        dispatch.checked_cwd(&fixture.worktree, Some("another-workspace"), false)
-    else {
-        panic!("a foreign workspace selector: expected a policy denial");
-    };
-    assert!(message.contains("this run's workspace"), "{message}");
 }
 
 /// A registry naming this run's workspace `orbit` (`ws_run_own`) and another
