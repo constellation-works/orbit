@@ -43,9 +43,19 @@ pub(crate) enum DeliveryCompletion {
     },
 }
 
+/// The delivery attention read for a set of task rows.
+#[derive(Debug, Default)]
+pub struct DeliveryAttentionRead {
+    /// Attention per task; a task without an entry has none.
+    pub attention: BTreeMap<String, Value>,
+    /// Per task whose stored delivery history could not be read: its
+    /// `task_id` and the `error`. Such a task's attention is unknown, not absent.
+    pub unavailable: BTreeMap<String, Value>,
+}
+
 /// Run data fetched in batches for the rows of one dashboard task page.
 pub(crate) struct TaskPageRunReads {
-    pub(crate) delivery_attention: BTreeMap<String, Value>,
+    pub(crate) delivery_attention: DeliveryAttentionRead,
     pub(crate) run_branches: BTreeMap<String, String>,
 }
 
@@ -125,5 +135,8 @@ pub(crate) trait TaskRunReadPort {
     ) -> Result<(), OrbitError>;
 
     /// The delivery attention marker for one task row, if any.
-    fn task_row_delivery_attention(&self, row: &TaskRow) -> Result<Option<Value>, OrbitError>;
+    fn task_row_delivery_attention(
+        &self,
+        row: &TaskRow,
+    ) -> Result<DeliveryAttentionRead, OrbitError>;
 }

@@ -317,7 +317,9 @@ pub(crate) use job_crew_port::{CrewPools, TaskCrewPoolPort};
 pub(crate) use job_dispatch_port::{ActFailure, TaskDispatchPort};
 pub use job_name::{ESCALATION_TRIAGE_JOB, FINDING_VERIFICATION_JOB};
 pub(crate) use job_publication_port::{NativePublicationIdentity, TaskPublicationPort};
-pub(crate) use job_run_read_port::{DeliveryCompletion, TaskPageRunReads, TaskRunReadPort};
+pub(crate) use job_run_read_port::{
+    DeliveryAttentionRead, DeliveryCompletion, TaskPageRunReads, TaskRunReadPort,
+};
 pub(crate) use json::serialize_task;
 pub(crate) use light_delivery::owner_light_delivery;
 pub(crate) use light_delivery::{

@@ -1319,6 +1319,98 @@ fn delivery_attention_survives_unrelated_run_history() {
 }
 
 #[test]
+fn delivery_attention_isolates_one_unreadable_history_on_board_and_detail() {
+    contract(
+        "delivery_attention_isolates_one_unreadable_history_on_board_and_detail",
+        || {
+            let fixture = Fixture::new();
+            let good = seed_delivery_task(
+                &fixture.runtime,
+                "Readable review",
+                TaskStatus::Review,
+                None,
+            );
+            let bad = seed_delivery_task(
+                &fixture.runtime,
+                "Unreadable review",
+                TaskStatus::Review,
+                None,
+            );
+            let at = Utc::now();
+            for (run, task) in [
+                ("jrun-readable-leaf", &good),
+                ("jrun-unreadable-leaf", &bad),
+            ] {
+                seed_delivery_run(&fixture, run, &[&task.id], JobRunState::Failed, at);
+                journal_connection(&fixture)
+                    .execute(
+                        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'failed', 'step_failed', 'boom')",
+                        rusqlite::params![fixture.runtime.base().workspace_id().unwrap(), run],
+                    )
+                    .unwrap();
+            }
+            let server = fixture.server_with_envs(true, &[(HOLD_PROJECTION, OsStr::new("1"))]);
+            let healthy = body_json(request(&server, "/tasks"));
+            let expected = attention(&healthy, &good.id);
+            assert!(expected.is_object(), "readable leaf must flag attention");
+            assert_eq!(expected["run_id"], "jrun-readable-leaf");
+            journal_connection(&fixture)
+                .execute(
+                    "UPDATE job_run_steps SET agent_response_json='{' WHERE run_id='jrun-unreadable-leaf'",
+                    [],
+                )
+                .unwrap();
+
+            let row = |page: &Value, id: &str| -> Value {
+                page["items"]
+                    .as_array()
+                    .expect("items")
+                    .iter()
+                    .find(|row| row["id"] == id)
+                    .unwrap_or_else(|| panic!("row {id} retained: {page}"))
+                    .clone()
+            };
+            let assert_unavailable = |value: &Value, label: &str| {
+                assert!(
+                    value.get("delivery_attention").is_none(),
+                    "{label}: unknown attention must not be reported as attention: {value}"
+                );
+                assert_eq!(
+                    value["delivery_attention_error"]["task_id"], bad.id,
+                    "{label}"
+                );
+                assert!(
+                    !value["delivery_attention_error"]["error"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .is_empty(),
+                    "{label}: cause is named: {value}"
+                );
+            };
+            for page in [body_json(request(&server, "/tasks")), tasks_all(&server)] {
+                assert_eq!(
+                    attention(&page, &good.id),
+                    expected,
+                    "readable attention kept"
+                );
+                assert!(
+                    row(&page, &good.id)
+                        .get("delivery_attention_error")
+                        .is_none()
+                );
+                assert_unavailable(&row(&page, &bad.id), "board row");
+            }
+            let detail = body_json(request(&server, &format!("/tasks/{}", bad.id)));
+            assert_eq!(detail["id"], bad.id);
+            assert_unavailable(&detail, "detail");
+            let good_detail = body_json(request(&server, &format!("/tasks/{}", good.id)));
+            assert_eq!(good_detail["delivery_attention"], expected);
+            assert!(good_detail.get("delivery_attention_error").is_none());
+        },
+    );
+}
+
+#[test]
 fn delivery_attention_flags_failed_review_and_omits_healthy() {
     contract(
         "delivery_attention_flags_failed_review_and_omits_healthy",

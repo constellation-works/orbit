@@ -12,6 +12,8 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use super::write_response::insert_delivery_attention;
+use crate::app::task::DeliveryAttentionRead;
 use crate::app::task::{
     DashboardPageReads, job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
     summary_status_transitions, task_detail_with_dashboard_extras, tasks_in_pilot_preparation,
@@ -57,7 +59,7 @@ pub(super) struct TaskListProjection {
     registry: ConfiguredCrewRegistryProjection,
     os_readout: Result<TaskOsReadout, String>,
     local_machine_id: Option<String>,
-    delivery_attention: BTreeMap<String, Value>,
+    delivery_attention: DeliveryAttentionRead,
     /// The branch each row's local run recorded, read once for the page.
     run_branches: BTreeMap<String, String>,
     /// Read once, on the page's first proposed or backlog row.
@@ -79,7 +81,7 @@ impl TaskListProjection {
                 .stored()
                 .automation_machine_identity()
                 .map(str::to_string),
-            delivery_attention: BTreeMap::new(),
+            delivery_attention: DeliveryAttentionRead::default(),
             run_branches: BTreeMap::new(),
             preparing: OnceCell::new(),
             pilot: OnceCell::new(),
@@ -101,8 +103,8 @@ impl TaskListProjection {
         self
     }
 
-    pub(super) fn with_delivery_attention(mut self, map: BTreeMap<String, Value>) -> Self {
-        self.delivery_attention = map;
+    pub(super) fn with_delivery_attention(mut self, read: DeliveryAttentionRead) -> Self {
+        self.delivery_attention = read;
         self
     }
 
@@ -222,9 +224,7 @@ impl TaskListProjection {
         if let Some(branch) = self.run_branches.get(&task.id) {
             object.insert("job_run_branch".to_string(), json!(branch));
         }
-        if let Some(attention) = self.delivery_attention.get(&task.id) {
-            object.insert("delivery_attention".to_string(), attention.clone());
-        }
+        insert_delivery_attention(&mut object, &task.id, Some(&self.delivery_attention));
         let triage = self
             .active_triage
             .get_or_init(|| {

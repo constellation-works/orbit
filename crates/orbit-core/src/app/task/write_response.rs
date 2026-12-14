@@ -41,6 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::screened::ScreenedTaskWrite;
 use crate::app::task;
+use crate::app::task::DeliveryAttentionRead;
 use crate::app::task::{
     PullRequestLinks, TaskAutomationPort, TaskOsReadout, TaskRow, TaskRunReadPort,
     task_record_json, task_show_field_json_with_row,
@@ -212,10 +213,10 @@ pub struct DashboardPageReads<'a> {
     pub active_triage: Option<&'a BTreeMap<String, Value>>,
     /// The page's [`tasks_in_pilot_preparation`], filled on first use.
     pub preparing: Option<&'a OnceCell<BTreeSet<String>>>,
-    /// The page's delivery-attention map from the same rows
-    /// (`delivery_attention_map`); a task without an entry
-    /// has no attention.
-    pub delivery_attention: Option<&'a BTreeMap<String, Value>>,
+    /// The page's delivery-attention read from the same rows
+    /// (`delivery_attention_map`); a task without an entry has no attention,
+    /// and one listed as unavailable has unknown attention.
+    pub delivery_attention: Option<&'a DeliveryAttentionRead>,
 }
 
 /// Build a task write's response: `task` projected under `policy`,
@@ -711,14 +712,30 @@ pub fn task_detail_with_dashboard_extras(
         }
     }
     let mut value = with_dashboard_extras_from(runtime, &row.task, object, page)?;
-    let attention = match page.delivery_attention {
-        Some(map) => map.get(&row.task.id).cloned(),
-        None => crate::app::port::TaskJob(runtime).task_row_delivery_attention(row)?,
-    };
-    if let Some(attention) = attention
-        && let Some(object) = value.as_object_mut()
-    {
-        object.insert("delivery_attention".to_string(), attention);
+    if let Some(object) = value.as_object_mut() {
+        match page.delivery_attention {
+            Some(read) => insert_delivery_attention(object, &row.task.id, Some(read)),
+            None => {
+                let read = crate::app::port::TaskJob(runtime).task_row_delivery_attention(row)?;
+                insert_delivery_attention(object, &row.task.id, Some(&read));
+            }
+        }
     }
     Ok(value)
+}
+
+/// Add a task's delivery attention, or `delivery_attention_error` when its
+/// stored delivery history could not be read, to a projected row or detail.
+pub(super) fn insert_delivery_attention(
+    object: &mut Map<String, Value>,
+    task_id: &str,
+    read: Option<&DeliveryAttentionRead>,
+) {
+    let Some(read) = read else { return };
+    if let Some(attention) = read.attention.get(task_id) {
+        object.insert("delivery_attention".to_string(), attention.clone());
+    }
+    if let Some(error) = read.unavailable.get(task_id) {
+        object.insert("delivery_attention_error".to_string(), error.clone());
+    }
 }

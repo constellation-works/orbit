@@ -9,7 +9,9 @@ use std::collections::HashMap;
 
 use super::TaskPort;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner};
-use crate::app::task::{DeliveryCompletion, TaskPageRunReads, TaskRow, TaskRunReadPort};
+use crate::app::task::{
+    DeliveryAttentionRead, DeliveryCompletion, TaskPageRunReads, TaskRow, TaskRunReadPort,
+};
 
 impl TaskRunReadPort for TaskPort<'_> {
     fn observed_job_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {
@@ -217,7 +219,10 @@ impl TaskRunReadPort for TaskPort<'_> {
         super::why_stuck::attach_why_stuck(self.0, row, detail)
     }
 
-    fn task_row_delivery_attention(&self, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
-        crate::app::run::delivery_attention(self.0.host(), row)
+    fn task_row_delivery_attention(
+        &self,
+        row: &TaskRow,
+    ) -> Result<DeliveryAttentionRead, OrbitError> {
+        super::delivery_attention(self.0.host(), row)
     }
 }

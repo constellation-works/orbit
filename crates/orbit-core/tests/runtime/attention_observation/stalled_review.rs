@@ -98,14 +98,11 @@ fn attention(runtime: &Run, id: &str) -> Value {
 
 fn projection(runtime: &Run, id: &str) -> Option<Value> {
     let row = task::observe_task_row(runtime.stored(), id).unwrap();
-    let detail = orbit_core::app::run::delivery_attention(runtime.host(), &row).unwrap();
-    assert_eq!(
-        orbit_core::app::run::delivery_attention_map(runtime.host(), [&row])
-            .unwrap()
-            .get(id),
-        detail.as_ref()
-    );
-    detail
+    let read = orbit_core::app::run::delivery_attention(runtime.host(), &row).unwrap();
+    assert!(read.unavailable.is_empty(), "{:?}", read.unavailable);
+    let page = orbit_core::app::run::delivery_attention_map(runtime.host(), [&row]).unwrap();
+    assert_eq!(page.attention.get(id), read.attention.get(id));
+    read.attention.get(id).cloned()
 }
 
 fn record(runtime: &Run, id: &str, event: &str, note: String) {
