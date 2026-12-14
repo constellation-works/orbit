@@ -627,6 +627,32 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 - Crew memory is dormant (`proposal.rs` header), so the proposal and operator-write rows stay test-only until a surface uses them.
 - `reconcile_evolution_checkpoint` repairs a projection after an interrupted post-commit ingestion, and no production path runs it. Whether one should is a separate decision.
 
+## Authorization and audit stay behind the execution boundary
+
+**Recorded:** 2026-12-14 · [ORB-36487]
+**Code anchors:** `crates/orbit-core/src/app/exec/`, `crates/orbit-core/src/app/invocation.rs`
+
+### Decision
+
+The raw `require`, `authorize_session` and `record_audit_event` functions are no longer exported from `app/exec/`. Admission and row writing are private children of that boundary. The global dashboard audit guard is also visible only inside it. Another app cannot reach those functions even through their implementation modules.
+
+- A run's replay or resume flow reads its source, then declares the completion requirement on a nested run command. That operation has no command governance row, tool row or invocation audit row: its enclosing command retains the original row and error mapping. This preserves the former record-dependent check's timing and grants. Drain readiness projects each start control through the same kind of row-free run command, preserving its short-circuit order and boolean result.
+- Host edits declare their requirement and row to `run_global`, which admits the session before the edit and settles its one global row afterward. Pre-body host admission records only a denied attempt and only with a validated audit root. Replica registration uses the same row executor without a second requirement: its existing pre-body session preview already decided it. Registration's separate denial path waits until the global root is validated before recording the refusal.
+- Invocation settlement lives in `exec/audit/scope.rs`; `app/invocation.rs` only exports its types. CLI dispatch, rendering, unwind, streaming and the already-recorded marker retain their existing order.
+- Council delegation and child lifecycle evidence use the closed `RecordedOperation` variants. They are records of already-admitted internal work, not new user commands: re-admitting them or running a normal command audit would change authority or add a row. Their row constructors and raw writer now live in `exec`; callers can supply only the variant's event fields, not arbitrary command names or row attribution. Council persistence remains required before delegation proceeds. Child dispatch keeps its existing fatal versus best-effort error handling.
+
+### Retained boundaries
+
+These are explicit compatibility exceptions to a literal reading of “once,” not exports of the raw functions:
+
+- `dashboard_access` is an operation preview for capability projections and HTTP refusal before opening a workspace or reading a body. It declares a governed requirement and executes the same session admission inside `exec`; it records nothing. The actual command still admits and audits according to its existing contract. Removing these previews would change HTTP error precedence and denied-row behavior. The old `dashboard_authorize` name exists only under `test-support` as an alias of this operation preview, keeping existing authorization fixtures unchanged.
+- Under `test-support`, `app::audit::record_audit_event` aliases `exec::seed_audit_event`. Existing audit fixtures can still seed arbitrary historical rows. The production row writer stays private, including when that feature is enabled; the fixture wrapper is absent from a normal build.
+- Desktop task projections and record validation retain the pure kernel decisions in `app/task/desktop/authorization.rs`, `snapshot.rs` and `write.rs`. These consume an explicit `ToolSessionContext` through `CallerEnvelope::mcp_session`, interleaved with coordination permission, task state, receipt and execution-evidence checks. They project available actions and enforce the same record checks at write time. Replacing them with dashboard admission would change session provenance and refusal order; wrapping every projection in ordinary command audit would add rows. The authorization helpers are private to the desktop module, its writes require the explicit typed session and receipt-bound request, and the existing desktop authorization/write scenarios hold the outcomes. These are record-policy checks, not access to the private command helpers.
+- Strict proposed-task capture retains its private `authorize_creation` preflight in `crates/orbit-web/src/api/tasks/create.rs`, before parsing and again before pinned workspace validation. It deliberately builds an MCP session with only operator capability when granted; a dashboard session would also grant agent capability and identify a different provenance. Its private handler helper, explicit session envelope, origin/operator router policy and existing task-creation contracts hold it. Moving this check after parsing or into a normal audited command would change HTTP precedence or audit rows. It calls the pure kernel decision, never the private Core command admission function.
+- The generic tool entry owns tool policy, invocation attribution and its tool audit row before an app runs under `Caller::Tool`; its private no-workspace plugin authorizer (`adapter/command/dispatch/execute/global.rs`) keeps the kernel decision because it resolves CLI versus MCP provenance and per-operation capabilities without a `Core`; the task mutation writer owns owner-side `task.mutation` evidence and its existing lock-busy retry. They continue using the runtime's specialized audit API rather than the now-private default row writer. Their separate existing contracts and unchanged authorization/audit tests hold the behavior: moving them into normal command audit would duplicate rows or lose tool/session fields. Task `session_audit` remains a callback selected and invoked by `exec`, with dashboard authorization denials suppressing the task row as before. Lower-layer subsystem event logs are not command admission entry points.
+
+No command, tool or HTTP output, grant, audit row shape or audit-row count is intentionally changed. No cross-crate dependency is added. The compile-fail evidence attached to the task records attempts from the audit app against both the former facade names and the private implementation modules.
+
 ## Task References
 
 - [ORB-28318] — carried the proposal to Daniel's approval.

@@ -13,11 +13,12 @@
 //! validation and writes have one implementation.
 //!
 //! Host-registry commands start machine-global without selecting a workspace,
-//! so they run outside the chokepoint in `app/exec.rs`: CLI surfaces call
-//! [`run`] or the named functions directly and keep their own authorization.
+//! so CLI surfaces call [`run`] or the named functions directly and keep
+//! their own authorization.
 //! The dashboard's edits go through [`dashboard_edit`] (with
-//! [`admit_dashboard_edit`] for pre-body admission), which authorizes the
-//! session against `host.edit` and leaves the `dashboard.operations` row in
+//! [`admit_dashboard_edit`] for pre-body admission), which declares the
+//! session and the `host.edit` operation to `exec::run_global`,
+//! which authorizes it and leaves the `dashboard.operations` row in
 //! the global store. When show
 //! or remove reports a remote host's dependents, the app reads the global
 //! workspace registry and uses [`PullDrains`] to inspect matching registered

@@ -118,7 +118,7 @@ impl DashboardAudit {
         );
         if let Err(error) = core
             .stored()
-            .and_then(|stored| crate::app::exec::record_audit_event(stored, &row))
+            .and_then(|stored| super::record_audit_event(stored, &row))
         {
             tracing::error!(operation = ?row.target_type, target = ?row.target_id, %error,
                 "failed to persist dashboard operation audit");
@@ -128,11 +128,11 @@ impl DashboardAudit {
 
 /// The `dashboard.operations` row of a governed dashboard write that opens no
 /// workspace, written to the machine's global store.
-pub(crate) struct GlobalDashboardAudit(DashboardAudit);
+pub(in crate::app::exec) struct GlobalDashboardAudit(DashboardAudit);
 
 impl GlobalDashboardAudit {
     /// Declare the row of the write `session` is about to make.
-    pub(crate) fn start(
+    pub(in crate::app::exec) fn start(
         session: Session,
         governed: &'static GovernedOperation,
         target: String,
@@ -151,31 +151,14 @@ impl GlobalDashboardAudit {
         ))
     }
 
-    /// Write the row of an admitted write: a failure when `failure` names
-    /// why it did not apply, and a success otherwise. `target` names the
-    /// subject where the outcome knows another than the request did.
-    pub(crate) fn finish(
+    /// Write the row of an admitted write as `recorded` says it ended, with
+    /// the arguments its outcome settled.
+    pub(in crate::app::exec) fn finish_with(
         self,
         global_root: &Path,
         env: &Env,
-        target: Option<String>,
-        failure: Option<String>,
+        recorded: DashboardRow,
     ) {
-        let arguments = self.0.spec.arguments.clone();
-        self.finish_with(
-            global_root,
-            env,
-            DashboardRow {
-                failure,
-                target,
-                arguments,
-            },
-        );
-    }
-
-    /// Write the row of an admitted write as `recorded` says it ended, with
-    /// the arguments its outcome settled.
-    pub(crate) fn finish_with(self, global_root: &Path, env: &Env, recorded: DashboardRow) {
         let caller = self.0.session.capabilities();
         let status = if recorded.failure.is_some() {
             AuditEventStatus::Failure
@@ -188,7 +171,12 @@ impl GlobalDashboardAudit {
 
     /// Write the row of a session the operation refused before it read the
     /// request.
-    pub(crate) fn deny(self, global_root: &Path, env: &Env, denial: &AuthorizationDenial) {
+    pub(in crate::app::exec) fn deny(
+        self,
+        global_root: &Path,
+        env: &Env,
+        denial: &AuthorizationDenial,
+    ) {
         let arguments = self.0.spec.arguments.clone();
         self.write(
             global_root,

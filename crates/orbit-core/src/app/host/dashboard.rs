@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::{HostChange, Ports, add_host, remove_host, rename_host};
-use crate::app::exec::{DashboardOrigin, GlobalDashboardAudit, Session};
+use crate::app::exec::{self, DashboardOrigin, DashboardRow, Operation, Session};
 
 /// One host-file edit a dashboard session sends.
 #[derive(Debug, Clone, Copy)]
@@ -36,7 +36,7 @@ pub enum DashboardHostEdit<'a> {
 }
 
 impl DashboardHostEdit<'_> {
-    fn audit(self, session: Session, origin: DashboardOrigin) -> GlobalDashboardAudit {
+    fn operation(self, origin: DashboardOrigin) -> Operation {
         let (target, arguments) = match self {
             Self::Add { ssh, name } => (
                 name.unwrap_or(ssh),
@@ -45,13 +45,9 @@ impl DashboardHostEdit<'_> {
             Self::Rename { host, name } => (host, json!({"operation": "rename", "name": name})),
             Self::Remove { host, force } => (host, json!({"operation": "remove", "force": force})),
         };
-        GlobalDashboardAudit::start(
-            session,
-            &DASHBOARD_HOST_EDIT,
-            target.to_string(),
-            arguments,
-            origin,
-        )
+        Operation::dashboard_read("host", "edit")
+            .requires(&DASHBOARD_HOST_EDIT)
+            .dashboard_row(&DASHBOARD_HOST_EDIT, target, arguments, origin)
     }
 }
 
@@ -70,22 +66,14 @@ pub fn admit_dashboard_edit(
     arguments: Value,
     target: &str,
 ) -> Result<(), OrbitError> {
-    match crate::app::exec::authorize_session(session, &DASHBOARD_HOST_EDIT) {
-        Ok(()) => Ok(()),
-        Err(denial) => {
-            if let Some(global_root) = global_root {
-                GlobalDashboardAudit::start(
-                    session,
-                    &DASHBOARD_HOST_EDIT,
-                    target.to_string(),
-                    arguments,
-                    origin,
-                )
-                .deny(global_root, env, &denial);
-            }
-            Err(OrbitError::AuthorizationDenied(Box::new(denial)))
-        }
-    }
+    exec::admit_global_request(
+        global_root,
+        env,
+        session,
+        Operation::dashboard_read("host", "edit")
+            .requires(&DASHBOARD_HOST_EDIT)
+            .dashboard_row(&DASHBOARD_HOST_EDIT, target, arguments, origin),
+    )
 }
 
 /// Authorize `session` against `&DASHBOARD_HOST_EDIT` and run one host-file
@@ -103,23 +91,27 @@ pub fn dashboard_edit(
     origin: DashboardOrigin,
     edit: DashboardHostEdit<'_>,
 ) -> Result<HostChange, OrbitError> {
-    let audit = edit.audit(session, origin);
-    if let Err(denial) = crate::app::exec::authorize_session(session, &DASHBOARD_HOST_EDIT) {
-        audit.deny(global_root, env, &denial);
-        return Err(OrbitError::AuthorizationDenied(Box::new(denial)));
-    }
-    let result = match edit {
-        DashboardHostEdit::Add { ssh, name } => add_host(ports, global_root, ssh, name),
-        DashboardHostEdit::Rename { host, name } => rename_host(global_root, host, name),
-        DashboardHostEdit::Remove { host, force } => remove_host(ports, global_root, host, force),
-    };
-    let (target, failure) = match &result {
-        Ok(change) => (
-            matches!(edit, DashboardHostEdit::Add { .. }).then(|| change.entry.name.clone()),
-            None,
-        ),
-        Err(error) => (None, Some(error.to_string())),
-    };
-    audit.finish(global_root, env, target, failure);
-    result
+    exec::run_global(
+        global_root,
+        env,
+        session,
+        edit.operation(origin),
+        |arguments| {
+            let result = match edit {
+                DashboardHostEdit::Add { ssh, name } => add_host(ports, global_root, ssh, name),
+                DashboardHostEdit::Rename { host, name } => rename_host(global_root, host, name),
+                DashboardHostEdit::Remove { host, force } => {
+                    remove_host(ports, global_root, host, force)
+                }
+            };
+            let row = DashboardRow {
+                failure: result.as_ref().err().map(ToString::to_string),
+                target: result.as_ref().ok().and_then(|change| {
+                    matches!(edit, DashboardHostEdit::Add { .. }).then(|| change.entry.name.clone())
+                }),
+                arguments,
+            };
+            (result, row)
+        },
+    )
 }

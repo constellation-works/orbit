@@ -89,7 +89,7 @@ render(outcome)                                           // render
 - `Core` (`crates/orbit-core/src/composition/core.rs`) is what composition returns for one opened workspace [ORB-28396]. The CLI receives it through `ExecuteCore`, the dashboard caches `Arc<Core>` per workspace (`WsCore`) [ORB-28415], and the MCP server caches `Arc<Core>` (`ServerMcpHost`). A surface cannot call a method on `Core`, because it exposes none.
 - `orbit-cli` and `orbit-web` have no Cargo edge (normal or dev) to `orbit-runtime`, `orbit-store` or `orbit-engine`, so a surface that names the runtime, store or engine does not compile [ORB-28417]. That crate edge replaces the former CLI import-guard script and the surface counts of the architecture ratchet.
 - A type or function a surface names is re-exported from the app that owns its subject ("Surface re-exports" in `app/<subject>/mod.rs`). Dashboard read models (`query_task_rows`, `delivery_attention_map`, `list_job_runs`, decision listings, metrics) are read commands of the app that owns the data, returning the model as `Outcome`.
-- The CLI entry (`crates/orbit-cli/src/entry/run.rs`) parses argv, opens `Core` through composition, dispatches and renders; it does not authorize or audit, and the former `audit_middleware.rs` is deleted [ORB-28407]. `InvocationAuditScope` (`crates/orbit-core/src/app/invocation.rs`) settles each invocation's row after rendering and writes the row of one that never reached an `exec`.
+- The CLI entry (`crates/orbit-cli/src/entry/run.rs`) parses argv, opens `Core` through composition, dispatches and renders; it does not authorize or audit, and the former `audit_middleware.rs` is deleted [ORB-28407]. `InvocationAuditScope` (`crates/orbit-core/src/app/exec/audit/scope.rs`, publicly exported through `app/invocation.rs`) settles each invocation's row after rendering and writes the row of one that never reached an `exec`.
 - Every app's public `exec` returns shared `orbit_core::Error`; a private `App::Error` may be app-specific and is converted by `app/exec/`.
 - The tool path keeps its JSON entry: the operation registry's handler match in `adapter/tool_host/dispatch.rs` calls `app::<noun>::exec` [ORB-28406], so typed surfaces and JSON tool calls end in the same function.
 - `orbit-cmd` implements `orbit-runtime`'s workspace-catalog trait and resolves roots before opening a workspace, so it keeps a direct `orbit-runtime` edge.
@@ -155,11 +155,11 @@ pub(crate) fn run<A: App>(core: &Core, command: A::Command) -> Result<A::Outcome
 ```
 
 - **The caller rides on `Core`.** `Caller` represents a command line, a dashboard session with its grants, or a tool call. For HTTP requests, `WsCore::over` in `orbit-web` calls `RegisteredRuntimeFactory::core_for_request` (`composition::core_for_request`) to derive a `Core` sharing the cached workspace with the request's session flag. `Core::within_tool_entry` derives one for a tool call. A server `Core` with no session carries no grant.
-- **Declarative requirements and record-dependent checks.** `Operation::requires`, `requires_if`, and `require_native_operator` declare authorization requirements checked in order by `admit::decide`. When a requirement depends on a stored record (for example resuming a run that requested completion authority), the flow calls `exec::require`, which ends in the same decision function.
+- **Declarative requirements and record-dependent checks.** `Operation::requires`, `requires_if`, and `require_native_operator` declare authorization requirements checked in order by `admit::decide`. When a requirement depends on a stored record (for example resuming a run that requested completion authority), the flow declares that requirement on a nested run command with no additional command or audit row. The executor admits it through the same decision function.
 - **Typed refusal.** For dashboard sessions, `admit` returns `OrbitError::AuthorizationDenied(AuthorizationDenial)`, which `orbit-web` maps to its HTTP 403 body. Command-line callers keep `OrbitError::CapabilityDenied(message)` and the runtime authorization event.
-- **Early admission before opening a workspace.** `app::lease::admit(session, &command)` and `app::run::admit_dashboard_replay(session)` (and `dashboard_authorize` where a handler refuses before reading a body or opening a workspace) run the same session decision without a `Core` and record nothing; the chokepoint still authorizes the command when it reaches `exec`.
+- **Early admission before opening a workspace.** `app::lease::admit(session, &command)` and `app::run::admit_dashboard_replay(session)` (and `dashboard_access` where a handler refuses before reading a body or opening a workspace) run the same session decision without a `Core` and record nothing; the chokepoint still authorizes the command when it reaches `exec`.
 - **Caller-chosen audit.** `audit::start` selects the command-line invocation row, the command's declared dashboard row (`Operation::dashboard_row` or `App::dashboard_row` when the row records the admitted outcome), the task app's `session_audit` (`task.mutation`), or none for an already-audited tool call. `unattributed_row` fills the shared fields.
-- **Outside the chokepoint.** `host`, `inventory`, `update` and `drain` have no `exec` (the first three open no workspace; `drain` builds commands executed through `app::run::exec`). `host::admit_dashboard_edit` and `host::dashboard_edit` authorize `host.edit` via `authorize_session` (`app/exec/admit.rs`) and record `dashboard.operations` rows through `GlobalDashboardAudit`.
+- **Outside the chokepoint.** `host`, `inventory`, `update` and `drain` have no `exec` (the first three open no workspace; `drain` builds commands executed through `app::run::exec`). `host::admit_dashboard_edit` and `host::dashboard_edit` declare `host.edit` operations to the global execution boundary, which admits them and records `dashboard.operations` rows through its private guard. Replica registration also declares its global row there; its pre-body authorization remains an unaudited preview. Council and child lifecycle evidence use closed recorded-operation variants; [the boundary decision](4_decisions.md#authorization-and-audit-stay-behind-the-execution-boundary) explains the retained subsystem and fixture entry points.
 
 ### The remote command app
 
@@ -295,7 +295,7 @@ Each architectural rule is held by the strongest mechanism available (STD-02 §R
 | A surface cannot name the runtime, the store or the engine | `orbit-core` exports `app`, `Core`, `Error` only; `orbit-cli` and `orbit-web` have no edge to `orbit-runtime`, `orbit-store` or `orbit-engine` | crate edge and visibility ([ORB-28417]) |
 | An app exposes `Command`, `Outcome` and public `exec` returning shared `orbit_core::Error`; flows are private | public entry signatures and private child modules; `check-architecture-map.py` enforces `Command`, `Outcome`, `exec` (exempt: `drain`, `host`, `inventory`, `update`) | Rust visibility and `check-architecture-map.py` ([ORB-31022]) |
 | Apps and subsystem units follow one declared acyclic order | every production import respects `docs/architecture/orbit-core.md#app-order` and each app's `mod.rs` `Tier`/`Names` doc line; no method-name derivation | `check-dependency-direction.sh` (`app_order.py check-order`, `check-names`) and `check-architecture-map.py` ([ORB-31022], [ORB-28456]) |
-| Every operation is authorized and audited once through `app/exec/` | visibility target; callers outside `app/exec/` remain tracked for removal | follow-up [ORB-36487] |
+| Every operation is authorized and audited once through `app/exec/` | raw admission and row writers and the global audit guard are private to `app/exec/`; flows declare operations, invocation settlement lives inside the boundary; retained preflight, subsystem and fixture entry points have explicit contracts ([decision](4_decisions.md#authorization-and-audit-stay-behind-the-execution-boundary)) | Rust visibility; scratch compilation refuses calls from another app ([ORB-36487]) |
 | A SQLite write happens in one transaction | writer connection private to `driver/sqlite/host/connection.rs`; write methods take `&Tx` | Rust visibility ([ORB-28386]) |
 | Store units import in one acyclic order and `schema/mod.rs` holds only steps | `contract < fs < driver < store, file_store < repository < boundary < claim < task < migrate`; no `fn`/`struct`/`enum` in `schema/mod.rs` | `check-dependency-direction.sh` ([ORB-28373], [ORB-32779]–[ORB-32784]) |
 | Only SQLite-owning crates depend on `rusqlite` in production | `rusqlite` in `[dependencies]` restricted to `orbit-store`, `orbit-search`, `orbit-auth`, `orbit-common` | `check-dependency-direction.sh` ([ORB-28386]) |
@@ -322,7 +322,7 @@ All eight planned phases are complete, each landing independently without changi
 | 6 | Engine host split (`RuntimeHost` five traits, `RunSettings`, `EngineHost`, delete `NullRuntimeHost`) | [ORB-28408]–[ORB-28414] | done |
 | 7 | Delete `OrbitRuntime`/`RuntimeKernel`, build layers on demand, retire ratchets to gates, mark docs shipped | [ORB-28455], [ORB-28456], [ORB-28457] | done |
 
-Open follow-up filed from [ORB-28456] (backlog): [ORB-36487] (make `app/exec/` the sole caller of authorization and audit functions). [ORB-36485] and [ORB-36486] are done.
+[ORB-36487] closes the execution-boundary follow-up filed from [ORB-28456]: raw authorization and audit functions are private to `app/exec/`, with the preserved special entry points documented in the boundary decision. [ORB-36485] and [ORB-36486] are done.
 
 ## 12. Concerns & Honest Limitations
 
@@ -337,7 +337,7 @@ Open follow-up filed from [ORB-28456] (backlog): [ORB-36487] (make `app/exec/` t
 - **`orbit-core` stays one large crate.** Acyclic apps make a future split by subject possible; the restructure kept the 20-crate graph unchanged.
 - **`orbit-cmd` still holds non-construction modules (STD-02 §R2).** Beyond opening `Core` and implementing host/doctor ports, modules such as `linux_host`, `mcp_client`, `update`, `workspace_rebind` and `workspace_removal` remain in `orbit-cmd`.
 - **Captured `Env` is fixed at process start.** Values changed after startup do not affect any decision already bound to that process snapshot.
-- **Authorization and audit visibility is not yet closed.** Callers outside `app/exec/` still reach internal authorization/audit helpers pending [ORB-36487].
+- **Command admission and default audit writers are private; subsystem contracts remain distinct.** Pre-body session previews, fixture seeding, tool invocation audit and owner-side task mutation evidence retain their existing contracts, as [the boundary decision](4_decisions.md#authorization-and-audit-stay-behind-the-execution-boundary) records. They do not export the raw command admission or default row writer ([ORB-36487]).
 
 ## Task References
 
@@ -403,6 +403,6 @@ Open follow-up filed from [ORB-28456] (backlog): [ORB-36487] (make `app/exec/` t
 - [ORB-36432] — passed entry `Env` through composition and deleted static snapshot accessors.
 - [ORB-36485] — supplied resolved environment inputs to engine and runtime consumers and retired the method-call count.
 - [ORB-36486] — gave the engine a resolved `WorkerClaim`, made the worker invocation private to `orbit-runtime` and retired the last ratchet count.
-- [ORB-36487] — follow-up: make `app/exec/` the sole caller of authorization and audit functions.
+- [ORB-36487] — confines raw authorization and audit calls to `app/exec/` with Rust visibility and records the retained operation contracts.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

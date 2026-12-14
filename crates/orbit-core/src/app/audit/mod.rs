@@ -35,7 +35,7 @@ pub use orbit_store::{
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use super::exec::record_audit_event;
+pub use super::exec::seed_audit_event as record_audit_event;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use event::{

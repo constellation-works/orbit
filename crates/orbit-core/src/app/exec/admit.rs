@@ -60,9 +60,8 @@ pub(super) fn decide(core: &Core, operation: &Operation) -> Result<(), Error> {
         .authorize_tool_operation(tool_name, &session, CapabilityEnforcement::Enforce)
 }
 
-/// Decide one governed requirement for the caller of `core`. A flow calls
-/// this for a requirement that depends on a record it has just read.
-pub(crate) fn require(core: &Core, governed: &'static GovernedOperation) -> Result<(), Error> {
+/// Decide one governed requirement declared by an operation.
+fn require(core: &Core, governed: &'static GovernedOperation) -> Result<(), Error> {
     match core.caller() {
         Caller::Session(session) => session_requires(session, governed),
         caller @ (Caller::CommandLine | Caller::Tool) => {
@@ -83,17 +82,26 @@ pub(super) fn early<A: App>(session: Session, command: &A::Command) -> Result<()
 /// [`early`], for an operation whose command needs an opened workspace to
 /// build.
 pub(super) fn early_operation(session: Session, operation: &Operation) -> Result<(), Error> {
+    session_operation(session, operation)
+        .map_err(|denial| OrbitError::AuthorizationDenied(Box::new(denial)))
+}
+
+/// Session admission shared by preflight and global operation execution.
+pub(super) fn session_operation(
+    session: Session,
+    operation: &Operation,
+) -> Result<(), AuthorizationDenial> {
     operation
         .requirements
         .iter()
         .try_for_each(|requirement| match requirement {
-            Requirement::Governed(governed) => session_requires(session, governed),
+            Requirement::Governed(governed) => authorize_session(session, governed),
             Requirement::NativeOperator(_) => Ok(()),
         })
 }
 
 /// Authorize `session` against `governed` and return the typed denial on refusal.
-pub(crate) fn authorize_session(
+fn authorize_session(
     session: Session,
     governed: &'static GovernedOperation,
 ) -> Result<(), AuthorizationDenial> {
@@ -103,18 +111,4 @@ pub(crate) fn authorize_session(
 fn session_requires(session: Session, governed: &'static GovernedOperation) -> Result<(), Error> {
     authorize_session(session, governed)
         .map_err(|denial| OrbitError::AuthorizationDenied(Box::new(denial)))
-}
-
-/// Decide a dashboard operation using only its authenticated session grants.
-///
-/// Exported for the dashboard handlers that still hold the runtime and
-/// authorize themselves; a handler that calls an app's `exec` does not need
-/// it.
-pub fn dashboard_authorize(
-    operation: &'static GovernedOperation,
-    operator_session: bool,
-) -> Result<CallerCapabilities, AuthorizationDenial> {
-    let caller = Session::new(operator_session).capabilities();
-    authorize(operation, &caller)?;
-    Ok(caller)
 }

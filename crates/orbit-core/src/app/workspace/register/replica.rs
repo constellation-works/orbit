@@ -26,7 +26,7 @@ use super::{
     CheckoutRegistration, conflicting_checkout_identity, detect_git_remote,
     identity_conflict_message, register_checkout, reject_colliding_routine_names,
 };
-use crate::app::exec::{DashboardOrigin, DashboardRow, GlobalDashboardAudit, Session};
+use crate::app::exec::{self, DashboardOrigin, DashboardRow, Operation, Session};
 use crate::app::host::{HostRow, Ports, Probe, ProbedHost, add_host};
 use crate::app::routine::{RoutineSeedIdentity, rename_host_routine_source};
 use crate::app::run::ShipMode;
@@ -266,14 +266,18 @@ pub fn record_register_denied(
     audit: DashboardRegistration,
     denial: &AuthorizationDenial,
 ) {
-    GlobalDashboardAudit::start(
+    exec::deny_global_request(
+        global_root,
+        env,
         audit.session,
-        &DASHBOARD_WORKSPACE_REGISTER,
-        "unread".to_string(),
-        json!({"caller": audit.caller}),
-        audit.origin,
-    )
-    .deny(global_root, env, denial);
+        Operation::dashboard_read("workspace", "register-denied").dashboard_row(
+            &DASHBOARD_WORKSPACE_REGISTER,
+            "unread",
+            json!({"caller": audit.caller}),
+            audit.origin,
+        ),
+        denial,
+    );
 }
 
 /// Register `request.root` as a replica, or with `dry_run` report what that
@@ -285,7 +289,7 @@ pub fn register_replica(
     audit: DashboardRegistration,
     request: ReplicaRegistration,
 ) -> Result<RegisteredReplica, RegisterReplicaError> {
-    let mut arguments = json!({
+    let arguments = json!({
         "caller": audit.caller,
         "workspace": request.workspace.id,
         "root": request.root,
@@ -298,33 +302,36 @@ pub fn register_replica(
     origin
         .workspace
         .get_or_insert_with(|| request.workspace.id.clone());
-    let row = GlobalDashboardAudit::start(
-        audit.session,
+    let operation = Operation::dashboard_read("workspace", "register-replica").dashboard_row(
         &DASHBOARD_WORKSPACE_REGISTER,
         request.workspace.id.clone(),
-        arguments.clone(),
+        arguments,
         origin,
     );
-    let mut host_entry_added = false;
-    let result = run(ports, global_root, env, &request, &mut host_entry_added);
-    if let Some(object) = arguments.as_object_mut() {
-        // A request that added the entry and then failed still wrote it.
-        object.insert("host_entry_added".into(), Value::Bool(host_entry_added));
-        if let Ok(registered) = &result {
-            object.insert("root".into(), json!(registered.root));
-            object.insert("outcome".into(), json!(registered.outcome));
-        }
-    }
-    row.finish_with(
+    exec::run_global(
         global_root,
         env,
-        DashboardRow {
-            failure: result.as_ref().err().map(ToString::to_string),
-            target: None,
-            arguments,
+        audit.session,
+        operation,
+        |mut arguments| {
+            let mut host_entry_added = false;
+            let result = run(ports, global_root, env, &request, &mut host_entry_added);
+            if let Some(object) = arguments.as_object_mut() {
+                // A request that added the entry and then failed still wrote it.
+                object.insert("host_entry_added".into(), Value::Bool(host_entry_added));
+                if let Ok(registered) = &result {
+                    object.insert("root".into(), json!(registered.root));
+                    object.insert("outcome".into(), json!(registered.outcome));
+                }
+            }
+            let row = DashboardRow {
+                failure: result.as_ref().err().map(ToString::to_string),
+                target: None,
+                arguments,
+            };
+            (result, row)
         },
-    );
-    result
+    )
 }
 
 fn run(
