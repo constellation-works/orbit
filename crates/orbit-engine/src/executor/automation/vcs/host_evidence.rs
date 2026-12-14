@@ -154,8 +154,9 @@ fn execute<H: HostEnvironment + ?Sized>(
             .push((REQUIRE_SANDBOX_EXEC.to_string(), "1".to_string()));
     }
     let record = environment_record(&environment);
-    // Every word is admitted from a set with no shell meaning, so the shell
-    // only resolves the program on the validation PATH.
+    // Cargo commands are limited to their admitted forms; exact owner-required
+    // commands can use allowed shell syntax (for example, `MODE=ci ./check`)
+    // to run a relative path from the checkout without a PATH lookup.
     let outcome = run_process(
         process_env.command_inputs(),
         &ExecRequest {
