@@ -39,7 +39,8 @@ pub enum DeliveryRefusal {
     MergeInProgress,
     /// The local GitHub quota guard refused a merge or auto-merge before dispatch.
     MergeQuotaUnsent,
-    /// Completion followed a moving base as many times as one run permits.
+    /// Completion followed a moving base as many times as one run permits, or
+    /// the base advanced after green-base diagnosis during auto-fix refresh.
     /// Keep its certified recovery and resume on the next authorized owner
     /// drain pass, with a fresh per-run chase budget.
     BaseChaseExhausted,

@@ -4980,7 +4980,7 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
 fn failed_check_base_refresh_refuses_before_publication() {
     auto_fix_table(
         "auto_fix::failed_check_base_refresh_refuses_before_publication",
-        "validation_failed base_moved",
+        "validation_failed base_moved merge_moved validation_moved",
         |case, row| {
             let (fx, host) = opened_review(row);
             let shared = "error[E0433]: cannot find module `broken_base`\n";
@@ -4991,7 +4991,7 @@ fn failed_check_base_refresh_refuses_before_publication() {
             let mut input = waited_auto_fix_input(&fx, 30, Some(5));
             input["base_sync"] = json!("remote");
 
-            let expected_error = if case == "base_moved" {
+            let expected_error = if case != "validation_failed" {
                 // Move the remote only after Git returns the diagnosed SHA
                 // for the completion preflight, before publication can start.
                 let remote = fx.forge.join("remote.git");
@@ -5011,22 +5011,42 @@ fn failed_check_base_refresh_refuses_before_publication() {
                         "unexamined base",
                     ],
                 );
+                git(&fx.repo, &["fetch", remote.to_str().unwrap(), &next]);
                 let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
                     .map(|dir| dir.join("git"))
                     .find(|path| path.is_file())
                     .unwrap();
                 let wrapper = row.join("bin/git");
+                let stage = match case {
+                    "merge_moved" => "merge",
+                    "validation_moved" => "validation",
+                    _ => "publish",
+                };
                 fs::write(
                     &wrapper,
                     format!(
                         "#!/bin/sh\nset -eu\n\
                          case \"$*\" in\n\
                          *' rev-parse --verify refs/remotes/origin/{BASE}^{{commit}}')\n\
-                         if [ -f '{forge}/base-reserved' ] && [ ! -f '{forge}/base-moved' ]; then\n\
-                           '{real_git}' \"$@\"\n\
-                           '{real_git}' --git-dir='{remote}' update-ref refs/heads/{BASE} '{next}' '{tip}'\n\
-                           touch '{forge}/base-moved'\n\
-                           exit 0\n\
+                         if [ -f '{forge}/base-reserved' ]; then\n\
+                           if [ ! -f '{forge}/resolved' ]; then\n\
+                             touch '{forge}/resolved'\n\
+                           elif [ ! -f '{forge}/preflight' ]; then\n\
+                             touch '{forge}/preflight'\n\
+                             if [ '{stage}' = merge ]; then\n\
+                               '{real_git}' update-ref refs/remotes/origin/{BASE} '{next}' '{tip}'\n\
+                             fi\n\
+                           elif [ ! -f '{forge}/base-moved' ]; then\n\
+                             if [ '{stage}' = validation ]; then\n\
+                               '{real_git}' update-ref refs/remotes/origin/{BASE} '{next}' '{tip}'\n\
+                             elif [ '{stage}' = publish ]; then\n\
+                               '{real_git}' \"$@\"\n\
+                               '{real_git}' --git-dir='{remote}' update-ref refs/heads/{BASE} '{next}' '{tip}'\n\
+                               touch '{forge}/base-moved'\n\
+                               exit 0\n\
+                             fi\n\
+                             touch '{forge}/base-moved'\n\
+                           fi\n\
                          fi ;;\n\
                          esac\n\
                          exec '{real_git}' \"$@\"\n",
@@ -5045,13 +5065,63 @@ fn failed_check_base_refresh_refuses_before_publication() {
                 "23"
             };
 
-            let result = super::complete_with_logical_clock(&host, &input);
+            let error = if case == "validation_failed" {
+                super::complete_with_logical_clock(&host, &input)
+                    .expect_err(case)
+                    .to_string()
+            } else {
+                let unexpected = ["unexpected_step", "unexpected_final", "unexpected_failure"];
+                arm_unexpected_actions(&host, &unexpected);
+                let mut job = job_asset(json!([{
+                    "id": "complete", "target": "activity:pr_complete",
+                    "recovery_activity": "unexpected_step", "default_input": input,
+                }]));
+                job.final_recovery_activity = Some("unexpected_final".into());
+                job.failure_activity = Some("unexpected_failure".into());
+                let error = run_job(
+                    &host,
+                    job,
+                    &[
+                        ("pr_complete", "pr_complete"),
+                        ("unexpected_step", "unexpected_step"),
+                        ("unexpected_final", "unexpected_final"),
+                        ("unexpected_failure", "unexpected_failure"),
+                    ],
+                    RUN_ID,
+                    json!({}),
+                    None,
+                )
+                .expect_err(case);
+                let refusal = DeliveryRefusal::BaseChaseExhausted;
+                assert!(
+                    matches!(
+                        &error,
+                        DispatchError::DeliveryRefused { refusal: actual, .. } if *actual == refusal
+                    ),
+                    "{case}: {error}"
+                );
+                assert_eq!(
+                    orbit_types::workflow::HeldFailure::of(
+                        Some(error.failure_code()),
+                        Some(&error.to_string())
+                    ),
+                    Some(orbit_types::workflow::HeldFailure::DeliveryRefused(refusal))
+                );
+                assert_no_unexpected_ran(&host, &unexpected, case);
+                assert!(repair_attempts(&host).is_empty(), "{case}");
+                error.to_string()
+            };
             if case == "base_moved" {
                 assert_ne!(fx.remote_tip(BASE), tip);
             }
-            assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}: {result:?}");
-            let error = result.expect_err(case).to_string();
+            assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}: {error}");
             assert!(error.contains(expected_error), "{case}: {error}");
+            if case == "merge_moved" {
+                assert_eq!(fx.head(), fx.candidate, "merge must not start");
+            } else if case != "validation_failed" {
+                assert_ne!(fx.head(), fx.candidate, "local refresh must be merged");
+            }
+            assert_eq!(fx.forge_state("merged"), None, "{case}");
             if case == "validation_failed" {
                 assert_validated_head(&host, &fx.head(), case);
                 // A prior source-repair admission cannot publish the local
