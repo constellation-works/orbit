@@ -235,10 +235,13 @@ pub(super) fn bind_source_publication_with(
         // A verdict-bound read: a provider that could not answer is not an
         // answer about the candidate.
         crate::app::task::observe_pull_request_status(rt, number).map_err(|error| {
-            if error
-                .private_vcs_failure()
-                .is_some_and(|failure| failure.class == orbit_common::PrivateVcsFailureClass::Other)
-            {
+            // A typed read throttle (a local quota refusal, a provider
+            // rate limit) is an answer about the host's budget, not about the
+            // pull request: it keeps its retry evidence.
+            if error.private_vcs_failure().is_some_and(|failure| {
+                failure.class == orbit_common::PrivateVcsFailureClass::Other
+                    && failure.read_throttle.is_none()
+            }) {
                 crate::app::task::pull_request_unreadable(number, &error)
             } else {
                 error

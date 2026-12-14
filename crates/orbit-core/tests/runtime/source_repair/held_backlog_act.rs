@@ -68,6 +68,57 @@ impl TaskPrForge for UnreadableChecksForge {
     }
 }
 
+/// The fixture's forge whose rulesets it could not read: the checks are
+/// reported, the complete policy is not.
+struct UnreadablePolicyForge(ChecksForge);
+
+impl TaskPrForge for UnreadablePolicyForge {
+    fn open_pull_requests(
+        &self,
+        repo_root: &std::path::Path,
+    ) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        self.0.open_pull_requests(repo_root)
+    }
+
+    fn pull_request_blockers(
+        &self,
+        repo_root: &std::path::Path,
+        number: u64,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        Ok(self
+            .0
+            .pull_request_blockers(repo_root, number)?
+            .map(|blockers| PullRequestBlockers {
+                requires_status_checks: None,
+                policy_read_failure: Some(
+                    "gh api rules/branches failed: HTTP 502: upstream unavailable".into(),
+                ),
+                ..blockers
+            }))
+    }
+
+    fn lease_pull_request(
+        &self,
+        repo_root: &std::path::Path,
+        branch: &str,
+    ) -> Result<Option<LeasePullRequest>, OrbitError> {
+        self.0.lease_pull_request(repo_root, branch)
+    }
+
+    fn authenticated_login(&self, repo_root: &std::path::Path) -> Result<String, OrbitError> {
+        self.0.authenticated_login(repo_root)
+    }
+
+    fn close_pull_request(
+        &self,
+        repo_root: &std::path::Path,
+        number: u64,
+        comment: &str,
+    ) -> Result<(), OrbitError> {
+        self.0.close_pull_request(repo_root, number, comment)
+    }
+}
+
 /// The act the incident proposed: return the held task to the backlog.
 fn backlog_return(f: &Fixture) -> Value {
     json!({
@@ -405,6 +456,53 @@ fn unreadable_required_checks_at_the_approval_are_not_a_superseded_request() {
     assert_unread_approval_changes_nothing(&f, &error, &other, "HTTP 502");
 }
 
+/// A forge whose rulesets cannot be read says nothing about the candidate: the
+/// approval returns that outage and leaves the request open, while ordinary
+/// requeue of the same publication still fails closed.
+fn an_unreadable_ruleset_at_the_approval_is_not_a_superseded_request() {
+    let (mut f, _, _) = escalated_completion_fixture();
+    f.add_human_crew();
+    let forge = green_forge(&mut f);
+    let other = unrelated_task(&f, "Unrelated");
+    let raised = raise(&f, vec![reject_other(&other), backlog_return(&f)]).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    f.runtime = orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        Arc::new(UnreadablePolicyForge(forge)),
+    );
+    let error = approve(&f, &request_id).unwrap_err();
+
+    assert_unread_approval_changes_nothing(&f, &error, &other, "HTTP 502");
+    assert!(matches!(error, OrbitError::Execution(_)), "{error:?}");
+}
+
+/// A pull request read the host's quota or the provider's rate limit refused
+/// says nothing about the candidate: the approval returns the typed throttle
+/// with its retry evidence and leaves the request open.
+fn a_throttled_pull_request_read_at_the_approval_is_not_a_superseded_request() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    f.add_human_crew();
+    let other = unrelated_task(&f, "Unrelated");
+    let raised = raise(&f, vec![reject_other(&other), backlog_return(&f)]).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    let log = forge_script(
+        &f,
+        "echo 'HTTP 429: You have exceeded a secondary rate limit' >&2\n\
+         echo 'Retry-After: 120' >&2\nexit 1",
+    );
+    let error = approve(&f, &request_id).unwrap_err();
+
+    assert!(forge_calls(&log) > 0, "the candidate was authenticated");
+    assert_unread_approval_changes_nothing(&f, &error, &other, "rate limit");
+    let throttle = error
+        .private_vcs_failure()
+        .and_then(|failure| failure.read_throttle.as_ref())
+        .unwrap_or_else(|| panic!("the typed throttle survives: {error:?}"));
+    assert_eq!(throttle.retry_after_seconds, Some(120));
+}
+
 /// A remote Git cannot reach says nothing about the published branch: the
 /// answer returns that failure, while a remote that answers that the branch
 /// is gone stays the delivery's refusal.
@@ -580,6 +678,8 @@ crate::scenario_table!(
     a_transient_store_error_at_the_approval_is_not_a_superseded_request,
     a_transient_forge_failure_at_the_approval_is_not_a_superseded_request,
     unreadable_required_checks_at_the_approval_are_not_a_superseded_request,
+    an_unreadable_ruleset_at_the_approval_is_not_a_superseded_request,
+    a_throttled_pull_request_read_at_the_approval_is_not_a_superseded_request,
     an_unreachable_remote_at_the_approval_is_not_a_superseded_request,
     a_held_target_short_circuits_the_approval_without_reading_the_forge,
     re_answering_an_answered_backlog_return_is_refused_without_reading_the_delivery,
