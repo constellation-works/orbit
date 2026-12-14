@@ -111,10 +111,34 @@ finishes under).
   labelled as a subset estimate, not a full total.
 - When the subset has no figures, the note says why instead.
 
-The **Data gaps** tab lists what reduces confidence in the forecast. The
-**Accuracy** tab checks earlier forecasts against what happened: a
+The **Data gaps** tab lists what reduces confidence in the forecast. Open
+the **Accuracy** tab to check earlier forecasts against what happened: a
 well-calibrated forecast has about half of actuals under p50 and nine in ten
-under p90, and a share more than five points off its target is amber.
+under p90, and a share more than five points off its target is amber. Each
+model version is scored only on its own forecasts.
+
+The **Actual vs forecast** card shows one bar per stored forecast, oldest
+first, for the measure picked with **Work hours**, **Cost**, or **Tokens**.
+Each bar is the median across that forecast's finished tasks of how far the
+actual ran from the forecast p50, so tasks of different sizes compare on one
+scale: zero sits on the p50 line, bars above it ran over the forecast and
+bars below it came in under. The scale reaches at least half to double the
+p50, and farther when a residual runs farther, with the top labelled how far
+over and the bottom how far under. A second chart shows **Whole-backlog time
+to drain** for forecasts that have settled, which can take up to 90 days.
+Earlier model versions are muted and start a new labelled segment because
+their quantiles are not comparable. When nothing is scored yet the card says
+so: a task chart waits for a finished task, and the drain chart waits for a
+settled forecast.
+
+The **Calibration** card rolls the same history into hit rates: **Task
+hours**, **Task cost**, **Task tokens**, and **Whole backlog** time to drain,
+each with its share under p50, share under p90, and scored count. Opening
+**Calibration detail** separates whole-backlog totals into **Adjusted
+whole-backlog totals** and **Pre-regression baseline**. The baseline leaves
+out unsupported regression work and is scored separately against the same
+observed totals, including regression follow-ups. When a forecast has no
+adjusted prediction, it stays unscored and only the baseline counts.
 
 ### Cost
 
