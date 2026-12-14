@@ -292,6 +292,72 @@ orbit task list --tag auto-task:weekly-dep-audit
 Approve anything filed as `proposed`, then let a
 [delivery window](/how-to/continuous-delivery/) pick it up.
 
+### Check routine health over HTTP
+
+The dashboard reads routine health from `GET /api/routines` on the dashboard
+server. Query it directly when you want the same read in a script or from
+another machine:
+
+```bash
+curl -s http://127.0.0.1:7878/api/routines | python3 -m json.tool
+```
+
+This reaches the dashboard server already running on this host (see
+[Open the dashboard](/how-to/dashboard/)); it starts nothing. The server only
+listens on loopback and refuses non-loopback binds. From another machine,
+connect first with [`orbit web connect`](/how-to/dashboard/access/#open-it-over-ssh)
+or [Tailscale Serve](/how-to/dashboard/access/#open-it-over-tailscale-serve),
+then query the loopback URL that connection prints.
+
+The response is host-scoped: `generated_at` stamps the read (served from a
+memo a few seconds old), `clock` reports the scheduler clock, and `routines`
+holds one row per routine. Each row carries the routine `name`, its display
+`state` (`scheduled`, `disabled`, `paused`, `waiting`, `never_observed`,
+`unavailable`, or `tripped`), whether it is `enabled`, the next scheduled
+slot in `next_due`, and the most recent fire in `last_fire`:
+
+```json
+{
+  "generated_at": "2026-12-14T01:00:00Z",
+  "machine_name": "my-server",
+  "clock": { "health": "healthy" },
+  "routines": [
+    {
+      "name": "worktree-gc-my-project",
+      "state": "scheduled",
+      "enabled": true,
+      "next_due": "2026-12-14T02:00:00+01:00",
+      "last_fire": {
+        "state": "succeeded",
+        "ok": true,
+        "started_at": "2026-12-14T01:00:03+01:00",
+        "finished_at": "2026-12-14T01:00:41+01:00",
+        "duration_ms": 38000
+      }
+    }
+  ]
+}
+```
+
+`last_fire.state` is the fire lifecycle (`intent`, `dispatched`,
+`succeeded`, `skipped`, `failed`, `timed_out`, or `error`); `ok` is `true`
+on success, `false` on failure, and null for anything else. `started_at` is
+when the fire was recorded, `finished_at` is its last update (null while the
+fire is still in flight), and `duration_ms` is its wall-clock duration (null
+while in flight). A routine that has never fired reports `last_fire: null`
+and a cron routine with no computable slot reports `next_due: null`.
+
+A successful HTTP response — or a loaded dashboard, or `ok` from the
+server's liveness probe — proves only that the server answers. It does not
+prove the scheduler is firing. Confirm that instead: `last_fire` timestamps
+advancing on schedule, `next_due` set for cron routines, and `clock.health`
+`healthy`. A stale or missing `last_fire` on a routine that should have
+fired means the scheduler is not firing it — work through
+[If nothing fires](#if-nothing-fires). A `clock.health` of `unknown` means
+the clock itself could not be inspected; the routine rows are still returned
+rather than failing the whole read, so check the clock separately instead of
+treating the rows as proof it runs.
+
 ## Ship unattended
 
 No routine ships work. To ship while you are away, start an `orbit run auto`
