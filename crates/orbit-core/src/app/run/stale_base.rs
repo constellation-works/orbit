@@ -3,7 +3,9 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_engine::BaseSyncMode;
-use orbit_store::contract::{JobRunInputTextFilter, JobRunStepTargetQuery};
+use orbit_store::contract::{
+    JobRunExecutionHostFilter, JobRunInputTextFilter, JobRunStepTargetQuery,
+};
 use orbit_types::workflow::{
     DELIVERY_LEAF_JOBS, JobRun, JobRunState, JobRunStep, JobTargetType,
     TASK_CLAIMED_LOCAL_PIPELINE_JOB, WORKTREE_SETUP_STEP_ID,
@@ -106,11 +108,16 @@ fn clearing_query(
     branch_values: &[String],
     state: Option<JobRunState>,
     recency_since: Option<DateTime<Utc>>,
+    machine_id: Option<&str>,
 ) -> JobRunStepTargetQuery {
     JobRunStepTargetQuery {
         job_ids,
         state,
         recency_since,
+        execution_host: Some(match machine_id {
+            Some(id) => JobRunExecutionHostFilter::MissingOrMachine(id.to_owned()),
+            None => JobRunExecutionHostFilter::Missing,
+        }),
         step_target_id: WORKTREE_SETUP_STEP_ID.into(),
         step_target_type: Some(JobTargetType::Activity),
         step_state: Some(JobRunState::Success),
@@ -151,18 +158,14 @@ pub(crate) fn has_admitted_local_setup_after_hold(
     let recent_since = Some(hold.at - Duration::minutes(STALE_BASE_CLEAR_LOOKBACK_MINUTES));
     for (job_ids, allow_missing) in [(explicit_local_jobs, false), (default_local_jobs, true)] {
         for (state, recency_since) in [(None, recent_since), (Some(JobRunState::Running), None)] {
-            let mut candidates = jobs.list_job_runs_with_step_target(&clearing_query(
+            let candidates = jobs.list_job_runs_with_step_target(&clearing_query(
                 job_ids.clone(),
                 allow_missing,
                 &branch_values,
                 state,
                 recency_since,
+                machine_id,
             ))?;
-            if let Some(machine_id) = machine_id {
-                retain_local_host_runs(&mut candidates, machine_id);
-            } else {
-                candidates.retain(|run| run.executed_on.is_none());
-            }
             if candidates
                 .iter()
                 .any(|later| setup_admitted_after_hold(later, hold))
