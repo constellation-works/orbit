@@ -10,10 +10,18 @@ standing-drain keeper can separately submit drains with
 does not authorize an operator action; follow the user's instructions.
 
 - When none of its pilots is running, a pass selects up to ten qualifying
-  proposed tasks, including ones filed mid-window. A task qualifies with the
-  `no-diff-expected` tag, or with non-empty `context_files` and an assessed
-  complexity. A fresh assessment from an explicit request or a routine pilot
-  is approved on that pass without another pilot.
+  proposed tasks, including ones filed mid-window. A task qualifies with
+  non-empty `context_files` and an assessed complexity. A fresh assessment
+  from an explicit request or a routine pilot is approved on that pass
+  without another pilot.
+
+  - A proposal already carrying `no-diff-expected` or `no-diff-needed` does
+    not qualify: it stays `proposed` with no pilot, no pilot hold, and no
+    warning. An open plugin decision (`decision_pending`), assignment to a
+    human crew (`human_crew`), and the `no-auto-approve`/`no-drain`
+    opt-outs are independent holds and still apply. Only a task the
+    approving pilot itself tags `no-diff-expected` during its assessment
+    completes approval in that pass.
 
   - A stale assessment whose certified description/criteria or other material drifted is reselected for a fresh pilot like a new proposal when no live execution claim holds it; a holding warning keeps the task proposed and unselected. A task another pilot is assessing is held as
     `pilot_running` until it finishes. A new explicit request still starts one
@@ -68,7 +76,9 @@ does not authorize an operator action; follow the user's instructions.
   no-diff report.
 - Everything else stays `proposed`. `orbit run show` and `orbit run readiness`
   report approved, closed and held counts with each hold reason, and
-  `awaiting_reuse` lists fresh assessments a later pass approves. A task this
+  `awaiting_reuse` lists fresh assessments a later pass approves. A
+  pre-tagged no-diff proposal skipped above never enters `held` and so
+  appears in none of the held counts. A task this
   drain held is not piloted again until it changes, except a stale assessment the drain repilots automatically as above.
 
   - A fresh explicit or routine assessment is approved without another pilot;
