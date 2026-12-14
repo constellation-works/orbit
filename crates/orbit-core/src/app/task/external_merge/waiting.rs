@@ -1,11 +1,11 @@
 //! A native completion worker can lend the merge operation to an operator
 //! during a check wait. The worker retains task and run completion authority.
 
-use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     atomic_write_text, atomic_write_text_volatile, try_with_exclusive_file_lock,
     with_exclusive_file_lock,
 };
+use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_engine::CompletionPollWait;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{
@@ -484,16 +484,26 @@ pub(super) fn land_waiting_delivery(
                 }
                 Ok(())
             },
-        )?;
-        if matches!(
-            outcome,
-            DeliveryMergeOutcome::ForgeRefused { .. } | DeliveryMergeOutcome::NotSent { .. }
-        ) {
+        );
+        // Only this typed admission failure proves the forge mutation was not
+        // dispatched. Other errors may represent a lost response after a PUT.
+        let quota_refused = outcome.as_ref().err().is_some_and(|error| {
+            error.private_vcs_failure().is_some_and(|failure| {
+                failure.class == PrivateVcsFailureClass::LocalMergeQuotaRefused
+            })
+        });
+        if quota_refused
+            || matches!(
+                outcome,
+                Ok(DeliveryMergeOutcome::ForgeRefused { .. }
+                    | DeliveryMergeOutcome::NotSent { .. })
+            )
+        {
             record_operator_merge(rt.stored(), &task.id, OPERATOR_MERGE_REFUSED_EVENT, &intent)?;
             offer.merge_pending = false;
             write_waiter(&path, &offer)?;
         }
-        let landed = outcome.into_merge(&task.id, number)?;
+        let landed = outcome?.into_merge(&task.id, number)?;
         Ok(landing(landed.merge_commit))
     })
 }
