@@ -469,4 +469,6 @@ The same task page shows a Why stuck card for a blocked task and for a task whos
 
 A task that a run blocked also lists its Next steps, each with its command: `requeue`, and `resume` when that run can be resumed. A step whose call is an Orbit write has a Run button, which only the operator can press. Run opens the call's card with a field for each input the step needs; its Run button makes the call once, as the operator. Nothing runs until that dialog's Run is pressed, and a call that changed since its card was read runs nothing. A step that only reads, or names no Orbit call, stays as text. A held delivery that is not blocked shows no Next steps.
 
+When a blocked task's delivery history cannot be read, the card shows one Run evidence row that says unavailable and why; the page still opens.
+
 A fact that cannot be read says unavailable instead of leaving the row out. That includes a pull request with no open request or a forge that cannot answer.

@@ -98,7 +98,7 @@ On the owner of a [distributed drain](/how-to/distributed-drain/), a task with a
 
 ### Diagnose and recover blocked work
 
-A blocked task, or a delivery held by the pipeline, opens with a **Why stuck** card. It shows the recorded **Escalation** note, **Root cause**, **Landing review** verdict, PR **Mergeable** state (`mergeable` or `conflicting`), and **Required checks** (`passed`, `failed`, or `pending`).
+A blocked task, or a delivery held by the pipeline, opens with a **Why stuck** card. It shows the recorded **Escalation** note, **Root cause**, **Landing review** verdict, PR **Mergeable** state (`mergeable` or `conflicting`), and **Required checks** (`passed`, `failed`, or `pending`). When a blocked task's delivery history cannot be read, the card shows one **Run evidence** row, `unavailable` with the reason, and the page still opens.
 
 A task that a run blocked also lists **Next steps**: `requeue`, and `resume` when that run can be resumed, each with its command. A step whose call is an Orbit write has a **Run** button. Steps that only read, or that name no Orbit call, stay as text.
 

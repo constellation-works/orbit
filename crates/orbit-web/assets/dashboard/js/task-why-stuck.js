@@ -41,7 +41,7 @@ export function goToLandingRetry(detail, claim) {
 // stays text. The block callout keeps the other actions.
 export function buildWhyStuckCard(task, context) {
   const stuck = task.why_stuck;
-  if (!stuck || typeof stuck !== "object") return null;
+  if (!stuck || typeof stuck !== "object") return buildWhyStuckUnavailable(task);
   const headingId = `why-stuck-${task.id}`;
   const rows = [
     whyStuckRow("Escalation", whyStuckEscalationValue(task, stuck.escalation_note)),
@@ -55,6 +55,24 @@ export function buildWhyStuckCard(task, context) {
   return el("section", { class: "card why-stuck", "aria-labelledby": headingId }, [
     el("h3", { class: "why-stuck-title", id: headingId, text: "Why stuck" }),
     el("dl", { class: "why-stuck-rows" }, rows),
+  ]);
+}
+
+// A blocked task whose delivery history could not be read has no facts to
+// show, but the card must not vanish: say the run evidence is unavailable and
+// why. Other tasks keep no card, since without the history nothing says they
+// are held.
+function buildWhyStuckUnavailable(task) {
+  const failure = task.why_stuck_error;
+  if (task.status !== "blocked" || !failure || typeof failure !== "object") return null;
+  const reason = typeof failure.error === "string" ? failure.error.trim() : "";
+  const headingId = `why-stuck-${task.id}`;
+  const text = reason ? `unavailable — ${reason}` : "unavailable";
+  return el("section", { class: "card why-stuck", "aria-labelledby": headingId }, [
+    el("h3", { class: "why-stuck-title", id: headingId, text: "Why stuck" }),
+    el("dl", { class: "why-stuck-rows" }, [
+      whyStuckRow("Run evidence", whyStuckLongNote(task, "run evidence", text)),
+    ]),
   ]);
 }
 
