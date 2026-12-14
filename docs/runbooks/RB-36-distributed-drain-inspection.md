@@ -13,7 +13,7 @@ last_validated: 2026-11-29
 
 # Inspect Hosts Before Changing a Distributed Drain
 
-Every participating host must match its Orbit version, protocol revision, review crew, toolchains and validation commands; each host keeps a distinct task prefix, and exactly one checkout of this repository reports role `owner`, while the owner holds tasks off a follower when OS tags, browser kits, crew capability or pilot findings do not match. Run these checks on every host after reading [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety), before changing the owner or any follower.
+Read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety), then check every host before changing the owner or any follower. Hosts must match Orbit version, protocol revision, review crew, toolchains and validation commands; each keeps a distinct task prefix, exactly one checkout reports role `owner`, and the owner holds tasks off a follower when OS tags, browser kits, crew capability or pilot findings do not match.
 
 ```bash
 orbit --version

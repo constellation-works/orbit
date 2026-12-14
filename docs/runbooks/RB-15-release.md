@@ -12,7 +12,7 @@ last_validated: 2026-12-13
 
 # Release Orbit
 
-This runbook cuts and verifies an Orbit release across Cargo, agent plugins, npm, GitHub, Homebrew and desktop. Use it for the exact plugin, npm, signing-key, backfill and MCP Registry procedures; use [RELEASING.md](../../RELEASING.md) for the high-level checklist, branch policy and changelog rules.
+Check breaking changes before cutting and verifying an Orbit release across Cargo, agent plugins, npm, GitHub, Homebrew and desktop. This runbook covers the exact plugin, npm, signing-key, backfill and MCP Registry procedures; use [RELEASING.md](../../RELEASING.md) for the high-level checklist, branch policy and changelog rules.
 
 ```bash
 scripts/release/release-breaking-changes.py --range v<prev>..HEAD

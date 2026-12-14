@@ -13,7 +13,7 @@ related_artifacts: [ORB-11294, ORB-11295, ORB-11296, ORB-11299, ORB-16577]
 
 # Onboard an Executor
 
-Use this procedure to add and validate an Orbit execution lane or deterministic local command executor. For an existing provider, use the [provider configuration reference](../config/08-providers.md).
+Check Orbit and provider versions to add and validate an Orbit execution lane or deterministic local command executor. For an existing provider, use the [provider configuration reference](../config/08-providers.md).
 
 ```bash
 orbit --version

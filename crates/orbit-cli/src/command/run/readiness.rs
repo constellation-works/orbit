@@ -350,6 +350,15 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
                 "{task_id}: {} ({reason}){published}{light}{deadline}{crew}{blocked_by}{claimed}{host}{profile}{forecast_wait}",
                 if eligible { "eligible" } else { "waiting" }
             ));
+            let hold = &task["latest_delivery_hold"];
+            if let Some(run) = hold["run_id"].as_str() {
+                lines.push(format!(
+                    "  Latest delivery held: run {run}, {}: {} {}",
+                    hold["code"].as_str().unwrap_or("held"),
+                    hold["message"].as_str().unwrap_or(""),
+                    hold["next"].as_str().unwrap_or("")
+                ));
+            }
         }
     }
     if let (Some(tasks), Some(total)) = (payload["tasks"].as_array(), payload["total"].as_u64())

@@ -63,6 +63,7 @@ mod run_worktree;
 mod script;
 mod script_step;
 mod show;
+mod stale_base;
 mod standing_drain_keeper;
 mod submission;
 mod summary;
@@ -133,9 +134,9 @@ pub(crate) use delivery::{
     task_delivery_job_ids,
 };
 pub(crate) use delivery_attention::{
-    LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery,
-    landing_review_gate_facts, newest_delivery_run, newest_single_task_delivery_run,
-    stalled_review_deliveries,
+    LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery, delivery_hold,
+    landing_review_gate_facts, latest_delivery_holds, newest_delivery_run,
+    newest_single_task_delivery_run, stalled_review_deliveries,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use delivery_attention::{delivery_attention, delivery_attention_map};
@@ -323,6 +324,10 @@ pub(crate) use script_step::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use script_step::{grant_script_from_dashboard, script_grant_overview};
 pub use show::{RunDetail, ShownRun, WaitingTasks};
+pub(crate) use stale_base::{
+    has_admitted_local_setup_after_hold, retain_local_host_runs, stale_base_hold,
+    stale_owner_base_cleared,
+};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use standing_drain_keeper::standing_drain_keeper_view;
 pub(crate) use standing_drain_keeper::{

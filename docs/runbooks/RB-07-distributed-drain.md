@@ -17,7 +17,7 @@ last_validated: 2026-11-29
 
 # Set Up and Recover a Single-Owner Distributed Drain
 
-This page sends you to the runbook for one distributed-drain task, and it states the rules every part shares. Use it when you do not know which part applies, or before you change any owner or follower host.
+Check the Orbit version, then choose the runbook for your distributed-drain task and read the shared rules. Start here when you do not know which part applies, or before changing an owner or follower host.
 
 ```sh
 orbit --version

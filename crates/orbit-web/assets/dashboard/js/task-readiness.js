@@ -783,6 +783,15 @@ function buildDrainReadiness(drain, workspace, task, context) {
     el("span", { class: "label", text: label }),
     el("span", { class: "readiness-drain-value" }, children),
   ]);
+  const hold = entry.latest_delivery_hold;
+  if (hold && typeof hold === "object") {
+    const run = el("a", { class: "mono", text: hold.run_id || "held run" });
+    run.href = runHref(hold.run_id, workspace ? { workspace } : {});
+    wrap.appendChild(el("div", { class: "readiness-message" }, ["Held: ", run, ` · ${hold.code || "held"}`]));
+    for (const text of [hold.message, hold.next].filter(Boolean)) {
+      wrap.appendChild(el("div", { class: "readiness-message", text }));
+    }
+  }
   if (!badge) {
     wrap.appendChild(el("div", { class: "readiness-fix", text: view.title }));
     return wrap;

@@ -11,7 +11,7 @@ last_validated: 2026-11-14
 
 # Run local Rust CodeQL for code-scanning repairs and security changes
 
-This runs Rust CodeQL (GitHub's code-scanning engine) on your checkout once, against the final candidate, and gives you a results file to inspect. Use it only when the agent guide (`AGENTS.md`, "Local Rust CodeQL") requires it.
+Run Rust CodeQL (GitHub's code-scanning engine) once on the final candidate to get a results file to inspect. Run it only when the agent guide (`AGENTS.md`, "Local Rust CodeQL") requires it.
 
 ```bash
 codeql version

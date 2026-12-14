@@ -13,7 +13,7 @@ last_validated: 2026-12-09
 
 # Repair or rework a published pull request
 
-Use this runbook when an open, unmerged pull request from a stopped delivery run needs explicit source repair or bounded rework on its branch. Stop all delivery attempts on the task, then inspect the original publishing run with the command below.
+Stop all delivery attempts on the task, then inspect the original publishing run with the `source_repair: inspect` command below before repairing or reworking an open, unmerged pull request from a stopped delivery run.
 
 ```json
 {

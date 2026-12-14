@@ -13,7 +13,7 @@ last_validated: 2026-11-27
 
 # Operate the Review Gate
 
-This runbook finds out why the review gate stopped a task, and how to move the task on. Use it when a task is `blocked` with a `review_gate_escalation` or `review_timeout_requeue_exhausted` event, was requeued after a reviewer timeout, is `in-progress` awaiting named external evidence, sits in `review` with an open PR a before-landing review did not approve, or you need to read what a review did to a delivery.
+Inspect the task to find why the review gate stopped it and how to move it on. Use this when a task is `blocked` with a `review_gate_escalation` or `review_timeout_requeue_exhausted` event, was requeued after a reviewer timeout, is `in-progress` awaiting named external evidence, sits in `review` with an open PR a before-landing review did not approve, or you need to read what a review did to a delivery.
 
 ```bash
 orbit task show <task-id>                 # status, the escalation note, comments

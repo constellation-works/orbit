@@ -40,6 +40,85 @@ pub(crate) enum ReviewDeliverySource<'a> {
     Cached,
 }
 
+/// Latest delivery outcome per task, independent of its current eligibility.
+pub(crate) fn latest_delivery_holds(
+    rt: &Stored,
+    ids: &[String],
+) -> Result<BTreeMap<String, Value>, OrbitError> {
+    let mut latest: BTreeMap<String, JobRun> = BTreeMap::new();
+    for job in workflow::DELIVERY_LEAF_JOBS {
+        for (id, runs) in rt.stores().jobs().recent_job_runs_for_tasks(job, ids, 1)? {
+            if let Some(run) = runs.into_iter().next()
+                && latest
+                    .get(&id)
+                    .is_none_or(|old| run.recency_at() > old.recency_at())
+            {
+                latest.insert(id, run);
+            }
+        }
+    }
+    let mut holds = BTreeMap::new();
+    for (id, run) in latest {
+        if let Some(hold) = delivery_hold(&run) {
+            if hold["code"] == "delivery_stale_branch"
+                && crate::app::run::stale_owner_base_cleared(rt, &run)?
+            {
+                continue;
+            }
+            holds.insert(id, hold);
+        }
+    }
+    Ok(holds)
+}
+
+pub(crate) fn delivery_hold(run: &JobRun) -> Option<Value> {
+    if run.state != JobRunState::Held {
+        return None;
+    }
+    let step = run.steps.iter().rev().find(|step| {
+        step.state != JobRunState::Skipped
+            && (step.error_code.is_some() || step.error_message.is_some())
+    });
+    let code = step
+        .and_then(|step| step.error_code.as_deref())
+        .unwrap_or("held");
+    let message = step.and_then(|step| step.error_message.as_deref());
+    let owner_base = code == "delivery_stale_branch"
+        && message.is_some_and(|message| {
+            message.contains("worktree setup refusing stale base: owner checkout '")
+                || message.contains("worktree setup refusing stale base: no checkout holds '")
+        });
+    let next = if owner_base {
+        concat!(
+            "Preserve the owner base's commits and any checkout changes, ",
+            "reconcile the base with origin, then start a new delivery attempt."
+        )
+        .to_string()
+    } else if code == "delivery_stale_branch"
+        && message.is_some_and(|message| message.contains("refusing stale branch"))
+    {
+        concat!(
+            "Inspect the retained branch or worktree; move it aside or delete it only ",
+            "after confirming no retained work is needed, then start a new delivery attempt."
+        )
+        .to_string()
+    } else {
+        workflow::DeliveryRefusal::from_error_code(code)
+            .map(|refusal| refusal.operator_next_step(&run.run_id))
+            .unwrap_or_else(|| {
+                format!(
+                    "Inspect run {} before starting another attempt.",
+                    run.run_id
+                )
+            })
+    };
+    Some(serde_json::json!({
+        "run_id": run.run_id, "code": code, "step": step.map(|step| &step.target_id),
+        "message": message, "next": next,
+        "task_ids": crate::app::run::job_run_task_ids(run),
+    }))
+}
+
 /// Attention for one task row, using the same lookup and projection as lists.
 pub fn delivery_attention(rt: &Host, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
     Ok(delivery_attention_map(rt, [row])?.remove(&row.task.id))

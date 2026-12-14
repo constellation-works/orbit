@@ -1,5 +1,6 @@
 //! Shared text mechanisms: UTF-8-safe byte-index helpers for bounding
-//! arbitrary text, and Unicode-scalar edit distance for typo suggestions.
+//! arbitrary text, Unicode-scalar edit distance for typo suggestions, and the
+//! per-character case fold that tag matching compares with.
 //!
 //! They stand in for `str::floor_char_boundary` / `str::ceil_char_boundary`,
 //! which are newer than the workspace MSRV. Callers bound subprocess output,
@@ -52,6 +53,26 @@ pub fn contains_lowercased(haystack: &str, lowered_needle: &str) -> bool {
         .as_bytes()
         .windows(lowered_needle.len())
         .any(|window| window.eq_ignore_ascii_case(lowered_needle.as_bytes()))
+}
+
+/// Fold `value` for tag and text comparison, one character at a time.
+///
+/// Each character lowercases on its own, and the result then maps final sigma
+/// `ς` to medial `σ`, so `Σ`, `σ` and `ς` compare equal as Unicode case
+/// folding has them. Per-character mapping (unlike `str::to_lowercase`, which
+/// picks `ς` or `σ` from the neighbouring letters) keeps substring matching
+/// consistent: folding a substring yields a substring of the folded text, so a
+/// namespace prefix such as `AΣ:` matches `AΣ:x` whatever follows it. The
+/// store's SQL `orbit_unicode_lower` function applies it to stored friction
+/// tags, and the search layer applies it to needles, exclusions and friction
+/// tag filters. Stored task tags are lowered by `str::to_lowercase`, which only
+/// differs in the sigma this fold already equates.
+pub fn unicode_lower(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|ch| if ch == '\u{3C2}' { '\u{3C3}' } else { ch })
+        .collect()
 }
 
 /// Levenshtein distance between `left` and `right` over Unicode scalars

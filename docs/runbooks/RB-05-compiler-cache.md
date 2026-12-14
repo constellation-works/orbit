@@ -13,7 +13,7 @@ last_validated: 2026-11-12
 
 # Share Rust dependency compilation across worker worktrees
 
-This runbook sets up, checks, tunes and removes the opt-in host compiler cache, which lets managed worktrees share compiled Rust dependencies. Use it when worktrees recompile the same crates (`tokio`, `regex_automata`, and friends) into a private `target/` on every task, or to enable, check or remove the cache.
+Check the opt-in host compiler cache, which lets managed worktrees share compiled Rust dependencies; this runbook also covers setup, tuning and removal. Use it when worktrees repeatedly recompile the same crates (`tokio`, `regex_automata`, and friends) into private `target/` directories, or to enable, check or remove the cache.
 
 ```bash
 make compiler-cache-status

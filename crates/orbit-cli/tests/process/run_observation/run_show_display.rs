@@ -1590,12 +1590,204 @@ fn dispatch_line(text: &str, run_id: &str) -> String {
         .to_string()
 }
 
+fn successful_wrapper_reports_held_delivery() {
+    let fixture = Fixture::terminal();
+    let runtime = fixture.registered_runtime();
+    let task_id = fixture.add_backlog(&runtime, "Held shipment");
+    const PARENT: &str = "jrun-ship-parent";
+    const WRAPPER: &str = "jrun-ship-wrapper";
+    const HELD: &str = "jrun-ship-held";
+    const SUCCESS: &str = "jrun-ship-success";
+    fixture.insert_run(PARENT, "fixture_job", "success", None, None);
+    fixture.insert_run(WRAPPER, "fixture_job", "success", None, None);
+    fixture.insert_run(
+        HELD,
+        LEAF_PR,
+        "held",
+        Some(&json!({"task_ids": [task_id]})),
+        None,
+    );
+    fixture.insert_run(
+        SUCCESS,
+        LEAF_PR,
+        "success",
+        Some(&json!({"task_ids": ["TASK-2"]})),
+        None,
+    );
+    fixture.db().execute(
+        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'held', 'delivery_stale_branch', 'worktree setup refusing stale base: no checkout holds ''agent-main'', which is at abc')",
+        params![fixture.workspace_id(), HELD],
+    ).expect("seed held setup");
+    for (parent, children) in [(PARENT, vec![WRAPPER, SUCCESS]), (WRAPPER, vec![HELD])] {
+        let mut state = PipelineState::new(parent.into(), "fixture_job".into(), json!({}));
+        for child in children {
+            state.record_child_dispatch(orbit_types::workflow::ChildDispatch::submitted(
+                child.into(),
+                "fixture_job".into(),
+                "invoke_and_wait".into(),
+                true,
+                false,
+                chrono::Utc::now(),
+            ));
+        }
+        fixture.store(&runtime, parent, &state);
+    }
+    let (json, text) = fixture.show_pair(PARENT);
+    assert_eq!(json["delivery_holds"].as_array().unwrap().len(), 1);
+    assert_eq!(json["delivery_holds"][0]["run_id"], HELD);
+    assert_eq!(json["delivery_holds"][0]["task_ids"][0], task_id);
+    assert!(text.contains("delivery_stale_branch"), "{text}");
+    assert!(text.contains("reconcile"), "{text}");
+    let wait_input = json!({"run_ids": [PARENT], "timeout_seconds": 0}).to_string();
+    let waited = fixture.json(&["tool", "run", "orbit.pipeline.wait", "--input", &wait_input]);
+    assert_eq!(waited["results"][0]["delivery_holds"][0]["run_id"], HELD);
+    fixture.insert_run(
+        "jrun-no-diagnostic",
+        LEAF_PR,
+        "held",
+        Some(&json!({"task_ids": ["TASK-3"]})),
+        None,
+    );
+    let (undocumented, _) = fixture.show_pair("jrun-no-diagnostic");
+    assert_eq!(undocumented["delivery_holds"][0]["code"], "held");
+    let (json, _) = fixture.show_pair(SUCCESS);
+    assert!(json["delivery_holds"].as_array().unwrap().is_empty());
+    let (json, _) = fixture.show_pair(WRAPPER);
+    assert_eq!(json["delivery_holds"].as_array().unwrap().len(), 1);
+    let clean = fixture.json(&[
+        "tool",
+        "run",
+        "orbit.pipeline.wait",
+        "--input",
+        &json!({"run_ids": [SUCCESS], "timeout_seconds": 0}).to_string(),
+    ]);
+    assert!(
+        clean["results"][0]
+            .get("delivery_hold_scan_errors")
+            .is_none()
+    );
+    assert!(clean["results"][0].get("delivery_holds").is_none());
+    assert!(
+        json["delivery_hold_scan_errors"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // A readable sibling remains visible even when the wrapper's subtree cannot be scanned.
+    fixture.set_run_state(SUCCESS, "held");
+    fixture
+        .db()
+        .execute(
+            "UPDATE job_run_states SET pipeline_state_json='{' WHERE workspace_id=?1 AND run_id=?2",
+            params![fixture.workspace_id(), WRAPPER],
+        )
+        .expect("corrupt wrapper checkpoint");
+    let (incomplete, text) = fixture.show_pair(PARENT);
+    assert_eq!(incomplete["run"]["state"], "success");
+    assert_eq!(incomplete["delivery_holds"][0]["run_id"], SUCCESS);
+    assert_eq!(
+        incomplete["delivery_hold_scan_errors"][0]["run_id"],
+        WRAPPER
+    );
+    assert!(
+        !incomplete["delivery_hold_scan_errors"][0]["error"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        text.contains(&format!("Delivery hold scan incomplete for {WRAPPER}")),
+        "{text}"
+    );
+    let waited = fixture.json(&["tool", "run", "orbit.pipeline.wait", "--input", &wait_input]);
+    assert_eq!(waited["results"][0]["status"], "success");
+    assert_eq!(waited["results"][0]["delivery_holds"][0]["run_id"], SUCCESS);
+    assert_eq!(
+        waited["results"][0]["delivery_hold_scan_errors"][0]["run_id"],
+        WRAPPER
+    );
+    assert_eq!(
+        waited["results"][0]["delivery_hold_scan_errors"][0]["error"],
+        incomplete["delivery_hold_scan_errors"][0]["error"]
+    );
+    fixture.set_run_state(SUCCESS, "success");
+    let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
+    assert_eq!(
+        readiness["tasks"][0]["latest_delivery_hold"]["run_id"],
+        HELD
+    );
+    let text = fixture.text(&["run", "readiness", &task_id]);
+    assert!(text.contains("delivery_stale_branch"), "{text}");
+    // The owner-base refusal is cleared by another task's later local setup,
+    // but a retained candidate or a subsequent unrelated hold is not.
+    fixture.db().execute(
+        "UPDATE job_run_steps SET error_message=?1, started_at='2026-10-08T00:00:01+00:00', finished_at='2026-10-08T00:00:02+00:00' WHERE run_id=?2",
+        params![concat!("worktree setup refusing stale base: no checkout holds ",
+            "'agent-main', which is at abc"), HELD],
+    ).expect("seed owner divergence");
+    fixture.insert_run(
+        "jrun-other-setup",
+        LEAF_PR,
+        "success",
+        Some(
+            &json!({"task_ids": ["TASK-OTHER"], "base_sync": "local", "base_branch": "agent-main"}),
+        ),
+        None,
+    );
+    fixture.db().execute(
+        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, started_at, finished_at) VALUES (?1, 'jrun-other-setup', 0, 'activity', 'worktree_setup', 'success', '2026-10-08T00:00:03+00:00', '2026-10-08T00:00:04+00:00')",
+        params![fixture.workspace_id()],
+    ).expect("seed later setup");
+    let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
+    assert!(
+        readiness["tasks"][0]["latest_delivery_hold"].is_null(),
+        "{readiness}"
+    );
+    fixture
+        .db()
+        .execute(
+            "UPDATE job_run_steps SET error_message='worktree setup refusing stale branch: retained candidate' WHERE run_id=?1",
+            params![HELD],
+        )
+        .expect("seed retained branch");
+    let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
+    assert!(
+        readiness["tasks"][0]["latest_delivery_hold"]["next"]
+            .as_str()
+            .unwrap()
+            .contains("retained branch")
+    );
+    fixture.set_run_state(HELD, "success");
+    let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
+    assert!(readiness["tasks"][0]["latest_delivery_hold"].is_null());
+    fixture.insert_run(
+        "jrun-later-hold",
+        LEAF_PR,
+        "held",
+        Some(&json!({"task_ids": [task_id]})),
+        None,
+    );
+    fixture.db().execute(
+        "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, 'jrun-later-hold', 0, 'activity', 'worktree_setup', 'held', 'delivery_origin_unavailable', 'origin unavailable')",
+        params![fixture.workspace_id()],
+    ).expect("seed later unrelated hold");
+    let readiness = fixture.json(&["run", "readiness", &task_id, "--json"]);
+    assert_eq!(
+        readiness["tasks"][0]["latest_delivery_hold"]["code"],
+        "delivery_origin_unavailable"
+    );
+}
+
 #[test]
 fn run_show_contracts() {
     if !isolated_run_observation("run_observation::run_show_display::run_show_contracts") {
         return;
     }
     for (name, check) in [
+        (
+            "successful_wrapper_reports_held_delivery",
+            successful_wrapper_reports_held_delivery as fn(),
+        ),
         (
             "run_show_omits_empty_build_budget_waits_and_deduplicates_per_step",
             run_show_omits_empty_build_budget_waits_and_deduplicates_per_step as fn(),

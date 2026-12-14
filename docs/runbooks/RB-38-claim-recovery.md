@@ -13,7 +13,7 @@ last_validated: 2026-11-29
 
 # Inspect and Recover Distributed Drain Claims
 
-Use this runbook when a follower's claim is stuck, its leaf died, or a claimed run refuses to resume. Read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety) first; the claims come from a [follower's pull drain](./RB-37-follower-drain.md#8-start-the-followers-pull-drain).
+Read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety), then inspect claims from a [follower's pull drain](./RB-37-follower-drain.md#8-start-the-followers-pull-drain). Use this when a claim is stuck, its leaf died, or a claimed run refuses to resume.
 
 ```bash
 ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{}'

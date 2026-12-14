@@ -13,7 +13,7 @@ last_validated: 2026-12-09
 
 # Diagnose and cancel stuck or orphaned runs
 
-This runbook tells you whether a `pending` or `running` job run is still working, how its worker ended, and how to cancel it. Use it when a run stays `pending` or `running`, an agent looks stuck, or a worker exited unexpectedly.
+Inspect the run to tell whether a `pending` or `running` job is still working, how its worker ended, and how to cancel it. Use this when a run stays `pending` or `running`, an agent looks stuck, or a worker exited unexpectedly.
 
 ```sh
 orbit run show <run_id>

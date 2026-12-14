@@ -13,7 +13,7 @@ last_validated: 2026-10-19
 
 # Back Up and Restore Orbit State
 
-This backs up Orbit state and restores the store database from that backup, before an upgrade or machine move or after a loss. Never copy a live `*.db` file alone, even with its `-wal` and `-shm` files: use one of these three options.
+Back up Orbit state before an upgrade or machine move, or restore the store database after a loss. Never copy a live `*.db` file alone, even with its `-wal` and `-shm` files: use one of these three options.
 
 ```sh
 # 1. Cold copy—no Orbit processes running (stop orbit-web and timers first):

@@ -13,7 +13,7 @@ last_validated: 2026-12-04
 
 # Run the Full Pre-Release QA Sweep
 
-This sweep decides whether one pinned Orbit candidate passes every required pre-release QA scenario or stays `INCOMPLETE`. Run it before cutting a release, or when a `qa-full-sweep` task sends you here; it complements the recent-change `qa-sweep`.
+Inspect the full QA sweep definition to decide whether a pinned Orbit candidate passes every required pre-release scenario or stays `INCOMPLETE`. Run the sweep before cutting a release, or when a `qa-full-sweep` task sends you here; it complements the recent-change `qa-sweep`.
 
 ```bash
 orbit auto-task show qa-full-sweep --format json

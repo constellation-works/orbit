@@ -13,7 +13,7 @@ last_validated: 2026-11-29
 
 # Let the Owner Land Follower Deliveries
 
-The owner lands follower pull requests once `workflow.distributed_completion` is `"done"`, and settles external updates or merges through readback, `orbit task settle-merged`, or `orbit task reconcile-review`. Use this runbook to turn on owner landing, recover a stopped landing or drain settlement, or reconcile a pull request changed outside Orbit.
+Inspect owner landing before turning it on, recovering a stopped landing or drain settlement, or reconciling a pull request changed outside Orbit. The owner lands follower pull requests once `workflow.distributed_completion` is `"done"`, and settles external updates or merges through readback, `orbit task settle-merged`, or `orbit task reconcile-review`.
 
 ```bash
 orbit config get workflow.distributed_completion
