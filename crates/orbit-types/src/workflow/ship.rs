@@ -12,13 +12,6 @@ pub enum ShipMode {
 }
 
 impl ShipMode {
-    pub fn as_input_value(self) -> &'static str {
-        match self {
-            Self::Pr => "pr",
-            Self::Local => "local",
-        }
-    }
-
     pub fn parse(value: &str) -> Result<Self, WorkflowError> {
         match value {
             "pr" => Ok(Self::Pr),
@@ -26,6 +19,13 @@ impl ShipMode {
             other => Err(WorkflowError::Invalid(format!(
                 "unknown ship mode '{other}' (expected 'pr' or 'local')"
             ))),
+        }
+    }
+
+    pub fn as_input_value(self) -> &'static str {
+        match self {
+            Self::Pr => "pr",
+            Self::Local => "local",
         }
     }
 }
@@ -45,6 +45,16 @@ pub enum CompletionPolicy {
 }
 
 impl CompletionPolicy {
+    pub fn parse(value: &str) -> Result<Self, WorkflowError> {
+        match value {
+            "review" => Ok(Self::Review),
+            "done" => Ok(Self::Done),
+            other => Err(WorkflowError::Invalid(format!(
+                "unknown completion policy '{other}' (expected 'review' or 'done')"
+            ))),
+        }
+    }
+
     pub fn as_input_value(self) -> &'static str {
         match self {
             Self::Review => "review",
@@ -55,16 +65,6 @@ impl CompletionPolicy {
     /// Whether this policy authorizes the `review -> done` transition.
     pub fn completes(self) -> bool {
         matches!(self, Self::Done)
-    }
-
-    pub fn parse(value: &str) -> Result<Self, WorkflowError> {
-        match value {
-            "review" => Ok(Self::Review),
-            "done" => Ok(Self::Done),
-            other => Err(WorkflowError::Invalid(format!(
-                "unknown completion policy '{other}' (expected 'review' or 'done')"
-            ))),
-        }
     }
 }
 

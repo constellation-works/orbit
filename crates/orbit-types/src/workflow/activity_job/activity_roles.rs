@@ -48,12 +48,6 @@ pub struct JobActivityRoles {
 }
 
 impl JobActivityRoles {
-    /// Folds another job's roles into this one, for catalog-wide discovery.
-    pub fn merge(&mut self, other: &JobActivityRoles) {
-        self.step.extend(other.step.iter().cloned());
-        self.recovery.extend(other.recovery.iter().cloned());
-    }
-
     /// Activities that are only ever reached as a recovery hook.
     ///
     /// An activity that is also a step target is excluded: its invocations
@@ -65,6 +59,12 @@ impl JobActivityRoles {
     /// Activities that are only ever reached as a step target.
     pub fn step_only(&self) -> BTreeSet<String> {
         self.step.difference(&self.recovery).cloned().collect()
+    }
+
+    /// Folds another job's roles into this one, for catalog-wide discovery.
+    pub fn merge(&mut self, other: &JobActivityRoles) {
+        self.step.extend(other.step.iter().cloned());
+        self.recovery.extend(other.recovery.iter().cloned());
     }
 }
 

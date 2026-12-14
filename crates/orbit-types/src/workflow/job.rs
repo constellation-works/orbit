@@ -424,17 +424,6 @@ pub struct JobRunTrigger {
 }
 
 impl JobRunTrigger {
-    fn of_kind(kind: JobRunTriggerKind) -> Self {
-        Self {
-            actor: None,
-            kind,
-            routine: None,
-            slot: None,
-            consumer: None,
-            fire_id: None,
-        }
-    }
-
     pub fn cli() -> Self {
         Self::of_kind(JobRunTriggerKind::Cli)
     }
@@ -482,6 +471,17 @@ impl JobRunTrigger {
             consumer: Some(consumer.into()),
             fire_id: Some(fire_id.into()),
             ..Self::of_kind(JobRunTriggerKind::Routine)
+        }
+    }
+
+    fn of_kind(kind: JobRunTriggerKind) -> Self {
+        Self {
+            actor: None,
+            kind,
+            routine: None,
+            slot: None,
+            consumer: None,
+            fire_id: None,
         }
     }
 

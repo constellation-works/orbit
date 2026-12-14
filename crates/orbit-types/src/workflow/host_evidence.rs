@@ -104,19 +104,19 @@ impl EvidenceHostOs {
         }
     }
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Linux => "linux",
-            Self::Macos => "macos",
-        }
-    }
-
     /// The evidence OS of an admission host OS, when a check can name it.
     pub fn of_host(os: Option<crate::task::HostOs>) -> Option<Self> {
         match os? {
             crate::task::HostOs::Linux => Some(Self::Linux),
             crate::task::HostOs::Macos => Some(Self::Macos),
             crate::task::HostOs::Windows => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Macos => "macos",
         }
     }
 }

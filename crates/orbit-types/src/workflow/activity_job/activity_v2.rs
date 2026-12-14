@@ -431,11 +431,6 @@ impl Provider {
     /// Retired providers kept only as serde compatibility readers (ORB-18096).
     pub const RETIRED: [Provider; 3] = [Provider::Cursor, Provider::Pi, Provider::Opencode];
 
-    /// Whether this provider is a retired compatibility-only variant.
-    pub fn is_retired(self) -> bool {
-        matches!(self, Provider::Cursor | Provider::Pi | Provider::Opencode)
-    }
-
     /// Accepted non-canonical spellings, normalized by [`Provider::parse`] /
     /// [`Provider::resolve_name`]. The five legacy **vendor** names are the
     /// deprecated aliases from the Constellation provider-resolution contract
@@ -489,21 +484,11 @@ impl Provider {
     pub const CANONICAL_LIST: &'static str =
         "claude, codex, gemini, grok, copilot, ollama, openai_compat, antigravity, muse";
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Provider::Claude => "claude",
-            Provider::Codex => "codex",
-            Provider::Gemini => "gemini",
-            Provider::Grok => "grok",
-            Provider::Copilot => "copilot",
-            Provider::Ollama => "ollama",
-            Provider::OpenaiCompat => "openai_compat",
-            Provider::Cursor => "cursor",
-            Provider::Pi => "pi",
-            Provider::Antigravity => "antigravity",
-            Provider::Opencode => "opencode",
-            Provider::Muse => "muse",
-        }
+    /// Canonical parse that discards alias/deprecation metadata. Thin wrapper
+    /// over [`Provider::resolve_name`] for the many call sites that only need
+    /// the canonical identity. Same normalization and same no-fallback error.
+    pub fn parse(raw: &str) -> Result<Provider, ProviderParseError> {
+        Provider::resolve_name(raw).map(|identity| identity.provider)
     }
 
     /// Canonical parse with alias normalization, **preserving** the observable
@@ -547,11 +532,26 @@ impl Provider {
         })
     }
 
-    /// Canonical parse that discards alias/deprecation metadata. Thin wrapper
-    /// over [`Provider::resolve_name`] for the many call sites that only need
-    /// the canonical identity. Same normalization and same no-fallback error.
-    pub fn parse(raw: &str) -> Result<Provider, ProviderParseError> {
-        Provider::resolve_name(raw).map(|identity| identity.provider)
+    /// Whether this provider is a retired compatibility-only variant.
+    pub fn is_retired(self) -> bool {
+        matches!(self, Provider::Cursor | Provider::Pi | Provider::Opencode)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Provider::Claude => "claude",
+            Provider::Codex => "codex",
+            Provider::Gemini => "gemini",
+            Provider::Grok => "grok",
+            Provider::Copilot => "copilot",
+            Provider::Ollama => "ollama",
+            Provider::OpenaiCompat => "openai_compat",
+            Provider::Cursor => "cursor",
+            Provider::Pi => "pi",
+            Provider::Antigravity => "antigravity",
+            Provider::Opencode => "opencode",
+            Provider::Muse => "muse",
+        }
     }
 
     /// Whether Orbit ships a CLI runtime for this provider. `openai_compat`
