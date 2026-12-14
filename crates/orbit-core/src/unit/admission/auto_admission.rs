@@ -29,7 +29,7 @@
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::fs::overlap_index::OverlapIndex;
 use orbit_store::contract::ExecutionClaim;
-use orbit_types::task::{Task, TaskStatus};
+use orbit_types::task::{Task, TaskStatus, is_no_diff_expected};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -295,7 +295,9 @@ impl AdmissionHolders {
             let Some(task) = task_lookup.get(task_id) else {
                 continue;
             };
-            if matches!(task.status, TaskStatus::InProgress | TaskStatus::Review) {
+            if is_no_diff_expected(&task.tags)
+                || matches!(task.status, TaskStatus::InProgress | TaskStatus::Review)
+            {
                 continue;
             }
             for selector in lock_context_files_for_task(task, workspace_root, unlocked) {
@@ -424,7 +426,11 @@ pub(crate) fn select_admissions(
             continue;
         };
 
-        let selectors = lock_context_files_for_task(task, ctx.workspace_root, ctx.unlocked);
+        let selectors = if is_no_diff_expected(&task.tags) {
+            Vec::new()
+        } else {
+            lock_context_files_for_task(task, ctx.workspace_root, ctx.unlocked)
+        };
         let edits = !selectors.is_empty();
         if let Some(deferred) = footprint.check(task, edits) {
             selection.deferred.push(deferred);

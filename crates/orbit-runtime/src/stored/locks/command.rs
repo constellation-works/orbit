@@ -365,16 +365,18 @@ fn prepare_reserve_with<'a>(
         Some(requested_files.clone()),
         move || {
             let index = held_index.borrow();
-            let mut conflicts =
-                task_lock_conflicts_indexed(index, &task_ids, &requested_files, repo_root);
+            let exempt = reservation_context_lock_exempt(index, &reservation_scope);
+            let mut conflicts = if exempt {
+                Vec::new()
+            } else {
+                task_lock_conflicts_indexed(index, &task_ids, &requested_files, repo_root)
+            };
             // A `no-diff-expected` scope still checks its original footprint against
-            // persistent holders atomically at the store boundary. The grant holds
+            // explicit reservations atomically at the store boundary. The grant holds
             // no files: `release_locks` keeps a
             // reservation id, and the row cannot block a later overlapping task
             // [ORB-14247].
-            let stored_files = if conflicts.is_empty()
-                && reservation_context_lock_exempt(index, &reservation_scope)
-            {
+            let stored_files = if conflicts.is_empty() && exempt {
                 Vec::new()
             } else {
                 requested_files.clone()

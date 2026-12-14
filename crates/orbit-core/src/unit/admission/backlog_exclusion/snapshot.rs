@@ -851,8 +851,8 @@ pub(super) fn backlog_snapshot_in_mode(
     }
     // [ORB-23894] The work-start guard compares a task's whole canonical
     // context with every protecting claim's frozen footprint: unlocked paths
-    // count there, and a published resume or no-diff task is not exempt
-    // (a known no-diff holder still locks nothing, as above). A
+    // count there, and a published resume is not exempt. No-diff tasks
+    // neither request nor hold another task's context lock. A
     // task it would refuse waits here, naming the claim, instead of being
     // admitted, failed at worktree setup and readmitted every pass.
     backlog.retain(|task| {

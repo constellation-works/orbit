@@ -71,11 +71,12 @@ impl TaskCoordination {
         files: &[String],
     ) -> Result<Vec<TaskLockConflict>, OrbitError> {
         let lock_modes = self.boundary.footprint_lock_modes();
-        Ok(self
-            .footprint_protecting_claims()?
-            .iter()
-            .filter(|claim| claim.phase.protects_footprint())
-            .flat_map(|claim| {
+        let mut conflicts = Vec::new();
+        for claim in self.footprint_protecting_claims()? {
+            if !claim.phase.protects_footprint() || self.is_no_diff_claim(&claim.task_id)? {
+                continue;
+            }
+            conflicts.extend(
                 files
                     .iter()
                     .filter(|file| {
@@ -85,10 +86,10 @@ impl TaskCoordination {
                         file: file.clone(),
                         held_by: TaskLockHolder::Task,
                         held_by_id: claim.task_id.clone(),
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect())
+                    }),
+            );
+        }
+        Ok(conflicts)
     }
 }
 

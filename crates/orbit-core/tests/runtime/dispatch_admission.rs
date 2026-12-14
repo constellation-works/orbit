@@ -1046,8 +1046,8 @@ fn surface_reservations_are_bounded_by_priority_count_and_rank() {
 }
 
 /// An in-progress `no-diff-expected` task does not exclude overlapping backlog
-/// work. An ordinary holder still does, and the tagged task still waits on
-/// its own dependency and on that ordinary lock [ORB-14247].
+/// work. An ordinary holder still excludes a writer, while a tagged task
+/// bypasses that lock and still waits on its own dependency [ORB-14247].
 fn no_diff_expected_does_not_hold_a_context_lock() {
     let (_root, rt, repo) = runtime();
     write_files(
@@ -1070,7 +1070,7 @@ fn no_diff_expected_does_not_hold_a_context_lock() {
     let ord_overlap = seed_files(&rt, "ordinary overlap", &["file:crates/ordinary/lib.rs"]);
     let tagged_overlap = seed(
         &rt,
-        Seed::named("tagged waits on lock")
+        Seed::named("tagged overlaps lock")
             .tags(&["no-diff-expected"])
             .files(&["file:crates/ordinary/lib.rs"]),
     );
@@ -1087,7 +1087,11 @@ fn no_diff_expected_does_not_hold_a_context_lock() {
     );
 
     let out = list_backlog_tasks(&rt, json!({}));
-    assert_eq!(admitted(&out), vec![repair.id.clone()], "{out}");
+    assert_eq!(
+        admitted(&out),
+        vec![repair.id.clone(), tagged_overlap.id.clone()],
+        "{out}"
+    );
     let excluded = out["excluded"].as_array().expect("excluded");
     assert!(
         excluded.iter().all(|entry| entry["id"] != repair.id),
@@ -1113,15 +1117,12 @@ fn no_diff_expected_does_not_hold_a_context_lock() {
         ord_excl["conflicts"],
         json!([{"requested_file": ord_overlap.context_files[0], "locking_task_id": ordinary.id}])
     );
-    assert_excl(
-        &out,
-        &tagged_overlap.id,
-        "context_lock_conflict",
-        Some(&ordinary.id),
-    );
-
     let rd = default_readiness(&rt);
     assert_eq!(assert_reason(&rd, &repair.id, "ready")["eligible"], true);
+    assert_eq!(
+        assert_reason(&rd, &tagged_overlap.id, "ready")["eligible"],
+        true
+    );
     let ord_wait = assert_reason(&rd, &ord_overlap.id, "context_lock_conflict");
     assert_eq!(ord_wait["conflicts"][0]["locking_task_id"], ordinary.id);
     assert_reason(&rd, &tagged_dep.id, "unmet_dependency");

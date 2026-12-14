@@ -254,6 +254,9 @@ pub(super) fn follower_footprint_conflicts(
     task: &Task,
     holders: &crate::unit::admission::AdmissionHolders,
 ) -> Vec<crate::unit::admission::AdmissionConflict> {
+    if orbit_types::task::is_no_diff_expected(&task.tags) {
+        return Vec::new();
+    }
     let mut conflicts = crate::runtime::stored::locks::lock_context_files_for_task(
         task,
         &runtime.paths().repo_root,

@@ -172,7 +172,12 @@ impl TaskCoordination {
                 .map(Some);
         }
         let in_flight = self.in_flight_locked(snapshot, repo_root)?;
-        let (claims, host_claims) = self.partition_and_host_protecting_claims()?;
+        let (mut claims, host_claims) = self.partition_and_host_protecting_claims()?;
+        for claim in &mut claims {
+            if self.is_no_diff_claim(&claim.task_id)? {
+                claim.footprint.clear();
+            }
+        }
         let drain_released =
             self.drain_releases(&identity.location().machine_id, &request.run_context.run_id)?;
         let reservations = self
@@ -323,13 +328,17 @@ impl TaskCoordination {
                 &serde_json::json!({"machine_id":receipt.machine_id,
                 "run_context":request.run_context,"claim_id":claim_id,"request_id":request.request_id}),
             )?);
-            let reservation = Some(self.admission_reservation_params(
+            let mut reservation = self.admission_reservation_params(
                 orbit_dir,
                 &task.id,
                 &footprint,
                 &receipt.machine_id,
                 &claim_id,
-            ));
+            );
+            if orbit_types::task::is_no_diff_expected(&task.tags) {
+                reservation.stored_files.clear();
+            }
+            let reservation = Some(reservation);
             // [ORB-14338] A kept candidate this claim cannot resume is
             // never dropped silently: the task's history says why.
             let append_history = offer

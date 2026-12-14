@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::command::{workspace_orbit_dir, workspace_task_reservation_id};
-use super::index::{canonical_lock_surface, holds_context_lock, task_lock_status_rank};
+use super::index::{
+    canonical_lock_surface, context_lock_exempt, holds_context_lock, task_lock_status_rank,
+};
 use crate::base::path::declared_context::declared_context_files;
 use crate::stored::Stored;
 
@@ -112,7 +114,10 @@ impl Stored {
                     // Apply unlocked rules across the whole task, so a mixed
                     // requester does not re-lock its docs one selector at a time.
                     let matches = expanded.retained.iter()
-                        .filter(|requested| surface.binary_search(requested).is_ok())
+                        .filter(|requested| {
+                            !context_lock_exempt(&task.tags)
+                                && surface.binary_search(requested).is_ok()
+                        })
                         .flat_map(|requested| {
                             contenders.overlapping(requested, self.base().footprint_lock_modes())
                         })

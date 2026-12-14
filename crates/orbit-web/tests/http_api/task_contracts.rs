@@ -1672,6 +1672,12 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                 &["file:audit.rs"],
                 &["no-diff-expected"],
             );
+            let no_diff_waiter = seed(
+                "Read-only waiter",
+                TaskStatus::Backlog,
+                &["file:held.rs"],
+                &["no-diff-expected"],
+            );
             let no_diff_review = seed(
                 "Review audit",
                 TaskStatus::Review,
@@ -1788,7 +1794,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             );
             assert_eq!(
                 count("task_envelope_selection"),
-                7,
+                8,
                 "only backlog, active and review envelopes are hydrated"
             );
             assert!(
@@ -1881,6 +1887,10 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             for task in [&no_diff, &no_diff_review] {
                 assert!(!holder_ids.contains(&task.id.as_str()));
             }
+            assert_eq!(
+                http["context_contention"][&no_diff_waiter.id]["entries"],
+                json!([{"selector": "file:held.rs", "known": true, "contenders": []}])
+            );
             let entries = http["context_contention"][&waiting.id]["entries"]
                 .as_array()
                 .unwrap();

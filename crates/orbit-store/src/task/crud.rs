@@ -150,8 +150,10 @@ impl TaskV2Store {
             params.requires_labels.clone(),
             orbit_types::task::REQUIRES_LABELS_FIELD,
         )?;
-        self.coordination
-            .guard_ordinary_footprint(params.status, &params.context_files)?;
+        if !orbit_types::task::is_no_diff_expected(&tags) {
+            self.coordination
+                .guard_ordinary_footprint(params.status, &params.context_files)?;
+        }
         let relations = relations_from_create_params(&params)?;
         self.registry
             .validate_new_task_relation_targets(&self.workspace_id, &relations)?;

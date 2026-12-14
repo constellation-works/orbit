@@ -252,11 +252,12 @@ impl TaskRecordService<'_> {
         // the store's in-lock guard stays authoritative, and this pre-flight
         // keeps its deterministic refusal from leaving field edits behind.
         if params.has_history_changes() {
-            self.history.check_ordinary_work_start_footprint(
+            self.history.check_ordinary_work_start_footprint_with_tags(
                 id,
                 params.status,
                 params.status_event.as_deref(),
                 params.context_files.as_deref(),
+                params.tags.as_deref(),
             )?;
         }
 

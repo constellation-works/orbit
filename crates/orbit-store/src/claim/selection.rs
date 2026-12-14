@@ -12,7 +12,9 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::fs::selector::canonical_selector_in_workspace;
-use orbit_types::task::{Task, TaskStatus, satisfy_completed_archived_dependencies};
+use orbit_types::task::{
+    Task, TaskStatus, is_no_diff_expected, satisfy_completed_archived_dependencies,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -197,18 +199,19 @@ impl Screen<'_> {
             }
         };
         let overlaps = |held: &[String]| self.lock_modes.footprints_block(&footprint, held);
+        let task_overlap = |held: &[String]| !is_no_diff_expected(&task.tags) && overlaps(held);
         let blocker = self
             .claims
             .iter()
             .find(|claim| {
                 claim.phase.protects_footprint()
-                    && (claim.task_id == task.id || overlaps(&claim.footprint))
+                    && (claim.task_id == task.id || task_overlap(&claim.footprint))
             })
             .map(|claim| claim.task_id.as_str())
             .or_else(|| {
                 self.in_flight
                     .iter()
-                    .find(|(_, files)| overlaps(files))
+                    .find(|(_, files)| task_overlap(files))
                     .map(|(id, _)| id.as_str())
             })
             .or_else(|| {
@@ -220,7 +223,7 @@ impl Screen<'_> {
             .or_else(|| {
                 self.owner_wave
                     .iter()
-                    .find(|(id, files)| *id == task.id || overlaps(files))
+                    .find(|(id, files)| *id == task.id || task_overlap(files))
                     .map(|(id, _)| id.as_str())
             });
         if let Some(blocker) = blocker {
@@ -472,6 +475,7 @@ impl TaskCoordination {
             .collect::<Vec<_>>();
         let footprints = tasks
             .iter()
+            .filter(|task| !is_no_diff_expected(&task.tags))
             .map(|task| {
                 let files = task
                     .context_files
