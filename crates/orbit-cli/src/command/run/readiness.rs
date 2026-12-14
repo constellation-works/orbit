@@ -350,6 +350,9 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
                 "{task_id}: {} ({reason}){published}{light}{deadline}{crew}{blocked_by}{claimed}{host}{profile}{forecast_wait}",
                 if eligible { "eligible" } else { "waiting" }
             ));
+            if let Some(error) = task["latest_delivery_hold_error"]["error"].as_str() {
+                lines.push(format!("  Latest delivery hold unavailable: {error}"));
+            }
             let hold = &task["latest_delivery_hold"];
             if let Some(run) = hold["run_id"].as_str() {
                 lines.push(format!(

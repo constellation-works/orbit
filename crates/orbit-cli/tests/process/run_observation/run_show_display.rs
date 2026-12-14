@@ -1778,12 +1778,78 @@ fn successful_wrapper_reports_held_delivery() {
     );
 }
 
+fn readiness_isolates_unreadable_delivery_history() {
+    let fixture = Fixture::terminal();
+    let runtime = fixture.registered_runtime();
+    let good = fixture.add_backlog(&runtime, "Readable hold");
+    let bad = fixture.add_backlog(&runtime, "Unreadable hold");
+    for (run, task_id) in [
+        ("jrun-readable-hold", &good),
+        ("jrun-unreadable-hold", &bad),
+    ] {
+        fixture.insert_run(
+            run,
+            LEAF_PR,
+            "held",
+            Some(&json!({"task_ids": [task_id]})),
+            None,
+        );
+        fixture.db().execute(
+            "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'held', 'delivery_origin_unavailable', 'origin unavailable')",
+            params![fixture.workspace_id(), run],
+        ).unwrap();
+    }
+    let before = fixture.json(&["run", "readiness", "--json"]);
+    fixture
+        .db()
+        .execute(
+            "UPDATE job_run_steps SET agent_response_json='{' WHERE run_id='jrun-unreadable-hold'",
+            [],
+        )
+        .unwrap();
+    let after = fixture.json(&["run", "readiness", "--json"]);
+    let find = |value: &Value, id: &str| {
+        value["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["task_id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let good_after = find(&after, &good);
+    let bad_after = find(&after, &bad);
+    assert_eq!(
+        good_after["latest_delivery_hold"]["run_id"],
+        "jrun-readable-hold"
+    );
+    assert_eq!(bad_after["latest_delivery_hold_error"]["task_id"], bad);
+    assert!(
+        !bad_after["latest_delivery_hold_error"]["error"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(bad_after["latest_delivery_hold"].is_null());
+    for id in [&good, &bad] {
+        assert_eq!(find(&before, id)["eligible"], find(&after, id)["eligible"]);
+        assert_eq!(find(&before, id)["reason"], find(&after, id)["reason"]);
+    }
+    let text = fixture.text(&["run", "readiness"]);
+    assert!(text.contains("Latest delivery hold unavailable:"), "{text}");
+    assert!(text.contains("jrun-readable-hold"), "{text}");
+}
+
 #[test]
 fn run_show_contracts() {
     if !isolated_run_observation("run_observation::run_show_display::run_show_contracts") {
         return;
     }
     for (name, check) in [
+        (
+            "readiness_isolates_unreadable_delivery_history",
+            readiness_isolates_unreadable_delivery_history as fn(),
+        ),
         (
             "successful_wrapper_reports_held_delivery",
             successful_wrapper_reports_held_delivery as fn(),

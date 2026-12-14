@@ -783,6 +783,9 @@ function buildDrainReadiness(drain, workspace, task, context) {
     el("span", { class: "label", text: label }),
     el("span", { class: "readiness-drain-value" }, children),
   ]);
+  if (entry.latest_delivery_hold_error) {
+    wrap.appendChild(el("div", { class: "readiness-message", text: `Latest delivery hold unavailable: ${entry.latest_delivery_hold_error.error}` }));
+  }
   const hold = entry.latest_delivery_hold;
   if (hold && typeof hold === "object") {
     const run = el("a", { class: "mono", text: hold.run_id || "held run" });

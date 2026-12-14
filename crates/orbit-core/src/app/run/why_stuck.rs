@@ -27,7 +27,18 @@ pub(super) fn attach_why_stuck(
     row: &TaskRow,
     detail: &mut Map<String, Value>,
 ) -> Result<(), OrbitError> {
-    let run = newest_single_task_delivery_run(runtime.stored(), &row.task.id)?;
+    let run = match newest_single_task_delivery_run(runtime.stored(), &row.task.id) {
+        Ok(run) => run,
+        Err(error) => {
+            detail.insert(
+                "why_stuck_error".to_string(),
+                json!({
+                    "task_id": row.task.id, "error": error.to_string(),
+                }),
+            );
+            return Ok(());
+        }
+    };
     if row.task.status != TaskStatus::Blocked && !held(&run) {
         return Ok(());
     }
