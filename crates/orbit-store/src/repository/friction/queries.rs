@@ -89,21 +89,25 @@ pub(super) fn build_predicate(workspaces: &[&str], read: &FrictionReadFilter) ->
         ));
     }
 
+    // Exclusions compare the same Unicode fold the local post-filter applies
+    // to stored tags. SQLite's `lower()` folds ASCII only, so `Équipe` stored
+    // in a custom taxonomy would otherwise survive `exclude_tag Équipe`.
     for tag in &read.exclude_tags {
-        let index = bind(&mut params, SqlValue::Text(tag.clone()));
+        let index = bind(&mut params, SqlValue::Text(unicode_lower(tag)));
         clauses.push(format!(
             "NOT EXISTS (SELECT 1 FROM friction_record_tags t
              WHERE t.workspace_id = r.workspace_id AND t.friction_id = r.friction_id
-               AND lower(t.tag) = ?{index})"
+               AND {UNICODE_LOWER_SQL}(t.tag) = ?{index})"
         ));
     }
     for prefix in &read.exclude_tag_namespaces {
+        let prefix = unicode_lower(prefix);
         let width = prefix.chars().count();
-        let index = bind(&mut params, SqlValue::Text(prefix.clone()));
+        let index = bind(&mut params, SqlValue::Text(prefix));
         clauses.push(format!(
             "NOT EXISTS (SELECT 1 FROM friction_record_tags t
              WHERE t.workspace_id = r.workspace_id AND t.friction_id = r.friction_id
-               AND substr(lower(t.tag), 1, {width}) = ?{index})"
+               AND substr({UNICODE_LOWER_SQL}(t.tag), 1, {width}) = ?{index})"
         ));
     }
 
