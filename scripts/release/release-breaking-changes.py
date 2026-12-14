@@ -18,8 +18,9 @@ Mechanical signals, each compared against the commit's first parent:
 - seeded-asset     a seeded routine, activity or job asset removed
 
 The bump is minor when any landed task carries the `breaking-change` tag or the
-detector found a signal, otherwise patch. Breaking Changes bullets come from
-each breaking task's `Breaking:` execution-summary line.
+detector found a signal, otherwise patch. `### Breaking` bullets come from
+each breaking task's `Breaking:` execution-summary line, one line per change
+in the form `X -> do Y` (STD-09 §R19).
 
 Usage:
   scripts/release/release-breaking-changes.py [--range A..B] [--json] [--offline]
@@ -671,10 +672,13 @@ def changelog_bullets(task):
     reference = f"([{task['id']}])" if task["id"] else f"(commit {task['commits'][0]})"
     theme = task["title"] or task["id"] or task["commits"][0]
     if task["breaking_notes"]:
-        return [f"- **{theme}**: {note} {reference}" for note in task["breaking_notes"]]
+        # STD-09 §R19: one line per change with an ASCII `->` migration.
+        # Task notes may still use `→`; normalize so the draft always complies.
+        return [f"- **{theme}**: {note.replace('→', '->')} {reference}"
+                for note in task["breaking_notes"]]
     who = task["id"] or f"commit {task['commits'][0]}"
     return [f"- **{theme}**: TODO: {who} has no `Breaking:` note; say what breaks and "
-            f"the migration (`x removed → use y`). {reference}"]
+            f"the migration (`x removed -> use y`). {reference}"]
 
 
 # ---------------------------------------------------------------- survey
@@ -833,7 +837,7 @@ def render_text(report):
                      + ", ".join(report["detected_untagged"]))
     if report["changelog_breaking"]:
         lines.append("")
-        lines.append("### Breaking Changes (draft)")
+        lines.append("### Breaking (draft)")
         lines.append("")
         lines.extend(report["changelog_breaking"])
     return "\n".join(lines) + "\n"

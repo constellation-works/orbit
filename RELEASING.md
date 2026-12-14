@@ -53,7 +53,7 @@ When in doubt, ask the human in step 3. Don't promote behavior tightening to bre
 The lists above are the definition. Two records carry it from the task to the release:
 
 - **`breaking-change` tag.** The implementer adds it to a task whose change is breaking, and the reviewer confirms it. A landed task with the tag makes the release a minor bump.
-- **`Breaking:` note.** The task's execution summary has one line starting `Breaking:` with the migration as a phrase, for example `Breaking: orbit run ship-sweep removed → use orbit run auto drains or orbit run ship`. It becomes the task's Breaking Changes bullet.
+- **`Breaking:` note.** The task's execution summary has one line starting `Breaking:` with the migration as a phrase, for example `Breaking: orbit run ship-sweep removed -> use orbit run auto drains or orbit run ship`. It becomes the task's `### Breaking` line.
 
 `scripts/release/release-breaking-changes.py` reads both for the landed tasks in a range. It also detects mechanical signals: a raised `SUPPORTED_SCHEMA_VERSION` or `SUPPORTED_LAYOUT_VERSION`; a command, flag or possible value gone from the CLI help goldens; a non-additive change in the MCP `tools/list` snapshot (tool or property removed or renamed, type changed, enum value removed, property newly required, or a required, enum or whole properties-map constraint relaxed inside a surviving `oneOf` branch, or an edited conditional `if` that moves previously valid input into a stricter `then` or `else` branch); a field added to a `deny_unknown_fields` type in `orbit-types` or `orbit-store`; a new `DEPRECATED_CONFIG_KEYS` entry; or a removed seeded routine, activity or job asset. The bump is **minor** when any landed task carries the tag or any signal fires, otherwise **patch**. A signal on an untagged task is listed as *detected, untagged*. The survey stops with the revision and path, without a recommendation, when the MCP snapshot exists in a commit but cannot be read or is not a tool array (or an object with a `tools` array); an absent snapshot reads as an empty catalog.
 
@@ -70,7 +70,7 @@ Each entry declares `MigrationCompatibility::Additive` (older binaries can read 
 
 Layout migrations must be idempotent or staged (write new, then swap). They auto-apply when a workspace opens and re-run after a crash, because `state/layout.version` only advances after an entry succeeds. `orbit migrate --dry-run` lists pending migrations.
 
-The migration makes the change survivable, not non-breaking. Still bump minor and list it under Breaking Changes.
+The migration makes the change survivable, not non-breaking. Still bump minor and list it under `### Breaking`.
 
 ### CHANGELOG archiving
 
@@ -93,7 +93,7 @@ git log v<prev>..HEAD --pretty='%s' --no-merges | grep -oE '\[[A-Z]+-[0-9]+\]' |
 scripts/release/release-breaking-changes.py --range v<prev>..HEAD
 ```
 
-- `scripts/release/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the Breaking Changes bullets. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. It finds task IDs in commit subjects and `Orbit-Task: ID` lines anywhere in commit bodies, including squash messages. If Orbit is unavailable, or with `--offline`, task-store tags and execution summaries are missing from the report.
+- `scripts/release/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the `### Breaking` lines. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. It finds task IDs in commit subjects and `Orbit-Task: ID` lines anywhere in commit bodies, including squash messages. If Orbit is unavailable, or with `--offline`, task-store tags and execution summaries are missing from the report.
 - Use the last tag whose version files actually match it. A recovery tag (e.g. `v0.10.1`, whose files still said `0.10.0`) is not a baseline.
 - With more than about 30 task IDs, file a read-only survey task for the release crew (`luna`) instead of looking each one up in-session. The survey lands as an artifact on that task, not as a file in `docs/`.
 - The survey is for understanding and breaking-change triage, not a CHANGELOG inventory.
@@ -106,7 +106,7 @@ The CHANGELOG is a short consumer-facing release note, not a commit log. Non-rel
 Add `## <X.Y.Z> — <YYYY-MM-DD>` at the top of `CHANGELOG.md`, with the release's
 UTC calendar date in the heading (for example, `## 0.28.0 — 2026-10-07`), and:
 
-1. `### Breaking Changes`: minor bumps only. List every breaking change, one bullet each. Start from the script's draft: each bullet comes from the task's `Breaking:` note, and a `TODO` placeholder names a task that has none. Rewrite the theme and fill in every placeholder.
+1. `### Breaking`: minor bumps only. List every breaking change, one line each, with the migration in the form `X -> do Y`. Start from the script's draft: each line comes from the task's `Breaking:` note, and a `TODO` placeholder names a task that has none. Rewrite the theme and fill in every placeholder.
 2. `### Highlights`: 3 to 6 user-facing features or behavior changes. If you're unsure whether something is a highlight, it isn't.
 
 The website renders the date beside the version and keeps version-only anchors
@@ -129,7 +129,7 @@ Bullet shape:
 - Group related tasks into one themed bullet and cite only the lead task ID. No commit SHAs.
 - Aim for about 50 words. `scripts/release/check-changelog-style.sh` fails a bullet over 60 words or 3 non-blank lines.
 - Migration steps, rationale, and test inventories stay in the cited task or commit. The task ID is the pointer.
-- A breaking bullet gets at most one extra line, with the migration as a phrase (`x removed → use y`).
+- A `### Breaking` line is one line, in the form `- **Theme**: X -> do Y ([ORB-XXXXX])`, for example `- **Ship sweep retired**: orbit run ship-sweep removed -> use orbit run auto drains or orbit run ship ([ORB-XXXXX])`. No extra migration line.
 
 The style check lints only `## Unreleased`, so you can iterate there before moving bullets into the version section. Released sections are frozen and never reflowed. The style check does not enforce the task/release boundary. When before-PR review is enabled (`review.timing = "before_pr"`), the reviewer must treat any diff touching `CHANGELOG.md` for a non-release task as an open finding, return `reject` without fixing it, and let the settle step block PR publication. The release exception requires an explicitly authorized task tagged `release` and titled `Prepare v<X.Y.Z> release`; listing `CHANGELOG.md` as a context file alone does not authorize an edit. Deliveries without before-PR review rely on the repository rule in [AGENTS.md](AGENTS.md) and after-landing review. Universal deterministic enforcement is out of scope.
 

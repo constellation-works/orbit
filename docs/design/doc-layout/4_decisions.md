@@ -68,22 +68,22 @@ Released `## <version> — <date>` headings are frozen history and stay as relea
 
 - Cost: the changelog mixes two heading separators. A reader or tool that parses it must accept both.
 
-## Breaking changes keep their current shape until the next release (STD-09@8 §R19)
+## Breaking changes follow STD-09 §R19 (STD-09@8 §R19)
 
-**Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34411]
+**Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34411] · **Resolved:** 2026-12-14 · [ORB-34411]
 **Paths:** `RELEASING.md`, `scripts/release/release-breaking-changes.py`, `scripts/release/check-changelog-style.sh`
 
 ### Context
 
-STD-09 §R19 asks for a `### Breaking` heading with one line per change, in the form `X -> do Y`. Orbit writes `### Breaking Changes`, and each entry is a theme bullet followed by a migration line using `→`. The release tooling drafts and checks that shape.
+STD-09 §R19 asks for a `### Breaking` heading with one line per change, in the form `X -> do Y`. Orbit wrote `### Breaking Changes`, and each entry was a theme bullet followed by a migration line using `→`. The release tooling drafted and checked that shape.
 
 ### Decision
 
-After the next release, [ORB-34411] moves RELEASING.md, the draft script and the style check to the §R19 shape. Released sections keep the shape they shipped with.
+New release sections use `### Breaking`, one line per change in the form `X -> do Y`. [ORB-34411] moved RELEASING.md, the draft script and the style check to the §R19 shape. Released sections keep the shape they shipped with.
 
 ### Consequences
 
-- Cost: until [ORB-34411] lands, each release adds a section in the old shape.
+- Cost: the changelog mixes two breaking-change shapes. A reader or tool that parses it must accept both.
 
 ## Three runbooks need shorter openings (STD-09@8 §R24)
 

@@ -2518,13 +2518,21 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         self.assertEqual(report["tagged_without_signal"], ["ORB-30"])
         self.assertEqual(report["detected_untagged"], ["ORB-31"])
         self.assertEqual(report["changelog_breaking"][0],
-                         "- **Retire ship-sweep**: orbit run ship-sweep removed → use orbit run "
+                         "- **Retire ship-sweep**: orbit run ship-sweep removed -> use orbit run "
                          "auto drains or orbit run ship ([ORB-30])")
         placeholder = report["changelog_breaking"][1]
         self.assertTrue(placeholder.startswith("- **Move run logs**: TODO: ORB-31 has no "
                                                "`Breaking:` note"), placeholder)
         self.assertTrue(placeholder.endswith("([ORB-31])"), placeholder)
         self.assertEqual(len(report["changelog_breaking"]), 2)
+        # STD-09 §R19: one line per change with an ASCII `->` migration.
+        for bullet in report["changelog_breaking"]:
+            self.assertNotIn("\n", bullet)
+            self.assertIn("->", bullet)
+            self.assertNotIn("→", bullet)
+        text = self.survey("--range", "v0.35.0..HEAD", tasks=tasks)
+        self.assertIn("### Breaking (draft)", text)
+        self.assertNotIn("Breaking Changes", text)
 
         # The tag alone decides minor when nothing is detected.
         only_tag = self.report("--range", "v0.35.0..HEAD~2", tasks=tasks)
