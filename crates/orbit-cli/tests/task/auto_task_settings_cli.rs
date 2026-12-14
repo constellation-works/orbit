@@ -1598,3 +1598,181 @@ fn host_health_previous_managed_body_converges_and_an_operator_edit_stays() {
     let shown = fixture.json(&["auto-task", "show", "host-health", "--json"]);
     assert_eq!(shown["layering"]["body"], "forked");
 }
+
+/// The security-review body superseded by the boundary-evidence template
+/// (`0109548a72`) is recorded in body history: an unedited managed copy and a
+/// settings-only copy both upgrade to the new bundled template while preserving
+/// local settings overrides, whereas a local body fork (comment, custom body
+/// text, or custom completion block) stays preserved byte for byte.
+#[test]
+fn security_review_previous_body_upgrades_and_local_overrides_stay_preserved() {
+    let sources: Value = serde_json::from_str(include_str!(
+        "../fixtures/auto-task-body-history/sources.json"
+    ))
+    .unwrap();
+    let previous = sources["security-review"]["0109548a72e4f9e4d1f27138e492d3a541326392"]
+        .as_str()
+        .expect("previous security-review body in sources.json");
+    let fixture = Fixture::new();
+    let path = definition_path(&fixture, "security-review");
+    let dir = path.parent().unwrap().to_path_buf();
+    let bundled = fs::read_to_string(&path).unwrap();
+    assert_ne!(
+        previous, bundled,
+        "the upgraded security-review body must differ from the superseded revision"
+    );
+    assert!(
+        bundled.contains("role-and-room-authorization")
+            && bundled.contains("secret-handling-in-shipped-procedures")
+            && bundled.contains("update-provenance")
+            && bundled.contains("command-rendering")
+            && bundled.contains("generated-context-trust"),
+        "seeded security-review must carry the five calibrated trust boundaries"
+    );
+
+    // 1. Managed previous copy + settings-table overrides refreshes and keeps
+    //    every operator setting on the upgraded body and next minted task.
+    fixture.json(&["auto-task", "toggle", "security-review", "on", "--json"]);
+    fixture.json(&[
+        "auto-task",
+        "update",
+        "security-review",
+        "--crew",
+        "opus",
+        "--priority",
+        "high",
+        "--json",
+    ]);
+    fs::write(&path, previous).unwrap();
+    set_manifest_digest(
+        &dir,
+        "security-review",
+        Some(sha256_hex(previous.as_bytes())),
+    );
+    let doctor = auto_task_doctor_row(&fixture);
+    assert!(
+        doctor["message"]
+            .as_str()
+            .unwrap()
+            .contains("`security-review` is a stale shipped default"),
+        "{doctor}"
+    );
+    let preview = fixture
+        .command(&["workspace", "sync", "--check", "--json"])
+        .assert()
+        .code(3)
+        .get_output()
+        .stdout
+        .clone();
+    let preview: Value = serde_json::from_slice(&preview).unwrap();
+    assert_eq!(sync_outcome(&preview, "security-review"), "refreshed");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        previous,
+        "--check must not modify files on disk"
+    );
+    let sync = fixture.json(&["workspace", "sync", "--json"]);
+    assert_eq!(sync_outcome(&sync, "security-review"), "refreshed");
+    assert_eq!(fs::read_to_string(&path).unwrap(), bundled);
+    let shown = fixture.json(&["auto-task", "show", "security-review", "--json"]);
+    assert_eq!(shown["layering"]["body"], "managed");
+    assert_eq!(shown["enabled"], true);
+    assert_eq!(shown["template"]["crew"], "opus");
+    assert_eq!(shown["template"]["priority"], "high");
+    let minted = fixture.json(&["auto-task", "mint", "security-review", "--json"]);
+    assert_eq!(minted["crew"], "opus");
+    assert_eq!(minted["priority"], "high");
+    assert!(
+        minted["description"]
+            .as_str()
+            .unwrap()
+            .contains("security-review-evidence.json"),
+        "minted task must carry the upgraded evidence contract"
+    );
+
+    // 2. Settings-only in-file copy of the superseded revision (untracked)
+    //    migrates settings to the settings table and upgrades the body.
+    let settings_only = previous
+        .replacen("enabled: false", "enabled: true", 1)
+        .replacen("  priority: medium", "  priority: high", 1)
+        .replacen(
+            "  - no-diff-expected\n",
+            "  - no-diff-expected\n  - team:security\n",
+            1,
+        );
+    assert_ne!(settings_only, previous);
+    fs::remove_file(dir.join(SETTINGS_FILE)).unwrap();
+    fs::write(&path, &settings_only).unwrap();
+    set_manifest_digest(&dir, "security-review", None);
+    let doctor = auto_task_doctor_row(&fixture);
+    assert!(
+        doctor["message"]
+            .as_str()
+            .unwrap()
+            .contains("`security-review` has a stale shipped body (will upgrade on sync)"),
+        "{doctor}"
+    );
+    let sync = fixture.json(&["workspace", "sync", "--json"]);
+    assert_eq!(sync_outcome(&sync, "security-review"), "migrated");
+    assert_eq!(fs::read_to_string(&path).unwrap(), bundled);
+    let shown = fixture.json(&["auto-task", "show", "security-review", "--json"]);
+    assert_eq!(shown["layering"]["body"], "managed");
+    assert_eq!(shown["enabled"], true);
+    assert_eq!(shown["template"]["priority"], "high");
+    assert!(
+        shown["layering"]["settings"]["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tag| tag == "team:security"),
+        "added local tags must survive migration: {shown}"
+    );
+
+    // 3. Local body overrides (operator note or customized checklist/title)
+    //    stay forked and are preserved byte for byte across workspace sync.
+    for (label, local_override) in [
+        (
+            "comment override",
+            format!("# Local workspace override: custom checklist\n{previous}"),
+        ),
+        (
+            "description override",
+            previous.replacen(
+                "Perform a weekly security review of this workspace.",
+                "Perform a local customized security review of this workspace.",
+                1,
+            ),
+        ),
+    ] {
+        assert_ne!(local_override, previous, "{label}");
+        fs::write(&path, &local_override).unwrap();
+        set_manifest_digest(
+            &dir,
+            "security-review",
+            Some(sha256_hex(previous.as_bytes())),
+        );
+        let doctor = auto_task_doctor_row(&fixture);
+        let message = doctor["message"].as_str().unwrap();
+        assert!(
+            message.contains("`security-review` is a body fork"),
+            "{label}: {message}"
+        );
+        assert!(
+            !message.contains("stale shipped body"),
+            "{label}: {message}"
+        );
+        let sync = fixture.json(&["workspace", "sync", "--json"]);
+        assert_eq!(
+            sync_outcome(&sync, "security-review"),
+            "preserved",
+            "{label}: {sync}"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            local_override,
+            "{label}: sync must preserve local override bytes"
+        );
+        let shown = fixture.json(&["auto-task", "show", "security-review", "--json"]);
+        assert_eq!(shown["layering"]["body"], "forked", "{label}: {shown}");
+    }
+}

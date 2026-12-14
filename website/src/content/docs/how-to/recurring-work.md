@@ -536,9 +536,15 @@ owner host's local clock.
   `sweep-cursor.json`. `delivery-code-review` instead waits for three landed
   deliveries, then reviews that frozen batch and attaches its coverage record.
   Both are disabled until enabled.
-- `security-review` runs Mondays at 08:00. It checks application code,
-  dependencies, secret handling, and configuration, filing a task for each
-  actionable finding. A review with no findings succeeds without filing one.
+- `security-review` runs Mondays at 08:00. It pins the reviewed commit, checks
+  trust boundaries (role and room authorization, secret handling in shipped
+  procedures, update provenance, command rendering, and generated context
+  trust), dependencies, secret handling, configuration, and prior confirmed
+  misses from private owner records, attaching `security-review-evidence.json`
+  and filing a task for each actionable finding. A review with zero findings
+  succeeds as `clean` only when every applicable guarantee and prior-miss guard
+  has evidence; missing evidence records `incomplete` with explicit gaps and
+  follow-up owners.
 - `qa-sweep` runs hourly at minute 50 and hands-on checks recent changes
   through their real user paths; it records the checked revision in
   `sweep-cursor.json` and files issues as tasks.

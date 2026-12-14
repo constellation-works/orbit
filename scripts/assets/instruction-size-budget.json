@@ -29,6 +29,6 @@
     "crates/orbit-core/assets/auto_tasks/qa-sweep.yaml": 1314,
     "crates/orbit-core/assets/auto_tasks/regression-label-audit.yaml": 2368,
     "crates/orbit-core/assets/auto_tasks/run-failure-patterns.yaml": 3654,
-    "crates/orbit-core/assets/auto_tasks/security-review.yaml": 859
+    "crates/orbit-core/assets/auto_tasks/security-review.yaml": 1406
   }
 }

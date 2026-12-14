@@ -35,10 +35,19 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   don't and files fix tasks for those that do. A survivor owned by another
   workspace is re-homed there, or marked `rehome_to` if that workspace is
   unreachable, instead of blocking the run. → [friction.md](../../orbit/references/friction.md)
-- **`security-review`** (`hard`) — weekly. Reviews applicable application code,
-  dependencies, secret handling and configuration with evidence; files a
-  durable Orbit task per non-duplicate finding with severity and impact; a
-  clean review is a successful no-op.
+- **`security-review`** (`hard`) — weekly. Pins the reviewed commit and checks
+  role and room authorization, secret handling in shipped procedures, update
+  provenance, command rendering, generated context trust, dependencies, secret
+  handling, and configuration with supporting tests or source evidence (or an
+  explicit gap and follow-up owner for every applicable guarantee).
+
+  Also checks prior confirmed misses from private owner records for a checklist
+  change and a surviving regression guard while keeping undisclosed details
+  private. Files a durable Orbit task per non-duplicate finding and attaches
+  `security-review-evidence.json`, distinguishing a `clean` zero-finding pass
+  from `incomplete` coverage. Live adoption is recorded separately from source
+  delivery; `orbit workspace sync` upgrades unmanaged copies and preserves local
+  body forks.
 - **`code-review`** (`hard`) — every six hours. Reviews the two least recently
   reviewed bounded, disjoint modules, read in full at one pinned integration
   commit. Each confirmed high or critical finding is its own task; a module's

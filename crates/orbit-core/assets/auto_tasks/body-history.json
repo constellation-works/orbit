@@ -7279,6 +7279,28 @@
         "## Review scope",
         "## Rules and command surfaces"
       ],
+      "digest": "256fcefeb6f8b2409e74a17fbbdc123faa64b7666cd6a28dd1376a1beb7ce498",
+      "revision": "0109548a72e4f9e4d1f27138e492d3a541326392",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 8 * * 1"
+        },
+        "tags": [
+          "security-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Pass",
+        "## Review scope",
+        "## Rules and command surfaces"
+      ],
       "digest": "30487745e5ffb764c6ce55b9453c1c06fe0218498df589db6577ed4d97e4195b",
       "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
       "settings": {
