@@ -1130,6 +1130,13 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                 breaker["trial_expected_at"], armed_cron["next_due"],
                 "{armed_cron}"
             );
+            // A tripped routine's next evaluation is its trial's expected
+            // time, never the breaker's admission stamp [ORB-36757].
+            assert_eq!(armed_cron["state"], "tripped", "{armed_cron}");
+            assert_eq!(
+                armed_cron["next_evaluation"]["at"], armed_cron["next_due"],
+                "tripped timed trial uses only its expected time: {armed_cron}"
+            );
 
             // 2. In-flight cron trial once a non-skipped fire is created after admission.
             let trial_slot = (admitted_at + Duration::seconds(30)).to_rfc3339();
@@ -1178,6 +1185,11 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
             assert!(
                 in_flight_cron["breaker"]["trial_expected_at"].is_null(),
                 "{in_flight_cron}"
+            );
+            assert_eq!(in_flight_cron["state"], "tripped", "{in_flight_cron}");
+            assert!(
+                in_flight_cron["next_evaluation"]["at"].is_null(),
+                "running trial shows no next-evaluation timestamp: {in_flight_cron}"
             );
 
             // 3. Settled trial awaiting sweep and closed breaker report "none".
@@ -1314,6 +1326,11 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                     pending["breaker"]["trial_expected_at"].is_null(),
                     "event-driven pending bypass has no scheduled instant: {pending}"
                 );
+                assert_eq!(pending["state"], "tripped", "{pending}");
+                assert!(
+                    pending["next_evaluation"]["at"].is_null(),
+                    "event trial shows no next-evaluation timestamp: {pending}"
+                );
 
                 let event_admitted = seed_at + Duration::seconds(5);
                 set_breaker(
@@ -1341,6 +1358,11 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                     armed["breaker"]["trial_expected_at"].is_null(),
                     "event-driven armed bypass waits for an event: {armed}"
                 );
+                assert_eq!(armed["state"], "tripped", "{armed}");
+                assert!(
+                    armed["next_evaluation"]["at"].is_null(),
+                    "event trial shows no next-evaluation timestamp: {armed}"
+                );
 
                 let mut run =
                     fixture.seed_run(&format!("jrun-{name}-trial"), job_id, JobRunState::Running);
@@ -1365,6 +1387,11 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                 assert!(
                     running["breaker"]["trial_expected_at"].is_null(),
                     "{running}"
+                );
+                assert_eq!(running["state"], "tripped", "{running}");
+                assert!(
+                    running["next_evaluation"]["at"].is_null(),
+                    "running event trial shows no next-evaluation timestamp: {running}"
                 );
             }
         },
