@@ -4,6 +4,17 @@
 /// writes into its [`StepRecoveryDecisionSlot`].
 pub const STEP_RECOVERY_DECISION_SCHEMA_VERSION: u32 = 1;
 
+/// An exact publication whose completion worker is about to wait for checks.
+pub struct CompletionPollWait<'a> {
+    pub run_id: &'a str,
+    pub task_id: &'a str,
+    pub pr_number: u64,
+    pub url: &'a str,
+    pub head_branch: &'a str,
+    pub head_sha: &'a str,
+    pub base_branch: &'a str,
+}
+
 /// What one host-owned preparation or rebase recovery may certify: the
 /// checkout, its candidate HEAD before rewriting, and the observed target
 /// base. A preparation certifies these observations without rewriting HEAD;

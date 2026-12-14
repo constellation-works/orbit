@@ -96,18 +96,31 @@ pub(super) fn write_settlement_as(
         Some(revoked) => {
             write_revoked_handoff_settlement(rt, &candidate.task, revoked, &landing.merged, actor)
         }
-        None => write_external_merge_settlement_as(
-            rt,
-            &candidate.task,
-            &landing.merged,
-            actor,
-            SettlementNote::Landing {
-                refreshed_from: landing.refreshed_from.as_deref(),
-                backlog_delivery: candidate.backlog_delivery,
-                owner_revision: landing.owner_revision.as_ref(),
-            },
-            pre_merge,
-        ),
+        None => {
+            let observed;
+            let pre_merge = if candidate.interrupted_completion {
+                observed = super::interrupted::interrupted_landing_evidence(
+                    rt,
+                    &candidate.task,
+                    &landing.merged,
+                )?;
+                observed.as_slice()
+            } else {
+                pre_merge
+            };
+            write_external_merge_settlement_as(
+                rt,
+                &candidate.task,
+                &landing.merged,
+                actor,
+                SettlementNote::Landing {
+                    refreshed_from: landing.refreshed_from.as_deref(),
+                    backlog_delivery: candidate.backlog_delivery,
+                    owner_revision: landing.owner_revision.as_ref(),
+                },
+                pre_merge,
+            )
+        }
     }
 }
 

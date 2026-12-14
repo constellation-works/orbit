@@ -48,9 +48,9 @@ Three terms recur on this page:
 
 ## A delivery pull request merged outside Orbit
 
-When you merge a task's delivery pull request on GitHub yourself, no run observes the merge. The task stays `blocked`, `in-progress` or `review`, or `backlog` after a requeue preserved its delivery. Orbit settles it to `done` from the merge.
+When you merge a task's delivery pull request on GitHub yourself, its running completion step observes the merge on the next poll, even if an earlier check run still reports pending. The owning run verifies the publication and its gates, completes the task, and releases its reservations. **Settle merged PR** in the dashboard and `orbit task settle-merged` identify the owning run while it is still processing that merge.
 
-Each pass of a running owner drain (`orbit run auto`) does this after it reconciles stale runs. It matches against the 100 most recently merged pull requests. To settle a task now, or one whose pull request merged before those 100, run this in the owning workspace's checkout:
+If the worker stopped before observing the merge, the owner clock and owner drain reconcile its run and look for a matching landed delivery. For an interrupted native completion, Orbit verifies the published candidate, target branch, review and required checks on the merged head before completing the task. The run history records the interruption and the task history records the verified landing. Owner passes match against the 100 most recently merged pull requests. To settle a task now, or one whose pull request merged before those 100, run this in the owning workspace's checkout:
 
 ```bash
 orbit task settle-merged <task-id>   # read each pull request Orbit recorded for the task
@@ -64,7 +64,7 @@ A task settles only when all of these hold:
 - It is `blocked`, `in-progress` or `review`, or `backlog` after a requeue preserved the current failure-handoff candidate or owner publication.
   - For a backlog task, the specification must still match and only the preserved pull request can settle it.
   - A preserved owner publication must merge at its exact published head into the original landing branch, with no later discard or successor delivery.
-- No run or unsettled execution claim of its own is live, and no live `run auto` leaf carries it. That run lands or fails the task itself. The one exception is a handed-off claim whose completion authority an operator revoked; see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff).
+- The owning worker settles a merge it observes while running. Settlement by the clock or an operator requires that the writer has stopped and that no other live run or unsettled execution claim carries the task. For handoffs with revoked completion authority, see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff).
 - One of its delivery pull requests is merged into the task's target branch. [Which pull requests count](#which-pull-requests-count) lists the rules.
 - It owes no post-deploy acceptance criterion still awaiting an operator's met record. Merging the pull request does not discharge that measurement.
 - Its newest unmet-criteria report, if any, is readable and leaves no remaining shortfall after observed evidence. [Unmet criteria and settlement](#unmet-criteria-and-settlement) gives the details.
@@ -112,6 +112,8 @@ The settlement starts no work, so another task's execution claim on the same fil
 `orbit task settle-merged <task-id>` names the reason a task does not settle, such as its own live claim or no merge into its target branch.
 
 When reviewer validation cannot authenticate the published head, the refusal names the missing evidence or the reviewed and expected published heads. Inspect the delivery's review and validation records before resolving the discrepancy. Settlement never accepts a different reviewed head. Once the evidence is resolved, run `orbit task settle-merged <task-id>` again in the owning workspace.
+
+While a live native delivery with completion authority is waiting for checks, `orbit.workflow.land` can take the merge operation for the exact PR and head the worker is waiting on. Orbit rechecks the target, required checks, review and completion holds before sending the merge. The original run records completion on its next poll. A competing writer or unresolved merge request leaves the task in review and identifies what to inspect before retrying.
 
 ## A delivered pull request whose checks passed and nobody is left to merge it
 

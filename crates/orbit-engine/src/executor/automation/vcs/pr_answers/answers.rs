@@ -495,6 +495,7 @@ pub(in crate::executor::automation::vcs) struct RequiredChecks {
     pub(in crate::executor::automation::vcs) required: Vec<(Option<String>, String)>,
     /// The independently reported PR head, checked against its commit before waiting.
     pub(in crate::executor::automation::vcs) reported_head_sha: Option<String>,
+    pub(in crate::executor::automation::vcs) reported_base: Option<String>,
     /// Required contexts and their provider states from this same observation.
     /// `pub(in vcs)` rather than `pub(super)`: completion and auto-fix in `pr`
     /// still read the field, and `pr` is no longer this module's parent.
@@ -543,6 +544,7 @@ impl RequiredChecks {
                 head_sha,
                 required: Vec::new(),
                 reported_head_sha: reported(pull_request.get("headRefOid")),
+                reported_base: reported(pull_request.get("baseRefName")),
                 checks: Vec::new(),
                 check_runs: Vec::new(),
                 base_failures: None,
@@ -595,6 +597,7 @@ impl RequiredChecks {
             head_sha,
             required,
             reported_head_sha: reported(pull_request.get("headRefOid")),
+            reported_base: reported(pull_request.get("baseRefName")),
             checks,
             check_runs,
             base_failures: base_failures(pull_request),
@@ -602,6 +605,30 @@ impl RequiredChecks {
             failed_history: failed_check_history(commit),
             configured,
         })
+    }
+
+    /// Every reported and configured check has passed on the same candidate.
+    /// An empty policy is evidence only when the policy was read completely.
+    pub(in crate::executor::automation::vcs) fn complete_pass(
+        &self,
+        head: &str,
+        explicitly_passed: bool,
+    ) -> bool {
+        self.head_sha == head
+            && self.reported_head_sha.as_deref() == Some(head)
+            && self.checks.iter().all(|check| {
+                check.state == Some(CheckState::Passed)
+                    && (check.owed_state == Some(CheckState::Passed)
+                        || (!explicitly_passed && self.never_failed(check)))
+            })
+            && self.configured.as_ref().is_some_and(|configured| {
+                configured.iter().all(|gate| {
+                    self.checks.iter().any(|check| {
+                        check.name.as_deref() == Some(gate.context.as_str())
+                            && gate.app_id.is_none_or(|app| check.app_id == Some(app))
+                    })
+                })
+            })
     }
 
     /// Whether this head's complete check history shows no failed run of
@@ -775,6 +802,27 @@ pub(in crate::executor::automation::vcs) fn read_pr_status_before<H: HostEnviron
     read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms), false)
 }
 
+/// The check-wait fast path needs current PR identity and state even while
+/// commit check runs stay pending. It already has check-run evidence, so
+/// this read skips the separate full rollup request.
+pub(in crate::executor::automation::vcs) fn read_pr_wait_identity<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace_path: &Path,
+    pr_number: &str,
+    deadline_ms: u64,
+) -> Result<PullRequestStatus, OrbitError> {
+    let response = host.run_private_vcs_operation(
+        operations::PR_STATUS,
+        json!({
+            "pr": pr_number,
+            "workspace_path": workspace_path.to_string_lossy(),
+            "deadline_ms": deadline_ms,
+            "identity_only": true,
+        }),
+    )?;
+    Ok(PullRequestStatus::from_status_response(&response))
+}
+
 /// [`read_pr_status`] for the read that confirms an accepted merge with no
 /// wait budget. This is marked as the final pass; `gh pr view` uses GraphQL,
 /// which has no delivery reserve to spend, and the caller class applies only
@@ -860,12 +908,16 @@ pub(in crate::executor::automation::vcs) fn read_required_checks_with_policy<
     workspace_path: &Path,
     pr_number: &str,
     quota: RequiredChecksQuota,
+    deadline_ms: Option<u64>,
 ) -> Result<RequiredChecks, OrbitError> {
     let mut input = json!({
         "pr": pr_number,
         "workspace_path": workspace_path.to_string_lossy(),
         "include_policy": true,
     });
+    if let Some(deadline) = deadline_ms {
+        input["deadline_ms"] = json!(deadline);
+    }
     match quota {
         RequiredChecksQuota::Ordinary => {}
         RequiredChecksQuota::FinalPass => {

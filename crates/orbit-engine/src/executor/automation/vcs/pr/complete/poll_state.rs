@@ -185,6 +185,11 @@ impl CheckRecovery {
 /// The merge and auto-merge requests this completion sent.
 #[derive(Default)]
 pub(super) struct MergeState {
+    /// The operator may have sent a merge while the worker was waiting.
+    /// Observe it without issuing another mutation.
+    pub(super) operator_merge_pending: bool,
+    /// Repository and pull identity from an open, pinned check wait.
+    pub(super) waited_pr_url: Option<String>,
     pub(super) auto_merge_requested: bool,
     pub(super) merge_requested: bool,
     pub(super) requested_landed_commit: Option<String>,
@@ -203,7 +208,7 @@ impl MergeState {
     /// auto-merge request to the forge (distinct from local rebases and
     /// branch refreshes).
     pub(super) fn requested(&self) -> bool {
-        self.merge_requested || self.auto_merge_requested
+        self.merge_requested || self.auto_merge_requested || self.operator_merge_pending
     }
 
     pub(super) fn strategy(&self) -> Option<&str> {
@@ -284,6 +289,7 @@ pub(super) enum RecoveryFlow {
 pub(super) enum DispatchFlow {
     ContinuePoll,
     Deliver(Box<Delivery>),
+    WaitForChecks(Box<PullRequestStatus>),
     WaitPoll(Option<String>),
 }
 

@@ -25,9 +25,9 @@ pub use claim::{
 pub use config::{CrewConfig, PrConfig};
 pub use plugin_broker::{PLUGIN_BROKER_ENV, PluginBrokerHandle, PluginBrokerRun};
 pub use recovery::{
-    CompletionObservationAdmission, CompletionOwnerLiveness, FinalRecoveryAdmission,
-    FinalRecoveryAdmissionRequest, FinalRecoveryApplication, FinalRecoveryApplied,
-    PrAutoFixAdmission, PrAutoFixRequest, PublishedCompletionObservation,
+    CompletionObservationAdmission, CompletionOwnerLiveness, CompletionPollWait,
+    FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
+    FinalRecoveryApplied, PrAutoFixAdmission, PrAutoFixRequest, PublishedCompletionObservation,
     RebaseRecoveryAttemptScope, STEP_RECOVERY_DECISION_SCHEMA_VERSION, StepRecoveryDecisionRead,
     StepRecoveryDecisionRequest, StepRecoveryDecisionSlot, StepRecoveryVerdict,
     admit_published_completion_observation,

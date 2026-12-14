@@ -26,10 +26,10 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
+use crate::executor::automation::vcs::pr_answers::DeliveryEvidence;
 use crate::executor::automation::vcs::pr_answers::answers::{
     RequiredChecksQuota, read_required_checks_with_policy,
 };
-use crate::executor::automation::vcs::pr_answers::{CheckState, DeliveryEvidence};
 
 const SYSTEM_ACTOR: &str = "system";
 
@@ -531,17 +531,18 @@ fn required_checks_evidence<H: HostEnvironment + ?Sized>(
     explicitly_passed: bool,
     quota: RequiredChecksQuota,
 ) -> Option<ObservedEvidence> {
-    let required = match read_required_checks_with_policy(host, workspace_path, pr_number, quota) {
-        Ok(required) => required,
-        Err(error) => {
-            tracing::warn!(
-                pr_number,
-                %error,
-                "unmet criteria: required checks unreadable; an owed criterion keeps holding"
-            );
-            return None;
-        }
-    };
+    let required =
+        match read_required_checks_with_policy(host, workspace_path, pr_number, quota, None) {
+            Ok(required) => required,
+            Err(error) => {
+                tracing::warn!(
+                    pr_number,
+                    %error,
+                    "unmet criteria: required checks unreadable; an owed criterion keeps holding"
+                );
+                return None;
+            }
+        };
     let Some(configured) = required.configured.as_deref() else {
         tracing::warn!(
             pr_number,
@@ -549,21 +550,7 @@ fn required_checks_evidence<H: HostEnvironment + ?Sized>(
         );
         return None;
     };
-    let passed = required.head_sha == head
-        && required.reported_head_sha.as_deref() == Some(head)
-        && !configured.is_empty()
-        && !required.checks.is_empty()
-        && required.checks.iter().all(|check| {
-            check.state == Some(CheckState::Passed)
-                && (check.owed_state == Some(CheckState::Passed)
-                    || (!explicitly_passed && required.never_failed(check)))
-        })
-        && configured.iter().all(|gate| {
-            required.checks.iter().any(|check| {
-                check.name.as_deref() == Some(gate.context.as_str())
-                    && gate.app_id.is_none_or(|app| check.app_id == Some(app))
-            })
-        });
+    let passed = !configured.is_empty() && required.complete_pass(head, explicitly_passed);
     passed.then(|| {
         let names = required
             .checks

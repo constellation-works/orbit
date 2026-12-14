@@ -625,7 +625,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         H: RunLifecycle + HostEnvironment,
     {
         if self.scope.watch_only {
-            return Ok(DispatchFlow::WaitPoll(None));
+            return Ok(DispatchFlow::WaitForChecks(Box::new(status)));
         }
         // Auto-merge cannot retain a head condition. A reviewed head
         // or a published candidate waits for the synchronous mutation
@@ -643,7 +643,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             || self.pin.candidate_sha().is_some()
             || self.merge.auto_merge_requested
         {
-            return Ok(DispatchFlow::WaitPoll(None));
+            return Ok(DispatchFlow::WaitForChecks(Box::new(status)));
         }
         // Required checks are still running. Hand the merge to GitHub's
         // auto-merge when this repository allows it, then keep polling:
@@ -676,6 +676,6 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             self.merge.preflight_bubblewrap = requested.preflight_bubblewrap;
             self.merge.auto_merge_requested = true;
         }
-        Ok(DispatchFlow::WaitPoll(None))
+        Ok(DispatchFlow::WaitForChecks(Box::new(status)))
     }
 }

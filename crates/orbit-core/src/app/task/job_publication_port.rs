@@ -10,7 +10,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
-use orbit_types::workflow::SourceRepairBinding;
+use orbit_types::workflow::{JobRun, SourceRepairBinding};
 
 use crate::app::task::{
     ConflictSourceRepairRoute, OwnerSourceIdentityRefusal, PipelineWaitPublication,
@@ -33,6 +33,10 @@ pub(crate) struct NativePublicationIdentity {
 
 /// The publication operations task code calls, implemented by `job`.
 pub(crate) trait TaskPublicationPort {
+    /// Reconcile a stale delivery owner through the run's normal terminal
+    /// write and reservation cleanup.
+    fn reconcile_delivery_owner(&self, run: &JobRun) -> Result<bool, OrbitError>;
+
     /// Whether `task`, last delivered by an owner PR run, has a pull request
     /// or a publication-preservation record that no failure-handoff receipt
     /// binds, so the next admission would refuse it.

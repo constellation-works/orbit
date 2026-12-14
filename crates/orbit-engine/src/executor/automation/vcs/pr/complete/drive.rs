@@ -160,26 +160,32 @@ where
     // through authenticated repair publications, or when bounded conflict
     // repair rewrites and lease-pushes the same branch.
     let mut pin = DeliveryPin::from_input(input);
+    let operator_merge_url = match task_ids {
+        [task_id] => host.pending_operator_merge(task_id, pr_number)?,
+        _ => None,
+    };
     if let Some(auto_fix) = auto_fix {
         // An earlier round of this run may have published a repaired head,
         // and the executor may have committed a check repair since.
         adopt_published_repairs(host, auto_fix, pr_number, &mut pin)?;
-        match publish_local_repair(
-            host,
-            input,
-            auto_fix,
-            workspace_path,
-            pr_number,
-            &pin,
-            reviewed_head_sha.is_some(),
-        )? {
-            LocalRepair::None => {}
-            LocalRepair::Published(head) => pin.adopt_refreshed_candidate(Some(&head)),
-            LocalRepair::ForReview(rebased) => {
-                return Ok(Delivery::RebasedForReview {
-                    rebased,
-                    reason: "auto_fix_repaired_reviewed_head",
-                });
+        if operator_merge_url.is_none() {
+            match publish_local_repair(
+                host,
+                input,
+                auto_fix,
+                workspace_path,
+                pr_number,
+                &pin,
+                reviewed_head_sha.is_some(),
+            )? {
+                LocalRepair::None => {}
+                LocalRepair::Published(head) => pin.adopt_refreshed_candidate(Some(&head)),
+                LocalRepair::ForReview(rebased) => {
+                    return Ok(Delivery::RebasedForReview {
+                        rebased,
+                        reason: "auto_fix_repaired_reviewed_head",
+                    });
+                }
             }
         }
     }
@@ -212,7 +218,11 @@ where
             max_wait_seconds,
             poll_interval_seconds,
         )),
-        merge: MergeState::default(),
+        merge: MergeState {
+            operator_merge_pending: operator_merge_url.is_some(),
+            waited_pr_url: operator_merge_url,
+            ..MergeState::default()
+        },
         hold: CandidateHold {
             check: hold_check.cloned(),
             cleared: None,

@@ -1,8 +1,9 @@
 //! Settle a task to `done` when its delivery PR merged outside Orbit.
 //!
 //! An operator who merges a task's delivery PR on the forge lands the task's
-//! work, but no Orbit run observes that merge, so the task stayed where it
-//! was (usually `blocked`). Walking it through the lifecycle by hand meant a
+//! work. The owning completion worker can record the merge while it runs;
+//! an owner pass can settle a verified merge after the worker stops. Walking
+//! a stranded task through the lifecycle by hand meant a
 //! `blocked → in-progress` write that the footprint guard on starting work
 //! refuses while another task's claim overlaps it, although nothing will
 //! start. This is the reverse of [`pr_closure`](crate::app::task::pr_closure): there a
@@ -18,6 +19,11 @@
 //! - one of its delivery PRs is merged into the task's target branch;
 //! - it owes no acceptance criterion after deploy that an operator has not
 //!   recorded met.
+//!
+//! A native completion worker can offer its pinned PR for manual landing
+//! during a check wait, while keeping completion authority. An interrupted
+//! worker goes through normal orphan cleanup. Its merge must also prove the
+//! required review and checks on the authenticated merged head.
 //!
 //! One unsettled claim does not stand in the way: a `handed_off` claim whose
 //! completion authority an operator revoked. Nothing will land that handoff,
@@ -89,6 +95,7 @@ mod auto_land;
 mod candidate;
 mod entry;
 mod handoff;
+mod interrupted;
 mod land;
 mod landing_stop;
 mod merge_audit;
@@ -97,6 +104,7 @@ mod persistence;
 mod refresh;
 mod refusal;
 mod rescued;
+mod waiting;
 
 use crate::runtime::task_pr_forge::MergedPullRequest;
 use candidate::{RevokedHandoff, names_delivery};
@@ -121,6 +129,7 @@ pub(crate) use refresh::{
     refresh_run_delivery_pull_request,
 };
 pub use rescued::settle_recovered_claim_merge;
+pub(crate) use waiting::{offer_completion_wait, pending_operator_merge};
 
 #[cfg(feature = "test-support")]
 pub use auto_land::{LANDING_FOLLOW_UP_EVENT, LandingFollowUp};

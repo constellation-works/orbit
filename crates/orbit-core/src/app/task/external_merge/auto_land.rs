@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 
 use super::candidate::{settlement_candidate, stopped_publication_mismatch};
 use super::entry::settle_externally_merged_task_as;
-use super::land::{DeliveryMergeOutcome, OpenDelivery};
+use super::land::{DeliveryMergeOutcome, DeliveryMergePin, OpenDelivery};
 use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use super::landing_stop::{StoppedDelivery, ask_when_stood, close_ended_holders};
 use super::model::LandedPullRequest;
@@ -194,7 +194,9 @@ fn auto_land_one(
                 claimed,
             } => (run_id, needs_passed_check, claimed),
         };
-    if current_completion_hold(task.status, &history).is_some() {
+    if current_completion_hold(task.status, &history).is_some()
+        || super::waiting::manual_merge_pending(rt, &task)?
+    {
         return Ok(None);
     }
     let delivery = StoppedDelivery {
@@ -385,14 +387,20 @@ fn auto_land_one(
         rt,
         &id,
         number,
-        Some(&head),
-        &expected_base,
+        DeliveryMergePin {
+            head: Some(&head),
+            head_branch: None,
+            url: None,
+            base: &expected_base,
+            complete_checks: false,
+        },
         needs_passed_check,
         &super::PullRequestMergeAttribution {
             run_id: Some(&run_id),
             step: AUTO_LAND_MERGE_STEP,
             task_id: Some(&id),
         },
+        || Ok(()),
     )? {
         DeliveryMergeOutcome::Merged {
             head_sha,

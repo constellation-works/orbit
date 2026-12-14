@@ -1,5 +1,8 @@
 //! Final recovery preserves a timed-out owner publication for external settlement.
 
+#[path = "published_settlement/completion_wait.rs"]
+mod completion_wait;
+
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::task;
@@ -13,6 +16,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use completion_wait::{
+    a_lost_operator_merge_reply_reconciles_without_a_second_request,
+    the_operator_can_merge_during_the_exact_owners_check_wait,
+    the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
+};
 
 struct MergeObserver {
     merge: Option<MergedPullRequest>,
@@ -505,6 +513,9 @@ crate::scenario_table!(
     reviewer_binding_is_required_for_external_settlement,
     settlement_refuses_a_task_in_another_workspace,
     final_recovery_publication_settles_through_both_entry_points,
+    the_operator_can_merge_during_the_exact_owners_check_wait,
+    a_lost_operator_merge_reply_reconciles_without_a_second_request,
+    the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
     preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy,
     requeued_publication_requires_the_exact_forge_identity,
     requeued_publication_keeps_its_lifecycle_and_completion_guards,

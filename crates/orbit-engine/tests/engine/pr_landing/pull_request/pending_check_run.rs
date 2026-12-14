@@ -101,6 +101,11 @@ if args[:2] == ["api", "graphql"]:
             "repository": {
                 "pullRequest": {
                     "headRefOid": head,
+                    "baseRefName": base_branch,
+                    "baseRef": {"branchProtectionRule": {"requiredStatusChecks": [
+                        {"context": check["name"], "app": None}
+                        for check in checks if check.get("required", True)
+                    ]}},
                     "commits": {
                         "nodes": [{
                             "commit": {
@@ -120,6 +125,10 @@ if args[:2] == ["api", "graphql"]:
         }
     }
     print(json.dumps(out))
+    sys.exit(0)
+
+if args[:1] == ["api"] and "/rules/branches/" in args[1]:
+    print("[]")
     sys.exit(0)
 
 if args[:1] == ["api"] and len(args) >= 2 and "/check-runs?" in args[1]:
@@ -302,6 +311,60 @@ fn check_row(id: u64, name: &str, status: &str, conclusion: Option<&str>) -> Val
 
 fn job_row(name: &str, status: &str, conclusion: &str) -> Value {
     json!({"name": name, "status": status, "conclusion": conclusion})
+}
+
+#[test]
+fn completion_observes_an_external_merge_while_the_cached_checks_stay_pending() {
+    isolated(
+        "landing_transport::pending_check_run::\
+         completion_observes_an_external_merge_while_the_cached_checks_stay_pending",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = setup(row, NEW);
+                install_pending_gh(row, &fx.forge);
+                host.set_status(TASK_ID, TaskStatus::Review);
+                write_state(
+                    &fx.forge,
+                    &json!({
+                        "pr_checks": [check_row(1, "CI", "in_progress", None)],
+                    }),
+                );
+                let forge = fx.forge.clone();
+                let head = fx.candidate.clone();
+                let waits = std::rc::Rc::new(std::cell::Cell::new(0));
+                let seen = waits.clone();
+                let mut input = fx.complete_ungated_input();
+                input["max_wait_seconds"] = json!(90);
+                let outcome = orbit_engine::test_support::with_vcs_retry_wait(
+                    move |_| {
+                        seen.set(seen.get() + 1);
+                        if seen.get() == 1 {
+                            fs::write(forge.join("merged"), &head).unwrap();
+                            write_state(
+                                &forge,
+                                &json!({
+                                    "pr_checks": [check_row(1, "CI", "completed", Some("success"))],
+                                    "head_check_runs": [check_row(1, "CI", "in_progress", None)],
+                                }),
+                            );
+                        }
+                    },
+                    || action(&host, "pr_complete", &input),
+                )
+                .expect("the owning completion verifies the merge on its next poll");
+                assert_eq!(waits.get(), 1);
+                assert_eq!(outcome["merge"]["merged"], true);
+                assert_eq!(outcome["merge"]["managed_merge"], false);
+                assert_eq!(host.status(TASK_ID), TaskStatus::Done);
+                assert!(
+                    !logged_calls(&fx.forge)
+                        .iter()
+                        .any(|(_, call)| call.contains("pulls/42/merge")),
+                    "the observed merge needs no second merge request"
+                );
+            });
+        },
+    );
 }
 
 #[test]

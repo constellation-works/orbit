@@ -1649,6 +1649,7 @@ fn a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence(sa
         let mut pending_armed = false;
         for check in checks.iter().skip(1) {
             if pending_armed {
+                expected.push("pr view");
                 expected.push(check_runs_call.as_str());
                 if *check == "pending" {
                     continue;

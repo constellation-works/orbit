@@ -217,6 +217,15 @@ pub trait TaskPrForge: Send + Sync {
             .find(|pull| pull.number == number))
     }
 
+    /// Verify the repository-qualified identity of an open pull request.
+    fn open_pull_request_url(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+    ) -> Result<Option<String>, OrbitError> {
+        Ok(None)
+    }
+
     /// The repository's most recently merged pull requests. The default
     /// reports none: a forge that cannot read merges settles nothing.
     fn merged_pull_requests(
@@ -277,6 +286,16 @@ pub trait TaskPrForge: Send + Sync {
         number: u64,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
         self.pull_request_blockers(repo_root, number)
+    }
+
+    /// Read required checks for a verified merge. The returned policy and
+    /// rollup must describe that merge's head, source and target.
+    fn merged_pull_request_checks(
+        &self,
+        _repo_root: &Path,
+        _merge: &MergedPullRequest,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        Ok(None)
     }
 
     /// Current PR evidence for the owner-side review attention read. An
@@ -551,6 +570,19 @@ impl TaskPrForge for GhTaskPrForge {
         })
     }
 
+    fn open_pull_request_url(
+        &self,
+        repo_root: &Path,
+        number: u64,
+    ) -> Result<Option<String>, OrbitError> {
+        let entry = view_pull_request(&self.env, repo_root, number)?;
+        Ok(
+            (has_state(&entry, "open") && entry["number"].as_u64() == Some(number))
+                .then(|| entry["url"].as_str().map(str::to_owned))
+                .flatten(),
+        )
+    }
+
     fn merged_pull_requests(&self, repo_root: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
         let stdout = task_forge_gh_request(
             &self.env,
@@ -638,6 +670,28 @@ impl TaskPrForge for GhTaskPrForge {
                  checks of pull request #{number}"
             ))
         })?;
+        populate_requires_status_checks(&self.env, repo_root, &pull, &mut blockers);
+        Ok(Some(blockers))
+    }
+
+    fn merged_pull_request_checks(
+        &self,
+        repo_root: &Path,
+        merge: &MergedPullRequest,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        let number = merge.pull.number;
+        let pull = pull_request_document(&self.env, repo_root, number)?;
+        if !has_state(&pull, "merged") || pull["baseRefName"].as_str() != Some(&merge.base_branch) {
+            return Ok(None);
+        }
+        let Some(mut blockers) = pull_request_blockers_from_json(number, &pull) else {
+            return Ok(None);
+        };
+        if blockers.head_sha != merge.head_sha
+            || blockers.pull.head_branch != merge.pull.head_branch
+        {
+            return Ok(None);
+        }
         populate_requires_status_checks(&self.env, repo_root, &pull, &mut blockers);
         Ok(Some(blockers))
     }
@@ -941,6 +995,15 @@ fn open_pull_request_document(
     repo_root: &Path,
     number: u64,
 ) -> Result<Option<Value>, OrbitError> {
+    let pull = pull_request_document(env, repo_root, number)?;
+    Ok(has_state(&pull, "open").then_some(pull))
+}
+
+fn pull_request_document(
+    env: &orbit_common::Env,
+    repo_root: &Path,
+    number: u64,
+) -> Result<Value, OrbitError> {
     let stdout = task_forge_gh_request(
         env,
         orbit_tools::github_cli::pull_request_blockers_request(number),
@@ -957,10 +1020,7 @@ fn open_pull_request_document(
             "gh api graphql found no pull request #{number}"
         )));
     };
-    if !has_state(&pull, "open") {
-        return Ok(None);
-    }
-    Ok(Some(pull))
+    Ok(pull)
 }
 
 /// Blockers of open pull request `number` with known mergeability, beside

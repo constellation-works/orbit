@@ -3301,10 +3301,11 @@ fn auto_fix_watches_required_running_beside_optional_failure() {
                 [
                     ("PR status".into(), 15_000),
                     ("PR required checks".into(), 15_000),
-                    // Pending polls read only commit check-runs under the same
-                    // absolute deadline; once checks conclude, the final gate
-                    // re-verifies with fresh PR status and required checks.
+                    // Check-wait polls verify current PR state before reading check runs.
+                    // Concluded checks fall through to the full gate read.
+                    ("PR check-wait identity".into(), 10_000),
                     ("commit check runs".into(), 10_000),
+                    ("PR check-wait identity".into(), 5_000),
                     ("commit check runs".into(), 5_000),
                     ("PR status".into(), 5_000),
                     ("PR required checks".into(), 5_000)
