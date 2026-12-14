@@ -186,6 +186,7 @@ pub(crate) use blocked_recovery::{
     BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
     blocked_next_step, blocked_recovery_views,
 };
+pub(crate) use ci_sweep_filing::FailedOperatorCover;
 pub(crate) use conflict_repair::ConflictSourceRepairRoute;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use contention::task_lock_contention;

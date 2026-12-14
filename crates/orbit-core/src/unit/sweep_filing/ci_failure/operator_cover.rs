@@ -5,15 +5,15 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{TaskRelationType, TaskStatus, is_valid_orb_task_id};
-use serde_json::{Value, json};
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 use super::cluster::FailureCluster;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use super::identity::CiTaskIdentities;
 use crate::app::automation::source::Source;
-use crate::app::task;
 use crate::app::task::ci_sweep_resolution::RESOLVED_ELSEWHERE_EVENT;
+use crate::app::task::{self, FailedOperatorCover};
 use crate::runtime::Run;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
@@ -25,8 +25,51 @@ use crate::unit::sweep_filing::{full_revision, landed_task_commit};
 pub(crate) const OPERATOR_SUPPRESSION_HOURS: i64 = 6;
 
 pub(super) struct OperatorAssessment {
-    pub(super) withheld: Option<Value>,
-    pub(super) failed_covers: Vec<Value>,
+    pub(super) withheld: Option<OperatorCoverWithholding>,
+    pub(super) failed_covers: Vec<FailedOperatorCover>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub(super) enum OperatorCoverWithholding {
+    Withheld {
+        reason: ArchiveWithholdingReason,
+        archive_actor: Option<String>,
+        task_id: String,
+        owner: Option<String>,
+        candidate_owner: Option<String>,
+        failure_key: String,
+        cluster_key: String,
+        status: TaskStatus,
+        until: Option<DateTime<Utc>>,
+    },
+    Covered {
+        reason: CoverWithholdingReason,
+        archive_actor: Option<String>,
+        task_id: String,
+        owner: String,
+        cover: String,
+        landed_commit: Option<String>,
+        failure_key: String,
+        cluster_key: String,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ArchiveWithholdingReason {
+    ArchiveIdentityUnavailable,
+    AutomationArchived,
+    OperatorArchived,
+    ArchiveProvenanceUnavailable,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CoverWithholdingReason {
+    OperatorCoverOpen,
+    OperatorCoverUnavailable,
+    AwaitingCoverCommit,
 }
 
 /// Provenance of an owner's latest transition into its current status.
@@ -191,22 +234,28 @@ impl<'a> OperatorCovers<'a> {
                     .map(|decision| decision.at)
                     .unwrap_or(owner.updated_at);
                 let reason = if !cause_known {
-                    "archive_identity_unavailable"
+                    ArchiveWithholdingReason::ArchiveIdentityUnavailable
                 } else {
                     match actor {
-                        Some(actor) if is_automation_actor(actor) => "automation_archived",
-                        Some(_) => "operator_archived",
-                        None => "archive_provenance_unavailable",
+                        Some(actor) if is_automation_actor(actor) => {
+                            ArchiveWithholdingReason::AutomationArchived
+                        }
+                        Some(_) => ArchiveWithholdingReason::OperatorArchived,
+                        None => ArchiveWithholdingReason::ArchiveProvenanceUnavailable,
                     }
                 };
                 if self.now < archived_at + self.suppression || !covers.is_empty() {
-                    assessment.withheld = Some(json!({
-                        "outcome": "withheld", "reason": reason, "archive_actor": actor,
-                        "task_id": owner.id, "owner": cause_known.then_some(&owner.id),
-                        "candidate_owner": (!cause_known).then_some(&owner.id),
-                        "failure_key": cluster.failure_key, "cluster_key": cluster.cluster_key,
-                        "status": owner.status, "until": covers.is_empty().then_some(archived_at + self.suppression),
-                    }));
+                    assessment.withheld = Some(OperatorCoverWithholding::Withheld {
+                        reason,
+                        archive_actor: actor.map(str::to_owned),
+                        task_id: owner.id.clone(),
+                        owner: cause_known.then(|| owner.id.clone()),
+                        candidate_owner: (!cause_known).then(|| owner.id.clone()),
+                        failure_key: cluster.failure_key.clone(),
+                        cluster_key: cluster.cluster_key.clone(),
+                        status: owner.status,
+                        until: covers.is_empty().then_some(archived_at + self.suppression),
+                    });
                     return Ok(assessment);
                 }
                 continue;
@@ -224,29 +273,39 @@ impl<'a> OperatorCovers<'a> {
                 }
                 let (reason, landed) = match &self.covers[target] {
                     CoverState::Closed => continue,
-                    CoverState::Open => ("operator_cover_open", None),
-                    CoverState::Unavailable => ("operator_cover_unavailable", None),
+                    CoverState::Open => (CoverWithholdingReason::OperatorCoverOpen, None),
+                    CoverState::Unavailable => {
+                        (CoverWithholdingReason::OperatorCoverUnavailable, None)
+                    }
                     CoverState::Landed(commit) => {
                         if matches!(
                             self.source.is_ancestor(commit, &cluster.tested_commit),
                             Ok(true)
                         ) {
-                            assessment.failed_covers.push(json!({
-                                "task_id": owner.id, "cover": target, "landed_commit": commit,
-                                "reason": "cover_did_not_hold", "failure_key": cluster.failure_key,
-                            }));
+                            assessment.failed_covers.push(FailedOperatorCover {
+                                task_id: owner.id.clone(),
+                                cover: target.clone(),
+                                landed_commit: commit.clone(),
+                                failure_key: cluster.failure_key.clone(),
+                            });
                             continue;
                         }
-                        ("awaiting_cover_commit", Some(commit))
+                        (
+                            CoverWithholdingReason::AwaitingCoverCommit,
+                            Some(commit.clone()),
+                        )
                     }
                 };
-                assessment.withheld = Some(json!({
-                    "outcome": "covered", "reason": reason,
-                    "archive_actor": actor,
-                    "task_id": owner.id, "owner": owner.id, "cover": target,
-                    "landed_commit": landed,
-                    "failure_key": cluster.failure_key, "cluster_key": cluster.cluster_key,
-                }));
+                assessment.withheld = Some(OperatorCoverWithholding::Covered {
+                    reason,
+                    archive_actor: actor.map(str::to_owned),
+                    task_id: owner.id.clone(),
+                    owner: owner.id.clone(),
+                    cover: target.clone(),
+                    landed_commit: landed,
+                    failure_key: cluster.failure_key.clone(),
+                    cluster_key: cluster.cluster_key.clone(),
+                });
                 return Ok(assessment);
             }
         }

@@ -92,6 +92,27 @@ pub(crate) enum CiSweepFilingRunUrlsError {
     NonStringItem,
 }
 
+/// A landed operator cover disproven by a checkout containing the fix.
+#[derive(Clone)]
+pub(crate) struct FailedOperatorCover {
+    pub(crate) task_id: String,
+    pub(crate) cover: String,
+    pub(crate) landed_commit: String,
+    pub(crate) failure_key: String,
+}
+
+impl Serialize for FailedOperatorCover {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut row = serializer.serialize_struct("FailedOperatorCover", 5)?;
+        row.serialize_field("task_id", &self.task_id)?;
+        row.serialize_field("cover", &self.cover)?;
+        row.serialize_field("landed_commit", &self.landed_commit)?;
+        row.serialize_field("reason", "cover_did_not_hold")?;
+        row.serialize_field("failure_key", &self.failure_key)?;
+        row.end()
+    }
+}
+
 /// A filing's identities and source evidence; validation remains admission-owned.
 #[derive(Clone, Default)]
 pub(crate) struct CiSweepFilingEvidence {
@@ -112,7 +133,7 @@ pub(crate) struct CiSweepFilingEvidence {
     pub(crate) head_branches: Value,
     pub(crate) runner_os: Option<Value>,
     pub(crate) os_tags: Option<Vec<String>>,
-    pub(crate) failed_covers: Option<Value>,
+    pub(crate) failed_covers: Option<Vec<FailedOperatorCover>>,
     pub(crate) run_urls_error: Option<CiSweepFilingRunUrlsError>,
     /// Never used for field decisions.
     pub(crate) legacy_echo: Option<Value>,

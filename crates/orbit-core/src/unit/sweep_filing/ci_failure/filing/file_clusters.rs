@@ -29,6 +29,7 @@ use crate::unit::sweep_filing::ci_failure::evidence::{
 };
 use crate::unit::sweep_filing::ci_failure::fields::text;
 use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
+use crate::unit::sweep_filing::ci_failure::operator_cover::OperatorCoverWithholding;
 use crate::unit::sweep_filing::ci_failure::repair_assessment;
 use crate::unit::sweep_filing::ci_failure::runner_os;
 use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
@@ -48,7 +49,7 @@ pub(super) struct FiledClusters {
     pub(super) filed: Vec<CiSweepFilingEvidence>,
     pub(super) pilot_candidates: Vec<CiSweepFilingEvidence>,
     pub(super) skipped_existing: Vec<Value>,
-    pub(super) withheld: Vec<Value>,
+    pub(super) withheld: Vec<OperatorCoverWithholding>,
     pub(super) skipped_over_cap: Vec<Value>,
     pub(super) folded_clusters: Vec<usize>,
 }
@@ -321,8 +322,7 @@ where
             for cover in &operator.failed_covers {
                 description.push_str(&format!(
                     "- Cover `{}` landed at `{}`; the failing checkout contains this fix and the same failure key reproduced.\n",
-                    cover["cover"].as_str().unwrap_or_default(),
-                    cover["landed_commit"].as_str().unwrap_or_default(),
+                    cover.cover, cover.landed_commit,
                 ));
             }
         }
@@ -387,7 +387,7 @@ where
         filing.runner_os = Some(json!(runners));
         filing.os_tags = Some(os_tags);
         if !operator.failed_covers.is_empty() {
-            filing.failed_covers = Some(json!(operator.failed_covers));
+            filing.failed_covers = Some(operator.failed_covers);
         }
         pilot_candidate_ids.insert(task_id);
         pilot_candidates.push(filing.clone());
