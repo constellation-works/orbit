@@ -1,5 +1,6 @@
 //! Shared text mechanisms: UTF-8-safe byte-index helpers for bounding
-//! arbitrary text, and Unicode-scalar edit distance for typo suggestions.
+//! arbitrary text, Unicode-scalar edit distance for typo suggestions, and the
+//! per-character lowercase that friction tag matching folds with.
 //!
 //! They stand in for `str::floor_char_boundary` / `str::ceil_char_boundary`,
 //! which are newer than the workspace MSRV. Callers bound subprocess output,
@@ -52,6 +53,17 @@ pub fn contains_lowercased(haystack: &str, lowered_needle: &str) -> bool {
         .as_bytes()
         .windows(lowered_needle.len())
         .any(|window| window.eq_ignore_ascii_case(lowered_needle.as_bytes()))
+}
+
+/// Lowercase `value` one character at a time.
+///
+/// Per-character mapping (unlike `str::to_lowercase`, which renders a
+/// word-final `Σ` as `ς`) keeps substring matching consistent: lowering a
+/// substring yields a substring of the lowered text. The store's SQL
+/// `orbit_unicode_lower` function applies it to stored text, and the search
+/// layer applies it to the needle, so both sides fold alike.
+pub fn unicode_lower(value: &str) -> String {
+    value.chars().flat_map(char::to_lowercase).collect()
 }
 
 /// Levenshtein distance between `left` and `right` over Unicode scalars

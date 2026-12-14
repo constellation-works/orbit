@@ -46,4 +46,4 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `test_env`: Ambient-process isolation and validation helpers for re-executed child tests; imports `env`, `env_vars`, `fs`, `process`, `security`, and `orbit-types`.
 - `test_fixtures`: Frozen model-name constants for deterministic tests; imports `std` only.
 - `test_process`: Bounded retries for launching freshly written test executables on Linux; imports `std` only.
-- `text`: UTF-8-safe byte-index bounding and Unicode-scalar edit-distance helpers; imports `std` only.
+- `text`: UTF-8-safe byte-index bounding, Unicode-scalar edit-distance helpers, and the per-character Unicode lowercase (`unicode_lower`) that friction tag matching folds with; imports `std` only.

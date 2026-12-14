@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_common::text::unicode_lower;
 use orbit_store::contract::FrictionListFilter;
 
 use super::GlobalSearchHit;
@@ -21,10 +22,20 @@ pub(super) fn friction_branch(
         params,
         status_filters,
         query,
-        tag_filter,
         exclusion,
         limit,
+        ..
     } = ctx;
+    // Friction tags keep the case they were stored with, so a `tag` needle is
+    // taken as typed and folded per character, as the store folds stored tags.
+    let tags: Vec<String> = params
+        .tags
+        .iter()
+        .map(|tag| tag.trim())
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_string)
+        .collect();
+    let folded: Vec<String> = tags.iter().map(|tag| unicode_lower(tag)).collect();
     let listing = params.is_friction_listing();
     let status = status_filters
         .friction
@@ -37,7 +48,7 @@ pub(super) fn friction_branch(
     };
     if let Some((scope, offset)) = scope {
         filter.offset = offset;
-        return shared_hits(rt, scope, filter, tag_filter, exclusion, listing, limit);
+        return shared_hits(rt, scope, filter, &tags, exclusion, listing, limit);
     }
     let store = crate::runtime::stored::friction::store_for(rt)?;
     let mut hits = Vec::new();
@@ -51,12 +62,12 @@ pub(super) fn friction_branch(
             .collect::<Vec<_>>();
         let mut canonical = store.canonical_ids(&ids)?;
         for stored in records {
-            if !tag_filter.iter().all(|needle| {
+            if !folded.iter().all(|needle| {
                 stored
                     .record
                     .tags
                     .iter()
-                    .any(|candidate| candidate.eq_ignore_ascii_case(needle))
+                    .any(|candidate| unicode_lower(candidate) == *needle)
             }) || exclusion.excludes(&stored.record.tags)
             {
                 continue;
