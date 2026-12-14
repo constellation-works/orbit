@@ -624,6 +624,66 @@ add to the complexity pools:
 | <a id="purpose-pools"></a>Purpose pools | `[workflow.purpose_crews]` gives a purpose of work, such as the task pilot, its own pool. | [Crew pools for Orbit's own work](https://github.com/constellation-works/orbit/blob/main/docs/config/16-crew-purposes.md) |
 | <a id="type-pools"></a>Type pools | `[workflow.type_complexity_crews]` gives a task type its own pool per tier. | [Crews and crew selection](https://github.com/constellation-works/orbit/blob/main/docs/config/06-crews.md) |
 
+#### Task types and type pools
+
+Name the kinds of work first, then give a kind its own pool per tier:
+
+```toml
+[[workflow.task_types]]
+name = "ui"
+tags = ["ui"]
+paths = ["website/**"]
+
+[[workflow.task_types]]
+name = "security"
+tags = ["security"]
+paths = ["crates/orbit-auth/**"]
+
+[workflow.type_complexity_crews.security]
+hard = ["opus"]
+medium = ["sol:200", "opus:50"]
+```
+
+A `security` task at `hard` draws `opus`; at `medium` it draws `sol` or
+`opus` with relative weights 200 to 50. A `security` task at `low` has no
+key, so it falls back to `workflow.low_complexity_crews`. A `ui` task and a
+task of type `other` draw from their complexity pool as before.
+
+How a task gets its type:
+
+- `workflow.task_types` is ordered. A task takes the first entry whose
+  `tags` it carries (any of them) or whose `paths` globs match any of its
+  `context_files` (any of them); otherwise it is `other`.
+- Each entry needs a `name` plus at least one of `tags` or `paths`. Names
+  are unique and non-empty, and `other` is reserved. An empty list puts
+  every task in `other`.
+- A `symbol:` selector matches by its backing file
+  (`symbol:<path>#<name>:<kind>`); a `dir:` selector also matches a glob
+  that only matches beneath it. `module:` and `command:` selectors never
+  match. It is the same type
+  `orbit agents scorecard --role implementers --by-type` measures by.
+
+Type-pool rules:
+
+- `workflow.type_complexity_crews.<type>.<tier>` replaces
+  `workflow.<tier>_complexity_crews` for that draw only. The type must be a
+  `workflow.task_types` name and the tier one of `low`, `medium`, `hard` or
+  `xhard`. Remove a key to use the complexity pool; an empty pool is
+  refused.
+- Entries are `crew` or `crew:weight`, as in a complexity pool, all bare or
+  all weighted in one pool. Weights are relative whole numbers, and a
+  weighted pool names each crew once. Every type-pool entry needs a
+  positive weight and a defined, enabled crew; a broken entry is a load
+  error naming the full key.
+- Scope is the task's own crew draw: at creation, when its crew is cleared,
+  and when its complexity changes. Purpose pools and `default_crew` are
+  unaffected. When every member is excluded by the host or the task's `os:`
+  tags, the draw falls through to the complexity pool.
+- Each `<type>.<tier>` pool is one layered setting: a workspace pool
+  replaces the global pool of the same type and tier, and the global's
+  other pools still apply. A draw from a type pool is recorded as
+  `crew_source` `type:<type>/<tier>`.
+
 ## Workspace presets
 
 `orbit workspace init --preset <file>` applies a preset, a TOML file a
