@@ -69,7 +69,7 @@ fn acting_cycle(fx: &Fixture, mandate: &str, key: &str, subject: &str, not_befor
     fx.finish_cycle(&run);
 }
 
-/// Drain churn on `task`: edits and moves between active states.
+/// Drain churn on `task`: a description edit per round.
 fn churn(fx: &Fixture, task: &str, round: usize) {
     fx.update_task(
         task,
@@ -99,9 +99,10 @@ fn an_unwatched_mandate_ignores_churn_and_cycles_at_its_heartbeat() {
         now + Duration::hours(2),
     );
 
-    // A busy workspace: the task it acted on is edited and moved between
-    // active states, and an info notice is posted. None of it is a state
-    // the mandate acts on, so the 5-minute floor never becomes the interval.
+    // A busy workspace: the task it acted on is moved to backlog and then has
+    // its description edited each minute, and an info notice is posted. None
+    // of it is a state the mandate acts on, so the 5-minute floor never
+    // becomes the interval.
     fx.update_task(
         &subject,
         TaskUpdateParams {

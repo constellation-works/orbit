@@ -29,7 +29,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use super::*;
 
@@ -407,8 +407,12 @@ fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow
 }
 
 struct TwoWorkspaces {
+    /// The catalog itself, so `open` can bind a peer without storing a bound
+    /// runtime: a bound runtime kept here would own the `Arc` that owns it.
+    me: std::sync::Weak<TwoWorkspaces>,
     targets: Vec<FederatedWorkspaceTarget>,
-    runtimes: OnceLock<Vec<Run>>,
+    /// Unbound runtimes, in `targets` order.
+    runtimes: Vec<Run>,
 }
 
 impl WorkspaceCatalog for TwoWorkspaces {
@@ -437,7 +441,15 @@ impl WorkspaceCatalog for TwoWorkspaces {
             .iter()
             .position(|known| known.workspace_id == target.workspace_id)
             .unwrap();
-        Ok(self.runtimes.get().unwrap()[index].stored().clone())
+        let catalog = self
+            .me
+            .upgrade()
+            .expect("a catalog stays alive while a runtime opens through it");
+        Ok(
+            orbit_core::runtime::with_workspace_catalog(self.runtimes[index].clone(), catalog)
+                .stored()
+                .clone(),
+        )
     }
 }
 
@@ -683,7 +695,9 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
     );
     let home_id = fx2.runtime.base().workspace_id().unwrap();
     let other_id = other_raw.base().workspace_id().unwrap();
-    let catalog = Arc::new(TwoWorkspaces {
+    let runtimes = vec![fx2.runtime.clone(), other_raw.clone()];
+    let catalog = Arc::new_cyclic(|me| TwoWorkspaces {
+        me: me.clone(),
         targets: vec![
             FederatedWorkspaceTarget {
                 workspace_id: home_id.clone(),
@@ -696,13 +710,10 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
                 repo_root: other_repo,
             },
         ],
-        runtimes: OnceLock::new(),
+        runtimes,
     });
     let home_rt = orbit_core::runtime::with_workspace_catalog(fx2.runtime.clone(), catalog.clone());
     let other_rt = orbit_core::runtime::with_workspace_catalog(other_raw, catalog.clone());
-    let _ = catalog
-        .runtimes
-        .set(vec![home_rt.clone(), other_rt.clone()]);
     fx2.runtime = home_rt;
 
     let watched = fx2.task("Watched");
