@@ -17,9 +17,12 @@
 #   an outcome.
 #
 # Step
-# - `fulfil` admits every command against its kind's allowlist first, so a
-#   command outside it runs nothing and leaves only its refusal log. It then
-#   re-checks the hold, the host and free disk, fetches the held commit from
+# - `fulfil` first re-checks that the hold is current: a stale queued key
+#   refuses as `hold_not_current` even with a disallowed command and attaches
+#   nothing. For a current hold, path and ownership guards precede admission,
+#   so a command outside its kind's allowlist runs nothing and leaves only its
+#   refusal log. It then checks the host (Linux platform and Bubblewrap
+#   namespaces) and free disk, fetches the held commit from
 #   origin when needed, and runs each command at it. CodeQL runs its script
 #   directly, without a shell, in a standalone shallow checkout, holding its
 #   own Git metadata, confined by Bubblewrap: the host filesystem is read-only
