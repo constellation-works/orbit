@@ -408,13 +408,16 @@ fn commit_notice_close(
 }
 
 /// The stored document with only the closure (`closed`, `status`) taken from
-/// the closing one. A post that changes `scope`, `kind`, `title`, `body`,
-/// `evidence` or `hosts` moves `revision`, and the close is refused for a stored
-/// row at another revision, so those fields never differ from the snapshot. A
-/// post at the same revision can still change `reports` (a corroboration),
-/// `expires_at` (a renewal) and the task link (`linked_task`,
-/// `close_on_linked_done`), and moves `updated_at` with a renewal or link edit;
-/// the stored values of these survive the close.
+/// the closing one. Below `u32::MAX`, a post that changes `scope`, `kind`,
+/// `title`, `body`, `evidence` or `hosts` moves `revision`, and the close is
+/// refused for a stored row at another revision, so those fields never differ
+/// from the snapshot. At `u32::MAX` the increment saturates, so such a post
+/// keeps `revision` and the close still matches; the closed record then carries
+/// the stored content, which may differ from the snapshot. A post at the same
+/// revision can still change `reports` (a corroboration), `expires_at` (a
+/// renewal) and the task link (`linked_task`, `close_on_linked_done`), and moves
+/// `updated_at` with a renewal or link edit; the stored values of these survive
+/// the close.
 fn closing_record_over_stored(stored_json: &str, closing_json: &str) -> Result<String, OrbitError> {
     let closing: serde_json::Value = serde_json::from_str(closing_json).map_err(|error| {
         OrbitError::Store(format!("closing notice document is unreadable: {error}"))
