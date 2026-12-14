@@ -166,12 +166,16 @@ audit rows and error codes. A trigger edit compares the observed trigger,
 validates the replacement as the loader does, and rewrites only the file's
 `trigger:` block.
 Next evaluation uses schedule display state (`scheduled`, `disabled`, `paused`,
-`waiting`, `never_observed`, `unavailable`) so a disabled or paused routine
-does not look armed; a theoretical next slot is labeled hypothetical. The time
-itself is `due::next_occurrence` — the cron's next scheduled occurrence,
-strictly ahead of now and pinned to its minute — not the sweep's catch-up
-eligibility. A routine holding a missed slot under `catch_up_once` is due for
-that earlier slot while the row still points forward, which is correct.
+`waiting`, `never_observed`, `unavailable`, `tripped`) so a disabled or paused
+routine does not look armed; a theoretical next slot is labeled hypothetical.
+For an ordinary cron evaluation, the time is `due::next_occurrence` — the cron's next
+scheduled occurrence, strictly ahead of now and pinned to its minute — not the
+sweep's catch-up eligibility. For an open breaker, the `tripped` evaluation
+uses `breaker_trial_expected_at` instead: an armed cron trial's expected fire
+instant, or `null` when the trial is not armed or waits for an event (including
+when it is in flight). A routine holding a missed slot under
+`catch_up_once` is due for that earlier slot while the row still points
+forward, which is correct.
 Clock last/next tick are wall-clock times; systemd `NextElapseUSecMonotonic`
 is used only for schedulability, never as a displayed next tick. Cadence is a
 duration. A routine
