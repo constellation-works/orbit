@@ -475,11 +475,44 @@ impl CoverageAnchor {
     }
 }
 
+/// The task a duplicate match was derived from. Internal and never
+/// serialized: the rendered evidence keeps its own `matched_fields` rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DuplicateMatchSource {
+    /// The matched task is itself the source of the match.
+    MatchedOwner,
+    /// The match came from this rejected exact-key task, whose rejection
+    /// pointed at (or, for a rejected-owner match, is) the matched task.
+    RejectedTask { task_id: String },
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct DuplicateTaskMatch {
     pub task_id: String,
     pub match_kind: DuplicateMatchKind,
     pub evidence: Value,
+    pub source: DuplicateMatchSource,
+}
+
+impl DuplicateTaskMatch {
+    /// A match whose source is the matched task itself.
+    pub(crate) fn owned(task_id: String, match_kind: DuplicateMatchKind, evidence: Value) -> Self {
+        Self {
+            task_id,
+            match_kind,
+            evidence,
+            source: DuplicateMatchSource::MatchedOwner,
+        }
+    }
+
+    /// The task whose identity record supplied the match: the original
+    /// rejected task when there is one, else the matched owner.
+    pub(crate) fn source_task_id(&self) -> &str {
+        match &self.source {
+            DuplicateMatchSource::MatchedOwner => &self.task_id,
+            DuplicateMatchSource::RejectedTask { task_id } => task_id,
+        }
+    }
 }
 
 enum RejectedTaskOwnership {
@@ -530,14 +563,14 @@ where
         .iter()
         .find(|task| !task.status.is_terminal())
     {
-        return Ok(Some(DuplicateTaskMatch {
-            task_id: task.id.clone(),
-            match_kind: DuplicateMatchKind::ExactKey,
-            evidence: bounded_evidence(
+        return Ok(Some(DuplicateTaskMatch::owned(
+            task.id.clone(),
+            DuplicateMatchKind::ExactKey,
+            bounded_evidence(
                 "generated_key",
                 &[CoverageAnchor::new("dedupe_tag", &candidate.exact_tag)],
             ),
-        }));
+        )));
     }
 
     // Only Rejected exact-key tasks can carry superseding/duplicate ownership
@@ -581,11 +614,11 @@ where
             .iter()
             .find(|fingerprint| fingerprint_matches(&searchable, fingerprint))
         {
-            return Ok(Some(DuplicateTaskMatch {
-                task_id: task.id.clone(),
-                match_kind: DuplicateMatchKind::MaterialCoverage,
-                evidence: bounded_evidence(fingerprint.name, &fingerprint.anchors),
-            }));
+            return Ok(Some(DuplicateTaskMatch::owned(
+                task.id.clone(),
+                DuplicateMatchKind::MaterialCoverage,
+                bounded_evidence(fingerprint.name, &fingerprint.anchors),
+            )));
         }
     }
 
@@ -668,6 +701,9 @@ where
             task_id: task.id.clone(),
             match_kind: DuplicateMatchKind::RejectedOwner,
             evidence: bounded_evidence(fingerprint.name, &anchors),
+            source: DuplicateMatchSource::RejectedTask {
+                task_id: task.id.clone(),
+            },
         }));
     }
     Ok(None)
@@ -713,6 +749,9 @@ where
                             CoverageAnchor::new("dedupe_tag", &candidate.exact_tag),
                         ],
                     ),
+                    source: DuplicateMatchSource::RejectedTask {
+                        task_id: task.id.clone(),
+                    },
                 }));
             }
             Ok(_) => continue,

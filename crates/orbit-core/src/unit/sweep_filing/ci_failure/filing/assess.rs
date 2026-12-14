@@ -112,10 +112,12 @@ where
             if !assessment.evidence.is_null() {
                 repair_assessments.push(assessment.evidence.clone());
             }
-            Ok(assessment.owner.map(|task_id| DuplicateTaskMatch {
-                task_id,
-                match_kind: DuplicateMatchKind::CoveredByRepair,
-                evidence: assessment.evidence,
+            Ok(assessment.owner.map(|task_id| {
+                DuplicateTaskMatch::owned(
+                    task_id,
+                    DuplicateMatchKind::CoveredByRepair,
+                    assessment.evidence,
+                )
             }))
         })
         .collect::<Result<Vec<_>, OrbitError>>()?;

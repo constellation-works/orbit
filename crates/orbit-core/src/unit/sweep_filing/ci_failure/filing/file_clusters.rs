@@ -172,19 +172,20 @@ where
         let duplicate_match = duplicate_match.or_else(|| {
             let identity = cluster.open_compiler_identity()?;
             let task_id = filed_compiler_sets.get(&identity)?.clone();
-            Some(DuplicateTaskMatch {
+            Some(DuplicateTaskMatch::owned(
                 task_id,
-                match_kind: DuplicateMatchKind::OpenCompilerDiagnostics,
-                evidence: json!({
+                DuplicateMatchKind::OpenCompilerDiagnostics,
+                json!({
                     "fingerprint": "ci_open_compiler_diagnostics",
                     "matched_fields": [{"field": "compiler_diagnostic_set", "value": identity}],
                 }),
-            })
+            ))
         });
         if let Some(DuplicateTaskMatch {
             task_id,
             match_kind,
             evidence,
+            ..
         }) = duplicate_match
         {
             if match_kind == DuplicateMatchKind::CoveredByRepair {

@@ -104,14 +104,14 @@ impl FailureCluster {
                 .into_iter()
                 .min_by(|left, right| left.id.cmp(&right.id))
             {
-                return Ok(Some(DuplicateTaskMatch {
-                    task_id: owner.id,
-                    match_kind: DuplicateMatchKind::OpenCompilerDiagnostics,
-                    evidence: json!({
+                return Ok(Some(DuplicateTaskMatch::owned(
+                    owner.id,
+                    DuplicateMatchKind::OpenCompilerDiagnostics,
+                    json!({
                         "fingerprint": "ci_open_compiler_diagnostics",
                         "matched_fields": [{"field": "compiler_diagnostic_set", "value": identity}],
                     }),
-                }));
+                )));
             }
         }
         // Shipped per-job keys (including the old first-marker signature) are
@@ -130,15 +130,7 @@ impl FailureCluster {
                 if self.compiler_cause.is_none() {
                     return Ok(Some(found));
                 }
-                let source_id = found.evidence["matched_fields"]
-                    .as_array()
-                    .and_then(|fields| {
-                        fields
-                            .iter()
-                            .find(|field| field["field"] == "rejected_task_id")
-                    })
-                    .and_then(|field| field["value"].as_str())
-                    .unwrap_or(&found.task_id);
+                let source_id = found.source_task_id();
                 let source = lookup.get_task(source_id)?;
                 let owner = lookup.get_task(&found.task_id)?;
                 let source_identity = identities.for_task(&source)?;
