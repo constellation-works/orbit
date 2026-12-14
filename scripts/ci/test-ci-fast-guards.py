@@ -963,6 +963,52 @@ log("end {name}")
         self.assertIn("ci-guardrails: FAILED test-build-budget.sh (exit 21)", result.stderr)
         self.assertRegex(result.stderr, r"ci-guardrails: test-build-budget\.sh [0-9.]+ s")
 
+    def write_unsignaled_member(self, name):
+        # Ends the member's own subshell, the process the pool waits on, and
+        # then itself, so the member exits without writing its completion
+        # signal, as an OOM kill of the member would.
+        self.write_executable(self.scripts / script_path(name), """#!/usr/bin/env python3
+import os, signal, subprocess
+inner = os.getppid()
+member = subprocess.check_output(["ps", "-o", "ppid=", "-p", str(inner)], text=True).strip()
+os.kill(int(member), signal.SIGKILL)
+os.kill(inner, signal.SIGKILL)
+os.kill(os.getpid(), signal.SIGKILL)
+""")
+
+    def test_pool_fails_fast_when_a_guard_exits_without_signaling_completion(self):
+        self.prepare_ci()
+        events = self.root / "events"
+        killed, normal = "check-orphan-modules.sh", "check-doc-links.py"
+        self.write_unsignaled_member(killed)
+        self.write_event_stub(normal, events)
+        env = {"CI_TEST_BASE": "missing-delivery-base", "ORBIT_GUARD_POOL_WAIT_SECONDS": "1"}
+        started = time.monotonic()
+        result = self.run_guard("ci-guardrails.sh", "--fast", env_overrides=env)
+        self.assertLess(time.monotonic() - started, 60)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"ci-guardrails: {killed} exited without signaling completion", result.stderr)
+        self.assertIn(f"ci-guardrails: FAILED {killed}", result.stderr)
+        self.assertNotIn(f"FAILED {normal}", result.stderr)
+        self.assertIn(f"end {normal}", events.read_text().splitlines())
+        self.assertNotIn("lost a completion signal", result.stderr)
+
+    def test_pool_with_only_normal_guards_passes_and_waits_out_a_long_guard(self):
+        self.prepare_ci()
+        events = self.root / "events"
+        slow, fast = "check-orphan-modules.sh", "check-doc-links.py"
+        # The slow guard outlives several wait intervals while alive, so the
+        # parent keeps waiting and never reports it lost.
+        self.write_event_stub(slow, events, hold=3)
+        self.write_event_stub(fast, events)
+        result = self.run_guard("ci-guardrails.sh", "--fast",
+                                env_overrides={"CI_TEST_BASE": "missing-delivery-base",
+                                               "ORBIT_GUARD_POOL_WAIT_SECONDS": "1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("exited without signaling completion", result.stderr)
+        self.assertNotIn("FAILED", result.stderr)
+        self.assertIn(f"end {slow}", events.read_text().splitlines())
+
     def test_failed_stdout_is_mirrored_before_guard_boundary(self):
         self.prepare_ci()
         diagnostic = "STD-11 §R11 docs/example.md: paragraph is too long"
