@@ -179,6 +179,7 @@ env_pass = []
 
 - `[acts]` is read from the host's global `~/.orbit/config.toml` only. A workspace `config.toml` that sets `[acts]`, `[acts.council_ceiling]` or `[[acts.allow]]` is refused at load, and `orbit config set` requires `--global` (`orbit config set --global acts.host_workspace <workspace>`).
 - An act request targeting a task lives in that task's workspace on the host that owns it, and an act request raised inside an owned workspace lives there.
+- When routing by task without an explicit workspace, all known task targets must belong to the same host, and a requested host must match that owner. Mixed owners are refused before delivery.
 - A raise with no task and no owned workspace — such as an unbound MCP session raising a host-level act, a raise from a replica checkout, or a call naming `host` without `workspace` or a target task — lives in `acts.host_workspace`.
 - Without `acts.host_workspace`, a raise that needs it is refused, naming `acts.host_workspace`. Setting it to a missing workspace or a replica checkout this machine does not own is also refused.
 - Every `[acts]` key sits on the resident configuration floor: a resident agent's write is refused.

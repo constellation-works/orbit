@@ -9,6 +9,17 @@ use orbit_common::governance::task::{
 use orbit_types::tool::{McpIdRoute, tool_family, tool_operation_name};
 use serde_json::Value;
 
+/// A decision raise can only address tasks owned by one machine.
+#[derive(Debug)]
+pub enum DecisionOwnerError<E, O> {
+    /// Resolving an owner failed.
+    Resolve(E),
+    /// Two targets have different owners.
+    Mixed { primary: O, other: O, index: usize },
+    /// The requested host differs from the task owner.
+    Requested { primary: O, requested: O },
+}
+
 /// Whether `name` is an id-routed task tool.
 pub fn is_id_routed_tool(name: &str) -> bool {
     orbit_tools::builtin_mcp_rules(name).id_route == McpIdRoute::Task
@@ -146,4 +157,33 @@ pub fn decision_raise_task_targets(input: &Value) -> Vec<String> {
         }
     }
     targets
+}
+
+/// Compare task owners before selecting a destination. The caller supplies
+/// transport-specific owner facts and renders failures for its own surface.
+pub fn decision_raise_owner<O: Clone + Eq, E>(
+    targets: &[String],
+    mut owner: impl FnMut(&str) -> Result<O, E>,
+    requested: impl FnOnce() -> Result<Option<O>, E>,
+) -> Result<Option<O>, DecisionOwnerError<E, O>> {
+    let Some(first) = targets.first() else {
+        return Ok(None);
+    };
+    let primary = owner(first).map_err(DecisionOwnerError::Resolve)?;
+    for (index, task) in targets.iter().enumerate().skip(1) {
+        let other = owner(task).map_err(DecisionOwnerError::Resolve)?;
+        if other != primary {
+            return Err(DecisionOwnerError::Mixed {
+                primary,
+                other,
+                index,
+            });
+        }
+    }
+    if let Some(requested) = requested().map_err(DecisionOwnerError::Resolve)?
+        && requested != primary
+    {
+        return Err(DecisionOwnerError::Requested { primary, requested });
+    }
+    Ok(Some(primary))
 }

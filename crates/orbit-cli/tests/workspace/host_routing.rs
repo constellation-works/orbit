@@ -2708,6 +2708,48 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
         workspace_routed["task_id"], task_for_workspace_route,
         "{workspace_routed}"
     );
+    // Both surfaces deliver a same-owner multi-target request exactly once.
+    let mcp_primary = add_human_task("MCP multi-target primary");
+    let cli_primary = add_human_task("CLI multi-target primary");
+    let secondary = add_human_task("multi-target secondary");
+    let before = task::list_decision_requests(&remote_runtime, None, None, true)
+        .expect("list remote decisions")
+        .len();
+    let payload = |primary: &str| {
+        json!({
+            "action": "raise", "host": bravo.machine_id, "task_id": primary,
+            "model": "claude", "question": "Update the related task?",
+            "options": [{"label": "Update", "consequence": "Add a comment.", "acts": [{
+                "kind": "orbit", "tool": "orbit.task.update",
+                "input": {"id": secondary, "comment": "example"}, "reason": "Record it."
+            }]}]
+        })
+    };
+    client.call_ok("orbit_decision", payload(&mcp_primary));
+    assert_eq!(
+        task::list_decision_requests(&remote_runtime, None, None, true)
+            .expect("list remote decisions")
+            .len(),
+        before + 1
+    );
+    let cli_payload = payload(&cli_primary).to_string();
+    fleet.orbit_ok(
+        &fleet.local_repo,
+        &[
+            "tool",
+            "run",
+            "orbit.decision",
+            "--input",
+            &cli_payload,
+            "--json",
+        ],
+    );
+    assert_eq!(
+        task::list_decision_requests(&remote_runtime, None, None, true)
+            .expect("list remote decisions")
+            .len(),
+        before + 2
+    );
     drop(client);
 
     // 4. CLI `orbit tool run orbit.decision --host <alias>` forwards machine_id
@@ -2803,4 +2845,70 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
         cli_raise_holder.starts_with("BR-"),
         "cli raise holder filed on bravo: {raise_json}"
     );
+}
+
+#[test]
+fn decision_raise_rejects_mixed_owners_before_delivery() {
+    let routed = Routed::new();
+    let count = |runtime: &Run| {
+        task::list_decision_requests(runtime, None, None, true)
+            .expect("list decisions")
+            .len()
+    };
+    let local_before = count(&routed.local_runtime);
+    let remote_before = count(&routed.remote_runtime);
+    let mut client = StdioClient::spawn(
+        &routed.fleet,
+        &[
+            "mcp",
+            "serve",
+            "--mode",
+            "federated",
+            "--toolset",
+            "decisions",
+        ],
+    );
+    for (first, second) in [
+        (&routed.local_task, &routed.remote_task),
+        (&routed.remote_task, &routed.local_task),
+    ] {
+        let payload = json!({
+            "action": "raise", "model": "codex", "task_id": first,
+            "question": "Update the other task?",
+            "options": [{"label": "Update", "consequence": "Add a comment.", "acts": [{
+                "kind": "orbit", "tool": "orbit.task.update",
+                "input": {"id": second, "comment": "example"}, "reason": "Record it."
+            }]}]
+        });
+        client.call_err("orbit_decision", payload.clone());
+        let encoded = payload.to_string();
+        routed.refused(&[
+            "tool",
+            "run",
+            "orbit.decision",
+            "--input",
+            &encoded,
+            "--json",
+        ]);
+        assert_eq!(count(&routed.local_runtime), local_before);
+        assert_eq!(count(&routed.remote_runtime), remote_before);
+    }
+    let mismatch = json!({
+        "action": "raise", "host": "bravo", "model": "codex",
+        "task_id": routed.local_task, "question": "Choose a path?",
+        "options": [{"label": "A", "consequence": "Path A.", "recommended": true},
+                    {"label": "B", "consequence": "Path B."}]
+    });
+    client.call_err("orbit_decision", mismatch.clone());
+    let encoded = mismatch.to_string();
+    routed.refused(&[
+        "tool",
+        "run",
+        "orbit.decision",
+        "--input",
+        &encoded,
+        "--json",
+    ]);
+    assert_eq!(count(&routed.local_runtime), local_before);
+    assert_eq!(count(&routed.remote_runtime), remote_before);
 }

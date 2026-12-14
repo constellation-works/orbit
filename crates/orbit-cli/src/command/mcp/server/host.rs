@@ -639,11 +639,34 @@ impl ServerMcpHost {
         }
         let targets = federated::decision_raise_task_targets(input);
         if !targets.is_empty() {
-            for task_id in &targets {
-                if let Some(holder) =
-                    orbit_cmd::hosts::remote_task_holder(&self.global_root, task_id)?
-                {
-                    return Err(orbit_cmd::hosts::task_prefix_remote(task_id, &holder));
+            let mut holders = Vec::new();
+            let result = federated::decision_raise_owner(
+                &targets,
+                |task_id| {
+                    let holder = orbit_cmd::hosts::remote_task_holder(&self.global_root, task_id)?;
+                    let machine = holder.as_ref().map(|entry| entry.machine_id.clone());
+                    holders.push(holder);
+                    Ok::<_, OrbitError>(machine)
+                },
+                || Ok(Some(None)),
+            );
+            match result {
+                Ok(_) => {}
+                Err(federated::DecisionOwnerError::Resolve(error)) => return Err(error),
+                Err(
+                    federated::DecisionOwnerError::Mixed { .. }
+                    | federated::DecisionOwnerError::Requested { .. },
+                ) => {
+                    if let Some((index, holder)) = holders
+                        .iter()
+                        .enumerate()
+                        .find_map(|(index, holder)| holder.as_ref().map(|holder| (index, holder)))
+                    {
+                        return Err(orbit_cmd::hosts::task_prefix_remote(
+                            &targets[index],
+                            holder,
+                        ));
+                    }
                 }
             }
             match self.task_owners.resolve(&self.global_root, &targets[0]) {

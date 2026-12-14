@@ -19,8 +19,9 @@ use super::config::{Destination, MachineQualifiedSelector};
 use super::descriptor::WorkspaceDescriptor;
 use super::probe::{DestinationProbe, DestinationSnapshot, RoutedSession};
 use super::task_route::{
-    decision_raise_has_proposed_acts, decision_raise_requested_host, decision_raise_task_targets,
-    id_only_task_target, is_decision_raise_call,
+    DecisionOwnerError, decision_raise_has_proposed_acts, decision_raise_owner,
+    decision_raise_requested_host, decision_raise_task_targets, id_only_task_target,
+    is_decision_raise_call,
 };
 
 /// Federated discovery stays session-unbound and is answered by the mux.
@@ -623,40 +624,48 @@ impl FederatedMcpHost {
                     }
                 }
             };
-            let primary_machine = match resolve_machine(&targets[0]) {
-                Ok(machine) => machine,
-                Err(error) => return Some(Err(error)),
+            let requested_machine = || -> Result<Option<Option<String>>, OrbitError> {
+                requested_host
+                    .as_deref()
+                    .map(|host| {
+                        self.resolve_named_destination(host)
+                            .map(|destination| Some(destination.machine_id.clone()))
+                    })
+                    .transpose()
             };
-            for other in &targets[1..] {
-                match resolve_machine(other) {
-                    Ok(other_machine) if other_machine != primary_machine => {
-                        return Some(Err(OrbitError::InvalidInput(format!(
-                            "an act request runs on one host, and its tasks span '{}' ({}) and \
-                             '{}' ({other})",
-                            primary_machine.as_deref().unwrap_or("local"),
-                            targets[0],
-                            other_machine.as_deref().unwrap_or("local"),
-                        ))));
-                    }
-                    Ok(_) => {}
-                    Err(error) => return Some(Err(error)),
+            match decision_raise_owner(&targets, resolve_machine, requested_machine) {
+                Ok(_) => {}
+                Err(DecisionOwnerError::Resolve(error)) => return Some(Err(error)),
+                Err(DecisionOwnerError::Mixed {
+                    primary,
+                    other,
+                    index,
+                }) => {
+                    return Some(Err(OrbitError::InvalidInput(format!(
+                        "an act request runs on one host, and its tasks span '{}' ({}) and '{}' ({})",
+                        primary.as_deref().unwrap_or("local"),
+                        targets[0],
+                        other.as_deref().unwrap_or("local"),
+                        targets[index]
+                    ))));
                 }
-            }
-            if let Some(host) = requested_host.as_deref() {
-                let target_dest = match self.resolve_named_destination(host) {
-                    Ok(destination) => destination,
-                    Err(error) => return Some(Err(error)),
-                };
-                if primary_machine.as_deref() != Some(target_dest.machine_id.as_str()) {
+                Err(DecisionOwnerError::Requested { primary, requested }) => {
+                    let host = requested_host.as_deref().unwrap_or_default();
                     return Some(Err(OrbitError::InvalidInput(format!(
                         "task {} is held by machine '{}', not `host` '{host}' ('{}')",
                         targets[0],
-                        primary_machine.as_deref().unwrap_or("local"),
-                        target_dest.machine_id
+                        primary.as_deref().unwrap_or("local"),
+                        requested.as_deref().unwrap_or("local")
                     ))));
                 }
-                let target_machine_id = target_dest.machine_id.clone();
-                rewrite_decision_raise_host(input, &target_machine_id);
+            }
+            if let Some(host) = requested_host.as_deref() {
+                let destination = match self.resolve_named_destination(host) {
+                    Ok(destination) => destination,
+                    Err(error) => return Some(Err(error)),
+                };
+                let machine_id = destination.machine_id.clone();
+                rewrite_decision_raise_host(input, &machine_id);
             }
             return Some(self.route_task_call(
                 name,

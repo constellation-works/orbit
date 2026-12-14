@@ -54,6 +54,9 @@ archives it when the request ends):
   and host; a host-level or replica raise without a task uses that host's
   global `acts.host_workspace` setting (refused naming `acts.host_workspace` if
   unset).
+- Without an explicit workspace, all known task targets must have the same
+  host, and a requested host must match their owner. Mixed hosts are refused
+  before delivery.
 
 A `script` act names a script in the workspace's catalogue instead of a tool:
 
