@@ -12,7 +12,7 @@ last_validated: 2026-12-10
 
 # Run Builds Within the Build Budget
 
-The build budget limits how many heavy Cargo builds run at once across every Orbit worktree on a host, so one host does not thrash. Use it when several worktrees validate together, or when a build prints `build-budget: waiting for admission`.
+Run direct Cargo builds through the host-wide build budget to limit concurrent heavy builds across worktrees and avoid thrashing. Use it when several worktrees validate together, or when a build prints `build-budget: waiting for admission`.
 
 ```bash
 scripts/build-budget.py -- cargo test -p orbit-core command::job

@@ -13,7 +13,7 @@ last_validated: 2026-12-09
 
 # Recover tasks held for a red base, provider, or forge
 
-The hold reason shows why a task or delivery stopped and what must happen before it can continue. Start with the readiness report; inspect the run when a push is held.
+Start with the readiness report to find why a task or delivery stopped and what must happen before it can continue; inspect the run when a push is held.
 
 ```sh
 orbit run readiness --json

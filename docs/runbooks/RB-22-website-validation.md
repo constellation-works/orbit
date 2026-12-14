@@ -13,7 +13,7 @@ last_validated: 2026-11-14
 
 # Validate Website Changes in a Job-Run Sandbox
 
-This gets rendered-page evidence for a website task from inside a job-run sandbox, the isolated environment where Orbit runs a task's job ([Prepare a Linux host for sandboxed dispatch](./RB-11-linux-sandbox.md)). Managed agents keep preview and validation in one foreground-owned process; an operator may start a background preview for interactive inspection.
+Set up a scratch directory to collect rendered-page evidence for a website task inside a job-run sandbox, the isolated environment where Orbit runs a task's job ([Prepare a Linux host for sandboxed dispatch](./RB-11-linux-sandbox.md)). Managed agents keep preview and validation in one foreground-owned process; an operator may start a background preview for interactive inspection.
 
 ```bash
 export REPO="$(git rev-parse --show-toplevel)"

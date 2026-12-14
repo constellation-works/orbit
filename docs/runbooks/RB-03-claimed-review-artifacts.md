@@ -21,7 +21,7 @@ last_validated: 2026-10-26
 
 # Verify and Recover Claimed-Review Artifacts
 
-This runbook helps recover a distributed-drain follower review when artifact calls fail. On the owner, inspect the claim state first:
+Inspect the claim state on the owner to recover a distributed-drain follower review when artifact calls fail:
 
 ```bash
 ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims --input '{}'

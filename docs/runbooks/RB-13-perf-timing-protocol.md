@@ -13,7 +13,7 @@ last_validated: 2026-11-22
 
 # Measure a Perf Task With the Paired Timing Protocol
 
-This protocol produces comparable hard-timing evidence from a frozen store fixture, paired release builds and serial runs. Use it when acceptance criteria gate on a hard CLI or HTTP p95 bound; informational timings do not need it.
+Snapshot a frozen store fixture to start producing comparable hard-timing evidence from paired release builds and serial runs. Use this protocol when acceptance criteria gate on a hard CLI or HTTP p95 bound; informational timings do not need it.
 
 ```sh
 python3 -I scripts/perf/fixture.py snapshot --workspace <ws> \

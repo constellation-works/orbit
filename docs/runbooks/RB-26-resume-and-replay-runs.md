@@ -13,7 +13,7 @@ last_validated: 2026-12-09
 
 # Resume or replay a stopped run
 
-This continues a stopped job run from its checkpoints, the saved results of its completed steps, or restarts it from step zero. Use it when a run ended `interrupted`, `failed`, `timeout`, or in a resumable `held` state; first find the leaf run ID, the run that did the work, with [Inspect the run](./RB-18-stuck-job-runs.md#inspect-the-run).
+Resume a stopped job run from its checkpoints, the saved results of completed steps, or restart it from step zero. Use this when a run ended `interrupted`, `failed`, `timeout`, or in a resumable `held` state; first find the leaf run ID, the run that did the work, with [Inspect the run](./RB-18-stuck-job-runs.md#inspect-the-run).
 
 ```sh
 orbit job resume <run_id>

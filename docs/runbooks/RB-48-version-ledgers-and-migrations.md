@@ -13,7 +13,7 @@ last_validated: 2026-11-14
 
 # Review Migrations and Recover Version Ledgers
 
-Inspect pending workspace-layout and store-schema migrations with bare `orbit migrate` or `orbit migrate --dry-run`; apply them with `--confirm` or one of the backfill commands listed below. A version 6 task registry can be opened with a repaired binary to restore it. Use this runbook before or after an upgrade, or when an older reader rejects a version 6 registry; the ordinary upgrade procedure stays in [Upgrade Orbit safely](./RB-20-upgrades.md).
+Inspect pending workspace-layout and store-schema migrations with bare `orbit migrate` or `orbit migrate --dry-run`; apply them with `--confirm` or a backfill command below, and open a version 6 task registry with a repaired binary to restore it. Use this before or after an upgrade, or when an older reader rejects a version 6 registry; the ordinary upgrade procedure stays in [Upgrade Orbit safely](./RB-20-upgrades.md).
 
 ```sh
 orbit migrate --dry-run

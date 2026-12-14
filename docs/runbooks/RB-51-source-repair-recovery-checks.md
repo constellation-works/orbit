@@ -11,7 +11,7 @@ related_features: [activity-job]
 
 # Why the host refuses a source-repair recovery
 
-This runbook lists the checks the host runs before it adopts a published source repair, and what each refusal means. It is the right one when [Recover a stranded or cancelled source repair](./RB-29-source-repair-recovery.md) sent you here, or when a refusal names a run, a binding, a PR or a head.
+Inspect the host checks and refusal meanings before it adopts a published source repair. Use this when [Recover a stranded or cancelled source repair](./RB-29-source-repair-recovery.md) sent you here, or when a refusal names a run, a binding, a PR or a head.
 
 ```sh
 orbit run show <run-id>

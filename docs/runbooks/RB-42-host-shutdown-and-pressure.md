@@ -13,7 +13,7 @@ last_validated: 2026-12-11
 
 # Admissions Held for a Host Shutdown or Resource Pressure
 
-Orbit holds new work for an imminent host restart, sustained resource pressure, or a pull-drain hold, and admissions resume once that condition clears. Use this runbook when drains, routines, or auto-tasks stop admitting new work on a host.
+Inspect host admission holds when drains, routines, or auto-tasks stop admitting new work. Orbit holds new work for an imminent host restart, sustained resource pressure, or a pull-drain hold, and admissions resume once that condition clears.
 
 ```bash
 orbit run readiness

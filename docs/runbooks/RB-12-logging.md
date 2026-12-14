@@ -13,7 +13,7 @@ last_validated: 2026-10-30
 
 # Inspect and Retain Logs
 
-Orbit writes structured JSONL logs to `~/.orbit/state/logs/orbit.jsonl` and `orbit-agent.jsonl` beside it, rotates them by fixed size and age caps, and merges both feeds in `orbit log tail`. Use this runbook to read or filter logs, diagnose missing events, or verify process and routine-sweep log retention.
+Run `orbit log tail` to read or filter logs, diagnose missing events, or verify process and routine-sweep log retention. Orbit writes structured JSONL to `~/.orbit/state/logs/orbit.jsonl` and `orbit-agent.jsonl` beside it, rotates them by fixed size and age caps, and merges both feeds in the tail.
 
 ```sh
 orbit log tail -n 100                        # four-column view of recent events

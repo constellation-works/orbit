@@ -13,7 +13,7 @@ last_validated: 2026-11-14
 
 # Run an Older Binary Against a Newer Workspace
 
-An older `orbit` can open a newer workspace only when its recorded migrations allow that access. Follow [Upgrade Orbit Safely](./RB-20-upgrades.md) for the normal procedure, backup and verification.
+Check the recorded migrations to see whether an older `orbit` can open a newer workspace. Follow [Upgrade Orbit Safely](./RB-20-upgrades.md) for the normal procedure, backup and verification.
 
 ```sh
 orbit migrate

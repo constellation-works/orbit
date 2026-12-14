@@ -174,13 +174,6 @@ kind = "waiver"
 scope = "Released changelog headings keep their original separator"
 
 [[adopt.deviation]]
-rule = "STD-09@8 §R24"
-decision = "docs/design/doc-layout/4_decisions.md"
-kind = "debt"
-scope = "RB-32, RB-33 and RB-48 open with three sentences before the first command"
-until = "ORB-34413"
-
-[[adopt.deviation]]
 rule = "STD-09@8 §R29"
 decision = "docs/design/doc-layout/4_decisions.md"
 kind = "waiver"

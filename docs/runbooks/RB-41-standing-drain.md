@@ -13,7 +13,7 @@ last_validated: 2026-11-29
 
 # Keep a Drain Going with the Standing Drain Keeper
 
-This shows which drain intent a workspace has recorded and how the opt-in standing drain keeper uses it to resubmit drains. Use it when a drain ended and nothing restarted it, or before you let a workspace keep draining on its own.
+Inspect the workspace's recorded drain intent and how the opt-in standing drain keeper uses it to resubmit drains. Use this when a drain ended and nothing restarted it, or before letting a workspace keep draining on its own.
 
 ```sh
 orbit run readiness --json

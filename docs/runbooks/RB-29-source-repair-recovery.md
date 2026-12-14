@@ -13,7 +13,7 @@ last_validated: 2026-12-11
 
 # Recover a stranded or cancelled source repair
 
-Use this runbook when a source repair's reservation was stranded before run admission, or when a published delivery or repair run was cancelled, superseded, or held for its footprint. It is the right one when the task's source repair did not finish and no live run is still working on it.
+Inspect the run before recovering a stranded source-repair reservation or a published delivery or repair run that was cancelled, superseded, or held for its footprint. Use this when the source repair did not finish and no live run is still working on it.
 
 ```sh
 orbit run show <run-id>
