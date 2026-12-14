@@ -515,6 +515,62 @@ proposed follow-ups yourself; enabling a sweep does not approve them.
   proposals. It leaves dependencies under a security advisory to security
   work.
 
+## Built-in reviews and hygiene
+
+These shipped auto-tasks cover documentation, run health, code and security
+review, and QA. Every definition below ships disabled. Cron times use the
+owner host's local clock.
+
+- `doc-duties` runs daily at 06:30, checking the oldest documentation batch
+  against current behavior and fixing verified drift. It files a proposed
+  task and attaches `doc-duties-ledger.json`; an accurate batch is a successful
+  no-diff result.
+- `run-failure-patterns` runs Mondays at 07:20. It measures pipeline failure
+  rates and recurring causes, then reports dispositions and fix effectiveness.
+  It runs only on the workspace owner host and reads run state without changing
+  it. The task carries `run-failure-report.json` and
+  `run-failure-cursor.json`; a pass with no new issues still succeeds.
+- `code-review` runs every six hours at minute 40, rotating through the two
+  least recently reviewed modules so it covers the whole tree over time. It
+  files confirmed findings as tasks and attaches `reviewed-modules.json` and
+  `sweep-cursor.json`. `delivery-code-review` instead waits for three landed
+  deliveries, then reviews that frozen batch and attaches its coverage record.
+  Both are disabled until enabled.
+- `security-review` runs Mondays at 08:00. It checks application code,
+  dependencies, secret handling, and configuration, filing a task for each
+  actionable finding. A review with no findings succeeds without filing one.
+- `qa-sweep` runs hourly at minute 50 and hands-on checks recent changes
+  through their real user paths; it records the checked revision in
+  `sweep-cursor.json` and files issues as tasks.
+  `qa-full-sweep` runs on the 15th of each month at 03:00. It coordinates
+  whole-product QA by pinning a revision, inventorying user-facing areas, and
+  filing one task per area plus a roll-up. The area tasks do the hands-on work;
+  the coordinator attaches `qa-full-sweep-inventory.json`.
+
+The clock only files each task; it does not perform or approve the review or
+QA. Each task runs through the normal workflow. For example, `doc-duties`
+creates a proposed task that needs approval. Findings are separate Orbit
+tasks; reports, cursors, inventories, and execution summaries are attached to
+the auto-task instance. Find instances with their `auto-task:<name>` tag.
+
+Inspect and try one definition before scheduling it:
+
+```bash
+orbit auto-task list --disabled
+orbit auto-task show doc-duties
+orbit auto-task mint doc-duties
+orbit task list --tag auto-task:doc-duties
+orbit auto-task toggle doc-duties on
+```
+
+`mint` files one task immediately even while its definition is disabled; it
+does not run the task or advance the schedule. Review that task through the
+normal workflow before enabling recurring fires. The host clock must also be
+enabled (see [Install the clock](#1-install-the-clock)). Clean assessments are
+valid outcomes: when the evidence supports a no-finding or no-drift result,
+record it with the required artifacts rather than editing code or documents
+just to create a diff.
+
 ## Blind regression-label audit
 
 Check whether recorded regression labels would be labeled the same way by
