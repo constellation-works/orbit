@@ -653,7 +653,7 @@ Retire the two resolved deviations (`STD-02@5 §R42` and `STD-02@10 §R51`) from
 - [ORB-32779] — moved bulk task maintenance to `orbit-store/src/migrate/task/`.
 - [ORB-32784] — completed `orbit-store`'s boundary split (`TaskCoordination` in `claim/`).
 - [ORB-36432] — passed entry `Env` through composition and banned static snapshot accessors.
-- [ORB-36485] — follow-up: replace remaining `.process_env()` method calls with resolved values.
+- [ORB-36485] — resolved in `afd8bb0972`: replaced the remaining `.process_env()` method calls with resolved values and retired their count at zero.
 - [ORB-36486] — follow-up: make worker invocation and coordination owner private to `orbit-runtime`.
 - [ORB-36487] — follow-up: make `app/exec/` the sole caller of authorization and audit functions.
 

@@ -503,7 +503,8 @@ fn config_set_omits_empty_warnings_and_preserves_env_parity() {
 
     let fx = fixture();
     // Omit workflow.default_crew from both config files so effective_value
-    // resolves it from CONSTELLATION_DEFAULT_PROVIDER on execution_env_policy().process_env().
+    // resolves it from CONSTELLATION_DEFAULT_PROVIDER through the ConfigReader
+    // that with_runtime_env rebinds to this test environment.
     let crews_only = concat!(
         "[crews.sol]\nprovider = \"codex\"\nmodel = \"fixture-sol\"\n",
         "[crews.opus]\nprovider = \"claude\"\nmodel = \"fixture-opus\"\n",
@@ -518,8 +519,9 @@ fn config_set_omits_empty_warnings_and_preserves_env_parity() {
     let runtime = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
     let core = orbit_core::composition::core_for_command(runtime);
 
-    // Pre-validation and locked write both read execution_env_policy().process_env(),
-    // so old_value="sol" lapses while old_value="opus" succeeds.
+    // Pre-validation and the locked write both resolve through the
+    // BaseEnvironment ConfigReader, so old_value="sol" lapses while
+    // old_value="opus" succeeds.
     let stale = json!({
         "key": "workflow.default_crew",
         "value": "\"sol\"",
