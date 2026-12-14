@@ -1,8 +1,5 @@
-//! A resumed run whose deferred footprint stays held past its wait ends
-//! held through the public worker and its real run finalizer: no editor
-//! starts, the run does not fail, and its task returns to the backlog for a
-//! later admission. `footprint_wait_seconds: 0` makes the wait expire on
-//! the first poll, so nothing here sleeps or depends on load.
+//! Tests how deferred-footprint contention affects worker and recovery outcomes.
+//! Zero wait bounds and pending runs avoid sleeps and timing dependence.
 #![cfg(unix)]
 
 use chrono::Utc;
