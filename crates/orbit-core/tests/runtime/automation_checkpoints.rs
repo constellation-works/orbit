@@ -66,6 +66,7 @@ fn baseline() -> AutomationState {
             coverage: CoverageClass::LandedCodeReviewV1,
             max_items: 1,
             retries: 0,
+            security_policy: None,
         }),
         repository: "fixture-repo".into(),
         branch: "fixture-branch".into(),
@@ -80,6 +81,7 @@ fn baseline() -> AutomationState {
         unresolved: Default::default(),
         associations: Default::default(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
         active: None,
         stall: None,
     }
@@ -123,6 +125,7 @@ fn failed_batch(state: &mut AutomationState) {
             created_at: now(),
             max_attempts: 1,
             retry_until: now(),
+            security: None,
         },
         input_digest: "input-digest".into(),
         attempt: 1,
@@ -411,4 +414,188 @@ fn consumer_writes_accept_legacy_json_and_refuse_stale_snapshots() {
             }
         }
     }
+}
+
+/// Real-Git integration test at the public `evaluate_auto_task` boundary:
+/// proves manual/unattributed commits, real `git mv` renames into and out of
+/// trust boundaries, low-risk controls, and minted security-review task scope.
+#[test]
+fn scoped_security_review_evaluate_auto_task_real_git_fixture() {
+    if automation_isolated(
+        "automation_checkpoints::scoped_security_review_evaluate_auto_task_real_git_fixture",
+    ) {
+        return;
+    }
+
+    use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
+    use orbit_types::workflow::automation::{
+        SecurityBoundary, SecurityRiskLevel, UNATTRIBUTED_MANUAL_COMMIT,
+    };
+    use orbit_types::workflow::{
+        AUTO_TASK_SCHEMA_VERSION, AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate,
+        DedupePolicy,
+    };
+
+    let root = tempfile::TempDir::new_in(test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::write(
+        repo.join(".orbit/config.toml"),
+        "[crews.fixture]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\
+         [workflow]\ndefault_crew = \"fixture\"\n",
+    )
+    .unwrap();
+
+    let git = |args: &[&str]| {
+        let output = crate::git_test_support::command()
+            .args(args)
+            .current_dir(&repo)
+            .env("GIT_AUTHOR_NAME", "Orbit Test")
+            .env("GIT_AUTHOR_EMAIL", "orbit-test@example.com")
+            .env("GIT_COMMITTER_NAME", "Orbit Test")
+            .env("GIT_COMMITTER_EMAIL", "orbit-test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+
+    git(&["init", "-b", "main"]);
+    std::fs::create_dir_all(repo.join("docs/guide")).unwrap();
+    std::fs::create_dir_all(repo.join("crates/orbit-auth/src")).unwrap();
+    std::fs::create_dir_all(repo.join("crates/orbit-exec/src")).unwrap();
+    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
+    std::fs::write(repo.join("README.md"), "# baseline\n").unwrap();
+    std::fs::write(repo.join("docs/guide/note.md"), "initial\n").unwrap();
+    std::fs::write(
+        repo.join("crates/orbit-exec/src/old_runner.rs"),
+        "fn run() {}\n",
+    )
+    .unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "baseline"]);
+
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            super::dispatch_admission::PressureProbe::calm(),
+        ),
+        Some("fixture-machine".into()),
+    );
+
+    let definition = AutoTaskDefinition {
+        schema_version: AUTO_TASK_SCHEMA_VERSION,
+        name: "delivery-security-review".into(),
+        description: "Scoped security review fixture".into(),
+        enabled: true,
+        schedule: AutoTaskSchedule::deliveries(DeliveryTrigger {
+            owner_machine: Some("fixture-machine".into()),
+            branch: "main".into(),
+            threshold: 5,
+            max_wait_minutes: 10_080,
+            coverage: CoverageClass::ScopedSecurityReviewV1,
+            max_items: 20,
+            retries: 1,
+            security_policy: None,
+        }),
+        skip_if_unchanged: None,
+        skip_unless_blocked_candidates: false,
+        completion: None,
+        template: AutoTaskTemplate {
+            title: "Scoped security review".into(),
+            description: "Review trust boundaries.".into(),
+            acceptance_criteria: vec!["Attach security coverage evidence.".into()],
+            task_type: TaskType::Chore,
+            tags: vec!["security-review".into(), "no-diff-expected".into()],
+            context_files: vec![],
+            required_tools: vec![],
+            crew: Some("fixture".into()),
+            priority: TaskPriority::High,
+            complexity: Some(TaskComplexity::Hard),
+            status: TaskStatus::Backlog,
+        },
+        dedupe: DedupePolicy::SkipIfOpen,
+        granted_tools: vec![],
+        created_by: Some("system".into()),
+        created_at: now().to_rfc3339(),
+        updated_by: Some("system".into()),
+        updated_at: now().to_rfc3339(),
+    };
+
+    let baselined =
+        orbit_core::app::automation::evaluate_auto_task(&runtime, &definition, false, now())
+            .unwrap();
+    assert_eq!(baselined.reason, "baselined");
+
+    // 1. Manual low-risk commit stays `low_risk_only` and mints zero tasks.
+    std::fs::write(repo.join("README.md"), "# updated readme\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-m", "manual readme edit"]);
+    let low = orbit_core::app::automation::evaluate_auto_task(
+        &runtime,
+        &definition,
+        false,
+        now() + chrono::Duration::minutes(1),
+    )
+    .unwrap();
+    assert_eq!(low.reason, "low_risk_only");
+    let low_state = low.state.unwrap();
+    assert!(low_state.active.is_none());
+    assert_eq!(low_state.pending.len(), 1);
+    assert_eq!(
+        low_state.pending[0].unattributed.as_deref(),
+        Some(UNATTRIBUTED_MANUAL_COMMIT)
+    );
+    assert_eq!(
+        low_state.risk_classifications[&low_state.pending[0].key].risk,
+        SecurityRiskLevel::LowRisk
+    );
+
+    // 2. Manual `git mv` across trust boundaries triggers immediately and mints a task.
+    git(&["mv", "docs/guide/note.md", "crates/orbit-auth/src/gate.rs"]);
+    git(&[
+        "mv",
+        "crates/orbit-exec/src/old_runner.rs",
+        "docs/guide/archived_runner.txt",
+    ]);
+    git(&["commit", "-m", "manual rename across boundaries"]);
+    let triggered = orbit_core::app::automation::evaluate_auto_task(
+        &runtime,
+        &definition,
+        false,
+        now() + chrono::Duration::minutes(2),
+    )
+    .unwrap();
+    assert_eq!(triggered.reason, "security_boundary_triggered");
+    let attempt = triggered.state.unwrap().active.unwrap();
+    let scope = attempt.batch.security.as_ref().unwrap();
+    assert_eq!(attempt.batch.commits.len(), 2);
+    assert_eq!(
+        scope.affected_boundaries,
+        vec![
+            SecurityBoundary::Authority,
+            SecurityBoundary::CommandExecution,
+        ]
+    );
+    assert_eq!(scope.commits[0].risk, SecurityRiskLevel::LowRisk);
+    assert_eq!(scope.commits[1].risk, SecurityRiskLevel::TrustBoundary);
+    assert_eq!(
+        scope.commits[1].unattributed.as_deref(),
+        Some(UNATTRIBUTED_MANUAL_COMMIT)
+    );
+
+    let task_id = attempt.action_id.expect("security review task minted");
+    let minted = orbit_core::app::task::get_task(runtime.stored(), &task_id).unwrap();
+    assert!(minted.description.contains("Security coverage contract:"));
+    assert!(minted.description.contains("affected_boundaries"));
+    assert!(
+        minted
+            .description
+            .contains("never expose undisclosed finding details in public CI")
+    );
 }

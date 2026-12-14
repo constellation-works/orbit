@@ -141,13 +141,19 @@ pub(super) fn admit_schedule(schedule: &AutoTaskSchedule) -> Result<(), OrbitErr
     if let AutoTaskSchedule::Deliveries {
         deliveries_landed, ..
     } = schedule
-        && deliveries_landed.coverage
-            == orbit_types::workflow::automation::CoverageClass::IntegratedQaV1
     {
-        return Err(OrbitError::InvalidInput(
-            "coverage `integrated_qa_v1` is retired; delivery triggers use `landed_code_review_v1`"
-                .into(),
-        ));
+        if deliveries_landed.coverage
+            == orbit_types::workflow::automation::CoverageClass::IntegratedQaV1
+        {
+            return Err(OrbitError::InvalidInput(
+                "coverage `integrated_qa_v1` is retired; delivery triggers use `landed_code_review_v1` or `scoped_security_review_v1`"
+                    .into(),
+            ));
+        }
+        orbit_automation::delivery::risk::validate_policy(
+            deliveries_landed.security_policy.as_ref(),
+        )
+        .map_err(orbit_automation::automation_error_to_orbit)?;
     }
     Ok(())
 }

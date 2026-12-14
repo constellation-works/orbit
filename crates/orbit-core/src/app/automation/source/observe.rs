@@ -220,8 +220,113 @@ impl<'a> Source<'a> {
             lookup_retries,
             unresolved,
             exclusions: Default::default(),
+            delivery_paths: Default::default(),
             complete: count <= limits.commits,
         })
+    }
+
+    /// Promote confirmed-unattributed landed commits (manual commits with no
+    /// PR and no direct-landing intent, or local `git:` repos without a
+    /// provider) into canonical `commit:` deliveries so scoped security review
+    /// classifies and covers every commit without waiting on a later PR.
+    pub(crate) fn promote_unattributed_commits(
+        &self,
+        branch: &str,
+        state: &AutomationState,
+        page: &mut SourcePage,
+    ) -> Result<(), AutomationError> {
+        let local_repo = state.repository.starts_with("git:");
+        let all_commits = state
+            .pending_commits
+            .iter()
+            .chain(page.commits.iter())
+            .cloned()
+            .collect::<Vec<_>>();
+
+        for sha in all_commits {
+            if page.deliveries.len() >= 50 {
+                break;
+            }
+            let already_covered = state
+                .pending
+                .iter()
+                .chain(&state.waived)
+                .chain(state.excluded.iter().map(|item| &item.delivery))
+                .chain(&page.deliveries)
+                .any(|delivery| delivery.commits.iter().any(|commit| commit == &sha));
+            if already_covered {
+                continue;
+            }
+            let confirmed_no_pr = local_repo || matches!(page.associations.get(&sha), Some(None));
+            if !confirmed_no_pr {
+                continue;
+            }
+
+            let before = self.revision(&format!("{sha}^1"))?;
+            let after = self.revision(&sha)?;
+            if before.tree == after.tree {
+                page.unresolved.remove(&sha);
+                continue;
+            }
+
+            let landed_at = self
+                .git(&["show", "-s", "--format=%ct", &sha])
+                .ok()
+                .and_then(|raw| raw.trim().parse::<i64>().ok())
+                .and_then(|ts| DateTime::from_timestamp(ts, 0))
+                .unwrap_or(self.now);
+
+            let key = format!("commit:{}:{branch}:{sha}", state.repository);
+            let reference = format!("git:{}:{branch}@{sha}", state.repository);
+            let evidence_digest = orbit_automation::delivery::digest(
+                &serde_json::to_vec(&(&key, &before, &after, &sha))
+                    .map_err(|error| AutomationError::Evidence(error.to_string()))?,
+            );
+
+            page.unresolved.remove(&sha);
+            page.deliveries.push(Delivery {
+                key,
+                repository: state.repository.clone(),
+                branch: branch.to_string(),
+                before,
+                after,
+                commits: vec![sha],
+                task_ids: vec![],
+                unattributed: Some(UNATTRIBUTED_MANUAL_COMMIT.into()),
+                evidence_reference: reference,
+                evidence_digest,
+                landed_at,
+            });
+        }
+
+        Ok(())
+    }
+
+    /// Extract `--no-renames` changed paths for every delivery on `page` so
+    /// renames expose both old and new paths to the risk classifier.
+    pub(crate) fn populate_delivery_paths(
+        &self,
+        page: &mut SourcePage,
+    ) -> Result<(), AutomationError> {
+        for delivery in &page.deliveries {
+            if page.delivery_paths.contains_key(&delivery.key) {
+                continue;
+            }
+            let paths = self.git_matching_paths(
+                &[
+                    "diff",
+                    "--name-only",
+                    "--no-renames",
+                    "-z",
+                    &delivery.before.commit,
+                    &delivery.after.commit,
+                    "--",
+                ],
+                |_| true,
+            )?;
+            page.delivery_paths.insert(delivery.key.clone(), paths);
+        }
+        Ok(())
     }
 }
 

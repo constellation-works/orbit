@@ -1,0 +1,44 @@
+---
+type: context
+summary: "Disabled example and rollout checklist for scoped security review on the frozen delivery review path."
+reader: "a workspace owner or maintainer evaluating scoped security review before enabling it in Orbit, Formation, or Scribe"
+question: "how does scoped security review classify landed changes, prove coverage, and roll out without disrupting ordinary reviews or weekly checks?"
+created_date: 2026-12-14
+---
+
+# Scoped security review on landed deliveries
+
+`delivery-security-review.yaml` is a disabled example auto-task that uses the `scoped_security_review_v1` coverage class on Orbit's existing frozen delivery review path. Nothing runs until the workspace owner verifies behavior and overhead and explicitly installs and enables it.
+
+## How it works alongside existing checks
+
+- **Ordinary low-risk reviews (`delivery-code-review`)** keep `landed_code_review_v1` with batching and before-PR/light-delivery exclusions untouched.
+- **Weekly security reviews (`security-review`)** keep their weekly cron cadence and full-tree boundary audit.
+- **Independent Daybreak pass** remains completely separate and unaffected.
+- **Scoped security review (`scoped_security_review_v1`)** runs as its own delivery consumer with its own monotonic `covered` cursor and `automation_coverage` receipts:
+  - Classifies every landed delivery and manual/unattributed commit (`commit:<repo>:<branch>:<sha>`) from its verified `--no-renames` diff (capturing both old and new paths on renames).
+  - Covers five named trust boundaries (`authority`, `secret_handling` including shipped procedures, `installers`, `command_execution`, `generated_context`), an explicit `low_risk` allowlist, and a fail-closed `unmapped` bucket.
+  - Triggers immediately (`security_boundary_triggered` or `unmapped_security_change`) without waiting for `threshold`, `max_wait_minutes`, or the weekly slot.
+  - Leaves pure low-risk changes at `low_risk_only` with zero minted security tasks.
+  - Never excludes a delivery on ordinary before-PR code-review certificates or `skip-review` tags.
+  - Refuses `skipped`, `failed`, `incomplete`, stale, or gap-carrying evidence so security coverage never advances without verified evidence.
+  - Projects public-CI-safe status via `PublicSecurityStatus` (revisions, affected boundaries, aggregate counts, and coverage flag only — never private finding descriptions or undisclosed details).
+
+## Coordinating evidence fields
+
+The `security` object embedded in `automation-coverage.json` aligns with weekly security reviews and release-readiness coverage verification:
+
+- `base` / `head`: exact `SourceRevision` (`commit` and `tree`) matching the frozen batch.
+- `affected_boundaries`: host-classified union of touched boundaries across the batch.
+- `boundary_evidence`: per-boundary `property`, `examined_paths`, `supporting_evidence`, and `status` (`verified`, `finding_filed`, or `gap`).
+- `unresolved_gaps`: explicit gaps with `boundary`, `description`, and optional `follow_up_owner`.
+- `decision`: `clean` or `findings_recorded` (advances coverage when all checks pass); `incomplete`, `skipped`, or `failed` (refused; coverage stays owed).
+- `follow_up_owners`: private task IDs or owner handles for recorded findings.
+- `commit_coverage`: per-commit traceability (`commit`, `delivery`, `risk`, `boundaries`, `unattributed`).
+
+## Rollout checklist for Formation and Scribe
+
+1. Extend `schedule.deliveries_landed.security_policy` with any repository-specific boundary or low-risk path globs (built-in trust boundaries always take precedence over `low_risk_paths`).
+2. Validate classification on representative commits (each of the 5 boundaries, shipped procedures, renames, manual commits, a low-risk control, and an unmapped path) in preview mode (`orbit auto-task show delivery-security-review --preview`).
+3. Confirm low-risk commits report `low_risk_only` with zero minted tasks and measure observation overhead before enabling with `orbit auto-task toggle delivery-security-review on`.
+4. Keep `delivery-code-review`, weekly `security-review`, and the independent Daybreak pass enabled on their own schedules.

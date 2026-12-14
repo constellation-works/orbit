@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, delivery};
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::{
-    AutomationDiagnostic, AutomationState, BatchState, DeliveryOwnership, DeliveryTrigger,
-    OwnerAuthority,
+    AutomationDiagnostic, AutomationState, BatchState, CoverageClass, DeliveryOwnership,
+    DeliveryTrigger, OwnerAuthority, SecurityRiskLevel,
 };
 use orbit_types::workflow::{
     AutoTaskDefinition, AutoTaskSchedule, DedupePolicy, RoutineDefinition,
@@ -549,11 +549,29 @@ fn scheduling_reason(
         .active
         .as_ref()
         .filter(|active| active.action_id.is_none() && active.state == BatchState::Claimed);
-    let threshold_reached = state.pending.len() >= trigger.threshold;
-    let oldest_waited_out = state.pending.first().is_some_and(|oldest| {
-        now.signed_duration_since(oldest.landed_at).num_minutes()
-            >= i64::from(trigger.max_wait_minutes)
-    });
+    let security_trigger_risk = if trigger.classifies_security_risk() {
+        state
+            .pending
+            .iter()
+            .map(|delivery| {
+                state
+                    .risk_classifications
+                    .get(&delivery.key)
+                    .map_or(SecurityRiskLevel::Unmapped, |entry| entry.risk)
+            })
+            .max()
+    } else {
+        None
+    };
+    let due_security =
+        security_trigger_risk.is_some_and(SecurityRiskLevel::requires_security_review);
+    let threshold_reached = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
+        && state.pending.len() >= trigger.threshold;
+    let oldest_waited_out = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
+        && state.pending.first().is_some_and(|oldest| {
+            now.signed_duration_since(oldest.landed_at).num_minutes()
+                >= i64::from(trigger.max_wait_minutes)
+        });
 
     if active_is_settled {
         "needs_attention"
@@ -567,14 +585,21 @@ fn scheduling_reason(
         "retry_backoff"
     } else if state.active.is_some() {
         "batch_pending"
-    } else if (threshold_reached || oldest_waited_out) && admission_deferred {
+    } else if (due_security || threshold_reached || oldest_waited_out) && admission_deferred {
         "open_instance"
+    } else if security_trigger_risk == Some(SecurityRiskLevel::TrustBoundary) {
+        "security_boundary_triggered"
+    } else if security_trigger_risk == Some(SecurityRiskLevel::Unmapped) {
+        "unmapped_security_change"
     } else if threshold_reached {
         "threshold_reached"
     } else if oldest_waited_out {
         "max_wait_reached"
     } else if !state.unresolved.is_empty() {
         "evidence_unavailable"
+    } else if trigger.coverage == CoverageClass::ScopedSecurityReviewV1 && !state.pending.is_empty()
+    {
+        "low_risk_only"
     } else {
         "not_due"
     }

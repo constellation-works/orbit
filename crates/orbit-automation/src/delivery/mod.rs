@@ -8,6 +8,7 @@ mod observe;
 mod reconcile;
 pub mod recovery;
 pub mod reset;
+pub mod risk;
 pub mod stall;
 mod waiver;
 

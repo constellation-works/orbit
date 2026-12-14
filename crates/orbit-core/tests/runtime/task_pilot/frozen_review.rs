@@ -190,6 +190,7 @@ fn admit_incomplete_review(
         created_at: now,
         max_attempts: 2,
         retry_until: now + Duration::hours(1),
+        security: None,
     };
     let review = workspace.task("review the frozen batch");
     let attempt = BatchAttempt {

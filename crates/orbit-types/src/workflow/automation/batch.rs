@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{CoverageClass, Delivery, ExcludedDelivery, SourceRevision};
+use super::{BatchSecurityScope, CoverageClass, Delivery, ExcludedDelivery, SourceRevision};
 
 /// Frozen input supplied verbatim to the task or job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +28,9 @@ pub struct CoverageBatch {
     /// Aggregate budget is frozen with the batch, including configuration edits.
     pub max_attempts: u32,
     pub retry_until: DateTime<Utc>,
+    /// Frozen security risk scope when risk classification is active for this batch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<BatchSecurityScope>,
 }
 
 /// Scheduling debt and successful examination are distinct durable states.

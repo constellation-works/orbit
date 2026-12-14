@@ -316,6 +316,14 @@ pub(super) fn refusals(
         None => refuse(refusal::COVERAGE_UNVERIFIABLE),
     }
 
+    if state
+        .trigger
+        .as_ref()
+        .is_some_and(|recorded| recorded.security_policy != request.trigger.security_policy)
+    {
+        refuse(refusal::SECURITY_POLICY_CHANGED);
+    }
+
     // Live execution is never interrupted; its action has to settle first.
     if executing(state, request.action_terminal) {
         refuse(refusal::ACTIVE_EXECUTION);
@@ -523,12 +531,17 @@ fn replay_plan(
     canonical_seed.unresolved.clear();
     canonical_seed.associations.clear();
     canonical_seed.lookup_retries.clear();
+    canonical_seed.risk_classifications.clear();
     canonical_seed.active = None;
     let canonical = super::observe::apply_with_commit_limit(
         &canonical_seed,
         input.page.clone(),
         recorded_coverage(state)
             .ok_or_else(|| AutomationError::Refused(refusal::COVERAGE_UNVERIFIABLE.into()))?,
+        state
+            .trigger
+            .as_ref()
+            .and_then(|trigger| trigger.security_policy.as_ref()),
         DateTime::<Utc>::UNIX_EPOCH,
         HISTORY_REPLAY_COMMIT_LIMIT,
     )?;
@@ -673,6 +686,10 @@ fn replay_plan(
     next.lookup_retries.retain(|commit, _| {
         next.unresolved.contains_key(commit) && !next.associations.contains_key(commit)
     });
+    next.risk_classifications
+        .extend(canonical.risk_classifications);
+    next.risk_classifications
+        .retain(|key, _| next.pending.iter().any(|delivery| &delivery.key == key));
     next.observed = input.record.new_observed.clone();
 
     let mut record = input.record.clone();
@@ -775,6 +792,10 @@ pub(super) fn changes(state: &AutomationState, request: &Recovery<'_>) -> Vec<St
         ),
         ("max_items", recorded.max_items != configured.max_items),
         ("retries", recorded.retries != configured.retries),
+        (
+            "security_policy",
+            recorded.security_policy != configured.security_policy,
+        ),
     ] {
         if differs {
             changes.push(name.to_string());

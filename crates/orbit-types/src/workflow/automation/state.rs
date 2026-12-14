@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use super::{
     BatchAttempt, BatchWaiver, CoverageReceiptSummary, Delivery, DeliveryAssociation,
-    DeliveryOwnership, DeliveryTrigger, ExcludedDelivery, SourceRevision, members, recovery,
+    DeliveryOwnership, DeliveryRiskClassification, DeliveryTrigger, ExcludedDelivery,
+    SourceRevision, members, recovery,
 };
 
 /// Small current scheduler state; completed batches/receipts are separate rows.
@@ -44,6 +45,10 @@ pub struct AutomationState {
     /// on older checkpoints; retained only while the commit is unresolved.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub lookup_retries: BTreeMap<String, AssociationLookupRetry>,
+    /// Persisted security risk classifications for still-pending deliveries,
+    /// keyed by delivery key. Cleared as deliveries retire with accepted receipts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub risk_classifications: BTreeMap<String, DeliveryRiskClassification>,
     pub active: Option<BatchAttempt>,
     /// Why this consumer stopped making progress. A recorded stall suspends
     /// evaluation until an audited recovery or reset clears it, so the reason

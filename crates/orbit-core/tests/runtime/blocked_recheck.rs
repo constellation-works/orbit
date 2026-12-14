@@ -379,6 +379,7 @@ backend = "cli"
                 created_at: now,
                 max_attempts: 2,
                 retry_until: now + chrono::Duration::hours(1),
+                security: None,
             },
             input_digest: "digest".into(),
             attempt: if current { 1 } else { 2 },
@@ -419,6 +420,7 @@ backend = "cli"
             unresolved: Default::default(),
             associations: Default::default(),
             lookup_retries: Default::default(),
+            risk_classifications: Default::default(),
             active: if case == "receipt" {
                 None
             } else {

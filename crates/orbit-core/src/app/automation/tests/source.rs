@@ -277,6 +277,7 @@ fn state_for<'a>(repo: &'a Path, old_tip: &str) -> (Source<'a>, AutomationState)
         unresolved: Default::default(),
         associations: Default::default(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
         active: None,
         stall: None,
     };
@@ -471,6 +472,7 @@ fn admitted_replay_limit_completes_and_one_past_it_is_refused() {
             coverage: CoverageClass::LandedCodeReviewV1,
             max_items: 50,
             retries: 1,
+            security_policy: None,
         };
         state.trigger = Some(trigger.clone());
         state.pending_commits = history.old.clone();
@@ -694,6 +696,7 @@ fn replay_moves_a_retained_exclusion_onto_its_canonical_commit() {
         coverage: CoverageClass::LandedCodeReviewV1,
         max_items: 50,
         retries: 0,
+        security_policy: None,
     };
     let landed_at = chrono::DateTime::UNIX_EPOCH;
     let excluded = ExcludedDelivery {
@@ -930,6 +933,7 @@ fn recorded_associations_survive_observation_and_missing_identities_back_off() {
         coverage: CoverageClass::LandedCodeReviewV1,
         max_items: 50,
         retries: 0,
+        security_policy: None,
     };
     state.trigger = Some(trigger.clone());
     let baseline = AutomationState {

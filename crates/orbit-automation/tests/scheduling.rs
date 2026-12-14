@@ -12,6 +12,8 @@ mod delivery;
 mod delivery_adopt;
 #[path = "scheduling/delivery_recovery.rs"]
 mod delivery_recovery;
+#[path = "scheduling/delivery_security.rs"]
+mod delivery_security;
 #[path = "scheduling/failed_members.rs"]
 mod failed_members;
 #[path = "scheduling/member_consumers.rs"]

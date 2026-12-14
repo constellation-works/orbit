@@ -983,6 +983,7 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
                 created_at: Utc::now(),
                 max_attempts: 1,
                 retry_until: Utc::now(),
+                security: None,
             },
             input_digest: format!("{batch_id}-input"),
             attempt: 1,
@@ -1462,6 +1463,7 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         created_at: now,
         max_attempts: 2,
         retry_until: now + chrono::Duration::hours(24),
+        security: None,
     };
     let mut admitted = baselined.clone();
     admitted.generation += 1;

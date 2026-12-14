@@ -106,6 +106,8 @@ pub(super) fn reconcile(
                 .retain(|sha, _| !active.batch.commits.contains(sha));
             next.lookup_retries
                 .retain(|sha, _| !active.batch.commits.contains(sha));
+            next.risk_classifications
+                .retain(|key, _| next.pending.iter().any(|delivery| &delivery.key == key));
             next.active = None;
 
             commit(store, &state, next, Some(&receipt))

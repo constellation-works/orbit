@@ -1250,6 +1250,7 @@ pub(crate) fn reviewed_batch(
             created_at: Utc::now(),
             max_attempts: 1,
             retry_until: Utc::now() + chrono::Duration::hours(4),
+            security: None,
         },
         input_digest: "input-digest".into(),
         attempt: 1,
@@ -1284,6 +1285,7 @@ pub(crate) fn admit(owner: &Run, attempt: &orbit_types::workflow::automation::Ba
         unresolved: Default::default(),
         associations: Default::default(),
         lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
         active: None,
         stall: None,
     };
