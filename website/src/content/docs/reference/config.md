@@ -301,7 +301,7 @@ These keys live only in the global file. The rules for them are in
 | `machine.github_quota.agent_reserve_percent` | integer · **Default:** `20`<br>Share of the host's GitHub API quota per resource that agents' `github.*` reads may not spend (0–100; `0` disables the agent reserve). On `core`, a nonzero agent reserve is raised to at least the delivery reserve below; `graphql` agent reads use their independent agent reserve. |
 | `machine.github_quota.background_reserve_percent` | integer · **Default:** `10`<br>The same for background reads, such as sweeps and auto-task sources (0–100; `0` disables the background reserve). On `core`, a nonzero background reserve is raised to at least the delivery reserve below; `graphql` background reads use their independent background reserve. |
 | `machine.github_quota.delivery_reserve_percent` | integer · **Default:** `2`<br>Share of the host's GitHub API `core` quota (0–100) kept for delivery mutations; Core delivery polling reads stop at this threshold. It is a Core-only floor for agent and background reads when their own reserve is nonzero; a zero own reserve disables that class's refusal. `graphql` has no delivery reserve, so agent and background reads use their own reserves independently. A reserve is a caller threshold, not an exhaustion hold; an authenticated primary rate-limit hold still refuses all reads of that resource, including delivery mutations. |
-| `machine.github_quota.refresh_interval_seconds` | **Advanced.** integer · **Default:** `60`<br>Shortest interval between two reads of GitHub's rate-limit endpoint on the host (10–3600). |
+| `machine.github_quota.refresh_interval_seconds` | **Advanced.** integer · **Default:** `60`<br>Shortest interval between unclipped rate-limit probes on the host (10–3600). A zero budget skips a probe, and a deadline-clipped probe does not consume the interval, so the next caller may probe immediately. |
 
 ### Task IDs, decisions, seeding and housekeeping
 
@@ -916,8 +916,9 @@ global config, then check the host with `orbit tool run github.auth.status`.
 ### Set the reserves
 
 Sign the host's `gh` CLI in with `gh auth login` first. Without a credential,
-Orbit cannot read the quota: it allows every read and reports the quota as
-`unknown`.
+Orbit cannot refresh numeric quota readings and reports the quota as `unknown`.
+An unknown reading does not trigger a reserve refusal, but an active exhaustion
+hold still blocks reads of that resource until its deadline.
 
 The `machine.github_quota` keys live only in the global config, so write them
 with `--global`:
@@ -980,12 +981,19 @@ refresh interval from now. A later answer never shortens an active hold.
 - Completion and landing wait for the reset under their normal deferral. Sweeps
   defer. An agent's `github.*` call returns an error that names the resource and
   the time reads resume, and the agent should not retry before then.
-- An answer that cannot be read, or a host that is not signed in, leaves reads
-  allowed and the quota `unknown`. Orbit never treats `unknown` as zero calls
-  left.
-- Orbit reads the rate-limit endpoint at most once per
-  `machine.github_quota.refresh_interval_seconds` (default 60). That endpoint does
-  not count against the quota.
+- An unreadable or unauthenticated answer reports `unknown`. Without a current
+  numeric reading, the guard allows reads unless an exhaustion hold is active;
+  an unknown refresh can clear a refusal based on the previous reading. An
+  active hold survives an unknown refresh and still refuses every caller class
+  on that resource until its retained deadline. Status can therefore report
+  `unknown` and current refusals together.
+- An unclipped probe starts the `machine.github_quota.refresh_interval_seconds`
+  interval (default 60), whether it returns a known reading or `unknown`. A
+  caller with no remaining budget skips the probe; a probe cut short by the
+  caller's deadline records nothing and leaves the previous reading unchanged.
+  Neither case consumes the interval, so the next caller may probe immediately.
+  A probe that runs to its standard 15-second timeout records `unknown` and
+  starts the interval. The rate-limit endpoint does not count against the quota.
 
 ### Inspect the host's quota
 
@@ -1001,12 +1009,12 @@ usable credential. The `quota` object holds the host's quota record:
 | `refreshed_at`, `refresh_error` | When Orbit last read GitHub's rate limits, and why the last read failed |
 | `agent_reserve_percent`, `background_reserve_percent`, `delivery_reserve_percent` | The reserves in effect |
 | `resources[].state` | `known`, or `unknown` when no current answer exists |
-| `resources[].limit`, `remaining`, `reset_at` | GitHub's count for the resource |
+| `resources[].limit`, `remaining`, `reset_at` | Current limit and reset reading; `remaining` is Orbit's host-local estimate after it debits calls admitted through this host, so it can differ from GitHub's account-wide count when other processes use the token |
 | `resources[].held_until` | When an exhaustion hold ends, if one is active |
 | `resources[].agent_reads_refused`, `background_reads_refused`, `delivery_reads_refused` | Whether that class is refused now |
 | `resources[].delivery_mutations_refused` | Whether merge and rerun requests are refused now. True only under a hold. |
 | `resources[].calls`, `refused` | Calls and refusals per class in the current window |
-| `resources[].consumers` | Calls per call site, highest first |
+| `resources[].consumers` | Calls grouped by caller class and normalized request shape, ranked by count; after 48 distinct consumers, additional groups fold into `other` |
 | `resources[].untracked_calls` | Calls GitHub counted that Orbit did not make, such as `gh` run by hand |
 | `resources[].last_exhausted_window` | Spend in the last window that ran out. `estimated: true` means Orbit reached zero without GitHub confirming it. |
 
