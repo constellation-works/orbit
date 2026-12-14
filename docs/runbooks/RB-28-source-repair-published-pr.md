@@ -13,7 +13,7 @@ last_validated: 2026-12-09
 
 # Repair or rework a published pull request
 
-Stop all delivery attempts on the task, then run `orbit run show <original-publishing-run>` before inspecting and repairing or reworking an open, unmerged pull request from a stopped delivery run.
+Stop all delivery attempts on the task, then inspect the original publishing run with the `source_repair: inspect` command below before repairing or reworking an open, unmerged pull request from a stopped delivery run.
 
 ```json
 {
