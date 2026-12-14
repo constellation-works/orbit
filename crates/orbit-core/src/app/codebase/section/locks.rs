@@ -94,8 +94,8 @@ pub(in crate::app::codebase) fn lock_contention(facts: &CodebaseFacts, params: &
         .take(ROW_LIMIT)
         .map(|(path, row)| row_json(path, row))
         .collect();
-    // The same supported rows, ranked by how long tasks waited on them, so a
-    // path that costs hours behind few denials is not cut by the rate order.
+    // Keep supported paths with verified wait episodes, ranked and limited by
+    // total wait independently of the denial-rate rows.
     let mut by_wait: Vec<&(String, LockRow)> = ranked
         .iter()
         .filter(|(_, row)| !row.waits.is_empty())

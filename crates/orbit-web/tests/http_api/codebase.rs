@@ -840,6 +840,18 @@ analytics_test!(
                 assert_eq!(lock["contending_tasks"], contenders, "{lock}");
                 assert_eq!(lock["reservations"], reservations, "{lock}");
                 assert_eq!(lock["denials"], denials, "{lock}");
+                if support == 1 && path == "src/run-lock.rs" {
+                    assert_eq!(lock["wait"], Value::Null, "file-only denial: {lock}");
+                    assert!(
+                        body["lock_contention"]["rows_by_wait"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|wait_row| wait_row["path"] != path),
+                        "file-only denial is supported in the rate rows but has no wait episode: {}",
+                        body["lock_contention"]
+                    );
+                }
             }
         }
         let strict = analytics(&server, "window=all&min_support=3");
