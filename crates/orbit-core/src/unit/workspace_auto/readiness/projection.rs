@@ -91,6 +91,11 @@ pub(super) fn project_readiness_tasks(
         .iter()
         .map(|excluded| (excluded.id.as_str(), excluded))
         .collect::<BTreeMap<_, _>>();
+    let latest_holds = crate::app::run::latest_delivery_holds(runtime.stored(), selected_ids)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "latest delivery holds unavailable");
+            BTreeMap::new()
+        });
     selected_ids
         .iter()
         .filter_map(|id| snapshot.task_lookup.get(id))
@@ -104,6 +109,9 @@ pub(super) fn project_readiness_tasks(
             let Some(object) = entry.as_object_mut() else {
                 unreachable!("readiness task entry is an object");
             };
+            if let Some(hold) = latest_holds.get(&task.id) {
+                object.insert("latest_delivery_hold".to_string(), hold.clone());
+            }
             if task.status != TaskStatus::Backlog {
                 return Value::Object(object.clone());
             }

@@ -1,14 +1,12 @@
 //! Read-only observation of owner-base setup refusals.
 
-use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
-use orbit_engine::BaseSyncMode;
-use orbit_store::contract::{JobRunInputTextFilter, JobRunStepTargetCursor, JobRunStepTargetQuery};
+use orbit_store::contract::{JobRunStepTargetCursor, JobRunStepTargetQuery};
 use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext, AttentionSeverity};
 use orbit_types::workflow::{
-    DELIVERY_LEAF_JOBS, JobRun, JobRunState, JobRunStep, JobTargetType,
-    TASK_CLAIMED_LOCAL_PIPELINE_JOB, Trailer, TrailerKey, WORKTREE_SETUP_STEP_ID,
+    DELIVERY_LEAF_JOBS, JobRun, JobRunState, JobTargetType, Trailer, TrailerKey,
+    WORKTREE_SETUP_STEP_ID,
 };
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -16,6 +14,9 @@ use std::time::Instant;
 
 use super::source::{
     AttentionCandidates, AttentionSourceContext, attention_reason, workspace_degraded,
+};
+use crate::app::run::{
+    has_admitted_local_setup_after_hold, retain_local_host_runs, stale_base_hold,
 };
 
 const KIND: AttentionKind = AttentionKind::DeliveryStaleBase;
@@ -25,18 +26,6 @@ const OWNER_ONLY_COMMIT_LIMIT: usize = 20;
 const STALE_BASE_HOLD_QUERY_LIMIT: usize = 128;
 
 const STALE_BASE_HOLD_SCAN_BUDGET: usize = 1024;
-
-const STALE_BASE_CLEAR_QUERY_LIMIT: usize = 64;
-
-const STALE_BASE_CLEAR_LOOKBACK_MINUTES: i64 = 5;
-
-const STALE_BASE_INPUT_KEYS: &[&str] = &["base_sync", "base_branch"];
-
-struct Hold<'a> {
-    branch: &'a str,
-    checkout: Option<&'a str>,
-    at: DateTime<Utc>,
-}
 
 struct ObservationFailure {
     branch: String,
@@ -48,22 +37,6 @@ struct ScanOutcome {
     item: Option<AttentionItem>,
     observation_failures: Vec<ObservationFailure>,
     incomplete_coverage: bool,
-}
-
-// The setup error is the durable evidence of the precise branch and checkout.
-// Retained candidate-branch refusals have a different message and are excluded.
-fn refusal(message: &str) -> Option<(&str, Option<&str>)> {
-    let rest = message
-        .split_once("worktree setup refusing stale base: ")?
-        .1;
-    if let Some(rest) = rest.strip_prefix("owner checkout '") {
-        let (checkout, rest) = rest.split_once("' holds '")?;
-        let (branch, _) = rest.split_once("' at ")?;
-        Some((branch, Some(checkout)))
-    } else {
-        let rest = rest.strip_prefix("no checkout holds '")?;
-        Some((rest.split_once("', which is at ")?.0, None))
-    }
 }
 
 fn task_from_message(message: &str) -> Option<&str> {
@@ -81,138 +54,6 @@ fn task_from_message(message: &str) -> Option<&str> {
                     && number.bytes().all(|b| b.is_ascii_digit())
             })
         })
-}
-
-fn step_at(step: &JobRunStep) -> Option<DateTime<Utc>> {
-    step.finished_at.or(step.started_at)
-}
-
-fn hold(run: &JobRun) -> Option<Hold<'_>> {
-    run.steps
-        .iter()
-        .rev()
-        .filter(|step| step.target_id == WORKTREE_SETUP_STEP_ID)
-        .find_map(|step| {
-            let (branch, checkout) = refusal(step.error_message.as_deref()?)?;
-            Some(Hold {
-                branch,
-                checkout,
-                at: step_at(step).unwrap_or_else(|| run.recency_at()),
-            })
-        })
-}
-
-fn uses_local_base_sync(run: &JobRun) -> bool {
-    let explicit = run
-        .input
-        .as_ref()
-        .and_then(|input| input.get("base_sync"))
-        .and_then(serde_json::Value::as_str);
-    match explicit {
-        Some(value) => value.parse::<BaseSyncMode>().ok() == Some(BaseSyncMode::Local),
-        None => run.job_id == TASK_CLAIMED_LOCAL_PIPELINE_JOB,
-    }
-}
-
-fn setup_admitted_after_hold(later: &JobRun, hold: &Hold<'_>) -> bool {
-    if !uses_local_base_sync(later) {
-        return false;
-    }
-    let same_branch = later
-        .input
-        .as_ref()
-        .and_then(|input| input["base_branch"].as_str())
-        .is_some_and(|base| base.strip_prefix("origin/").unwrap_or(base) == hold.branch);
-    if !same_branch {
-        return false;
-    }
-    later.steps.iter().any(|step| {
-        if step.target_id != WORKTREE_SETUP_STEP_ID || step.state != JobRunState::Success {
-            return false;
-        }
-        let Some(finished_at) = step_at(step) else {
-            return false;
-        };
-        let started_at = step.started_at.unwrap_or(finished_at);
-        started_at >= hold.at && finished_at > hold.at
-    })
-}
-
-fn retain_local_host_runs(runs: &mut Vec<JobRun>, machine_id: &str) {
-    runs.retain(|run| {
-        run.executed_on
-            .as_ref()
-            .is_none_or(|host| host.machine_id == machine_id)
-    });
-}
-
-fn clearing_query(
-    job_ids: Vec<String>,
-    allow_missing_base_sync: bool,
-    branch_values: &[String],
-    state: Option<JobRunState>,
-    recency_since: Option<DateTime<Utc>>,
-) -> JobRunStepTargetQuery {
-    JobRunStepTargetQuery {
-        job_ids,
-        state,
-        recency_since,
-        step_target_id: WORKTREE_SETUP_STEP_ID.into(),
-        step_target_type: Some(JobTargetType::Activity),
-        step_state: Some(JobRunState::Success),
-        input_text_filters: vec![
-            JobRunInputTextFilter {
-                key: "base_sync",
-                values: vec!["local".into()],
-                trim: true,
-                allow_missing: allow_missing_base_sync,
-            },
-            JobRunInputTextFilter {
-                key: "base_branch",
-                values: branch_values.to_vec(),
-                trim: false,
-                allow_missing: false,
-            },
-        ],
-        input_keys: Some(STALE_BASE_INPUT_KEYS),
-        limit: Some(STALE_BASE_CLEAR_QUERY_LIMIT),
-        ..Default::default()
-    }
-}
-
-fn has_admitted_local_setup_after_hold(
-    context: &AttentionSourceContext<'_>,
-    hold: &Hold<'_>,
-) -> Result<bool, OrbitError> {
-    let jobs = context.runtime.stored().stores().jobs();
-    let branch_values = [hold.branch.to_owned(), format!("origin/{}", hold.branch)];
-    let explicit_local_jobs = DELIVERY_LEAF_JOBS
-        .iter()
-        .copied()
-        .filter(|job| *job != TASK_CLAIMED_LOCAL_PIPELINE_JOB)
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let default_local_jobs = vec![TASK_CLAIMED_LOCAL_PIPELINE_JOB.to_owned()];
-    let recent_since = Some(hold.at - Duration::minutes(STALE_BASE_CLEAR_LOOKBACK_MINUTES));
-    for (job_ids, allow_missing) in [(explicit_local_jobs, false), (default_local_jobs, true)] {
-        for (state, recency_since) in [(None, recent_since), (Some(JobRunState::Running), None)] {
-            let mut candidates = jobs.list_job_runs_with_step_target(&clearing_query(
-                job_ids.clone(),
-                allow_missing,
-                &branch_values,
-                state,
-                recency_since,
-            ))?;
-            retain_local_host_runs(&mut candidates, &context.host.machine_id);
-            if candidates
-                .iter()
-                .any(|later| setup_admitted_after_hold(later, hold))
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 /// Whether the recorded checkout holds `branch` with tracked changes.
@@ -488,13 +329,17 @@ pub(super) fn read(
                         incomplete_coverage: false,
                     });
                 }
-                let Some(hold) = hold(run) else {
+                let Some(hold) = stale_base_hold(run) else {
                     continue;
                 };
                 if !seen.insert(hold.branch.to_owned()) {
                     continue;
                 }
-                if !has_admitted_local_setup_after_hold(context, &hold)? {
+                if !has_admitted_local_setup_after_hold(
+                    context.runtime.stored(),
+                    Some(&context.host.machine_id),
+                    &hold,
+                )? {
                     match observe(context, run, hold.branch, hold.checkout) {
                         Ok(Some((item, tracked_error))) => {
                             if let Some(message) = tracked_error {
