@@ -220,6 +220,39 @@ pub fn read_local_attention<C: Borrow<Core>>(
     })
 }
 
+/// Compose the shared local and SSH federated client for attention and routed reads.
+/// The caller supplies its local adapter and trusted session context.
+pub fn federated_attention_client(
+    global_root: &Path,
+    env: &Env,
+    local_host: Arc<dyn McpHost>,
+    machine: (&str, &str),
+    session: ToolSessionContext,
+    authority: McpSessionAuthority,
+    bound_orchestrator: Option<String>,
+) -> Result<(FederatedMcpHost, bool), OrbitError> {
+    let remotes = federated::load_destinations(global_root)?;
+    let destinations =
+        federated::federated_membership(machine.0.to_string(), machine.1.to_string(), remotes);
+    let has_remotes = destinations.len() > 1;
+    let probe = CompositeDestinationProbe::new(
+        Arc::new(InProcessDestinationProbe::new(local_host, session)),
+        Arc::new(SshDestinationProbe::new(
+            env,
+            machine.0.to_string(),
+            DEFAULT_PROBE_TIMEOUT,
+            DEFAULT_ROUTED_DELIVERY_TIMEOUT,
+            bound_orchestrator,
+            authority,
+        )),
+    );
+    Ok((
+        FederatedMcpHost::new(destinations, Arc::new(probe))
+            .with_attention_fanout(federated::AttentionFanout::from_global_root(global_root)),
+        has_remotes,
+    ))
+}
+
 /// Run `orbit.attention` for `workspace` (`None` or `Some("all")` selects
 /// every workspace; `Some(id)` selects that workspace) across this machine
 /// and any registered remote hosts.
@@ -245,31 +278,18 @@ pub fn attention_read(
         process_machine_name: identity.process_machine_name.clone(),
     });
     let input = attention_input(workspace);
-    let remotes = federated::load_destinations(global_root)?;
-    let destinations = federated::federated_membership(
-        identity.process_machine_id.clone(),
-        identity.process_machine_name,
-        remotes,
-    );
-    if destinations.len() <= 1 {
+    let (client, has_remotes) = federated_attention_client(
+        global_root,
+        env,
+        local_host.clone(),
+        (&identity.process_machine_id, &identity.process_machine_name),
+        identity.session_context.clone(),
+        authority,
+        None,
+    )?;
+    if !has_remotes {
         return local_host.call_attention(input, identity.session_context);
     }
-    let probe = CompositeDestinationProbe::new(
-        Arc::new(InProcessDestinationProbe::new(
-            local_host,
-            identity.session_context.clone(),
-        )),
-        Arc::new(SshDestinationProbe::new(
-            env,
-            identity.process_machine_id,
-            DEFAULT_PROBE_TIMEOUT,
-            DEFAULT_ROUTED_DELIVERY_TIMEOUT,
-            None,
-            authority,
-        )),
-    );
-    let client = FederatedMcpHost::new(destinations, Arc::new(probe))
-        .with_attention_fanout(federated::AttentionFanout::from_global_root(global_root));
     client.call_tool("orbit.attention", input, identity.session_context)
 }
 
