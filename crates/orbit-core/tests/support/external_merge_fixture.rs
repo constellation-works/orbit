@@ -117,6 +117,8 @@ pub(crate) struct ForgeState {
     pub(crate) head_answers: VecDeque<String>,
     /// Refusal reason returned by `merge_pull_request` instead of merging.
     pub(crate) merge_refusal: Option<String>,
+    /// Reason `merge_pull_request` reports that no merge request was sent.
+    pub(crate) merge_not_sent: Option<String>,
     /// Error returned by `merge_pull_request` instead of merging.
     pub(crate) merge_error: Option<String>,
     pub(crate) merges: Vec<(u64, String)>,
@@ -228,6 +230,12 @@ impl FakeForge {
     /// `None` to allow merges.
     pub(crate) fn refuse_merge(&self, reason: Option<&str>) {
         self.0.lock().unwrap().merge_refusal = reason.map(str::to_string);
+    }
+
+    /// Configure `merge_pull_request` to report that no request was sent, as a
+    /// failed pre-send read or audit does, or `None` to allow merges.
+    pub(crate) fn not_send_merge(&self, reason: Option<&str>) {
+        self.0.lock().unwrap().merge_not_sent = reason.map(str::to_string);
     }
 
     /// Error `merge_pull_request` returns instead of merging, or `None` to
@@ -390,6 +398,9 @@ impl TaskPrForge for FakeForge {
         _: &orbit_types::workflow::MergeMessage,
     ) -> Result<PullRequestMergeOutcome, OrbitError> {
         let mut state = self.0.lock().unwrap();
+        if let Some(reason) = state.merge_not_sent.clone() {
+            return Ok(PullRequestMergeOutcome::NotSent { reason });
+        }
         if let Some(error) = state.merge_error.clone() {
             return Err(OrbitError::Execution(error));
         }

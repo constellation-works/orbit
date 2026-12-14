@@ -28,6 +28,7 @@ crate::scenario_table!(
     alternating_blockers_on_one_head_record_each_code_once,
     a_retargeted_pull_request_is_not_merged_and_lands_once_restored,
     second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason,
+    an_unsent_merge_is_no_forge_refusal_and_the_same_head_lands_once_recovered,
     a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty,
     an_authorised_delivery_held_for_unmet_criteria_is_not_merged_or_settled,
     an_authorised_delivery_with_an_unreadable_unmet_criteria_report_is_not_merged,
@@ -664,6 +665,53 @@ fn second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason() 
         "forge refusal quotes its reason: {}",
         recorded[0].detail
     );
+}
+
+/// A merge that never reached the forge (a failed pre-send read or audit) is
+/// not a refusal: the sweep records no follow-up or decision, direct landing
+/// reports the underlying failure rather than a landing refusal, and the same
+/// head lands once the failure clears.
+fn an_unsent_merge_is_no_forge_refusal_and_the_same_head_lands_once_recovered() {
+    const REASON: &str = "repository method lookup failed";
+
+    // The sweep: repeated unsent attempts stop nothing.
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    forge.not_send_merge(Some(REASON));
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    for _ in 0..2 {
+        tick(&fx, false, false);
+    }
+    assert!(forge.merges().is_empty(), "nothing was sent");
+    fx.assert_status(&task, TaskStatus::Review, "an unsent merge stays in review");
+    assert!(
+        follow_ups(&fx, &task).is_empty(),
+        "an unsent merge records no follow-up: {:?}",
+        follow_ups(&fx, &task)
+    );
+    forge.not_send_merge(None);
+    tick(&fx, false, false);
+    assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);
+    fx.assert_done(&task, "the same head lands once the read recovers");
+
+    // Direct landing: the underlying failure, not a landing refusal.
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    forge.not_send_merge(Some(REASON));
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    let error = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+        .expect_err("an unsent merge does not land");
+    assert!(
+        !matches!(error, orbit_common::OrbitError::PolicyDenied(_)),
+        "an unsent merge is not a refusal: {error}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains(REASON) && !message.contains("task_landing_refused"),
+        "{message}"
+    );
+    assert!(forge.merges().is_empty());
+    forge.not_send_merge(None);
+    task::land_task_pull_request(&fx.runtime, &task, Some("operator")).expect("retry lands");
+    fx.assert_done(&task, "the retry lands the same head");
 }
 
 /// The sweep tick and the owner pass leave `task` and its open pull request

@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 
 use super::candidate::{settlement_candidate, stopped_publication_mismatch};
 use super::entry::settle_externally_merged_task_as;
-use super::land::{DeliveryMergeOutcome, DeliveryMergePin, OpenDelivery};
+use super::land::{DeliveryMergeOutcome, DeliveryMergePin, OpenDelivery, merge_not_sent};
 use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use super::landing_stop::{StoppedDelivery, ask_when_stood, close_ended_holders};
 use super::model::LandedPullRequest;
@@ -475,6 +475,9 @@ fn auto_land_one(
             )?;
             Ok(None)
         }
+        // No merge request was sent: no stop or decision, so the failure
+        // reaches the sweep warning and a later pass retries the same head.
+        DeliveryMergeOutcome::NotSent { reason } => Err(merge_not_sent(number, reason)),
         DeliveryMergeOutcome::ForgeRefused { reason } => {
             stop(
                 follow_up(
