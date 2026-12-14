@@ -41,6 +41,24 @@ On the **Implementation time** tab, **Actors within a complexity** always
 covers the last 30 days. On **Tasks completed**, **Outcome by complexity**
 shows the all-time distribution.
 
+**Turns to first edit by provider** compares providers on the same turn
+count. Each row shows measured tasks, median and mean turns, and the
+measured rate (measured tasks over that provider's tasks). A starred row
+has too few measured tasks to trust. The tag filter picks which tasks
+count; the provider filter does not narrow this table. When nothing
+qualifies, the card says so instead of drawing zero: either no measured
+tasks in the window, or no matching measurements among the selected tags.
+
+**Measurement coverage** explains what those figures rest on. **Measured**
+is the share of matching tasks with a recorded first edit; **trace
+coverage** is the share of first implementation runs with a populated
+trace. A task can therefore count as unmeasured while its trace exists
+(no detectable edit), or as untraced while work happened. The card breaks
+down the gap: empty or unavailable traces, incomplete traces, runs with no
+detectable edit, runs with no implement call, and, when a provider is
+selected, unattributed and other-provider runs. Treat every gap as unknown
+evidence, never as zero turns.
+
 ### Codebase
 
 Open **Codebase** when a path keeps showing up in regressions, blocked runs,
@@ -176,6 +194,29 @@ effort (`model @ effort`).
 Implementers, Reviewers, and Pilots default to the **Last 500** delivery
 attempts. Select a row for its breakdown. **How the score works** lists every
 term with its weight.
+
+On **Rank**, a shared rank such as `2=` is one band: models the data cannot
+separate at the stated confidence. Rows inside a band still follow score
+order; cost breaks exact score ties, then model name, and cost never moves
+a model between bands. An arrow at the edge of the interval column means
+the score or interval runs past the chart edge; read the exact values in
+the **Score** column or the row tip. This band is separate from the
+resampling interval: a narrow interval means a stable score, not membership
+in a higher band.
+
+**Not ranked** holds models short of the evidence gate across tasks and
+tiers. Their scores are unshrunk previews without bands, so do not compare
+them with ranked scores. Each entry shows how far it is from the gate, for
+example tasks so far and tiers with enough tasks each.
+
+Select a ranked row for its **By tier** breakdown: tasks, score, and cost
+per task for each tier. Dimmed tiers have very few tasks: shown, not
+trusted. A model measured on fewer signals can sit below the top band even
+with a higher score, and its row marks the reason; a model with too few
+reviewed deliveries has review outcomes left out of its own score. The
+per-tier chart point is scored on that tier's tasks only, before the
+shrinkage behind the headline score, so do not read points from different
+tiers, or from single-tier models, as directly comparable.
 
 | You see | Meaning |
 |---|---|
