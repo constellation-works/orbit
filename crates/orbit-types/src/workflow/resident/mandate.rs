@@ -87,6 +87,13 @@ impl ResidentRight {
                                      promote_held, answer_triage, jobs, config, auto_task, \
                                      accept_shortfall or archive_superseded";
 
+    /// The right a stable name denotes, if it denotes one.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|right| right.as_str() == name.trim())
+    }
+
     /// Stable right name.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -104,13 +111,6 @@ impl ResidentRight {
             Self::AcceptShortfall => "accept_shortfall",
             Self::ArchiveSuperseded => "archive_superseded",
         }
-    }
-
-    /// The right a stable name denotes, if it denotes one.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|right| right.as_str() == name.trim())
     }
 }
 

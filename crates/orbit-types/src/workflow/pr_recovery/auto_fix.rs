@@ -104,6 +104,26 @@ impl PrAutoFixBaseRed {
         (record.path.as_deref() == Some("known_red_base")).then_some(record)
     }
 
+    /// Read a hold once at the task-history boundary. A typed decision wins
+    /// over diagnostic text; only an absent decision permits legacy decoding.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != PR_AUTO_FIX_BASE_RED_EVENT {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::PrAutoFixBaseRed(record)) => Some(record.clone()),
+            Some(_) => None,
+            None => Self::from_legacy_note(entry.note.as_deref()?),
+        }
+    }
+
+    /// Both historical shapes are this record's JSON: rich base-tip evidence
+    /// and a minimal failed-head/reason pair. Neither requires a rewrite.
+    fn from_legacy_note(note: &str) -> Option<Self> {
+        serde_json::from_str(note).ok()
+    }
+
     /// Names of the checks the base-tip evidence proved red on the base,
     /// sorted and without repeats. An entry carrying a `passing_job` records a
     /// check the base passed, which the evidence keeps only for a base refresh;
@@ -206,26 +226,6 @@ impl PrAutoFixBaseRed {
         };
         format!("auto-fix held: {body}{RELEASE}")
     }
-
-    /// Read a hold once at the task-history boundary. A typed decision wins
-    /// over diagnostic text; only an absent decision permits legacy decoding.
-    #[must_use]
-    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
-        if entry.event != PR_AUTO_FIX_BASE_RED_EVENT {
-            return None;
-        }
-        match &entry.decision {
-            Some(TaskDecision::PrAutoFixBaseRed(record)) => Some(record.clone()),
-            Some(_) => None,
-            None => Self::from_legacy_note(entry.note.as_deref()?),
-        }
-    }
-
-    /// Both historical shapes are this record's JSON: rich base-tip evidence
-    /// and a minimal failed-head/reason pair. Neither requires a rewrite.
-    fn from_legacy_note(note: &str) -> Option<Self> {
-        serde_json::from_str(note).ok()
-    }
 }
 
 /// One required check that failed on a pull request head, as an admitted
@@ -260,6 +260,18 @@ pub struct PrAutoFixHeadFailure {
 }
 
 impl PrAutoFixHeadFailure {
+    /// Read the record from its history entry's typed decision.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != PR_AUTO_FIX_HEAD_FAILURE_EVENT {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::PrAutoFixHeadFailure(record)) => Some(record.clone()),
+            _ => None,
+        }
+    }
+
     /// The one-line history note; the full record lives in the decision.
     #[must_use]
     pub fn history_note(&self) -> String {
@@ -276,18 +288,6 @@ impl PrAutoFixHeadFailure {
             clip_chars(&quoted, 120),
             short_sha(&self.failed_head)
         )
-    }
-
-    /// Read the record from its history entry's typed decision.
-    #[must_use]
-    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
-        if entry.event != PR_AUTO_FIX_HEAD_FAILURE_EVENT {
-            return None;
-        }
-        match &entry.decision {
-            Some(TaskDecision::PrAutoFixHeadFailure(record)) => Some(record.clone()),
-            _ => None,
-        }
     }
 }
 
@@ -421,6 +421,29 @@ pub struct PrAutoFixReadDeferral {
 }
 
 impl PrAutoFixReadDeferral {
+    /// The deferral a `pr_auto_fix_read_deferred` entry records.
+    ///
+    /// A matching decision is authoritative, including when its note
+    /// disagrees. An entry with no decision is read from its note. A
+    /// decision of another kind is not that note.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != PR_AUTO_FIX_READ_DEFERRED_EVENT {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::PrAutoFixReadDeferred(record)) => Some(record.clone()),
+            Some(_) => None,
+            None => Self::from_legacy_note(entry.note.as_deref()?),
+        }
+    }
+
+    /// Isolated compatibility reader for a note written before the typed
+    /// decision. The note is the record's JSON and nothing else.
+    fn from_legacy_note(note: &str) -> Option<Self> {
+        serde_json::from_str(note).ok()
+    }
+
     /// Not-before instant in milliseconds, or [`u64::MAX`] when a legacy
     /// note omitted it.
     #[must_use]
@@ -447,29 +470,6 @@ impl PrAutoFixReadDeferral {
             "auto-fix waiting: log read for job {} throttled (attempt {}); {until}",
             self.job_id, self.attempt
         )
-    }
-
-    /// The deferral a `pr_auto_fix_read_deferred` entry records.
-    ///
-    /// A matching decision is authoritative, including when its note
-    /// disagrees. An entry with no decision is read from its note. A
-    /// decision of another kind is not that note.
-    #[must_use]
-    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
-        if entry.event != PR_AUTO_FIX_READ_DEFERRED_EVENT {
-            return None;
-        }
-        match &entry.decision {
-            Some(TaskDecision::PrAutoFixReadDeferred(record)) => Some(record.clone()),
-            Some(_) => None,
-            None => Self::from_legacy_note(entry.note.as_deref()?),
-        }
-    }
-
-    /// Isolated compatibility reader for a note written before the typed
-    /// decision. The note is the record's JSON and nothing else.
-    fn from_legacy_note(note: &str) -> Option<Self> {
-        serde_json::from_str(note).ok()
     }
 }
 

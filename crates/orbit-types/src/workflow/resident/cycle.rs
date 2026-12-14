@@ -92,14 +92,6 @@ pub enum ResidentCycleChange {
 }
 
 impl ResidentCycleChange {
-    /// The history note this change is stored as.
-    pub fn to_note(&self) -> Result<String, serde_json::Error> {
-        match self {
-            Self::Started(live) => serde_json::to_string(live),
-            Self::Cleared => Ok("null".into()),
-        }
-    }
-
     /// The change `entry` records: `None` for any other event, and
     /// `Some(Err(_))` for a cycle change whose note is unreadable.
     pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Result<Self, serde_json::Error>> {
@@ -109,6 +101,14 @@ impl ResidentCycleChange {
             )
             .map(|live| live.map_or(Self::Cleared, Self::Started))
         })
+    }
+
+    /// The history note this change is stored as.
+    pub fn to_note(&self) -> Result<String, serde_json::Error> {
+        match self {
+            Self::Started(live) => serde_json::to_string(live),
+            Self::Cleared => Ok("null".into()),
+        }
     }
 }
 
