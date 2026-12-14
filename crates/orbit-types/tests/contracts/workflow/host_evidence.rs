@@ -38,6 +38,14 @@ fn only_the_cargo_test_shape_and_owner_required_commands_are_admitted() {
             "make ci-test-affected".into()
         ))
     );
+    let owner_required = vec!["MODE=ci ./check".to_string()];
+    let assignment = HostSandboxCommand::admit("MODE=ci ./check", &owner_required)
+        .expect("an exact owner-required assignment with a relative executable is admitted");
+    assert_eq!(
+        assignment,
+        HostSandboxCommand::RequiredValidation("MODE=ci ./check".into())
+    );
+    assert_eq!(assignment.host_command(), "MODE=ci ./check");
 
     let refused = |command: &str| {
         HostSandboxCommand::admit(command, &required())

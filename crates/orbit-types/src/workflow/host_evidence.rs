@@ -191,8 +191,12 @@ impl HostEvidenceRefusal {
 }
 
 /// A `host_sandbox_test` command a host admits to run outside the agent
-/// sandbox. Every word is restricted to `[A-Za-z0-9._/:@+=-]`, so the
-/// command is the same argv whether or not a shell reads it.
+/// sandbox. Every character is restricted to ASCII letters, digits, `.`,
+/// `_`, `/`, `:`, `@`, `+`, `=`, `-`, or a space. This allowlist excludes
+/// shell metacharacters, but an owner-required command is still parsed by a
+/// shell. For example, `MODE=ci ./check` sets an environment variable before
+/// running the relative executable `./check`; its words are not the same as
+/// whitespace-split argv.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostSandboxCommand {
     /// `cargo test -p <crate> --test <target> [<filter>]`: one integration
