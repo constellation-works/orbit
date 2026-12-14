@@ -25,30 +25,7 @@ use std::time::Duration;
 use crate::git_repo;
 use crate::host_fleet::{Fleet, Install};
 
-/// The `ORBIT_OPERATOR` session environment.
-const OPERATOR: &[(&str, &str)] = &[("ORBIT_OPERATOR", "1")];
-/// An agent that also sets the operator override is still an agent. The name
-/// is a canonical family: a non-canonical one logs an attribution warning on
-/// stderr, which is not the refusal JSON the helpers parse.
-const OPERATOR_AGENT: &[(&str, &str)] = &[("ORBIT_OPERATOR", "1"), ("ORBIT_AGENT_NAME", "codex")];
-const FEDERATED: &[&str] = &["mcp", "serve", "--mode", "federated"];
-const FEDERATED_OPERATOR: &[&str] = &["mcp", "serve", "--mode", "federated", "--operator"];
-const FEDERATED_DECISIONS: &[&str] = &[
-    "mcp",
-    "serve",
-    "--mode",
-    "federated",
-    "--toolset",
-    "decisions",
-];
-
-/// The argv words of a whitespace-separated command line.
-fn argv(line: &str) -> Vec<String> {
-    line.split_whitespace().map(ToOwned::to_owned).collect()
-}
-
-/// `cmd!("task show {id} --json", "an arg with spaces")`: the formatted line
-/// split on whitespace, then each extra argument appended whole.
+/// `cmd!` splits the formatted command on whitespace and appends extra arguments.
 macro_rules! cmd {
     ($line:literal) => { argv(&format!($line)) };
     ($line:literal, $($extra:expr),+ $(,)?) => {{
@@ -58,43 +35,28 @@ macro_rules! cmd {
     }};
 }
 
-/// `text` contains `needle`; `why` names the case.
-fn has(text: &str, needle: &str, why: &str) {
-    let found = text.contains(needle);
-    assert!(found, "{why}: expected {needle:?} in {text}");
+/// Run named contract rows in their isolated child process.
+macro_rules! contract_wrapper {
+    ($name:ident, $($scenario:ident),+ $(,)?) => {{
+        if crate::isolated_test::run_in_child(concat!("host_routing::", stringify!($name))) {
+            return;
+        }
+        $(
+            tracing::info!(case = stringify!($scenario), "CLI contract row");
+            $scenario();
+        )+
+    }};
 }
 
-fn strs<S: AsRef<str>>(args: &[S]) -> Vec<&str> {
-    args.iter().map(AsRef::as_ref).collect()
-}
+/// The `ORBIT_OPERATOR` session environment.
+const OPERATOR: &[(&str, &str)] = &[("ORBIT_OPERATOR", "1")];
 
-fn out(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
+/// `codex` is canonical; other names log attribution warnings to stderr.
+const OPERATOR_AGENT: &[(&str, &str)] = &[("ORBIT_OPERATOR", "1"), ("ORBIT_AGENT_NAME", "codex")];
 
-fn err(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
+const FEDERATED: &[&str] = &["mcp", "serve", "--mode", "federated"];
 
-fn expect_ok(output: Output, args: &[&str]) -> Output {
-    let ok = output.status.success();
-    assert!(ok, "{args:?} failed: {}{}", out(&output), err(&output));
-    output
-}
-
-fn parse(stdout: &[u8], args: &impl std::fmt::Debug) -> Value {
-    serde_json::from_slice(stdout).unwrap_or_else(|error| {
-        let text = String::from_utf8_lossy(stdout);
-        panic!("{args:?} JSON: {error}: {text}")
-    })
-}
-
-/// The JSON a failed command printed on stderr (or stdout).
-fn error_json(output: &Output, args: &[&str]) -> Value {
-    serde_json::from_slice(&output.stderr)
-        .or_else(|_| serde_json::from_slice(&output.stdout))
-        .unwrap_or_else(|_| panic!("{args:?} error JSON: {}{}", out(output), err(output)))
-}
+const FEDERATED_OPERATOR: &[&str] = &["mcp", "serve", "--mode", "federated", "--operator"];
 
 /// A fleet whose local host has registered `bravo`, with one task on each.
 struct Routed {
@@ -367,6 +329,55 @@ impl Drop for StdioClient {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// The argv words of a whitespace-separated command line.
+fn argv(line: &str) -> Vec<String> {
+    line.split_whitespace().map(ToOwned::to_owned).collect()
+}
+
+/// `text` contains `needle`; `why` names the case.
+fn has(text: &str, needle: &str, why: &str) {
+    let found = text.contains(needle);
+    assert!(found, "{why}: expected {needle:?} in {text}");
+}
+
+fn strs<S: AsRef<str>>(args: &[S]) -> Vec<&str> {
+    args.iter().map(AsRef::as_ref).collect()
+}
+
+fn out(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn err(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn federated_decisions() -> Vec<&'static str> {
+    "mcp serve --mode federated --toolset decisions"
+        .split_whitespace()
+        .collect()
+}
+
+fn expect_ok(output: Output, args: &[&str]) -> Output {
+    let ok = output.status.success();
+    assert!(ok, "{args:?} failed: {}{}", out(&output), err(&output));
+    output
+}
+
+fn parse(stdout: &[u8], args: &impl std::fmt::Debug) -> Value {
+    serde_json::from_slice(stdout).unwrap_or_else(|error| {
+        let text = String::from_utf8_lossy(stdout);
+        panic!("{args:?} JSON: {error}: {text}")
+    })
+}
+
+/// The JSON a failed command printed on stderr (or stdout).
+fn error_json(output: &Output, args: &[&str]) -> Value {
+    serde_json::from_slice(&output.stderr)
+        .or_else(|_| serde_json::from_slice(&output.stdout))
+        .unwrap_or_else(|_| panic!("{args:?} error JSON: {}{}", out(output), err(output)))
 }
 
 // Setup and state probes use the owning public runtime; the routed CLI/MCP
@@ -1432,47 +1443,41 @@ fn routed_status_notes_use_owner_validation() {
     }
 }
 
-/// An isolated wrapper that runs its scenarios in order in one child
-/// process, logging each case's name.
-macro_rules! contract_wrapper {
-    ($name:ident: $($scenario:ident),+ $(,)?) => {
-        #[test]
-        fn $name() {
-            if crate::isolated_test::run_in_child(concat!("host_routing::", stringify!($name))) {
-                return;
-            }
-            for (name, check) in [$((stringify!($scenario), $scenario as fn())),+] {
-                tracing::info!(case = name, "CLI contract row");
-                check();
-            }
-        }
-    };
+#[test]
+fn host_routing_contracts_0() {
+    contract_wrapper!(
+        host_routing_contracts_0,
+        task_show_projections_match_the_owning_host,
+        cli_task_ids_route_to_the_host_their_prefix_names,
+        federated_mcp_routes_an_id_only_call_by_prefix,
+        a_routed_call_carries_the_callers_authority_and_no_more,
+        routed_task_show_prints_the_same_blocked_guidance,
+        routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json,
+    );
 }
 
-contract_wrapper!(
-    host_routing_contracts_0:
-    task_show_projections_match_the_owning_host,
-    cli_task_ids_route_to_the_host_their_prefix_names,
-    federated_mcp_routes_an_id_only_call_by_prefix,
-    a_routed_call_carries_the_callers_authority_and_no_more,
-    routed_task_show_prints_the_same_blocked_guidance,
-    routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json,
-);
-contract_wrapper!(
-    host_routing_contracts_1:
-    a_write_through_a_mirror_selector_is_refused_by_that_hosts_sole_writer_rule,
-    local_task_commands_refuse_remote_selection_without_delivering_or_mutating,
-    routed_status_notes_use_owner_validation,
-    routed_task_update_refusals_offer_a_command_that_works,
-    host_flag_resolves_to_the_selector_that_host_lists,
-    a_shell_without_a_capability_reads_no_attention_through_a_selector,
-);
-contract_wrapper!(
-    host_routing_contracts_2:
-    host_ssh_command_hint_quotes_metacharacters_and_roundtrips_posix_argv,
-    routed_artifact_export_writes_the_same_bytes_as_the_holders_export,
-    routed_tool_run_carries_the_declared_model_to_the_owner,
-);
+#[test]
+fn host_routing_contracts_1() {
+    contract_wrapper!(
+        host_routing_contracts_1,
+        a_write_through_a_mirror_selector_is_refused_by_that_hosts_sole_writer_rule,
+        local_task_commands_refuse_remote_selection_without_delivering_or_mutating,
+        routed_status_notes_use_owner_validation,
+        routed_task_update_refusals_offer_a_command_that_works,
+        host_flag_resolves_to_the_selector_that_host_lists,
+        a_shell_without_a_capability_reads_no_attention_through_a_selector,
+    );
+}
+
+#[test]
+fn host_routing_contracts_2() {
+    contract_wrapper!(
+        host_routing_contracts_2,
+        host_ssh_command_hint_quotes_metacharacters_and_roundtrips_posix_argv,
+        routed_artifact_export_writes_the_same_bytes_as_the_holders_export,
+        routed_tool_run_carries_the_declared_model_to_the_owner,
+    );
+}
 
 #[test]
 fn routed_artifact_put_preserves_disabled_cycle_write_sidecars() {
@@ -1876,7 +1881,7 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
 
     let remote_runtime = owner_runtime(&bravo.home, &bravo.repo());
     let human = |title: &str| add_human_task(&remote_runtime, title);
-    let mut client = StdioClient::spawn(&fleet, FEDERATED_DECISIONS);
+    let mut client = StdioClient::spawn(&fleet, &federated_decisions());
     let bravo_selector = format!("{}/{ws_id}", bravo.machine_id);
 
     // 1. Host-only raise over federated MCP resolves acts.host_workspace on bravo.
@@ -2006,7 +2011,7 @@ fn decision_raise_rejects_mixed_owners_before_delivery() {
     let raise = |first: &str, second: &str| {
         raise("codex", update_option(second), json!({"task_id": first}))
     };
-    let mut client = StdioClient::spawn(&routed.fleet, FEDERATED_DECISIONS);
+    let mut client = StdioClient::spawn(&routed.fleet, &federated_decisions());
     // Same-owner raises over the same holders are delivered, so the mixed
     // refusals below cannot come from holder or act validation.
     client.call_ok("orbit_decision", raise(&remote_task, &remote_other));
