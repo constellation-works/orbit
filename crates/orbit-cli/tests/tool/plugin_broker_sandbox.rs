@@ -973,8 +973,12 @@ for line in sys.stdin:
                 while not os.path.exists(go_file) and time.monotonic() < deadline:
                     time.sleep(0.01)
                 reply = call_route('orbit.run_binding.recheck', {'invocation_id': captured})
-                with open(post_file, 'w') as fh:
+                tmp_file = f"{post_file}.{os.getpid()}.tmp"
+                with open(tmp_file, 'w') as fh:
                     json.dump(reply, fh)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_file, post_file)
             threading.Thread(target=probe_after_end, daemon=True).start()
             out = {'deferred': True}
         else:
