@@ -20,14 +20,17 @@ pub(super) enum PublicationMode {
     Explicit { allow_base_only_merge: bool },
 }
 
-/// How an unsuccessful remote-branch read is classified.
+/// How a nonzero exit status from a remote-branch read is classified.
+/// Process-launch and deadline errors occur before Git returns an exit status,
+/// so they propagate from the runner in either mode.
 #[derive(Clone, Copy)]
 pub(super) enum RemoteReadFailure {
-    /// Every failed read refuses the source repair, as any failed observation does.
+    /// Any nonzero exit status refuses the source repair, including the
+    /// absent-branch status.
     Refusal,
-    /// A verdict-bound read: a remote Git could not reach, authenticate with or
-    /// read is not an answer about the candidate, so it is an operational error.
-    /// An absent branch still refuses.
+    /// A verdict-bound read: a nonzero exit other than the absent-branch
+    /// status is an operational error because it is not an answer about the
+    /// candidate. The absent-branch status still refuses.
     Operational,
 }
 
@@ -534,11 +537,13 @@ pub(super) fn read_git_observation(
 }
 
 /// [`read_git_observation`] of the remote's `refs/heads/<branch>` through
-/// `git ls-remote --exit-code`. A remote that answers that the branch is
-/// absent (exit 2) refuses in either mode. A remote Git could not reach,
-/// authenticate with or read is an operational failure under
-/// [`RemoteReadFailure::Operational`] and a refusal under
-/// [`RemoteReadFailure::Refusal`].
+/// `git ls-remote --exit-code`. Nonzero Git exit statuses are classified by
+/// `failure`: exit 2, which means the branch is absent, refuses in either
+/// mode; other nonzero statuses are operational errors in
+/// [`RemoteReadFailure::Operational`] and refusals in
+/// [`RemoteReadFailure::Refusal`]. Process-launch errors (reported as
+/// `Execution`) and deadline errors (reported as `ProcessTimeout`) occur
+/// before an exit status is available and propagate in either mode.
 pub(super) fn read_remote_branch_head(
     repo: &std::path::Path,
     branch: &str,
