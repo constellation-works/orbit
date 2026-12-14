@@ -83,9 +83,14 @@ pub(super) fn bind_source_publication_with(
                 )
                 .unwrap_or(false)
             });
+    let remote_read_failure = if observational {
+        observation::RemoteReadFailure::Operational
+    } else {
+        observation::RemoteReadFailure::Refusal
+    };
     let read_remote_head = || -> Result<Option<String>, OrbitError> {
         Ok(
-            observation::read_remote_branch_head(repo, branch, observational)?
+            observation::read_remote_branch_head(repo, branch, remote_read_failure)?
                 .split_whitespace()
                 .next()
                 .map(str::to_string),

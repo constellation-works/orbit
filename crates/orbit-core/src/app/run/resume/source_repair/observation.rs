@@ -20,6 +20,17 @@ pub(super) enum PublicationMode {
     Explicit { allow_base_only_merge: bool },
 }
 
+/// How an unsuccessful remote-branch read is classified.
+#[derive(Clone, Copy)]
+pub(super) enum RemoteReadFailure {
+    /// Every failed read refuses the source repair, as any failed observation does.
+    Refusal,
+    /// A verdict-bound read: a remote Git could not reach, authenticate with or
+    /// read is not an answer about the candidate, so it is an operational error.
+    /// An absent branch still refuses.
+    Operational,
+}
+
 impl crate::app::run::TaskPort<'_> {
     /// The task's newest `task_pr_pipeline` run when it is `Held`.
     pub(in crate::app::run::resume::source_repair) fn newest_held_delivery_run(
@@ -524,19 +535,22 @@ pub(super) fn read_git_observation(
 
 /// [`read_git_observation`] of the remote's `refs/heads/<branch>` through
 /// `git ls-remote --exit-code`. A remote that answers that the branch is
-/// absent (exit 2) refuses as any failed observation does. A remote Git could
-/// not reach, authenticate with or read is not an answer, so a verdict-bound
-/// `observational` read returns it as an operational failure instead.
+/// absent (exit 2) refuses in either mode. A remote Git could not reach,
+/// authenticate with or read is an operational failure under
+/// [`RemoteReadFailure::Operational`] and a refusal under
+/// [`RemoteReadFailure::Refusal`].
 pub(super) fn read_remote_branch_head(
     repo: &std::path::Path,
     branch: &str,
-    observational: bool,
+    failure: RemoteReadFailure,
 ) -> Result<String, OrbitError> {
     let reference = format!("refs/heads/{branch}");
     let output = run_git_observation(repo, &["ls-remote", "--exit-code", "origin", &reference])?;
     if !output.success {
         return Err(
-            if observational && output.code != Some(LS_REMOTE_NO_MATCH) {
+            if matches!(failure, RemoteReadFailure::Operational)
+                && output.code != Some(LS_REMOTE_NO_MATCH)
+            {
                 OrbitError::Execution(format!(
                     "`git ls-remote origin {reference}` could not read the remote: {}",
                     output.stderr.trim()
