@@ -29,6 +29,12 @@ pub const TOOL_INPUT_TRANSPORT_WRAPPER_KEYS: &[&str] = &[
 /// not an identity key; operations that used to accept it refuse it.
 pub const TOOL_INPUT_IDENTITY_KEYS: &[&str] = &["model"];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlankEntries {
+    Refuse,
+    Keep,
+}
+
 /// Refuse unknown top-level tool-argument keys with corrective guidance.
 ///
 /// Transport wrappers in [`TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`] are ignored.
@@ -327,12 +333,32 @@ pub fn optional_string_list_alias(
     input: &Value,
     keys: &[&str],
 ) -> Result<Option<Vec<String>>, OrbitError> {
+    string_list_alias(input, keys, BlankEntries::Refuse)
+}
+
+/// Like [`optional_string_list_alias`], but a blank scalar or entry is kept as an empty string
+/// rather than refused, so the caller's own validation can name the accepted forms.
+pub fn optional_string_list_alias_keeping_blank(
+    input: &Value,
+    keys: &[&str],
+) -> Result<Option<Vec<String>>, OrbitError> {
+    string_list_alias(input, keys, BlankEntries::Keep)
+}
+
+fn string_list_alias(
+    input: &Value,
+    keys: &[&str],
+    blank: BlankEntries,
+) -> Result<Option<Vec<String>>, OrbitError> {
     for key in keys {
         if let Some(value) = input.get(*key) {
             return match value {
                 Value::String(raw) => {
                     let trimmed = raw.trim();
                     if trimmed.is_empty() {
+                        if blank == BlankEntries::Keep {
+                            return Ok(Some(vec![String::new()]));
+                        }
                         Err(OrbitError::InvalidInput(format!(
                             "`{key}` must not be empty"
                         )))
@@ -354,7 +380,7 @@ pub fn optional_string_list_alias(
                             OrbitError::InvalidInput(format!("`{key}` entries must be strings"))
                         })?;
                         let trimmed = raw.trim();
-                        if trimmed.is_empty() {
+                        if trimmed.is_empty() && blank == BlankEntries::Refuse {
                             return Err(OrbitError::InvalidInput(format!(
                                 "`{key}` entries must not be empty"
                             )));
