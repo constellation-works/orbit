@@ -1511,7 +1511,7 @@ A hold whose every requirement is `codeql` or a `linux` `host_sandbox_test`
 is fulfilled by a Linux owner whose host can create Bubblewrap namespaces
 (`review_evidence_fulfilment_pipeline`, one run at a time). The tick stands
 down on another platform, a follower or worker, or a host without namespaces.
-The run first admits every command against its kind's allowlist:
+For a current hold, the run admits every command against its kind's allowlist, once the path and ownership guards pass (order below):
 
 - `codeql`: only `scripts/codeql-rust-local.sh` with its own options and one
   query selector;
