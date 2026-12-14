@@ -18,7 +18,7 @@ use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, DECISION_APPLIED_EVENT, DecisionAct, DecisionActApply,
     DecisionActRow, DecisionActState, DecisionApplied, DecisionGate, DecisionRequest,
-    TaskHistoryEntry, TaskStatus, TaskWriteSurface,
+    DecisionRequestState, TaskHistoryEntry, TaskStatus, TaskWriteSurface,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::cell::Cell;
@@ -76,9 +76,10 @@ impl Drop for OperatorPressGuard {
 
 /// What an act answer's admission reads before the holder's write lock is
 /// taken, because it asks the remote and the forge: each backlog return the
-/// task's delivery now refuses. `None` when the answer is not one an act
-/// request can take or its approver is refused (the admission under the lock
-/// reports that first), so no caller reaches the forge for it.
+/// task's delivery now refuses. Empty when the request is not open (the
+/// admission under the lock refuses it as it reads there), when it is not an
+/// act request, or when its approver or answer is refused (the admission
+/// reports that first), so no caller reaches the forge or the held run for it.
 ///
 /// A task that changes between this read and the lock moves the act's task
 /// binding, which the admission re-reads; the call itself re-checks the
@@ -89,7 +90,7 @@ pub(super) fn preflight_backlog_returns(
     answer_id: &str,
     actor_label: &str,
 ) -> Result<Vec<String>, OrbitError> {
-    if request.gate != DecisionGate::ActRequest {
+    if request.state != DecisionRequestState::Open || request.gate != DecisionGate::ActRequest {
         return Ok(Vec::new());
     }
     if !matches!(actor_label, ACT_COUNCIL_ACTOR | ACT_ALLOW_ACTOR)

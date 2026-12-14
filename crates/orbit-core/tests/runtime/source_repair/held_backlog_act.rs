@@ -279,32 +279,9 @@ fn forge_calls(log: &std::path::Path) -> usize {
     std::fs::read_to_string(log).map_or(0, |calls| calls.lines().count())
 }
 
-/// A store that cannot be read while the approval is admitted is not a
-/// change to what the acts read: the answer returns that error, not a
-/// superseded request, and nothing is applied or recorded.
-fn a_transient_store_error_at_the_approval_is_not_a_superseded_request() {
-    let (mut f, _) = escalated_handoff_fixture(None, None);
-    f.add_human_crew();
-    let other = unrelated_task(&f, "Unrelated");
-    let raised = raise(&f, vec![reject_other(&other), backlog_return(&f)]).unwrap();
-    let request_id = raised["id"].as_str().unwrap().to_string();
-
-    let set_state = |state: &str| {
-        f.runtime
-            .stored()
-            .sqlite_store()
-            .unwrap()
-            .connection()
-            .lock()
-            .unwrap()
-            .execute(
-                "UPDATE job_run_states SET pipeline_state_json = ?1 WHERE run_id = ?2",
-                rusqlite::params![state, f.source.run_id],
-            )
-            .unwrap();
-    };
-    let intact: String = f
-        .runtime
+/// The held run's stored pipeline state, so a test can corrupt and restore it.
+fn pipeline_state(f: &Fixture) -> String {
+    f.runtime
         .stored()
         .sqlite_store()
         .unwrap()
@@ -316,10 +293,38 @@ fn a_transient_store_error_at_the_approval_is_not_a_superseded_request() {
             rusqlite::params![f.source.run_id],
             |row| row.get(0),
         )
+        .unwrap()
+}
+
+fn set_pipeline_state(f: &Fixture, state: &str) {
+    f.runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .connection()
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE job_run_states SET pipeline_state_json = ?1 WHERE run_id = ?2",
+            rusqlite::params![state, f.source.run_id],
+        )
         .unwrap();
-    set_state("{not json");
+}
+
+/// A store that cannot be read while the approval is admitted is not a
+/// change to what the acts read: the answer returns that error, not a
+/// superseded request, and nothing is applied or recorded.
+fn a_transient_store_error_at_the_approval_is_not_a_superseded_request() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    f.add_human_crew();
+    let other = unrelated_task(&f, "Unrelated");
+    let raised = raise(&f, vec![reject_other(&other), backlog_return(&f)]).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+
+    let intact = pipeline_state(&f);
+    set_pipeline_state(&f, "{not json");
     let error = approve(&f, &request_id).unwrap_err();
-    set_state(&intact);
+    set_pipeline_state(&f, &intact);
 
     assert!(
         !matches!(error, OrbitError::DecisionRefused { .. }),
@@ -448,6 +453,54 @@ fn a_held_target_short_circuits_the_approval_without_reading_the_forge() {
     assert_eq!(forge_calls(&log), 0, "the candidate was not authenticated");
 }
 
+fn assert_answered_refusal(error: &OrbitError) {
+    let OrbitError::DecisionRefused { code, message } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(*code, DecisionRefusalCode::RequestSuperseded, "{message}");
+    assert!(message.contains("was already answered by"), "{message}");
+}
+
+/// Re-answering a request that is already answered is refused as answered
+/// before the delivery is read. Its backlog return is judged only while the
+/// request is open, so neither the forge is asked nor a store error in the
+/// held run surfaces in place of the refusal.
+fn re_answering_an_answered_backlog_return_is_refused_without_reading_the_delivery() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    f.add_human_crew();
+    let raised = raise(&f, vec![backlog_return(&f)]).unwrap();
+    let request_id = raised["id"].as_str().unwrap().to_string();
+    let first = approve(&f, &request_id).unwrap();
+    assert_eq!(first.state, DecisionRequestState::Answered);
+    assert_eq!(status(&f), TaskStatus::Backlog);
+
+    // Blocked again, the task is one whose backlog return the delivery judges.
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.update",
+        json!({"id": f.task, "status": "blocked"}),
+    )
+    .unwrap();
+    let log = forge_script(&f, "exit 1");
+    let error = approve(&f, &request_id).unwrap_err();
+    assert_answered_refusal(&error);
+    assert_eq!(forge_calls(&log), 0, "the delivery was not read");
+
+    let intact = pipeline_state(&f);
+    set_pipeline_state(&f, "{not json");
+    let error = approve(&f, &request_id).unwrap_err();
+    set_pipeline_state(&f, &intact);
+    assert_answered_refusal(&error);
+    assert_eq!(forge_calls(&log), 0, "the delivery was not read");
+
+    assert_eq!(status(&f), TaskStatus::Blocked);
+    assert_eq!(
+        recorded(&f, "published_owner_requeued"),
+        1,
+        "the re-answer applied nothing"
+    );
+}
+
 /// A refusal at the call itself, after the backlog return applied on its
 /// kept candidate, ends the answer as before: the failed row carries the
 /// refusal, later acts are not run, and nothing is substituted for the
@@ -529,5 +582,6 @@ crate::scenario_table!(
     unreadable_required_checks_at_the_approval_are_not_a_superseded_request,
     an_unreachable_remote_at_the_approval_is_not_a_superseded_request,
     a_held_target_short_circuits_the_approval_without_reading_the_forge,
+    re_answering_an_answered_backlog_return_is_refused_without_reading_the_delivery,
     a_refusal_at_the_call_keeps_the_unresolved_state_and_substitutes_nothing
 );
