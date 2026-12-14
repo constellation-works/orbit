@@ -1690,6 +1690,51 @@ fn stale_owner_base_attention_ignores_later_remote_sync_runs() {
 }
 
 #[test]
+fn stale_owner_base_attention_clears_same_host_beyond_other_host_page() {
+    let fx = StaleBaseFx::new();
+    let held = fx.hold("agent-main", 0);
+    let (mut db, ws) = (
+        open_db(&fx.runtime),
+        fx.runtime.base().workspace_id().unwrap(),
+    );
+    let local = json!({"machine_id": ATTENTION_HOST}).to_string();
+    let remote = json!({"machine_id": "host-remote"}).to_string();
+    db.execute(
+        "UPDATE job_runs SET executed_on_json = ?1 WHERE workspace_id = ?2 AND run_id = ?3",
+        rusqlite::params![local, ws, held],
+    )
+    .unwrap();
+    let tx = db.transaction().unwrap();
+    for i in 0..65 {
+        let id = format!("other-host-{i:03}");
+        let ts = fx.at(20 + i).to_rfc3339();
+        raw_run(
+            &tx,
+            &ws,
+            (&id, "task_local_pipeline", "success"),
+            &ts,
+            &sync_in("agent-main", "local").to_string(),
+        );
+        raw_step(&tx, &ws, &id, (0, "worktree_setup", "success"), &ts, None);
+        tx.execute(
+            "UPDATE job_runs SET executed_on_json = ?1 WHERE workspace_id = ?2 AND run_id = ?3",
+            rusqlite::params![remote, ws, id],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    fx.assert_hold("agent-main", "other hosts cannot clear the hold");
+
+    let success = fx.ok("agent-main", 10);
+    db.execute(
+        "UPDATE job_runs SET executed_on_json = ?1 WHERE workspace_id = ?2 AND run_id = ?3",
+        rusqlite::params![local, ws, success],
+    )
+    .unwrap();
+    fx.assert_cleared("same-host success behind other hosts clears the hold");
+}
+
+#[test]
 fn stale_owner_base_attention_bounds_queries_across_historical_runs() {
     let fx = StaleBaseFx::new();
     insert_historical_setup_runs(&fx.runtime, fx.now - Duration::hours(2), 240);
