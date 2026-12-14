@@ -1,0 +1,232 @@
+//! `exclude_tag` on the shared search: exact and namespace drops, composition
+//! with `tag`, invalid input, friction listings and decision-only searches.
+
+use orbit_common::OrbitError;
+use orbit_core::app::search::{GlobalSearchKind, GlobalSearchParams};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
+use orbit_core::runtime::Run;
+use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
+use orbit_store::contract::FrictionAddParams;
+use tempfile::TempDir;
+
+const TERM: &str = "quasarbeacon";
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_string()).collect()
+}
+
+fn runtime(root: &TempDir) -> Run {
+    orbit_core::composition::from_roots(
+        &root.path().join("global"),
+        &root.path().join("repo/.orbit"),
+    )
+    .unwrap()
+}
+
+/// One task per tag set, all sharing [`TERM`] in the title.
+fn add_tasks(runtime: &Run, tag_sets: &[&[&str]]) {
+    for (index, tags) in tag_sets.iter().enumerate() {
+        task::add_task(
+            runtime,
+            TaskAddParams {
+                title: format!("{TERM} task {index}"),
+                description: "Exclude-tag fixture".into(),
+                tags: strings(tags),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+}
+
+fn search(
+    runtime: &Run,
+    kind: GlobalSearchKind,
+    tags: &[&str],
+    exclude_tags: &[&str],
+) -> Result<Vec<String>, OrbitError> {
+    let response = orbit_core::app::search::global_search(
+        runtime,
+        GlobalSearchParams {
+            query: Some(TERM.into()),
+            kind,
+            limit: 50,
+            tags: strings(tags),
+            exclude_tags: strings(exclude_tags),
+            ..Default::default()
+        },
+    )?;
+    let mut titles: Vec<String> = response
+        .results
+        .into_iter()
+        .filter_map(|hit| hit.title)
+        .map(|title| title.trim_start_matches("[auto-task] ").to_string())
+        .collect();
+    titles.sort();
+    Ok(titles)
+}
+
+fn titles(indexes: &[usize]) -> Vec<String> {
+    indexes
+        .iter()
+        .map(|index| format!("{TERM} task {index}"))
+        .collect()
+}
+
+#[test]
+fn exclude_tag_drops_namespaces_and_exact_tags_case_insensitively() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime(&root);
+    // 0 untagged, 1 auto-task namespace, 2 exactly `design`, 3 `design-sync`.
+    add_tasks(
+        &runtime,
+        &[
+            &[],
+            &["auto-task:design-sync"],
+            &["Design"],
+            &["design-sync"],
+        ],
+    );
+    let task = GlobalSearchKind::Task;
+
+    assert_eq!(
+        search(&runtime, task, &[], &[]).unwrap(),
+        titles(&[0, 1, 2, 3])
+    );
+    assert_eq!(
+        search(&runtime, task, &[], &["AUTO-TASK:*"]).unwrap(),
+        titles(&[0, 2, 3]),
+        "a namespace entry drops its tags and keeps the untagged task"
+    );
+    assert_eq!(
+        search(&runtime, task, &[], &["design"]).unwrap(),
+        titles(&[0, 1, 3]),
+        "an exact entry drops only that tag, whatever its case, not `design-sync`"
+    );
+    assert_eq!(
+        search(
+            &runtime,
+            GlobalSearchKind::All,
+            &[],
+            &["auto-task:*", "design"]
+        )
+        .unwrap(),
+        titles(&[0, 3]),
+        "entries combine, and `all` applies them to tasks"
+    );
+}
+
+#[test]
+fn exclude_tag_composes_with_tag_and_refuses_contradictions() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime(&root);
+    // 0 relevant, 1 relevant + noisy, 2 noisy only.
+    add_tasks(
+        &runtime,
+        &[&["relevant"], &["relevant", "noisy"], &["noisy"]],
+    );
+    let task = GlobalSearchKind::Task;
+
+    assert_eq!(
+        search(&runtime, task, &["relevant"], &["noisy"]).unwrap(),
+        titles(&[0]),
+        "a hit carries every `tag` and none of `exclude_tag`"
+    );
+    for (tags, exclude, shown) in [
+        (&["Relevant"][..], &["relevant"][..], "relevant"),
+        (&["auto-task:x"][..], &["auto-task:*"][..], "auto-task:x"),
+    ] {
+        let error = search(&runtime, task, tags, exclude).unwrap_err();
+        assert!(
+            matches!(&error, OrbitError::InvalidInput(message)
+                if message.contains(shown) && message.contains("`exclude_tag`")),
+            "a tag required and dropped at once is invalid input: {error}"
+        );
+    }
+}
+
+#[test]
+fn exclude_tag_refuses_invalid_entries_naming_the_accepted_forms() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime(&root);
+    add_tasks(&runtime, &[&[]]);
+    for entry in ["*", "", "  ", "auto-task*", "*:*", ":*", "a*b", "a:*:*"] {
+        let error = search(&runtime, GlobalSearchKind::Task, &[], &[entry]).unwrap_err();
+        assert!(
+            matches!(&error, OrbitError::InvalidInput(message)
+                if message.contains("exact tag such as `design`")
+                    && message.contains("namespace such as `auto-task:*`")),
+            "entry {entry:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn friction_listing_honors_exclude_tag_and_decision_search_is_unaffected() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime(&root);
+    let store = FrictionStore::open(
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        orbit_core::runtime::data_root(runtime.base()).join("frictions"),
+    )
+    .unwrap();
+    let tag_sets: [&[&str]; 3] = [&[], &["Docs"], &["tooling"]];
+    for (index, tags) in tag_sets.iter().enumerate() {
+        store
+            .add(FrictionAddParams {
+                actor: None,
+                model: "codex".into(),
+                title: Some(format!("{TERM} task {index}")),
+                body: format!("Friction body {index}"),
+                tags: strings(tags),
+                status: orbit_types::record::FrictionStatus::Open,
+                during_task: None,
+                applicable_workspace_ids: Vec::new(),
+                created_at: chrono::DateTime::from_timestamp(1_800_000_000 + index as i64, 0)
+                    .unwrap(),
+            })
+            .unwrap();
+    }
+    let friction = GlobalSearchKind::Friction;
+    assert_eq!(
+        search(&runtime, friction, &[], &["DOCS"]).unwrap(),
+        titles(&[0, 2])
+    );
+    assert_eq!(
+        search(&runtime, friction, &[], &["auto-task:*"]).unwrap(),
+        titles(&[0, 1, 2]),
+        "a namespace no record carries drops nothing"
+    );
+    assert!(
+        search(&runtime, friction, &["tooling"], &["tooling"]).is_err(),
+        "a contradiction is refused for frictions too"
+    );
+    // A tag-less listing: no query, every friction the filters admit.
+    let listing = orbit_core::app::search::global_search(
+        &runtime,
+        GlobalSearchParams {
+            kind: friction,
+            exclude_tags: strings(&["tooling"]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(listing.results.len(), 2, "listing drops the tooling record");
+
+    // Decision requests carry no tags: the filter neither skips the branch
+    // nor errors.
+    let decisions = orbit_core::app::search::global_search(
+        &runtime,
+        GlobalSearchParams {
+            query: Some(TERM.into()),
+            kind: GlobalSearchKind::Decision,
+            exclude_tags: strings(&["auto-task:*"]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(decisions.skipped_kinds.is_empty(), "{:?}", decisions.notes);
+    assert!(decisions.results.is_empty());
+}

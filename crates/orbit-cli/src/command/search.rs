@@ -55,6 +55,7 @@ impl FromArgMatches for SearchCommand {
                 "kind",
                 "limit",
                 "tag",
+                "exclude_tag",
                 "all",
                 "status",
                 "scope",

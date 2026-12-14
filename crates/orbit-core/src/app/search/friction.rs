@@ -1,8 +1,9 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::FrictionListFilter;
 
-use super::filter::SearchStatusFilters;
-use super::{GlobalSearchHit, GlobalSearchParams};
+use super::GlobalSearchHit;
+use super::candidate::BranchContext;
+use super::filter::ExcludeTags;
 use crate::runtime::Stored;
 
 /// Friction hits the filters admit, and whether more matched than
@@ -13,13 +14,17 @@ use crate::runtime::Stored;
 /// tag filtering may need more pages, but never retains the whole corpus.
 pub(super) fn friction_branch(
     rt: &Stored,
-    params: &GlobalSearchParams,
-    status_filters: &SearchStatusFilters,
-    query: Option<&str>,
-    tag_filter: &[String],
-    limit: usize,
+    ctx: BranchContext<'_>,
     scope: Option<(&crate::unit::friction::ReadScope, usize)>,
 ) -> Result<(Vec<GlobalSearchHit>, bool), OrbitError> {
+    let BranchContext {
+        params,
+        status_filters,
+        query,
+        tag_filter,
+        exclusion,
+        limit,
+    } = ctx;
     let listing = params.is_friction_listing();
     let status = status_filters
         .friction
@@ -32,7 +37,7 @@ pub(super) fn friction_branch(
     };
     if let Some((scope, offset)) = scope {
         filter.offset = offset;
-        return shared_hits(rt, scope, filter, tag_filter, listing, limit);
+        return shared_hits(rt, scope, filter, tag_filter, exclusion, listing, limit);
     }
     let store = crate::runtime::stored::friction::store_for(rt)?;
     let mut hits = Vec::new();
@@ -52,7 +57,8 @@ pub(super) fn friction_branch(
                     .tags
                     .iter()
                     .any(|candidate| candidate.eq_ignore_ascii_case(needle))
-            }) {
+            }) || exclusion.excludes(&stored.record.tags)
+            {
                 continue;
             }
             if hits.len() == limit {
@@ -110,6 +116,7 @@ fn shared_hits(
     scope: &crate::unit::friction::ReadScope,
     page: FrictionListFilter,
     tags: &[String],
+    exclusion: &ExcludeTags,
     listing: bool,
     limit: usize,
 ) -> Result<(Vec<GlobalSearchHit>, bool), OrbitError> {
@@ -121,6 +128,8 @@ fn shared_hits(
             page,
             applicable_workspace_id: scope.applies_to.clone(),
             tags: tags.to_vec(),
+            exclude_tags: exclusion.exact().to_vec(),
+            exclude_tag_namespaces: exclusion.namespaces().to_vec(),
         },
     )?;
     let truncated = rows.len() > limit;

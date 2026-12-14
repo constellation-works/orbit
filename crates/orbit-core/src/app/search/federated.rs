@@ -207,6 +207,7 @@ pub(super) fn ensure_federated_scope_supported(
                 .to_string(),
         ));
     }
+    params.exclusion()?;
     Ok(())
 }
 

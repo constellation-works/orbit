@@ -1,3 +1,4 @@
+use orbit_common::OrbitError;
 use serde::Serialize;
 use std::str::FromStr;
 
@@ -61,6 +62,10 @@ pub struct GlobalSearchParams {
     /// AND-filter by tag. Repeat for multi-tag AND semantics. Applies to
     /// task and friction (and `all`); decision requests carry no tags.
     pub tags: Vec<String>,
+    /// Drop hits carrying any of these tags. An entry ending in `:*` drops
+    /// every tag in that namespace. Composes with `tags`; applies where
+    /// `tags` applies.
+    pub exclude_tags: Vec<String>,
     /// Include normally-hidden statuses for the queried kind(s). Mutually
     /// overridden by `status`.
     pub all: bool,
@@ -76,6 +81,12 @@ pub struct GlobalSearchParams {
 }
 
 impl GlobalSearchParams {
+    /// The validated `exclude_tags`, refused when an entry is malformed or
+    /// repeats a required tag.
+    pub(super) fn exclusion(&self) -> Result<super::filter::ExcludeTags, OrbitError> {
+        super::filter::ExcludeTags::parse(&self.tags, &self.exclude_tags)
+    }
+
     /// The requested limit, capped at `MAX_LIMIT`. Zero means unset: a
     /// friction listing then returns up to the cap, any other search
     /// `DEFAULT_LIMIT`.

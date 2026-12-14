@@ -89,6 +89,24 @@ pub(super) fn build_predicate(workspaces: &[&str], read: &FrictionReadFilter) ->
         ));
     }
 
+    for tag in &read.exclude_tags {
+        let index = bind(&mut params, SqlValue::Text(tag.clone()));
+        clauses.push(format!(
+            "NOT EXISTS (SELECT 1 FROM friction_record_tags t
+             WHERE t.workspace_id = r.workspace_id AND t.friction_id = r.friction_id
+               AND lower(t.tag) = ?{index})"
+        ));
+    }
+    for prefix in &read.exclude_tag_namespaces {
+        let width = prefix.chars().count();
+        let index = bind(&mut params, SqlValue::Text(prefix.clone()));
+        clauses.push(format!(
+            "NOT EXISTS (SELECT 1 FROM friction_record_tags t
+             WHERE t.workspace_id = r.workspace_id AND t.friction_id = r.friction_id
+               AND substr(lower(t.tag), 1, {width}) = ?{index})"
+        ));
+    }
+
     if let Some(model) = &filter.model {
         let index = bind(&mut params, SqlValue::Text(model.clone()));
         clauses.push(format!("r.model = ?{index}"));

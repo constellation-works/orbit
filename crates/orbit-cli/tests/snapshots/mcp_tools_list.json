@@ -308,6 +308,13 @@
           "description": "AND-filter by tag.",
           "minItems": 1
         },
+        "exclude_tag": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Drop hits carrying any listed tag; `ns:*` drops a namespace."
+        },
         "all": {
           "type": "boolean",
           "description": "Include all statuses."

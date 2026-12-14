@@ -126,6 +126,8 @@ pub(super) fn workspace_search(
         .filter(|tag| !tag.is_empty())
         .collect();
 
+    let exclusion = params.exclusion()?;
+
     let listing = params.is_friction_listing();
     if query_owned.is_none() && !has_path && tag_filter.is_empty() && !listing {
         let message = if params.kind == super::GlobalSearchKind::Friction {
@@ -143,6 +145,7 @@ pub(super) fn workspace_search(
         status_filters: &status_filters,
         query: query_owned.as_deref(),
         tag_filter: &tag_filter,
+        exclusion: &exclusion,
         limit,
     };
 
@@ -158,15 +161,8 @@ pub(super) fn workspace_search(
             );
             skipped_kinds.push("friction".to_string());
         } else {
-            let (hits, truncated) = super::friction::friction_branch(
-                rt.stored(),
-                &params,
-                &status_filters,
-                query_owned.as_deref(),
-                &tag_filter,
-                limit,
-                scope,
-            )?;
+            let (hits, truncated) =
+                super::friction::friction_branch(rt.stored(), branch_context, scope)?;
             notes.extend(scope.and_then(|(scope, _)| scope.coverage_note()));
             if listing && truncated {
                 notes.push(format!(

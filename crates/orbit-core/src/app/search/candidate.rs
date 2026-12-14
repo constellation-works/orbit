@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use super::convert::lexical_task_hit;
-use super::filter::{SearchStatusFilters, resolve_task_statuses, task_has_all_tags};
+use super::filter::{ExcludeTags, SearchStatusFilters, resolve_task_statuses, task_has_all_tags};
 use super::{GlobalSearchHit, GlobalSearchParams};
 use crate::app::task;
 use crate::app::task::TaskListFilter;
@@ -22,6 +22,7 @@ pub(super) struct BranchContext<'a> {
     pub(super) status_filters: &'a SearchStatusFilters,
     pub(super) query: Option<&'a str>,
     pub(super) tag_filter: &'a [String],
+    pub(super) exclusion: &'a ExcludeTags,
     pub(super) limit: usize,
 }
 
@@ -44,6 +45,7 @@ fn task_branch_in_section(
         status_filters,
         query,
         tag_filter,
+        exclusion,
         limit,
     } = ctx;
     let statuses = resolve_task_statuses(params, status_filters);
@@ -51,6 +53,7 @@ fn task_branch_in_section(
     let accepts = |task: &orbit_types::task::Task| {
         statuses.contains(&task.status)
             && (tag_filter.is_empty() || task_has_all_tags(task, tag_filter))
+            && !exclusion.excludes(&task.tags)
             && path.is_none_or(|path| task_selectors_contain_path(&task.context_files, path))
     };
 

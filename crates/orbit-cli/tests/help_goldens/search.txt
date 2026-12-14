@@ -28,6 +28,11 @@ Options:
       --tag <TAGS>
           Filter by tag (AND semantics). Applies to task and friction results; decision requests carry no tags
 
+      --exclude-tag <TAGS>
+          Drop results carrying any of these tags
+          
+          An entry ending in :* drops every tag in that namespace, e.g. auto-task:*. Matching ignores case. Composes with --tag; a tag in both is refused. Applies to task and friction results; decision requests carry no tags
+
       --all
           Include every status for the queried kind
           
