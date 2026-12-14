@@ -96,39 +96,23 @@ pub(crate) fn federated_aggregate_client(
     authority: McpSessionAuthority,
     env: &Env,
 ) -> Result<federated::FederatedMcpHost, OrbitError> {
-    let remotes = federated::load_destinations(&global_root)?;
     let identity = orbit_mcp::mcp_server_identity(&global_root, None, authority, env)?;
-    let destinations = federated::federated_membership(
-        identity.process_machine_id.clone(),
-        identity.process_machine_name.clone(),
-        remotes,
-    );
-    let global_root_for_fanout = global_root.clone();
     let local_machine = Arc::new(ServerMcpHost::new(
-        global_root,
+        global_root.clone(),
         identity.process_machine_id.clone(),
         identity.process_machine_name.clone(),
         env,
     ));
-    let probe = federated::CompositeDestinationProbe::new(
-        Arc::new(federated::InProcessDestinationProbe::new(
-            local_machine,
-            identity.session_context.clone(),
-        )),
-        Arc::new(federated::SshDestinationProbe::new(
-            env,
-            identity.process_machine_id.clone(),
-            federated::DEFAULT_PROBE_TIMEOUT,
-            federated::DEFAULT_ROUTED_DELIVERY_TIMEOUT,
-            None,
-            authority,
-        )),
-    );
-    Ok(
-        federated::FederatedMcpHost::new(destinations, Arc::new(probe)).with_attention_fanout(
-            federated::AttentionFanout::from_global_root(&global_root_for_fanout),
-        ),
+    orbit_cmd::hosts::federated_attention_client(
+        &global_root,
+        env,
+        local_machine,
+        (&identity.process_machine_id, &identity.process_machine_name),
+        identity.session_context,
+        authority,
+        None,
     )
+    .map(|(client, _)| client)
 }
 
 /// Serve the federated mux: the accepting machine plus operator-configured
@@ -147,7 +131,6 @@ pub(in crate::command::mcp) fn serve_mcp_federated_stdio(
     worker_invocation: Option<WorkerInvocation>,
     env: &Env,
 ) -> Result<orbit_mcp::StdioExit, OrbitError> {
-    let remotes = federated::load_destinations(&global_root)?;
     // The mux is a client to each remote, and identifies itself with the same
     // audit label the v1 proxy forwards. `authority` is one statement serving
     // two roles: the local host stamps it on the sessions it answers directly,
@@ -170,11 +153,6 @@ pub(in crate::command::mcp) fn serve_mcp_federated_stdio(
             .effective_capabilities
             .remove(&orbit_types::tool::McpCapability::Operator);
     }
-    let destinations = federated::federated_membership(
-        identity.process_machine_id.clone(),
-        identity.process_machine_name.clone(),
-        remotes,
-    );
     let global_root_for_bridge = global_root.clone();
     let local_machine = Arc::new(ServerMcpHost::new(
         global_root,
@@ -182,37 +160,25 @@ pub(in crate::command::mcp) fn serve_mcp_federated_stdio(
         identity.process_machine_name.clone(),
         env,
     ));
-    // Two budgets, not one: the probe timeout bounds the round trips that
-    // decide where a call goes, while the routed `tools/call` is stamped
-    // separately at dispatch so a remote run that legitimately takes minutes
-    // is not cut short by the time spent classifying its route [ORB-11023].
-    let probe = federated::CompositeDestinationProbe::new(
-        Arc::new(federated::InProcessDestinationProbe::new(
-            local_machine,
-            identity.session_context.clone(),
-        )),
-        Arc::new(federated::SshDestinationProbe::new(
-            env,
-            identity.process_machine_id.clone(),
-            federated::DEFAULT_PROBE_TIMEOUT,
-            federated::DEFAULT_ROUTED_DELIVERY_TIMEOUT,
-            bound_orchestrator,
-            authority,
-        )),
-    );
+    let (client, _) = orbit_cmd::hosts::federated_attention_client(
+        &global_root_for_bridge,
+        env,
+        local_machine,
+        (&identity.process_machine_id, &identity.process_machine_name),
+        identity.session_context.clone(),
+        authority,
+        bound_orchestrator,
+    )?;
     // An id-only task call goes to the host its prefix names [ORB-14449].
     // The table is the same host file membership came from.
     let task_prefixes = orbit_registry::hosts::load_task_prefix_table(&global_root_for_bridge)?;
     let mirror_root = global_root_for_bridge.clone();
     let host: Arc<dyn McpHost> = Arc::new(
-        federated::FederatedMcpHost::new(destinations, Arc::new(probe))
+        client
             .with_task_prefix_routing(task_prefixes)
             .with_local_mirror_hint(Arc::new(move |task_id| {
                 orbit_cmd::hosts::local_mirror_workspace(&mirror_root, task_id)
-            }))
-            .with_attention_fanout(federated::AttentionFanout::from_global_root(
-                &global_root_for_bridge,
-            )),
+            })),
     );
     let host = with_claimed_owner_bridge(
         host,

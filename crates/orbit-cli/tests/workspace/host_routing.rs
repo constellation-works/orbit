@@ -290,6 +290,7 @@ fn comments_in(runtime: &Run, id: &str) -> Vec<String> {
 
 fn task_show_projections_match_the_owning_host() {
     let routed = Routed::new();
+
     let remote = routed.remote_task.as_str();
     let selector = routed.bravo_selector();
     task::update_task_with_identity(
@@ -854,6 +855,160 @@ fn a_shell_without_a_capability_reads_no_attention_through_a_selector() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// All three attention surfaces retain rows and coverage across live and failed peers.
+#[test]
+fn attention_clients_cover_live_and_unavailable_hosts() {
+    if crate::isolated_test::run_in_child(
+        "host_routing::attention_clients_cover_live_and_unavailable_hosts",
+    ) {
+        return;
+    }
+    let routed = Routed::new();
+    for (home, repo, title) in [
+        (
+            &routed.fleet.local.home,
+            &routed.fleet.local_repo,
+            "local attention fixture",
+        ),
+        (
+            &routed.bravo.home,
+            &routed.bravo.repo(),
+            "remote attention fixture",
+        ),
+    ] {
+        let output = routed
+            .fleet
+            .orbit_in(
+                home,
+                repo,
+                &[
+                    "notice", "post", "--kind", "warn", "--title", title, "--json",
+                ],
+            )
+            .env("ORBIT_OPERATOR", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let (code, message) = routed.refused_with(
+        &["attention", "--workspace", "ws_missing_candidate", "--json"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    assert!(
+        message.contains("ws_missing_candidate"),
+        "{code}: {message}"
+    );
+    let mut initial = StdioClient::spawn(
+        &routed.fleet,
+        &["mcp", "serve", "--mode", "federated", "--operator"],
+    );
+    initial.call_err(
+        "orbit_attention",
+        json!({"workspace": "ws_missing_candidate"}),
+    );
+    drop(initial);
+    let hosts_path = routed.fleet.local.home.join(".orbit/hosts.toml");
+    let mut hosts = fs::OpenOptions::new()
+        .append(true)
+        .open(hosts_path)
+        .unwrap();
+    writeln!(hosts, "\n[[hosts]]\nname = \"down\"").unwrap();
+    writeln!(hosts, "machine_id = \"hm_downhost000001\"").unwrap();
+    writeln!(hosts, "ssh = \"missing-host\"\ntask_prefix = \"DN\"").unwrap();
+    let output = routed
+        .fleet
+        .orbit_in(
+            &routed.fleet.local.home,
+            &routed.fleet.local_repo,
+            &["attention", "--all", "--json"],
+        )
+        .env("ORBIT_OPERATOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cli = parse(&output.stdout, &["attention", "--all", "--json"]);
+    let mut mcp = StdioClient::spawn(
+        &routed.fleet,
+        &["mcp", "serve", "--mode", "federated", "--operator"],
+    );
+    let server = mcp.call_ok("orbit_attention", json!({"all": true}));
+    let dashboard = crate::host_dashboard::Dashboard::start(&routed.fleet, true);
+    let http = crate::host_dashboard::ok(dashboard.get("/api/attention?workspace=all"));
+    for result in [&cli, &server, &http] {
+        let hosts = result["hosts"].as_array().unwrap();
+        for id in [&routed.fleet.local.machine_id, &routed.bravo.machine_id] {
+            assert!(
+                hosts
+                    .iter()
+                    .any(|host| host["machine_id"] == *id && host["reachability"] == "reachable"),
+                "{result}"
+            );
+        }
+        assert!(
+            hosts
+                .iter()
+                .any(|host| host["machine_id"] == "hm_downhost000001"
+                    && host["reachability"] != "reachable"),
+            "{result}"
+        );
+        assert!(
+            !result["degraded"].as_array().unwrap().is_empty(),
+            "{result}"
+        );
+        assert!(result["cursor"]["next"].as_str().is_some(), "{result}");
+        for title in ["local attention fixture", "remote attention fixture"] {
+            assert!(
+                result["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| { item["reason"] == title }),
+                "{result}"
+            );
+        }
+    }
+    for item in http["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "notice_open")
+    {
+        assert_eq!(item["next"]["writes"], false, "{item}");
+        assert_eq!(item["next"]["also"][0]["writes"], true, "{item}");
+    }
+    let cursor = cli["cursor"]["next"].as_str().unwrap();
+    let delta = routed
+        .fleet
+        .orbit_in(
+            &routed.fleet.local.home,
+            &routed.fleet.local_repo,
+            &["attention", "--all", "--since", cursor, "--json"],
+        )
+        .env("ORBIT_OPERATOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        delta.status.success(),
+        "{}",
+        String::from_utf8_lossy(&delta.stderr)
+    );
+    let delta = parse(&delta.stdout, &["attention", "--all", "--since"]);
+    assert!(delta["items"].as_array().unwrap().is_empty(), "{delta}");
+    let delta = mcp.call_ok(
+        "orbit_attention",
+        json!({"all": true, "since": server["cursor"]["next"]}),
+    );
+    assert!(delta["items"].as_array().unwrap().is_empty(), "{delta}");
 }
 
 fn a_write_through_a_mirror_selector_is_refused_by_that_hosts_sole_writer_rule() {
