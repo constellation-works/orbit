@@ -867,6 +867,7 @@ fn rebuild_resumed_condition_brief(
     let mut scratch = ResidentWakeObservation::default();
     super::would_wake::apply_condition_wakes(
         &attention.items,
+        attention.complete,
         previous_baseline.as_ref(),
         now,
         &mut scratch,

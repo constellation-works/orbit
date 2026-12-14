@@ -390,9 +390,14 @@ fn condition_brief_entry(key: &ResidentWakeItemKey, item: &AttentionItem) -> Val
 /// Insert up to [`MAX_CONDITION_WAKE_ITEMS`] held qualifying items (most severe
 /// first) into `observation` and return the changed condition items for the
 /// cycle brief (also capped at [`MAX_CONDITION_WAKE_ITEMS`] most severe, with
-/// total and omitted counts).
+/// total and omitted counts). An incomplete read (`complete` false: degraded,
+/// truncated, failed or missing a covered workspace) cannot show a condition
+/// cleared, so every condition the baseline recorded that the read did not
+/// return is carried forward unchanged; the next complete read then compares
+/// against the conditions the resident already saw.
 pub(super) fn apply_condition_wakes(
     items: &[AttentionItem],
+    complete: bool,
     baseline: Option<&ResidentWakeObservation>,
     now: DateTime<Utc>,
     observation: &mut ResidentWakeObservation,
@@ -420,6 +425,22 @@ pub(super) fn apply_condition_wakes(
         };
         if is_changed {
             changed.push((key, item));
+        }
+    }
+    if let (false, Some(baseline)) = (complete, baseline) {
+        let mut carried = held.len();
+        for (legacy, fingerprint) in baseline.condition_entries() {
+            if condition_baseline.contains_key(&legacy) {
+                continue;
+            }
+            if carried < MAX_CONDITION_WAKE_ITEMS {
+                observation.insert(
+                    ResidentWakeItemKey::from_legacy(legacy.clone()),
+                    fingerprint.clone(),
+                );
+            }
+            carried += 1;
+            condition_baseline.insert(legacy, fingerprint);
         }
     }
     observation.set_condition_baseline(condition_baseline);
