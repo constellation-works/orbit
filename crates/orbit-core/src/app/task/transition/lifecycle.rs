@@ -278,6 +278,16 @@ pub(crate) fn ensure_status_change_allowed(
     params: &TaskUpdateParams,
     target: TaskStatus,
 ) -> Result<(), OrbitError> {
+    ensure_status_change_allowed_after_stopping(runtime, task, params, target, &[])
+}
+
+pub(super) fn ensure_status_change_allowed_after_stopping(
+    runtime: &Run,
+    task: &Task,
+    params: &TaskUpdateParams,
+    target: TaskStatus,
+    stopping: &[String],
+) -> Result<(), OrbitError> {
     let from = task.status;
     if from == target {
         return Ok(());
@@ -289,11 +299,12 @@ pub(crate) fn ensure_status_change_allowed(
 
     if target == TaskStatus::Done {
         ensure_post_deploy_criteria_met(runtime.stored(), task)?;
-        ensure_completion_run_stopped(
+        ensure_completion_run_stopped_except(
             runtime,
             task,
             params.job_run_id.as_ref().and_then(|id| id.as_deref()),
             None,
+            stopping,
         )?;
     }
 
@@ -395,6 +406,16 @@ pub(crate) fn ensure_completion_run_stopped(
     replacement_run_id: Option<&str>,
     calling_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
+    ensure_completion_run_stopped_except(runtime, task, replacement_run_id, calling_run_id, &[])
+}
+
+pub(super) fn ensure_completion_run_stopped_except(
+    runtime: &Run,
+    task: &Task,
+    replacement_run_id: Option<&str>,
+    calling_run_id: Option<&str>,
+    stopping: &[String],
+) -> Result<(), OrbitError> {
     let mut pending = Vec::new();
     if runtime.stored().task_run_is_local(task) {
         pending.extend(task.job_run_id.clone());
@@ -417,6 +438,7 @@ pub(crate) fn ensure_completion_run_stopped(
             continue;
         };
         if Some(run_id) != calling_run_id
+            && !stopping.iter().any(|id| id == run_id)
             && crate::app::port::TaskJob(runtime).run_owner_verified(&run)
         {
             return Err(OrbitError::TaskCompletionLiveRun {

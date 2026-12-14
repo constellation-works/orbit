@@ -25,6 +25,15 @@ const RESUME_DELIVERY_REFUSAL: &str = concat!(
 );
 
 impl TaskDispatchPort for TaskPort<'_> {
+    fn cancel_for_task_close(
+        &self,
+        run_id: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<bool, OrbitError> {
+        super::record::cancel_job_run_for_task_close(self.0, run_id, actor, reason)
+    }
+
     type PrForge = PrForgeCheck;
 
     fn task_tool_availability_refusal(

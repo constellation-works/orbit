@@ -259,12 +259,26 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         // Selection, durable insertion and crew write-back share the same
         // task lock as scope updates and pilot reassessment. The submitted
         // selection then reserves the task before setup binds job_run_id.
-        let locked_task = crew_pool::crew_admission_task_id(job_name, &input)
+        let crew_task = crew_pool::crew_admission_task_id(job_name, &input);
+        let writes_crew = crew_task.is_some();
+        let locked_task = crew_task
+            .or_else(|| {
+                matches!(
+                    job_name,
+                    orbit_types::workflow::TASK_LANDING_PIPELINE_JOB
+                        | orbit_types::workflow::TASK_PILOT_PIPELINE_JOB
+                )
+                .then(|| crate::runtime::run_input::singular_task_id_from_input(&input))
+                .flatten()
+            })
             .filter(|_| !rt.stored().task().held_by_owner())
             .map(ToOwned::to_owned);
         let mut persist = || -> Result<PipelineCrewAdmission, OrbitError> {
             if let Some(task_id) = locked_task.as_deref() {
-                refuse_resolved_repair(rt.stored(), task_id)?;
+                task::ensure_task_not_closing(rt.stored(), task_id)?;
+                if writes_crew {
+                    refuse_resolved_repair(rt.stored(), task_id)?;
+                }
             }
             // A task an auto-task job step minted starts only while its
             // step still admits it (ORB-20158). A child of a running
@@ -437,20 +451,14 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 seed_after_insert,
             })
         };
-        let persisted = if let Some(task_id) = &locked_task {
-            let mut persisted = None;
-            rt.stored()
-                .stores()
-                .tasks()
-                .with_task_write_lock(task_id, &mut || {
-                    persisted = Some(persist()?);
-                    Ok(())
-                })?;
-            persisted.ok_or_else(|| {
-                OrbitError::Execution("pipeline admission did not run under its task lock".into())
-            })?
-        } else {
-            persist()?
+        let persisted = match locked_task.as_deref() {
+            Some(task_id) if writes_crew => {
+                task::with_task_write_locked(rt.stored(), task_id, persist)?
+            }
+            // Landing intentionally runs under the handoff's claim. Its
+            // admission only reads the closure fence and inserts a run.
+            Some(task_id) => task::with_task_comment_write_locked(rt.stored(), task_id, persist)?,
+            None => persist()?,
         };
         let (run, submitted_at, existing_automation_run, seed_after_insert) = match persisted {
             PipelineCrewAdmission::Inserted {

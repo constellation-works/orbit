@@ -53,8 +53,12 @@ pub(super) fn write(
     if !matches!(&action, DashboardAction::Propose(_)) {
         provenance.actor = Some(Box::new(runtime.host().local_record_actor()));
     }
+    let actor = provenance
+        .caller
+        .clone()
+        .unwrap_or_else(|| "dashboard".into());
     let applied = with_task_write_provenance(provenance, || {
-        apply(runtime, action, model, operator_session)
+        apply(runtime, action, model, operator_session, &actor)
     })?;
     Ok(match applied {
         Applied::Outcome(outcome) => outcome,
@@ -88,12 +92,17 @@ fn apply(
     action: DashboardAction,
     model: Option<String>,
     operator_session: bool,
+    actor: &str,
 ) -> Result<Applied, OrbitError> {
     let screened = |written: Result<ScreenedTaskWrite, OrbitError>| {
         written.map(|written| Applied::Screened(Box::new(written)))
     };
     let outcome = |outcome: Outcome| Applied::Outcome(outcome);
     match action {
+        DashboardAction::Close { id, request } => {
+            super::transition::close_from_dashboard(runtime, &id, request, actor)
+                .map(|answer| outcome(Outcome::Answer(answer)))
+        }
         DashboardAction::Add {
             input,
             ignored_legacy_comment,

@@ -160,6 +160,8 @@ fn complete_queued_cancel(
         request.actor,
         request.source,
     );
-    result.pull_settlements = super::action::pull_settlements_after_cancel(rt, run_id);
+    if request.source != super::action::TASK_CLOSE_CANCEL_SOURCE {
+        result.pull_settlements = super::action::pull_settlements_after_cancel(rt, run_id);
+    }
     Ok(result)
 }

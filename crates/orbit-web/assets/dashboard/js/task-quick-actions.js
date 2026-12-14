@@ -8,7 +8,7 @@ import { humanCrewFor, scheduleFeedbackExpiry } from './task-crew.js';
 import * as taskShared from './task-shared.js';
 import { approvalDecision } from './task-decision.js';
 import { selectTask, stopRowInteraction } from './task-nav.js';
-import { APPROVE_STATUSES, PULL_REQUEST_LINK_STATUSES, SHIP_STATUSES, handoffApproval, postShip, holdReviewApproval, readReviewClaim } from './task-actions.js';
+import { APPROVE_STATUSES, PULL_REQUEST_LINK_STATUSES, SHIP_STATUSES, handoffApproval, postShip, postTaskClose, holdReviewApproval, readReviewClaim } from './task-actions.js';
 
 // Row shortcuts (Approve on proposed or review tasks, Ship on backlog): the
 // pending or failed state of each, keyed by workspace-scoped task identity, so a refresh repaints it.
@@ -250,7 +250,16 @@ async function runQuickAction(task, kind, context) {
       }
       const handoff = handoffApproval(task, claimed);
       if (handoff) await postJson(visit.path(handoff.path), handoff.body);
-      else await postJson(visit.path(taskMutationPath(task, "/approve")), {});
+      else if (task.status === "review") {
+        const closed = await postTaskClose(task, { status: "done", review_approval: true }, visit);
+        if (!closed) {
+          if (visit.isCurrent()) {
+            quickActionState.delete(dispatchKey);
+            rerender(context);
+          }
+          return;
+        }
+      } else await postJson(visit.path(taskMutationPath(task, "/approve")), {});
       dispatched = true;
       if (!visit.isCurrent()) return;
       taskState.taskActionNotice = handoff

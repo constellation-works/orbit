@@ -1,5 +1,6 @@
 mod admission;
 mod approve;
+mod close;
 mod lifecycle;
 mod reject;
 mod requeue;
@@ -32,6 +33,9 @@ pub(crate) use approve::{
     ensure_resolves_are_workspace_local, guard_open_approval_decision,
     run_deferred_approval_effects, transition_task_to_backlog_with_identity,
 };
+pub use close::DashboardClose;
+pub(super) use close::close_from_dashboard;
+pub(crate) use close::{ensure_task_not_closing, task_close_in_progress};
 pub use lifecycle::EXTERNAL_MERGE_SETTLED_EVENT;
 pub(super) use lifecycle::{
     FORCED_STATUS_EVENT, HUMAN_CREW_BYPASS_NOTE, ensure_status_change_not_run_owned,

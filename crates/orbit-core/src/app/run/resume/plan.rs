@@ -689,6 +689,7 @@ fn reclaim_task_for_resumed_run(
     rt.ensure_coordination_task_write_permitted()?;
     let mut changed = false;
     rt.stores().tasks().with_task_write_lock(id, &mut || {
+            task::ensure_task_not_closing(rt, id)?;
             let task = task::get_task(rt, id)?;
             // Only a completion repair readmits a task its lineage's final
             // recovery requeued to `backlog`.

@@ -280,6 +280,9 @@ impl AdmissionContext<'_> {
         if let Some(hold) = no_drain_pull_hold(task) {
             return Ok(Some(hold));
         }
+        if task::task_close_in_progress(rt.stored(), &task.id)? {
+            return Ok(Some("the operator is closing this task".into()));
+        }
         // [ORB-32026] A task an Orbit upgrade refused waits while
         // that upgrade is still pending on this owner.
         if let Some(hold) =

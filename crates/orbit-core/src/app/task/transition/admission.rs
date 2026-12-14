@@ -46,6 +46,7 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
     workflow: &str,
     honour_schedule: bool,
 ) -> Result<Task, OrbitError> {
+    task::ensure_task_not_closing(rt.stored(), id)?;
     let task = task::get_task(rt.stored(), id)?;
     if matches!(task.status, TaskStatus::Backlog | TaskStatus::InProgress) {
         match crate::app::task::pilot::pilot_admission_hold(rt.host(), id)? {

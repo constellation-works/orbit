@@ -197,6 +197,15 @@ pub const DASHBOARD_HANDOFF_REVOKE: GovernedOperation = GovernedOperation {
     rationale: "revocation cancels a pending landing request for work already handed off; only an operator decides that",
 };
 
+/// Stop a task's own runs and close it after an operator confirmation.
+pub const DASHBOARD_TASK_CLOSE: GovernedOperation = GovernedOperation {
+    id: "task.close",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "stopping running work to close its task requires the owner's operator",
+};
+
 /// Requeue a blocked task from the dashboard, keeping or discarding its candidate.
 pub const DASHBOARD_TASK_REQUEUE: GovernedOperation = GovernedOperation {
     id: "task.requeue",

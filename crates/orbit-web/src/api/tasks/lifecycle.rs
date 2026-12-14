@@ -4,7 +4,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::app::task::ExternalMergeSettlementProfile;
-use orbit_core::app::task::{DashboardAction, DashboardOperation, Outcome};
+use orbit_core::app::task::{DashboardAction, DashboardClose, DashboardOperation, Outcome};
 use serde_json::json;
 
 use super::DASHBOARD_ACTOR;
@@ -208,6 +208,39 @@ pub(in crate::api) async fn settle_merged_task_action(
             Json(settlement.settlement_json(ExternalMergeSettlementProfile::Http)).into_response()
         }
         Ok(Err(e)) => recovery_refusal(e, "settle_merged_refused"),
+        Err(response) => *response,
+    }
+}
+
+/// Preview or apply an operator's terminal task transition.
+pub(in crate::api) async fn close_task_action(
+    State(state): State<DashboardState>,
+    caller: WebWriteCaller,
+    WsCore(core): WsCore,
+    Path(id): Path<String>,
+    Json(request): Json<DashboardClose>,
+) -> Response {
+    let id = match validate_id(&id) {
+        Ok(id) => id.to_string(),
+        Err(message) => return bad_request(message),
+    };
+    let mut meta = WebTaskMutationMeta::new(
+        caller,
+        "close",
+        Some(id.clone()),
+        json!({
+            "status": request.status,
+            "confirmed_run_count": request.confirmed_runs.as_ref().map(Vec::len),
+        }),
+    );
+    meta.origin = dashboard_caller(&state, None, "");
+    match blocking("close task", move || {
+        run_audited_web_task_mutation(&core, meta, DashboardAction::Close { id, request })
+            .and_then(Outcome::into_answer)
+    })
+    .await
+    {
+        Ok(value) => Json(value).into_response(),
         Err(response) => *response,
     }
 }

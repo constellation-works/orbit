@@ -305,6 +305,14 @@ pub(super) fn update_task_locked(
         &classification_label,
     );
     let requested_status = params.status.filter(|status| *status != task.status);
+    if requested_status.is_some() && calling_run_id.is_some() {
+        if task.status.is_terminal() {
+            return Err(OrbitError::InvalidInput(
+                "A run cannot change the status of a closed task.".into(),
+            ));
+        }
+        task::ensure_task_not_closing(rt.stored(), id)?;
+    }
     if requested_status.is_some()
         && status_authority == StatusAuthority::Lifecycle
         && !system_writer
