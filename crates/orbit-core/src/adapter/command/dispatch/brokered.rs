@@ -80,7 +80,7 @@ impl RunDispatch {
     /// starts; the call runs, and is audited, at the resolved path instead.
     /// The path is not held open, so a directory swapped along it before the
     /// spawn still moves the backend; this narrows the window, not closes it.
-    fn checked_cwd(
+    pub(super) fn checked_cwd(
         &self,
         cwd: &Path,
         workspace: Option<&str>,
@@ -98,8 +98,9 @@ impl RunDispatch {
             .filter(|resolved| resolved.starts_with(&self.worktree))
             .ok_or_else(|| {
                 OrbitError::PolicyDenied(format!(
-                    "the plugin broker runs calls only from within this run's worktree; `{}` is \
-                     not",
+                    "the plugin broker runs calls only from within this run's worktree `{}`; `{}` \
+                     is not",
+                    self.worktree.display(),
                     cwd.display()
                 ))
             })?;
