@@ -24,6 +24,7 @@ use super::duplicates::{
     CodeScanningDeferralChecker, CompletedRepairEnv, code_duplicate_candidate,
     dependabot_duplicate_candidate, duplicate_lookup_error, secret_duplicate_candidate,
 };
+use super::snapshot::SecurityAlertFilingSnapshot;
 use crate::app::task;
 use crate::app::task::{SourceGit, TaskAddParams, TaskAutomationPort};
 use crate::runtime::Run;
@@ -35,8 +36,6 @@ use crate::unit::sweep_filing::duplicate_tasks::{
 use crate::unit::sweep_filing::{
     bounded_u64, digest, display, seeded_file_selectors, truncate_chars,
 };
-
-const SUPPORTED_SCHEMA_VERSION: u64 = 2;
 
 pub(super) const DEPENDABOT_KEY_PREFIX: &str = "dependabot:";
 
@@ -139,26 +138,7 @@ fn file_dependabot_alert_tasks_with_lookup<L>(
 where
     L: DuplicateTaskLookup + ?Sized,
 {
-    let snapshot = input.get("dependabot_snapshot").ok_or_else(|| {
-        OrbitError::InvalidInput(
-            "file_dependabot_alert_tasks requires the `dependabot_snapshot` produced by collect_dependabot_alerts"
-                .to_string(),
-        )
-    })?;
-    if !snapshot.is_object() {
-        return Err(OrbitError::InvalidInput(
-            "dependabot_snapshot must be an object".to_string(),
-        ));
-    }
-    let version = snapshot
-        .get("schema_version")
-        .and_then(Value::as_u64)
-        .unwrap_or(1);
-    if version > SUPPORTED_SCHEMA_VERSION {
-        return Err(OrbitError::InvalidInput(format!(
-            "security-alert snapshot schema version {version} is newer than supported version {SUPPORTED_SCHEMA_VERSION}"
-        )));
-    }
+    let snapshot = SecurityAlertFilingSnapshot::from_input(input)?;
 
     let (floor_name, floor_source) = severity_floor(input)?;
     let floor = severity_rank(&floor_name).ok_or_else(|| {
@@ -181,14 +161,9 @@ where
     let mut awaiting_post_fix_scan = Vec::new();
     let mut candidate_count = 0usize;
 
-    if snapshot.get("collected").and_then(Value::as_bool) == Some(true) {
-        let alerts = snapshot
-            .get("open_alerts")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+    if snapshot.dependabot.report.collected {
         let mut grouped: BTreeMap<(String, String, String), Vec<Value>> = BTreeMap::new();
-        for alert in alerts {
+        for alert in &snapshot.dependabot.open_alerts {
             let severity = field(alert, "severity").to_ascii_lowercase();
             let rank = severity_rank(&severity).unwrap_or(0);
             if rank < floor {
@@ -213,11 +188,7 @@ where
             grouped.entry(key).or_default().push(alert.clone());
         }
 
-        let pull_requests = snapshot
-            .get("open_dependabot_pull_requests")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let pull_requests = &snapshot.open_dependabot_pull_requests;
         candidate_count += grouped.len();
         for ((ecosystem, package, manifest_path), mut cluster_alerts) in grouped {
             cluster_alerts
@@ -275,7 +246,7 @@ where
             let params = TaskAddParams {
                 title: dependabot_task_title(&package, &manifest_path),
                 description: dependabot_task_description(
-                    snapshot,
+                    &snapshot,
                     &ecosystem,
                     &package,
                     &manifest_path,
@@ -313,15 +284,12 @@ where
         }
     }
 
-    let repository = snapshot
-        .pointer("/repository/full_name")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown repository");
+    let repository = snapshot.repository_name();
     // Code scanning: one lookup per alert decides coverage, then the alerts
     // nobody owns are grouped by shared cause into bounded remediation tasks.
     // Coverage stays per alert, so an existing per-alert task keeps covering
     // its alert and a newly reported sibling becomes explicit delta work.
-    let mut code_alerts = family_alerts(snapshot, "code_scanning");
+    let mut code_alerts = snapshot.code_scanning.open_alerts.clone();
     code_alerts.sort_by_key(alert_number);
     let mut uncovered_code_alerts = Vec::new();
     let mut covered_by_cause: BTreeMap<String, Vec<CoveredAlert>> = BTreeMap::new();
@@ -417,7 +385,8 @@ where
             .get(&group.cause_key)
             .unwrap_or(&no_siblings);
         let mut params = code_group_task_params(&CodeGroupTaskRequest {
-            snapshot,
+            repository: snapshot.repository.as_deref(),
+            collection_bounds: snapshot.code_scanning.truncation.as_ref(),
             group,
             covered_siblings,
             repo_root: &runtime.base().paths().repo_root,
@@ -471,7 +440,7 @@ where
         });
     }
 
-    let mut secret_alerts = family_alerts(snapshot, "secret_scanning");
+    let mut secret_alerts = snapshot.secret_scanning.open_alerts.clone();
     secret_alerts.sort_by_key(alert_number);
     candidate_count += secret_alerts.len();
     for alert in secret_alerts {
@@ -503,7 +472,7 @@ where
         let secret_type = field(&alert, "secret_type");
         let params = TaskAddParams {
             title: secret_task_title(&secret_type, number),
-            description: secret_task_description(snapshot, &alert),
+            description: secret_task_description(&snapshot, &alert),
             acceptance_criteria: vec![
                 "Remove the exposed credential from tracked content and repository history wherever applicable, without copying the credential into task updates, logs, commits, or artifacts.".to_string(),
                 "Replace the credential use with the repository's approved secret-management or configuration mechanism.".to_string(),
@@ -589,28 +558,17 @@ where
         filed.push(result);
     }
 
-    let family_outcomes = json!({
-        "dependabot": legacy_family_outcome(snapshot),
-        "code_scanning": nested_family_outcome(snapshot, "code_scanning"),
-        "secret_scanning": nested_family_outcome(snapshot, "secret_scanning"),
-    });
-    let collection_outcome = snapshot
-        .get("collection_status")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| {
-            if snapshot.get("collected").and_then(Value::as_bool) == Some(true) {
-                "partially_collected"
-            } else {
-                "capability_unavailable"
-            }
-        });
-    let outcome = overall_finding_outcome(&family_outcomes);
+    let family_outcomes = snapshot
+        .family_reports()
+        .into_iter()
+        .map(|(family, report)| (family.to_string(), report.to_json()))
+        .collect::<serde_json::Map<_, _>>();
 
     Ok(json!({
-        "outcome": outcome,
-        "collection_outcome": collection_outcome,
+        "outcome": snapshot.overall_finding_outcome(),
+        "collection_outcome": snapshot.collection_outcome(),
         "family_outcomes": family_outcomes,
-        "capability": snapshot.get("capability").cloned().unwrap_or(Value::Null),
+        "capability": snapshot.dependabot.report.capability,
         "clusters": candidate_count,
         "filed_count": filed.len(),
         "filed": filed,
@@ -654,64 +612,6 @@ fn covered_alert_owners(covered: &[CoveredAlert]) -> Value {
     )
 }
 
-fn family_alerts(snapshot: &Value, family: &str) -> Vec<Value> {
-    snapshot
-        .get(family)
-        .filter(|value| value.get("collected").and_then(Value::as_bool) == Some(true))
-        .and_then(|value| value.get("open_alerts"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn legacy_family_outcome(snapshot: &Value) -> Value {
-    let collected = snapshot.get("collected").and_then(Value::as_bool) == Some(true);
-    json!({
-        "collected": collected,
-        "collection": if collected {
-            if snapshot.get("query_errors").and_then(Value::as_array).is_some_and(|errors| !errors.is_empty()) {
-                "partially_collected"
-            } else { "fully_collected" }
-        } else { "capability_unavailable" },
-        "outcome": snapshot.get("outcome_hint").and_then(Value::as_str).unwrap_or("capability_unavailable"),
-        "capability": snapshot.get("capability").cloned().unwrap_or(Value::Null),
-    })
-}
-
-fn nested_family_outcome(snapshot: &Value, family: &str) -> Value {
-    let Some(value) = snapshot.get(family) else {
-        return json!({
-            "collected": false,
-            "collection": "capability_unavailable",
-            "outcome": "capability_unavailable",
-            "capability": null,
-        });
-    };
-    json!({
-        "collected": value.get("collected").and_then(Value::as_bool).unwrap_or(false),
-        "collection": value.get("collection_status").and_then(Value::as_str).unwrap_or("capability_unavailable"),
-        "outcome": value.get("outcome_hint").and_then(Value::as_str).unwrap_or("capability_unavailable"),
-        "capability": value.get("capability").cloned().unwrap_or(Value::Null),
-    })
-}
-
-fn overall_finding_outcome(families: &Value) -> &'static str {
-    let outcomes = ["dependabot", "code_scanning", "secret_scanning"].map(|family| {
-        families
-            .get(family)
-            .and_then(|value| value.get("outcome"))
-            .and_then(Value::as_str)
-            .unwrap_or("capability_unavailable")
-    });
-    if outcomes.contains(&"open_alerts") {
-        "open_alerts"
-    } else if outcomes.contains(&"no_open_alerts") {
-        "no_open_alerts"
-    } else {
-        "capability_unavailable"
-    }
-}
-
 fn dependabot_task_title(package: &str, manifest_path: &str) -> String {
     let budget = 120usize.saturating_sub(DEPENDABOT_TITLE_PREFIX.chars().count());
     let body = format!("Update {package} in {manifest_path}");
@@ -753,7 +653,7 @@ fn secret_task_title(secret_type: &str, number: u64) -> String {
 }
 
 fn dependabot_task_description(
-    snapshot: &Value,
+    snapshot: &SecurityAlertFilingSnapshot,
     ecosystem: &str,
     package: &str,
     manifest_path: &str,
@@ -771,7 +671,7 @@ fn dependabot_task_description(
     } else {
         patched.join(", ")
     };
-    let repository = repository_name(snapshot);
+    let repository = snapshot.repository_name();
     let mut out = format!(
         "This task was filed from a bounded, redacted Dependabot snapshot collected on the host before the task existed. The implementing agent does not need GitHub credentials.\n\n## Dependency bump\n\n- Repository: `{repository}`\n- Ecosystem: `{ecosystem}`\n- Package: `{package}`\n- Manifest path: `{manifest_path}`\n- First patched version: `{patched}`\n\n## Open alerts\n\n"
     );
@@ -794,15 +694,15 @@ fn dependabot_task_description(
             display(&field(alert, "html_url")),
         ));
     }
-    append_collection_bounds(&mut out, snapshot.get("truncation"));
+    append_collection_bounds(&mut out, snapshot.dependabot.truncation.as_ref());
     out.push_str("\nUpdate the dependency and regenerate the lockfile through the repository's normal package-manager workflow. Verify that the manifest and lockfile agree and run the documented pre-handoff checks.\n");
     out
 }
 
-fn secret_task_description(snapshot: &Value, alert: &Value) -> String {
+fn secret_task_description(snapshot: &SecurityAlertFilingSnapshot, alert: &Value) -> String {
     let mut out = format!(
         "This task was filed from a secret-scanning projection that structurally excluded the credential value on the engine-private host boundary. Do not attempt to recover or record the credential.\n\n## Non-secret alert evidence\n\n- Repository: `{}`\n- Alert: `#{}`\n- Secret type: `{}` ({})\n- Validity: `{}`\n- Publicly leaked: `{}`\n- Multi-repository: `{}`\n- Created: `{}`\n- Updated: `{}`\n- Alert URL: {}\n\n## Locations\n\n",
-        repository_name(snapshot),
+        snapshot.repository_name(),
         field(alert, "number"),
         display(&field(alert, "secret_type")),
         display(&field(alert, "secret_type_display_name")),
@@ -841,7 +741,7 @@ fn secret_task_description(snapshot: &Value, alert: &Value) -> String {
             "- Location collection reached its configured cap; further locations may exist.\n",
         );
     }
-    append_collection_bounds(&mut out, snapshot.pointer("/secret_scanning/truncation"));
+    append_collection_bounds(&mut out, snapshot.secret_scanning.truncation.as_ref());
     out.push_str("\nClean the repository and its history where applicable, migrate use to the approved secret mechanism, and rotate or revoke the credential. Confirm rotation or revocation without recording the credential value.\n");
     out
 }
@@ -880,13 +780,6 @@ pub(super) fn line_suffix(value: &Value) -> String {
         (false, true, _) | (false, false, true) => format!(" line {start}"),
         (false, false, false) => format!(" lines {start}-{end}"),
     }
-}
-
-pub(super) fn repository_name(snapshot: &Value) -> &str {
-    snapshot
-        .pointer("/repository/full_name")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown repository")
 }
 
 /// Match a candidate open Dependabot PR against an alert cluster using

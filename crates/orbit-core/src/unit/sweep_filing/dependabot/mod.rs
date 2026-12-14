@@ -7,3 +7,4 @@ mod codeql_bundle;
 pub(crate) mod consolidate;
 mod duplicates;
 pub(crate) mod filing;
+mod snapshot;
