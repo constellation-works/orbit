@@ -1467,13 +1467,6 @@
           "weight": -1.0,
           "definition": "Landed files no pilot selector covered that a base-conflict block or a refused lock request of the task named.",
           "group": "problem"
-        },
-        {
-          "key": "lock_wait_hours",
-          "label": "Lock-wait hours",
-          "weight": -1.0,
-          "definition": "Hours other tasks waited, in lock-wait episodes, on paths the holder reserved through a pilot selector that covered none of the holder's landed files.",
-          "group": "problem"
         }
       ],
       "warning_min_support": 10,
@@ -1527,15 +1520,13 @@
             "confirmed_warnings": 0,
             "dismissed_warnings": 0,
             "missed_scope_blocks": 0,
-            "costly_misses": 0,
-            "lock_wait_hours": 0
+            "costly_misses": 0
           },
           "per_100": {
             "confirmed_warnings": 0,
             "costly_misses": 0,
             "dismissed_warnings": 0,
             "f1_lift": 66.67,
-            "lock_wait_hours": 0,
             "missed_scope_blocks": 0,
             "tier_calibration": 0
           },
@@ -1548,6 +1539,11 @@
           "runs_without_model": 0,
           "provisional": null,
           "stats": [
+            {
+              "key": "lock_wait_hours",
+              "label": "Lock-wait hours on unused selectors",
+              "value": 0
+            },
             {
               "key": "recall_percent",
               "label": "Recall (%)",
@@ -1677,15 +1673,13 @@
             "confirmed_warnings": 0,
             "dismissed_warnings": 0,
             "missed_scope_blocks": 0,
-            "costly_misses": 0,
-            "lock_wait_hours": 0
+            "costly_misses": 0
           },
           "per_100": {
             "confirmed_warnings": 0,
             "costly_misses": 0,
             "dismissed_warnings": 0,
             "f1_lift": 66.67,
-            "lock_wait_hours": 0,
             "missed_scope_blocks": 0,
             "tier_calibration": 0
           },
@@ -1698,6 +1692,11 @@
           "runs_without_model": 0,
           "provisional": null,
           "stats": [
+            {
+              "key": "lock_wait_hours",
+              "label": "Lock-wait hours on unused selectors",
+              "value": 0
+            },
             {
               "key": "recall_percent",
               "label": "Recall (%)",
@@ -1827,15 +1826,13 @@
             "confirmed_warnings": 0,
             "dismissed_warnings": 0,
             "missed_scope_blocks": 0,
-            "costly_misses": 0,
-            "lock_wait_hours": 0
+            "costly_misses": 0
           },
           "per_100": {
             "confirmed_warnings": 0,
             "costly_misses": 0,
             "dismissed_warnings": 0,
             "f1_lift": 65,
-            "lock_wait_hours": 0,
             "missed_scope_blocks": 0,
             "tier_calibration": 0
           },
@@ -1848,6 +1845,11 @@
           "runs_without_model": 0,
           "provisional": null,
           "stats": [
+            {
+              "key": "lock_wait_hours",
+              "label": "Lock-wait hours on unused selectors",
+              "value": 0
+            },
             {
               "key": "recall_percent",
               "label": "Recall (%)",

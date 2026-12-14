@@ -2,7 +2,7 @@
 title: Agent Scorecards — Overview
 owner: claude
 created_date: 2026-10-18
-updated_date: 2026-12-11
+updated_date: 2026-12-13
 last_validated: 2026-12-11
 status: Draft
 stage: shipped
@@ -33,7 +33,7 @@ The orchestrators role this feature first shipped with was removed on 2026-11-09
 
 - **Role**: implementer, reviewer or pilot. A role is defined by the record that shows the work, not by the crew's name.
 - **Ranking unit**: the model and recorded reasoning effort attributed to the role's work, with contributing crews as detail. The roles resolve their implementation, review or pilot evidence as described in [the design](./2_design.md#2-ranking-unit). Missing model evidence is ranked as `model unknown`.
-- **Problem**: a recorded occurrence that counts against a role: a spec edit, review reject, repeat run, regression, false alarm, wasted lock wait.
+- **Problem**: a recorded occurrence that counts against a role: a spec edit, review reject, repeat run, regression, false alarm, costly miss.
 - **Term**: one counted component of a role's score, with a fixed weight.
 - **Raw score**: the weighted sum of a row's term rates, using each term's denominator. Implementers start at 100 and sum weighted actual-minus-expected rates for their task mix.
 - **Score**: the raw score, pulled down toward the fleet average when above it, in proportion to how little work backs it.

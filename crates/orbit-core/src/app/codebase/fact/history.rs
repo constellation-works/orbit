@@ -27,7 +27,7 @@ pub(in crate::app::codebase) struct HistoryFacts {
     pub(in crate::app::codebase) marks_run: bool,
     pub(in crate::app::codebase) blocks: Vec<Block>,
     /// Ascending.
-    pub(in crate::app::codebase) left_backlog: Vec<DateTime<Utc>>,
+    pub(in crate::app::codebase) backlog_changes: Vec<(DateTime<Utc>, bool)>,
     /// The verified landing receipt: its commit and when it landed.
     pub(in crate::app::codebase) receipt: Option<(String, DateTime<Utc>)>,
     /// The task-pilot receipts, read for a task with a landing receipt.
@@ -80,12 +80,13 @@ impl HistoryFacts {
                 cause: classify_block(entry, settlements),
             })
             .collect();
-        let mut left_backlog: Vec<DateTime<Utc>> = history
+        let mut backlog_changes: Vec<_> = history
             .iter()
-            .filter(|entry| entry.to_status.is_some_and(|to| to != TaskStatus::Backlog))
-            .map(|entry| entry.at)
+            .filter_map(|entry| Some((entry.at, entry.to_status? == TaskStatus::Backlog)))
             .collect();
-        left_backlog.sort();
+        // Preserve event order at equal timestamps. A repeated status is not a re-entry.
+        backlog_changes.sort_by_key(|&(at, _)| at);
+        backlog_changes.dedup_by_key(|(_, eligible)| *eligible);
         let receipt = crate::app::codebase::landed::receipt(&history);
         let pilot = receipt
             .is_some()
@@ -103,7 +104,7 @@ impl HistoryFacts {
             widenings,
             marks_run: history.iter().any(entry_marks_run),
             blocks,
-            left_backlog,
+            backlog_changes,
             receipt,
             pilot,
             landed_paths: None,

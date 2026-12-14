@@ -94,13 +94,6 @@ const TERMS: &[Term] = &[
         definition: "Landed files no pilot selector covered that a base-conflict block or a refused lock request of the task named.",
         group: "problem",
     },
-    Term {
-        key: "lock_wait_hours",
-        label: "Lock-wait hours",
-        weight: -1.0,
-        definition: "Hours other tasks waited, in lock-wait episodes, on paths the holder reserved through a pilot selector that covered none of the holder's landed files.",
-        group: "problem",
-    },
 ];
 
 /// The tiers a pilot assigns, cheapest first; `unassessed` is no tier.
@@ -264,7 +257,7 @@ pub(in crate::app::agent) struct Graded {
     pub(in crate::app::agent) costly: Vec<(String, Contest)>,
     /// Waits others spent on paths the task held only through pilot
     /// selectors that covered none of its landed files.
-    pub(in crate::app::agent) waits: Vec<HeldWait>,
+    wait_ms: i64,
 }
 
 impl Graded {
@@ -379,8 +372,7 @@ fn grade<'a>(
     (score, missed, declared)
 }
 
-/// Grade every assessment the scan found and decide which of its contests
-/// and held waits count against its pilot.
+/// Grade contests and retain wait duration separately for operational diagnostics.
 pub(in crate::app::agent) fn grade_all(evidence: PilotEvidence) -> Vec<Graded> {
     let mut waits: BTreeMap<String, Vec<HeldWait>> = BTreeMap::new();
     for wait in evidence.waits {
@@ -422,7 +414,8 @@ pub(in crate::app::agent) fn grade_all(evidence: PilotEvidence) -> Vec<Graded> {
                         .peekable();
                     reserving.peek().is_some() && reserving.all(|(_, useful)| !*useful)
                 })
-                .collect();
+                .map(|wait| wait.wait_ms)
+                .sum();
             let (author, _, _) = grade(&assessment.author, &assessment.landed);
             Graded {
                 task_id: assessment.task_id,
@@ -433,7 +426,7 @@ pub(in crate::app::agent) fn grade_all(evidence: PilotEvidence) -> Vec<Graded> {
                 missed,
                 unused,
                 costly,
-                waits: held,
+                wait_ms: held,
             }
         })
         .collect()
@@ -632,18 +625,6 @@ fn row_input<'a>(
                 }),
             );
         }
-        for wait in &graded.waits {
-            tallies.entry("lock_wait_hours").or_default().add(
-                task,
-                &task.id,
-                wait.wait_ms as f64 / 3_600_000.0,
-                Some(Occurrence {
-                    at: wait.started_at,
-                    detail: wait_detail(wait),
-                    run_id: graded.run_id(),
-                }),
-            );
-        }
     }
     let units = assessed.len();
     // Unpriced when an assessment has no run or a run has no recorded cost.
@@ -764,6 +745,17 @@ fn row_input<'a>(
         tallies,
         stats: [
             stat(
+                "lock_wait_hours",
+                "Lock-wait hours on unused selectors",
+                number(
+                    assessed
+                        .iter()
+                        .map(|(graded, _)| graded.wait_ms as f64)
+                        .sum::<f64>()
+                        / 3_600_000.0,
+                ),
+            ),
+            stat(
                 "recall_percent",
                 "Recall (%)",
                 number(pilot.recall() * 100.0),
@@ -837,25 +829,9 @@ fn costly_detail(path: &str, contest: &Contest) -> String {
     format!("{path}: uncovered, then a {}", contest.kind)
 }
 
-fn wait_detail(wait: &HeldWait) -> String {
-    format!(
-        "{} waited {:.2} h on {}{} ({})",
-        wait.waiter,
-        wait.wait_ms as f64 / 3_600_000.0,
-        wait.path.path,
-        if wait.path.dir { "/" } else { "" },
-        wait.end.replace('_', " "),
-    )
-}
-
 /// The detail of a costly-miss charge.
 pub(in crate::app::agent) fn costly_charge_detail(path: &str, contest: &Contest) -> String {
     costly_detail(path, contest)
-}
-
-/// The detail of a lock-wait charge.
-pub(in crate::app::agent) fn wait_charge_detail(wait: &HeldWait) -> String {
-    wait_detail(wait)
 }
 
 fn stat(key: &'static str, label: &'static str, value: Value) -> Stat {

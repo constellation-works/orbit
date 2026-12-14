@@ -57,9 +57,6 @@ pub enum Problem {
     /// A landed file no pilot selector covered that a base-conflict block or
     /// a refused lock request of the task named.
     CostlyMiss,
-    /// Another task's lock wait on a path the task held only through pilot
-    /// selectors that covered none of its landed files.
-    LockWait,
 }
 
 impl Problem {
@@ -82,7 +79,6 @@ impl Problem {
             Problem::RejectedFinding => "rejected_finding",
             Problem::IncompleteReview => "incomplete_review",
             Problem::CostlyMiss => "costly_miss",
-            Problem::LockWait => "lock_wait",
         }
     }
 

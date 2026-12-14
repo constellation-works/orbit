@@ -50,9 +50,8 @@ pub(in crate::app::codebase) struct TaskFacts {
     /// The `regression_from` links that target this task, one per
     /// regression task, by its ID.
     pub(in crate::app::codebase) regressions: Vec<crate::app::codebase::regression::RegressionLink>,
-    /// When the task entered a status other than `backlog`, ascending: each
-    /// ends any lock wait in progress, since only a backlog task is admitted.
-    pub(in crate::app::codebase) left_backlog: Vec<DateTime<Utc>>,
+    /// Backlog eligibility after each status event, in chronological order.
+    pub(in crate::app::codebase) backlog_changes: Vec<(DateTime<Utc>, bool)>,
 }
 
 impl TaskFacts {
@@ -86,7 +85,7 @@ impl TaskFacts {
             widenings: Vec::new(),
             blocks: Vec::new(),
             regressions: Vec::new(),
-            left_backlog: Vec::new(),
+            backlog_changes: Vec::new(),
         }
     }
 }
@@ -284,7 +283,7 @@ pub(in crate::app::codebase) fn scan(
             widenings: history.widenings,
             blocks: history.blocks,
             regressions: Vec::new(),
-            left_backlog: history.left_backlog,
+            backlog_changes: history.backlog_changes,
         });
     }
     stored.save(runtime.stored(), facts.iter().map(|task| task.id.as_str()));
