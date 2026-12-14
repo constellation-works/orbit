@@ -13,7 +13,7 @@ last_validated: 2026-12-13
 
 # Recover an unwatched, conflicting, or red delivery pull request
 
-This recovers a delivery pull request that no live run is watching. It resumes the run that stopped, to adopt a leaf that died or to repair a pull request that went red or conflicted. Use it when a task records an open pull request, its run has stopped, and no run of the task is live.
+Inspect readiness to recover an unwatched delivery pull request by resuming the stopped run, adopting a dead leaf, or repairing a red or conflicting pull request. Use this when a task records an open pull request, its run has stopped, and no run of the task is live.
 
 ```sh
 orbit run readiness

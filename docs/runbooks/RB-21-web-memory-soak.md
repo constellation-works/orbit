@@ -13,7 +13,7 @@ last_validated: 2026-11-14
 
 # Soak-Test Dashboard Memory
 
-This measures how much memory `orbit web serve`, the dashboard server, keeps resident while the dashboard polls it, on a large disposable store. Run it before and after a change that could alter that: a new or heavier `/api` handler, a memo change, or a change to the heap policy in `crates/orbit-web/src/heap.rs`.
+Run the dashboard memory soak on a large disposable store to measure resident memory while the dashboard polls `orbit web serve`. Run it before and after a change that could alter that: a new or heavier `/api` handler, a memo change, or a change to the heap policy in `crates/orbit-web/src/heap.rs`.
 
 ```sh
 make web-memory-soak

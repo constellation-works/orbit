@@ -13,7 +13,7 @@ last_validated: 2026-11-29
 
 # Set Up an Owner and Its Followers for a Distributed Drain
 
-Use this to collapse a repository to one owner host and register the other hosts as its followers, when two hosts both claim the same workspace or you add a follower. Before you start, read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety) and run [Inspect before mutating](./RB-36-distributed-drain-inspection.md) on every host.
+Read [Prerequisites and safety](./RB-07-distributed-drain.md#prerequisites-and-safety) and run [Inspect before mutating](./RB-36-distributed-drain-inspection.md) on every host before collapsing a repository to one owner and registering followers. Use this when two hosts claim the same workspace or you add a follower.
 
 ```bash
 orbit workspace show

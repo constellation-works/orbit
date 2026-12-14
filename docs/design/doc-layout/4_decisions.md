@@ -2,7 +2,7 @@
 title: Doc Layout — Decisions
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 status: Draft
 feature: doc-layout
 doc_role: decisions
@@ -85,9 +85,9 @@ New release sections use `### Breaking`, one line per change in the form `X -> d
 
 - Cost: the changelog mixes two breaking-change shapes. A reader or tool that parses it must accept both.
 
-## Three runbooks need shorter openings (STD-09@8 §R24)
+## Runbook openings meet STD-09@8 §R24
 
-**Recorded:** 2026-12-09 · [ORB-34409] · debt: [ORB-34413]
+**Recorded:** 2026-12-09 · [ORB-34409] · resolved by [ORB-34413]
 **Paths:** `docs/runbooks/`
 
 ### Context
@@ -96,11 +96,11 @@ Version 8 permits up to two opening sentences before the first command. Of the 4
 
 ### Decision
 
-[ORB-34413] will shorten those three openings. New runbooks follow the two-sentence limit.
+[ORB-34413] shortened those three openings and aligned runbook openings with the first action. New runbooks follow the two-sentence limit.
 
 ### Consequences
 
-- Cost: until [ORB-34413] lands, a reader scans a paragraph before reaching the command.
+- Cost: maintainers must keep the opening concise and the first command immediately after it.
 
 ## Docs carry no updated_date (STD-09@8 §R29)
 

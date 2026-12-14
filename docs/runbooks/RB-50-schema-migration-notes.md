@@ -13,7 +13,7 @@ last_validated: 2026-11-14
 
 # Look Up What a Schema Migration Changed
 
-Use this page to find what one store schema migration, the lexical search migration or the context creation grants changed for older binaries, and what to do before or after it. It is the right page when a migration is pending or when you are rolling back after one.
+Look up what a store schema migration, the lexical search migration or the context creation grants changed for older binaries, and what to do before or after it. Use this when a migration is pending or when rolling back after one.
 
 ```sh
 orbit migrate --dry-run

@@ -13,7 +13,7 @@ last_validated: 2026-12-12
 
 # Settle or merge an orphaned delivery pull request
 
-Settles a task to `done` when its delivery pull request, the one a run opened for it, merged outside Orbit. Also lands a green pull request that no run is left to merge. Use it when a task still sits in `blocked`, `in-progress`, `review` or `backlog` although its pull request merged or its checks passed.
+Settle a task with a delivery pull request that merged outside Orbit, or land a green pull request that no run is left to merge. Use this when a task remains `blocked`, `in-progress`, `review` or `backlog` although its pull request merged or its checks passed.
 
 ```bash
 # Run in the owning workspace's checkout.

@@ -13,7 +13,7 @@ last_validated: 2026-10-25
 
 # Publish Orbit Tasks to a Dedicated Repository
 
-This publishes a task-only snapshot of an owned workspace to a dedicated Git repository, checks it, and restores it under the same authority. Use it to set up task publication, or when a publish, status, inspect or restore step fails on authentication or workspace identity.
+Set the workspace, checkout and publication identifiers to publish, check or restore a task-only snapshot in a dedicated Git repository under the same authority. Use this to set up task publication, or when a publish, status, inspect or restore step fails on authentication or workspace identity.
 
 ```sh
 ORBIT_WORKSPACE=ws_example

@@ -13,7 +13,7 @@ last_validated: 2026-10-19
 
 # Recover a Corrupted Database
 
-This restores a working Orbit database from a backup, a salvage or a rebuild. Use it when `orbit doctor --deep` reports a failed SQLite integrity check, or Orbit cannot open one of its databases.
+Run `orbit doctor --deep` to start restoring a working Orbit database from a backup, a salvage or a rebuild. Use it when the integrity check fails or Orbit cannot open one of its databases.
 
 ```sh
 orbit doctor --deep
