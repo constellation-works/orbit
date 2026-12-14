@@ -12,18 +12,51 @@ use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_core::test_support::fixture_engine::blocked_workflow_failure_update;
-use orbit_types::task::TaskArtifact;
-use orbit_types::task::TaskComplexity;
+use orbit_types::task::{TaskArtifact, TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use crate::git_repo;
 use crate::host_fleet::{Fleet, Install};
+
+/// `cmd!` splits the formatted command on whitespace and appends extra arguments.
+macro_rules! cmd {
+    ($line:literal) => { argv(&format!($line)) };
+    ($line:literal, $($extra:expr),+ $(,)?) => {{
+        let mut args = argv(&format!($line));
+        $(args.push($extra.to_string());)+
+        args
+    }};
+}
+
+/// Run named contract rows in their isolated child process.
+macro_rules! contract_wrapper {
+    ($name:ident, $($scenario:ident),+ $(,)?) => {{
+        if crate::isolated_test::run_in_child(concat!("host_routing::", stringify!($name))) {
+            return;
+        }
+        $(
+            tracing::info!(case = stringify!($scenario), "CLI contract row");
+            $scenario();
+        )+
+    }};
+}
+
+/// The `ORBIT_OPERATOR` session environment.
+const OPERATOR: &[(&str, &str)] = &[("ORBIT_OPERATOR", "1")];
+
+/// `codex` is canonical; other names log attribution warnings to stderr.
+const OPERATOR_AGENT: &[(&str, &str)] = &[("ORBIT_OPERATOR", "1"), ("ORBIT_AGENT_NAME", "codex")];
+
+const FEDERATED: &[&str] = &["mcp", "serve", "--mode", "federated"];
+
+const FEDERATED_OPERATOR: &[&str] = &["mcp", "serve", "--mode", "federated", "--operator"];
 
 /// A fleet whose local host has registered `bravo`, with one task on each.
 struct Routed {
@@ -45,14 +78,8 @@ impl Routed {
         let local_runtime = owner_runtime(&fleet.local.home, &fleet.local_repo);
         let remote_task = add_task(&remote_runtime, "held by bravo");
         let local_task = add_task(&local_runtime, "held here");
-        assert!(
-            remote_task.starts_with("BR-"),
-            "bravo mints BR ids: {remote_task}"
-        );
-        assert!(
-            local_task.starts_with("LB-"),
-            "this host mints LB ids: {local_task}"
-        );
+        assert!(remote_task.starts_with("BR-"), "BR ids: {remote_task}");
+        assert!(local_task.starts_with("LB-"), "LB ids: {local_task}");
         Self {
             fleet,
             bravo,
@@ -63,36 +90,56 @@ impl Routed {
         }
     }
 
+    /// Run on host A from its checkout with `env` set.
+    fn run<S: AsRef<str>>(&self, args: &[S], env: &[(&str, &str)]) -> Output {
+        let args = strs(args);
+        let (home, repo) = (&self.fleet.local.home, &self.fleet.local_repo);
+        let mut command = self.fleet.orbit_in(home, repo, &args);
+        command.envs(env.iter().copied());
+        command.output().expect("spawn orbit")
+    }
+
+    /// Run on host A, expecting success.
+    fn ok_with<S: AsRef<str>>(&self, args: &[S], env: &[(&str, &str)]) -> Output {
+        expect_ok(self.run(args, env), &strs(args))
+    }
+
+    fn json_with<S: AsRef<str>>(&self, args: &[S], env: &[(&str, &str)]) -> Value {
+        parse(&self.ok_with(args, env).stdout, &strs(args))
+    }
+
     /// Run on host A from its checkout and parse the JSON answer.
-    fn json(&self, args: &[&str]) -> Value {
-        let output = self.fleet.orbit_ok(&self.fleet.local_repo, args);
-        parse(&output.stdout, args)
+    fn json<S: AsRef<str>>(&self, args: &[S]) -> Value {
+        self.json_with(args, &[])
+    }
+
+    /// A successful run's human stdout, as a pipe reads it.
+    fn text<S: AsRef<str>>(&self, args: &[S]) -> String {
+        String::from_utf8(self.ok_with(args, &[]).stdout).expect("task show output is UTF-8")
+    }
+
+    /// A successful run's stdout on a pseudo-terminal `columns` wide, with
+    /// the PTY's CRLF line endings folded to LF.
+    fn terminal<S: AsRef<str>>(&self, args: &[S], columns: u16) -> String {
+        let (home, cwd) = (&self.fleet.local.home, &self.fleet.local_repo);
+        let output = self
+            .fleet
+            .orbit_on_terminal(home, cwd, &strs(args), columns);
+        String::from_utf8(output.stdout)
+            .expect("terminal output is UTF-8")
+            .replace("\r\n", "\n")
     }
 
     /// Run on host A from its checkout, expecting a refusal; returns
     /// `(code, message)`.
-    fn refused(&self, args: &[&str]) -> (String, String) {
+    fn refused<S: AsRef<str>>(&self, args: &[S]) -> (String, String) {
         self.refused_with(args, &[])
     }
 
-    fn refused_with(&self, args: &[&str], env: &[(&str, &str)]) -> (String, String) {
-        let mut command = self
-            .fleet
-            .orbit_in(&self.fleet.local.home, &self.fleet.local_repo, args);
-        for (name, value) in env {
-            command.env(name, value);
-        }
-        let output = command.output().expect("spawn orbit");
-        assert!(!output.status.success(), "{args:?} must be refused");
-        let error: Value = serde_json::from_slice(&output.stderr)
-            .or_else(|_| serde_json::from_slice(&output.stdout))
-            .unwrap_or_else(|_| {
-                panic!(
-                    "{args:?} error JSON: {}{}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                )
-            });
+    fn refused_with<S: AsRef<str>>(&self, args: &[S], env: &[(&str, &str)]) -> (String, String) {
+        let output = self.run(args, env);
+        assert!(!output.status.success(), "{:?} must be refused", strs(args));
+        let error = error_json(&output, &strs(args));
         (
             error["code"].as_str().unwrap_or_default().to_string(),
             error["error"]
@@ -103,14 +150,45 @@ impl Routed {
         )
     }
 
-    /// The comment bodies on `id` as bravo itself reads them.
-    fn comments_on_bravo(&self, id: &str) -> Vec<String> {
-        comments_in(&self.remote_runtime, id)
+    /// A refusal with `code`; returns its message.
+    fn refused_as<S: AsRef<str>>(&self, args: &[S], code: &str) -> String {
+        let (got, message) = self.refused(args);
+        assert_eq!(got, code, "{:?}: {message}", strs(args));
+        message
     }
 
-    /// The comment bodies on `id` in host A's own store.
-    fn comments_here(&self, id: &str) -> Vec<String> {
-        comments_in(&self.local_runtime, id)
+    /// Run on bravo from `cwd` with bravo's own binary and home.
+    fn bravo_in<S: AsRef<str>>(&self, cwd: &Path, args: &[S]) -> Output {
+        let args = strs(args);
+        let output = self.fleet.orbit_in(&self.bravo.home, cwd, &args).output();
+        output.expect("spawn orbit on bravo")
+    }
+
+    /// Run on bravo from its checkout, expecting success.
+    fn bravo_ok<S: AsRef<str>>(&self, args: &[S]) -> Output {
+        expect_ok(self.bravo_in(&self.bravo.repo(), args), &strs(args))
+    }
+
+    /// Run on bravo from its checkout and parse the JSON answer.
+    fn bravo_json<S: AsRef<str>>(&self, args: &[S]) -> Value {
+        parse(&self.bravo_ok(args).stdout, &strs(args))
+    }
+
+    /// The route spellings that reach bravo's workspace: the id's prefix
+    /// alone, a host-qualified `--workspace`, and `--host`.
+    fn routes(&self) -> [String; 3] {
+        [
+            String::new(),
+            format!("--workspace {}", self.bravo_selector()),
+            "--host bravo --workspace bravo-ws".to_string(),
+        ]
+    }
+
+    /// Bravo's own store holds a comment on `id` with this body.
+    fn bravo_has_comment(&self, id: &str, body: &str) -> bool {
+        comments_in(&self.remote_runtime, id)
+            .iter()
+            .any(|c| c == body)
     }
 
     /// The remote commands dialed since the last call, then forget them.
@@ -123,6 +201,11 @@ impl Routed {
             .collect();
         fs::write(&log, "").expect("reset the argv log");
         lines
+    }
+
+    /// Nothing was forwarded to a remote host since the last call.
+    fn assert_nothing_dialed(&self, why: &str) {
+        assert!(self.take_remote_argv().is_empty(), "{why}");
     }
 
     /// The raw host-qualified token for bravo's workspace, as federated
@@ -225,16 +308,19 @@ impl StdioClient {
             .unwrap_or_else(|| panic!("{name} returned no result: {response}"))
     }
 
-    fn call_ok(&mut self, name: &str, arguments: Value) -> Value {
+    fn call_checked(&mut self, name: &str, arguments: Value, is_error: bool) -> Value {
         let result = self.call(name, arguments);
-        assert_eq!(result["isError"], false, "{name} failed: {result}");
+        let outcome = if is_error { "succeeded" } else { "failed" };
+        assert_eq!(result["isError"], is_error, "{name} {outcome}: {result}");
         result["structuredContent"].clone()
     }
 
+    fn call_ok(&mut self, name: &str, arguments: Value) -> Value {
+        self.call_checked(name, arguments, false)
+    }
+
     fn call_err(&mut self, name: &str, arguments: Value) -> Value {
-        let result = self.call(name, arguments);
-        assert_eq!(result["isError"], true, "{name} succeeded: {result}");
-        result["structuredContent"].clone()
+        self.call_checked(name, arguments, true)
     }
 }
 
@@ -245,13 +331,53 @@ impl Drop for StdioClient {
     }
 }
 
-fn parse(stdout: &[u8], args: &[&str]) -> Value {
+/// The argv words of a whitespace-separated command line.
+fn argv(line: &str) -> Vec<String> {
+    line.split_whitespace().map(ToOwned::to_owned).collect()
+}
+
+/// `text` contains `needle`; `why` names the case.
+fn has(text: &str, needle: &str, why: &str) {
+    let found = text.contains(needle);
+    assert!(found, "{why}: expected {needle:?} in {text}");
+}
+
+fn strs<S: AsRef<str>>(args: &[S]) -> Vec<&str> {
+    args.iter().map(AsRef::as_ref).collect()
+}
+
+fn out(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn err(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn federated_decisions() -> Vec<&'static str> {
+    "mcp serve --mode federated --toolset decisions"
+        .split_whitespace()
+        .collect()
+}
+
+fn expect_ok(output: Output, args: &[&str]) -> Output {
+    let ok = output.status.success();
+    assert!(ok, "{args:?} failed: {}{}", out(&output), err(&output));
+    output
+}
+
+fn parse(stdout: &[u8], args: &impl std::fmt::Debug) -> Value {
     serde_json::from_slice(stdout).unwrap_or_else(|error| {
-        panic!(
-            "{args:?} JSON: {error}: {}",
-            String::from_utf8_lossy(stdout)
-        )
+        let text = String::from_utf8_lossy(stdout);
+        panic!("{args:?} JSON: {error}: {text}")
     })
+}
+
+/// The JSON a failed command printed on stderr (or stdout).
+fn error_json(output: &Output, args: &[&str]) -> Value {
+    serde_json::from_slice(&output.stderr)
+        .or_else(|_| serde_json::from_slice(&output.stdout))
+        .unwrap_or_else(|_| panic!("{args:?} error JSON: {}{}", out(output), err(output)))
 }
 
 // Setup and state probes use the owning public runtime; the routed CLI/MCP
@@ -266,18 +392,44 @@ fn owner_runtime(home: &Path, repo: &Path) -> Run {
     .expect("registered fixture owner runtime")
 }
 
+/// A low-complexity task to build on.
+fn low(title: &str) -> TaskAddParams {
+    TaskAddParams {
+        title: title.into(),
+        complexity: TaskComplexity::Low,
+        ..Default::default()
+    }
+}
+
 fn add_task(runtime: &Run, title: &str) -> String {
-    task::add_task(
-        runtime,
-        TaskAddParams {
-            title: title.into(),
-            complexity: TaskComplexity::Low,
-            ..Default::default()
-        },
-    )
-    .expect("fixture task")
-    .id
-    .to_string()
+    task::add_task(runtime, low(title))
+        .expect("fixture task")
+        .id
+        .to_string()
+}
+
+/// A backlog task held by the human crew `dk`.
+fn add_human_task(runtime: &Run, title: &str) -> String {
+    let params = TaskAddParams {
+        crew: Some("dk".into()),
+        status: Some(TaskStatus::Backlog),
+        ..low(title)
+    };
+    task::add_task(runtime, params)
+        .expect("human task")
+        .id
+        .to_string()
+}
+
+/// Make crew `dk` human in the config under `home`.
+fn make_dk_human(home: &Path) {
+    let path = home.join(".orbit/config.toml");
+    let mut config: toml_edit::DocumentMut = fs::read_to_string(&path)
+        .expect("read config")
+        .parse()
+        .expect("parse config");
+    config["crews"]["dk"]["kind"] = toml_edit::value("human");
+    fs::write(&path, config.to_string()).expect("write human crew");
 }
 
 fn comments_in(runtime: &Run, id: &str) -> Vec<String> {
@@ -288,11 +440,15 @@ fn comments_in(runtime: &Run, id: &str) -> Vec<String> {
         .collect()
 }
 
+fn history_len(runtime: &Run, id: &str) -> usize {
+    task::get_task_history(runtime.stored(), id)
+        .expect("task history")
+        .len()
+}
+
 fn task_show_projections_match_the_owning_host() {
     let routed = Routed::new();
-
     let remote = routed.remote_task.as_str();
-    let selector = routed.bravo_selector();
     task::update_task_with_identity(
         &routed.remote_runtime,
         remote,
@@ -305,35 +461,11 @@ fn task_show_projections_match_the_owning_host() {
     )
     .expect("owning runtime fixture comment");
 
-    let local_json = |fields: &str| {
-        let args = ["task", "show", remote, "--fields", fields, "--json"];
-        let output = routed
-            .fleet
-            .orbit_in(&routed.bravo.home, &routed.bravo.repo(), &args)
-            .output()
-            .expect("spawn local task show on bravo");
-        assert!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        parse(&output.stdout, &args)
-    };
-    let routes: &[&[&str]] = &[
-        &[],
-        &["--workspace", &selector],
-        &["--host", "bravo", "--workspace", "bravo-ws"],
-    ];
-    let mut local_projections: std::collections::BTreeMap<&str, Value> =
-        std::collections::BTreeMap::new();
-    for fields in [
-        "title",
-        "comments",
-        "readiness",
-        "terminal",
-        "title,comments,readiness,terminal",
-    ] {
-        let local = local_json(fields);
+    let all = "title,comments,readiness,terminal";
+    let mut local_projections = BTreeMap::new();
+    for fields in ["title", "comments", "readiness", "terminal", all] {
+        let args = cmd!("task show {remote} --fields {fields} --json");
+        let local = routed.bravo_json(&args);
         match fields {
             "title" => assert_eq!(local, "held by bravo"),
             "comments" => assert!(!local.as_array().expect("comments array").is_empty()),
@@ -346,7 +478,7 @@ fn task_show_projections_match_the_owning_host() {
                 let object = local.as_object().expect("multiple fields stay keyed");
                 assert_eq!(object.len(), 4);
                 for field in fields.split(',') {
-                    let single = &local_projections[field];
+                    let single: &Value = &local_projections[field];
                     let expected = if field == "terminal" {
                         &single[field]
                     } else {
@@ -359,42 +491,25 @@ fn task_show_projections_match_the_owning_host() {
         // The task stays unchanged after its initial comment. Keep the actual
         // local CLI results for multi-field and human projection comparisons.
         local_projections.insert(fields, local.clone());
-        let args = ["task", "show", remote, "--fields", fields, "--json"];
         assert_eq!(routed.json(&args), local, "{args:?}");
     }
 
     // All projection shapes cross the prefix route above. The other actual
     // selector spellings converge before the same renderer; compare every
     // field in one real payload on each, preserving destination/forwarding.
-    for route in &routes[1..] {
-        let args: Vec<_> = [
-            "task",
-            "show",
-            remote,
-            "--fields",
-            "title,comments,readiness,terminal",
-            "--json",
-        ]
-        .into_iter()
-        .chain(route.iter().copied())
-        .collect();
-        assert_eq!(
-            routed.json(&args),
-            local_projections["title,comments,readiness,terminal"],
-            "{args:?}"
-        );
+    for route in &routed.routes()[1..] {
+        let args = cmd!("task show {remote} --fields {all} --json {route}");
+        assert_eq!(routed.json(&args), local_projections[all], "{args:?}");
     }
 
-    let readiness = &local_projections["readiness"];
-    let args = ["task", "show", remote, "--fields", "readiness"];
-    let output = routed.fleet.orbit_ok(&routed.fleet.local_repo, &args);
-    let text = String::from_utf8(output.stdout).expect("human task show is UTF-8");
+    let args = cmd!("task show {remote} --fields readiness");
+    let text = routed.text(&args);
     let value = text
         .trim()
         .strip_prefix("readiness: ")
         .unwrap_or_else(|| panic!("readiness field line: {text}"));
     let shown: Value = serde_json::from_str(value).expect("full readiness object");
-    assert_eq!(&shown, readiness, "{args:?}");
+    assert_eq!(shown, local_projections["readiness"], "{args:?}");
 }
 
 /// A run-blocked task with a recorded final-recovery decision. The decision
@@ -437,16 +552,6 @@ fn block_with_final_recovery(runtime: &Run, repo: &Path, id: &str, run_id: &str)
     assert_eq!(outcome, FinalRecoveryOutcome::Escalated { reason: None });
 }
 
-fn guidance_lines(id: &str, run_id: &str, at: &str) -> (String, String) {
-    let formatted = crate::short_time::short_utc_str(at);
-    (
-        format!(
-            "Next: move the task back to backlog with `orbit task update {id} --status backlog` to run it again"
-        ),
-        format!("Final Recovery: escalate (escalated) by run {run_id} at {formatted}"),
-    )
-}
-
 /// Routed `orbit task show` text prints the same `Next:` and `Final Recovery:`
 /// words as the local CLI, and its JSON carries both objects.
 fn routed_task_show_prints_the_same_blocked_guidance() {
@@ -454,7 +559,7 @@ fn routed_task_show_prints_the_same_blocked_guidance() {
     let id = add_task(&routed.remote_runtime, "blocked on bravo");
     let run_id = "jrun-routed-guidance";
     block_with_final_recovery(&routed.remote_runtime, &routed.bravo.repo(), &id, run_id);
-    let shown = routed.json(&["task", "show", &id, "--json"]);
+    let shown = routed.json(&cmd!("task show {id} --json"));
     assert_eq!(shown["host"]["name"], "bravo");
     assert_eq!(
         shown["next_step"],
@@ -471,41 +576,35 @@ fn routed_task_show_prints_the_same_blocked_guidance() {
     assert_eq!(shown["final_recovery"]["decision"], "escalate");
     assert_eq!(shown["final_recovery"]["outcome"], "escalated");
     assert_eq!(shown["final_recovery"]["run_id"], run_id);
-    let output = routed
-        .fleet
-        .orbit_ok(&routed.fleet.local_repo, &["task", "show", &id]);
-    let text = String::from_utf8(output.stdout).expect("routed task show is UTF-8");
-    let (next_line, recovery_line) =
-        guidance_lines(&id, run_id, shown["final_recovery"]["at"].as_str().unwrap());
-    assert!(
-        text.lines().any(|line| line == next_line),
-        "routed show Next: line:\n{text}"
-    );
-    assert!(
-        text.lines().any(|line| line == recovery_line),
-        "routed show Final Recovery: line:\n{text}"
-    );
-}
-
-/// A routed `task show` argv: `base` with the route's selector flags after it.
-fn with_route<'a>(base: &[&'a str], route: &[&'a str]) -> Vec<&'a str> {
-    base.iter().chain(route.iter()).copied().collect()
-}
-
-/// A terminal's output with the PTY's CRLF line endings folded to LF.
-fn terminal_text(output: std::process::Output) -> String {
-    String::from_utf8(output.stdout)
-        .expect("terminal output is UTF-8")
-        .replace("\r\n", "\n")
+    let text = routed.text(&cmd!("task show {id}"));
+    let at = crate::short_time::short_utc_str(shown["final_recovery"]["at"].as_str().unwrap());
+    for (label, expected) in [
+        (
+            "Next:",
+            format!(
+                "Next: move the task back to backlog with `orbit task update {id} --status backlog` to run it again"
+            ),
+        ),
+        (
+            "Final Recovery:",
+            format!("Final Recovery: escalate (escalated) by run {run_id} at {at}"),
+        ),
+    ] {
+        let shown = text.lines().any(|line| line == expected);
+        assert!(shown, "routed show {label} line:\n{text}");
+    }
 }
 
 fn assert_fits(text: &str, columns: u16) {
     for line in text.lines() {
-        assert!(
-            line.chars().count() <= usize::from(columns),
-            "{columns}-column terminal overflows: {line:?}\n{text}"
-        );
+        let fits = line.chars().count() <= usize::from(columns);
+        assert!(fits, "{columns} columns overflow: {line:?}\n{text}");
     }
+}
+
+/// The words of `text`, in order.
+fn words(text: &str) -> Vec<&str> {
+    text.split_whitespace().collect()
 }
 
 /// Routed `orbit task show` wraps its record and `--fields` prose to the
@@ -518,57 +617,35 @@ fn routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json()
     let id = task::add_task(
         &routed.remote_runtime,
         TaskAddParams {
-            title: "Wrapped routed task show".into(),
             description: format!(
                 "{FIRST_PARAGRAPH}\nA second paragraph keeps its own explicit line break."
             ),
             acceptance_criteria: vec![CRITERION.into()],
-            complexity: TaskComplexity::Low,
-            ..Default::default()
+            ..low("Wrapped routed task show")
         },
     )
     .expect("fixture task")
     .id
     .to_string();
-    let id = id.as_str();
-    let selector = routed.bravo_selector();
-    // The id's prefix alone, a host-qualified `--workspace`, and `--host`.
-    let routes: [Vec<&str>; 3] = [
-        Vec::new(),
-        vec!["--workspace", selector.as_str()],
-        vec!["--host", "bravo", "--workspace", "bravo-ws"],
-    ];
-    let fleet = &routed.fleet;
-    let home = fleet.local.home.as_path();
-    let cwd = fleet.local_repo.as_path();
 
-    for route in &routes {
-        let show = with_route(&["task", "show", id], route);
-        let piped =
-            String::from_utf8(fleet.orbit_ok(cwd, &show).stdout).expect("piped task show is UTF-8");
-        assert!(
-            piped
-                .lines()
-                .any(|line| line == format!("Description: {FIRST_PARAGRAPH}")),
-            "{show:?} keeps the description whole in a pipe:\n{piped}"
-        );
-        assert!(
-            piped.lines().any(|line| line == format!("  - {CRITERION}")),
-            "{show:?} keeps the criterion whole in a pipe:\n{piped}"
-        );
-        let piped_words = piped.split_whitespace().collect::<Vec<_>>();
+    for route in &routed.routes() {
+        let show = cmd!("task show {id} {route}");
+        let piped = routed.text(&show);
+        for (line, what) in [
+            (format!("Description: {FIRST_PARAGRAPH}"), "description"),
+            (format!("  - {CRITERION}"), "criterion"),
+        ] {
+            let whole = piped.lines().any(|l| l == line);
+            assert!(whole, "{show:?} keeps the {what} whole in a pipe:\n{piped}");
+        }
         for columns in [60, 80, 120] {
-            let shown = terminal_text(fleet.orbit_on_terminal(home, cwd, &show, columns));
+            let shown = routed.terminal(&show, columns);
             assert_fits(&shown, columns);
-            assert_eq!(
-                shown.split_whitespace().collect::<Vec<_>>(),
-                piped_words,
-                "{show:?} at {columns} columns must keep every word, in order:\n{shown}"
-            );
-            assert!(
-                shown.lines().count() > piped.lines().count(),
-                "{show:?} at {columns} columns must wrap its prose:\n{shown}"
-            );
+            let at = format!("{show:?} at {columns} columns");
+            let (kept, whole) = (words(&shown), words(&piped));
+            assert_eq!(kept, whole, "{at} keeps every word:\n{shown}");
+            let wraps = shown.lines().count() > piped.lines().count();
+            assert!(wraps, "{at} must wrap its prose:\n{shown}");
             let lines = shown.lines().collect::<Vec<_>>();
             let item = lines
                 .iter()
@@ -578,159 +655,94 @@ fn routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json()
                 .iter()
                 .take_while(|line| line.starts_with(' '))
                 .collect::<Vec<_>>();
-            assert!(
-                !wrapped.is_empty() && wrapped.iter().all(|line| line.starts_with("  ")),
-                "the wrapped criterion keeps its two-space indent at {columns} columns:\n{shown}"
-            );
+            let indented = !wrapped.is_empty() && wrapped.iter().all(|l| l.starts_with("  "));
+            assert!(indented, "indent kept at {columns}:\n{shown}");
         }
     }
 
     // The routes converge on one renderer, so the field, plain and JSON
     // shapes run once, on the prefix route.
-    let route = &routes[0];
-    let record = with_route(&["task", "show", id], route);
-    let record_piped =
-        String::from_utf8(fleet.orbit_ok(cwd, &record).stdout).expect("piped task show is UTF-8");
-    let fields = with_route(
-        &["task", "show", id, "--fields", "title,description"],
-        route,
-    );
-    let fields_piped =
-        String::from_utf8(fleet.orbit_ok(cwd, &fields).stdout).expect("piped --fields is UTF-8");
-    let plain = with_route(&["task", "show", id, "--format", "plain"], route);
-    let json = with_route(&["task", "show", id, "--json"], route);
-    let expected_json = parse(&fleet.orbit_ok(cwd, &json).stdout, &json);
+    let record_piped = routed.text(&cmd!("task show {id}"));
+    let fields = cmd!("task show {id} --fields title,description");
+    let fields_piped = routed.text(&fields);
+    let plain = cmd!("task show {id} --format plain");
+    let json = cmd!("task show {id} --json");
+    let expected_json = routed.json(&json);
     for columns in [60, 80, 120] {
-        let shown = terminal_text(fleet.orbit_on_terminal(home, cwd, &fields, columns));
+        let shown = routed.terminal(&fields, columns);
         assert_fits(&shown, columns);
-        assert_eq!(
-            shown.split_whitespace().collect::<Vec<_>>(),
-            fields_piped.split_whitespace().collect::<Vec<_>>(),
-            "--fields at {columns} columns must keep every word, in order:\n{shown}"
-        );
-        assert!(
-            shown.lines().count() > fields_piped.lines().count(),
-            "--fields at {columns} columns must wrap its prose:\n{shown}"
-        );
-
-        let plain_shown = terminal_text(fleet.orbit_on_terminal(home, cwd, &plain, columns));
-        assert_eq!(
-            plain_shown, record_piped,
-            "--format plain at {columns} columns must match the pipe"
-        );
-
-        let json_shown = fleet.orbit_on_terminal(home, cwd, &json, columns);
-        assert_eq!(
-            parse(&json_shown.stdout, &json),
-            expected_json,
-            "--json at {columns} columns"
-        );
+        let at = format!("--fields at {columns} columns");
+        let (kept, whole) = (words(&shown), words(&fields_piped));
+        assert_eq!(kept, whole, "{at} keeps every word:\n{shown}");
+        let wraps = shown.lines().count() > fields_piped.lines().count();
+        assert!(wraps, "{at} must wrap its prose:\n{shown}");
+        let plain_shown = routed.terminal(&plain, columns);
+        assert_eq!(plain_shown, record_piped, "--format plain at {columns}");
+        let json_shown = parse(routed.terminal(&json, columns).as_bytes(), &json);
+        assert_eq!(json_shown, expected_json, "--json at {columns} columns");
     }
 }
 
 fn cli_task_ids_route_to_the_host_their_prefix_names() {
     let routed = Routed::new();
     let remote = routed.remote_task.as_str();
+    let local_id = routed.local_task.as_str();
     routed.take_remote_argv();
 
-    let shown = routed.json(&["task", "show", remote, "--json"]);
+    let shown = routed.json(&cmd!("task show {remote} --json"));
     assert_eq!(shown["id"], remote);
     assert_eq!(shown["host"]["name"], "bravo", "B answered: {shown}");
     assert_eq!(shown["host"]["machine_id"], routed.bravo.machine_id);
-    assert_eq!(
-        shown["workspace"]["name"], "bravo-ws",
-        "the answer reports B's workspace: {shown}"
-    );
+    assert_eq!(shown["workspace"]["name"], "bravo-ws", "{shown}");
 
-    let updated = routed.json(&[
-        "task",
-        "update",
-        remote,
-        "--comment",
-        "routed from A",
-        "--json",
-    ]);
+    let updated = routed.json(&cmd!(
+        "task update {remote} --json --comment",
+        "routed from A"
+    ));
     assert_eq!(updated["host"]["name"], "bravo");
-    assert!(
-        routed
-            .comments_on_bravo(remote)
-            .contains(&"routed from A".to_string()),
-        "the comment landed in B's store"
-    );
+    let landed = routed.bravo_has_comment(remote, "routed from A");
+    assert!(landed, "the comment landed in B's store");
 
-    let tool = routed.json(&[
-        "tool",
-        "run",
-        "orbit.task.show",
-        "--input",
-        &json!({ "id": remote }).to_string(),
-    ]);
+    let tool = routed.json(&cmd!(
+        "tool run orbit.task.show --input",
+        json!({ "id": remote })
+    ));
     assert_eq!(tool["id"], remote, "`tool run` routes the same way: {tool}");
-    assert!(
-        !routed.take_remote_argv().is_empty(),
-        "the remote calls went over SSH"
-    );
+    let dialed = routed.take_remote_argv();
+    assert!(!dialed.is_empty(), "the remote calls went over SSH");
 
-    let local = routed.json(&["task", "show", &routed.local_task, "--json"]);
-    assert_eq!(local["id"], routed.local_task);
+    let local = routed.json(&cmd!("task show {local_id} --json"));
+    assert_eq!(local["id"], local_id);
     assert!(local.get("host").is_none(), "a local id runs in-process");
-    assert!(
-        routed.take_remote_argv().is_empty(),
-        "a local-prefix id opens no remote session"
-    );
+    routed.assert_nothing_dialed("a local-prefix id opens no remote session");
 
-    let (code, message) = routed.refused(&["task", "show", "ZZ-1", "--json"]);
-    assert_eq!(code, "unknown_task_prefix", "{message}");
-    assert!(
-        message.contains("ZZ"),
-        "the refusal names the prefix: {message}"
-    );
-    assert!(
-        routed.take_remote_argv().is_empty(),
-        "an unregistered prefix dials no host"
-    );
+    let message = routed.refused_as(&["task", "show", "ZZ-1", "--json"], "unknown_task_prefix");
+    has(&message, "ZZ", "the refusal names the prefix");
+    routed.assert_nothing_dialed("an unregistered prefix dials no host");
 
     routed.fleet.unroute("bravo");
-    let (code, message) = routed.refused(&["task", "show", remote, "--json"]);
-    assert_eq!(
-        code, "owner_unreachable",
-        "an unreachable owner is not a missing task: {message}"
-    );
-    assert!(
-        message.contains("bravo"),
-        "the refusal names the host: {message}"
-    );
+    // An unreachable owner is not a missing task.
+    let message = routed.refused_as(&cmd!("task show {remote} --json"), "owner_unreachable");
+    has(&message, "bravo", "the refusal names the host");
 }
 
 fn federated_mcp_routes_an_id_only_call_by_prefix() {
     let routed = Routed::new();
     let remote = routed.remote_task.as_str();
-    let mut client = StdioClient::spawn(&routed.fleet, &["mcp", "serve", "--mode", "federated"]);
+    let mut client = StdioClient::spawn(&routed.fleet, FEDERATED);
 
     let shown = client.call_ok("orbit_task_show", json!({ "id": remote }));
     assert_eq!(shown["id"], remote);
-    assert_eq!(
-        shown["workspace"]["name"], "bravo-ws",
-        "an id-only federated read reaches B: {shown}"
-    );
-    client.call_ok(
-        "orbit_task_update",
-        json!({ "id": remote, "comment": "routed over federated MCP" }),
-    );
-    assert!(
-        routed
-            .comments_on_bravo(remote)
-            .contains(&"routed over federated MCP".to_string()),
-        "the federated write landed in B's store"
-    );
+    assert_eq!(shown["workspace"]["name"], "bravo-ws", "{shown}");
+    let update = json!({ "id": remote, "comment": "routed over federated MCP" });
+    client.call_ok("orbit_task_update", update);
+    let landed = routed.bravo_has_comment(remote, "routed over federated MCP");
+    assert!(landed, "the federated write landed in B's store");
 
     routed.take_remote_argv();
     let local = client.call_ok("orbit_task_show", json!({ "id": routed.local_task }));
     assert_eq!(local["id"], routed.local_task);
-    assert!(
-        routed.take_remote_argv().is_empty(),
-        "a local-prefix id is served in-process"
-    );
+    routed.assert_nothing_dialed("a local-prefix id is served in-process");
 
     let unknown = client.call_err("orbit_task_show", json!({ "id": "ZZ-1" }));
     assert_eq!(unknown["code"], "unknown_task_prefix", "{unknown}");
@@ -742,75 +754,38 @@ fn federated_mcp_routes_an_id_only_call_by_prefix() {
     routed.take_remote_argv();
     let refused = v1.call_err("orbit_task_show", json!({ "id": remote }));
     assert_eq!(refused["code"], "task_prefix_remote", "{refused}");
-    assert!(
-        refused["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("bravo")),
-        "the refusal names the holder: {refused}"
-    );
-    assert!(
-        routed.take_remote_argv().is_empty(),
-        "a v1 server dials nothing"
-    );
+    let message = refused["message"].as_str().unwrap_or_default();
+    has(message, "bravo", "the refusal names the holder");
+    routed.assert_nothing_dialed("a v1 server dials nothing");
 }
 
 fn a_routed_call_carries_the_callers_authority_and_no_more() {
     let routed = Routed::new();
     let remote = routed.remote_task.as_str();
-    let reset = [
-        "task",
-        "review-reset",
-        remote,
-        "--lineage",
-        "review:none",
-        "--reason",
-        "routed",
-        "--json",
-    ];
+    let reset = cmd!("task review-reset {remote} --lineage review:none --reason routed --json");
     routed.take_remote_argv();
 
     // An agent that also sets the operator override is still an agent: the
     // destination is asked for no operator session and refuses an
     // operator-only call as it refuses any agent's.
-    let (code, message) = routed.refused_with(
-        &reset,
-        &[
-            ("ORBIT_OPERATOR", "1"),
-            // A canonical family: a non-canonical name logs an attribution
-            // warning on stderr, which is not the refusal JSON this parses.
-            ("ORBIT_AGENT_NAME", "codex"),
-        ],
-    );
+    let (code, message) = routed.refused_with(&reset, OPERATOR_AGENT);
     let dialed = routed.take_remote_argv();
-    assert!(
-        !dialed.is_empty() && dialed.iter().all(|line| !line.contains("--operator")),
-        "an agent session never asks for operator authority: {dialed:?}"
-    );
-    assert!(
-        ["capability_denied", "capability_refused"].contains(&code.as_str()),
-        "B refuses the agent: {code}: {message}"
-    );
+    let no_operator = dialed.iter().all(|line| !line.contains("--operator"));
+    assert!(!dialed.is_empty() && no_operator, "agent asked: {dialed:?}");
+    let denied = ["capability_denied", "capability_refused"];
+    assert!(denied.contains(&code.as_str()), "agent: {code}: {message}");
 
     // The same call as an operator gets past authorization on B and fails
     // on the missing lineage instead.
-    let (operator_code, operator_message) = routed.refused_with(&reset, &[("ORBIT_OPERATOR", "1")]);
+    let (operator_code, operator_message) = routed.refused_with(&reset, OPERATOR);
     let dialed = routed.take_remote_argv();
-    assert!(
-        dialed.iter().any(|line| line.contains("--operator")),
-        "an operator CLI is an operator on B: {dialed:?}"
-    );
-    assert!(
-        !["capability_denied", "capability_refused"].contains(&operator_code.as_str()),
-        "the operator gets past authorization on B: {operator_code}: {operator_message}"
-    );
-    assert_eq!(
-        operator_code, "invalid_input",
-        "the operator fails on lineage resolution on B: {operator_message}"
-    );
-    assert!(
-        operator_message.contains("lineage"),
-        "the operator refusal names the missing lineage (backend.rs review_reset no-ledger): {operator_message}"
-    );
+    let asked = dialed.iter().any(|line| line.contains("--operator"));
+    assert!(asked, "an operator CLI is an operator on B: {dialed:?}");
+    let past = !denied.contains(&operator_code.as_str());
+    assert!(past, "operator: {operator_code}: {operator_message}");
+    assert_eq!(operator_code, "invalid_input", "{operator_message}");
+    // backend.rs `review_reset` no-ledger.
+    has(&operator_message, "lineage", "refusal names the lineage");
 }
 
 /// A shell holding no capability is refused `orbit attention` whatever scope it
@@ -819,42 +794,19 @@ fn a_routed_call_carries_the_callers_authority_and_no_more() {
 fn a_shell_without_a_capability_reads_no_attention_through_a_selector() {
     let routed = Routed::new();
     let bravo = routed.bravo_selector();
-    let cases: [&[&str]; 6] = [
-        &["attention", "--json"],
-        &["attention", "--workspace", "local-ws", "--json"],
-        &["attention", "--workspace", &bravo, "--json"],
-        &[
-            "attention",
-            "--host",
-            "bravo",
-            "--workspace",
-            "bravo-ws",
-            "--json",
-        ],
-        &["attention", "--all", "--json"],
-        &["attention", "--host", "bravo", "--json"],
+    let cases = [
+        "attention --json".to_string(),
+        "attention --workspace local-ws --json".to_string(),
+        format!("attention --workspace {bravo} --json"),
+        "attention --host bravo --workspace bravo-ws --json".to_string(),
+        "attention --all --json".to_string(),
+        "attention --host bravo --json".to_string(),
     ];
-    for args in cases {
-        let (code, message) = routed.refused(args);
-        assert_eq!(code, "capability_denied", "{args:?}: {message}");
+    for line in &cases {
+        routed.refused_as(&argv(line), "capability_denied");
     }
     // An operator still reads across hosts.
-    let output = routed
-        .fleet
-        .orbit_in(
-            &routed.fleet.local.home,
-            &routed.fleet.local_repo,
-            &["attention", "--all", "--json"],
-        )
-        .env("ORBIT_OPERATOR", "1")
-        .output()
-        .expect("spawn orbit");
-    assert!(
-        output.status.success(),
-        "an operator reads federated attention: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    routed.ok_with(&["attention", "--all", "--json"], OPERATOR);
 }
 
 /// All three attention surfaces retain rows and coverage across live and failed peers.
@@ -866,115 +818,60 @@ fn attention_clients_cover_live_and_unavailable_hosts() {
         return;
     }
     let routed = Routed::new();
+    let titles = ["local attention fixture", "remote attention fixture"];
     for (home, repo, title) in [
         (
             &routed.fleet.local.home,
             &routed.fleet.local_repo,
-            "local attention fixture",
+            titles[0],
         ),
-        (
-            &routed.bravo.home,
-            &routed.bravo.repo(),
-            "remote attention fixture",
-        ),
+        (&routed.bravo.home, &routed.bravo.repo(), titles[1]),
     ] {
-        let output = routed
-            .fleet
-            .orbit_in(
-                home,
-                repo,
-                &[
-                    "notice", "post", "--kind", "warn", "--title", title, "--json",
-                ],
-            )
-            .env("ORBIT_OPERATOR", "1")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let args = [
+            "notice", "post", "--kind", "warn", "--title", title, "--json",
+        ];
+        let mut command = routed.fleet.orbit_in(home, repo, &args);
+        command.envs(OPERATOR.iter().copied());
+        expect_ok(command.output().unwrap(), &args);
     }
     let (code, message) = routed.refused_with(
         &["attention", "--workspace", "ws_missing_candidate", "--json"],
-        &[("ORBIT_OPERATOR", "1")],
+        OPERATOR,
     );
-    assert!(
-        message.contains("ws_missing_candidate"),
-        "{code}: {message}"
-    );
-    let mut initial = StdioClient::spawn(
-        &routed.fleet,
-        &["mcp", "serve", "--mode", "federated", "--operator"],
-    );
-    initial.call_err(
-        "orbit_attention",
-        json!({"workspace": "ws_missing_candidate"}),
-    );
+    has(&message, "ws_missing_candidate", &code);
+    let mut initial = StdioClient::spawn(&routed.fleet, FEDERATED_OPERATOR);
+    initial.call_err("orbit_attention", json!({"workspace": "ws_missing"}));
     drop(initial);
-    let hosts_path = routed.fleet.local.home.join(".orbit/hosts.toml");
     let mut hosts = fs::OpenOptions::new()
         .append(true)
-        .open(hosts_path)
+        .open(routed.fleet.local.home.join(".orbit/hosts.toml"))
         .unwrap();
     writeln!(hosts, "\n[[hosts]]\nname = \"down\"").unwrap();
     writeln!(hosts, "machine_id = \"hm_downhost000001\"").unwrap();
     writeln!(hosts, "ssh = \"missing-host\"\ntask_prefix = \"DN\"").unwrap();
-    let output = routed
-        .fleet
-        .orbit_in(
-            &routed.fleet.local.home,
-            &routed.fleet.local_repo,
-            &["attention", "--all", "--json"],
-        )
-        .env("ORBIT_OPERATOR", "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let cli = parse(&output.stdout, &["attention", "--all", "--json"]);
-    let mut mcp = StdioClient::spawn(
-        &routed.fleet,
-        &["mcp", "serve", "--mode", "federated", "--operator"],
-    );
+    let all = ["attention", "--all", "--json"];
+    let cli = routed.json_with(&all, OPERATOR);
+    let mut mcp = StdioClient::spawn(&routed.fleet, FEDERATED_OPERATOR);
     let server = mcp.call_ok("orbit_attention", json!({"all": true}));
     let dashboard = crate::host_dashboard::Dashboard::start(&routed.fleet, true);
     let http = crate::host_dashboard::ok(dashboard.get("/api/attention?workspace=all"));
     for result in [&cli, &server, &http] {
         let hosts = result["hosts"].as_array().unwrap();
+        let reachable = |id: &str, up: bool| {
+            let host =
+                |h: &&Value| h["machine_id"] == id && (h["reachability"] == "reachable") == up;
+            hosts.iter().any(|h| host(&h))
+        };
         for id in [&routed.fleet.local.machine_id, &routed.bravo.machine_id] {
-            assert!(
-                hosts
-                    .iter()
-                    .any(|host| host["machine_id"] == *id && host["reachability"] == "reachable"),
-                "{result}"
-            );
+            assert!(reachable(id, true), "{result}");
         }
-        assert!(
-            hosts
-                .iter()
-                .any(|host| host["machine_id"] == "hm_downhost000001"
-                    && host["reachability"] != "reachable"),
-            "{result}"
-        );
-        assert!(
-            !result["degraded"].as_array().unwrap().is_empty(),
-            "{result}"
-        );
+        assert!(reachable("hm_downhost000001", false), "{result}");
+        let degraded = result["degraded"].as_array().unwrap();
+        assert!(!degraded.is_empty(), "{result}");
         assert!(result["cursor"]["next"].as_str().is_some(), "{result}");
-        for title in ["local attention fixture", "remote attention fixture"] {
-            assert!(
-                result["items"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|item| { item["reason"] == title }),
-                "{result}"
-            );
+        let items = result["items"].as_array().unwrap();
+        for title in titles {
+            assert!(items.iter().any(|item| item["reason"] == title), "{result}");
         }
     }
     for item in http["items"]
@@ -987,27 +884,10 @@ fn attention_clients_cover_live_and_unavailable_hosts() {
         assert_eq!(item["next"]["also"][0]["writes"], true, "{item}");
     }
     let cursor = cli["cursor"]["next"].as_str().unwrap();
-    let delta = routed
-        .fleet
-        .orbit_in(
-            &routed.fleet.local.home,
-            &routed.fleet.local_repo,
-            &["attention", "--all", "--since", cursor, "--json"],
-        )
-        .env("ORBIT_OPERATOR", "1")
-        .output()
-        .unwrap();
-    assert!(
-        delta.status.success(),
-        "{}",
-        String::from_utf8_lossy(&delta.stderr)
-    );
-    let delta = parse(&delta.stdout, &["attention", "--all", "--since"]);
+    let delta = routed.json_with(&cmd!("attention --all --since {cursor} --json"), OPERATOR);
     assert!(delta["items"].as_array().unwrap().is_empty(), "{delta}");
-    let delta = mcp.call_ok(
-        "orbit_attention",
-        json!({"all": true, "since": server["cursor"]["next"]}),
-    );
+    let since = json!({"all": true, "since": server["cursor"]["next"]});
+    let delta = mcp.call_ok("orbit_attention", since);
     assert!(delta["items"].as_array().unwrap().is_empty(), "{delta}");
 }
 
@@ -1016,86 +896,33 @@ fn a_write_through_a_mirror_selector_is_refused_by_that_hosts_sole_writer_rule()
     // B keeps a replica checkout of A's workspace: a mirror of A's tasks.
     let mirror = routed.bravo.home.join("mirror-of-a");
     git_repo::init(&mirror);
-    let init = routed
-        .fleet
-        .orbit_in(
-            &routed.bravo.home,
-            &mirror,
-            &[
-                "workspace",
-                "init",
-                "--name",
-                "a-mirror",
-                "--role",
-                "replica",
-                "--owner",
-                &routed.fleet.local.machine_id,
-            ],
-        )
-        .output()
-        .expect("spawn orbit");
-    assert!(
-        init.status.success(),
-        "replica init on B: {}",
-        String::from_utf8_lossy(&init.stderr)
-    );
+    let owner = &routed.fleet.local.machine_id;
+    let init = cmd!("workspace init --name a-mirror --role replica --owner {owner}");
+    let init = routed.bravo_in(&mirror, &init);
+    assert!(init.status.success(), "replica init on B: {}", err(&init));
 
     let local = routed.local_task.as_str();
-    let (code, message) = routed.refused(&[
-        "task",
-        "update",
-        local,
-        "--host",
-        "bravo",
-        "--workspace",
-        "a-mirror",
-        "--comment",
-        "written on a mirror",
-        "--json",
-    ]);
     // The route refuses on the capability classes B advertises for its
     // replica checkout, before any write is delivered.
-    assert_eq!(code, "capability_refused", "B's replica refuses: {message}");
-    assert!(
-        message.contains("control_plane"),
-        "the refusal is the replica's write class: {message}"
+    let message = routed.refused_as(
+        &cmd!(
+            "task update {local} --host bravo --workspace a-mirror --json --comment",
+            "written on a mirror"
+        ),
+        "capability_refused",
     );
+    has(&message, "control_plane", "the replica's write class");
     // And B's own store refuses the same write when it is handed one.
-    let direct = routed
-        .fleet
-        .orbit_in(
-            &routed.bravo.home,
-            &mirror,
-            &[
-                "task",
-                "update",
-                local,
-                "--workspace",
-                "a-mirror",
-                "--comment",
-                "x",
-                "--json",
-            ],
-        )
-        .output()
-        .expect("spawn orbit");
+    let args = cmd!("task update {local} --workspace a-mirror --comment x --json");
+    let direct = routed.bravo_in(&mirror, &args);
     assert!(!direct.status.success(), "B refuses a write on its mirror");
-    let refusal: Value = serde_json::from_slice(&direct.stderr)
-        .or_else(|_| serde_json::from_slice(&direct.stdout))
-        .expect("refusal JSON");
+    let refusal = error_json(&direct, &strs(&args));
     assert_eq!(refusal["code"], "capability_refused", "{refusal}");
-    assert!(
-        refusal["error"]
-            .as_str()
-            .is_some_and(|error| error.contains(&routed.fleet.local.machine_id)),
-        "B names the task's writer, this host: {refusal}"
-    );
-    assert!(
-        !routed
-            .comments_here(local)
-            .contains(&"written on a mirror".to_string()),
-        "nothing reached the owner's copy"
-    );
+    let error = refusal["error"].as_str().unwrap_or_default();
+    has(error, owner, "B names the task's writer, this host");
+    let here = comments_in(&routed.local_runtime, local);
+    let leaked = here.contains(&"written on a mirror".to_string());
+    assert!(!leaked, "something reached the owner's copy");
 }
 
 fn local_task_commands_refuse_remote_selection_without_delivering_or_mutating() {
@@ -1104,73 +931,44 @@ fn local_task_commands_refuse_remote_selection_without_delivering_or_mutating() 
     let local_before = task::list_tasks(routed.local_runtime.stored()).expect("local tasks");
     let remote_before = task::list_tasks(routed.remote_runtime.stored()).expect("remote tasks");
     assert!(local_before.iter().any(|task| task.id == routed.local_task));
-    assert!(
-        remote_before
-            .iter()
-            .any(|task| task.id == routed.remote_task)
-    );
+    assert!(remote_before.iter().any(|t| t.id == routed.remote_task));
     routed.take_remote_argv();
 
-    for command in [
-        vec!["task", "list"],
-        vec![
-            "task",
-            "add",
-            "--title",
-            "must not be created",
-            "--complexity",
-            "low",
-        ],
-    ] {
-        for host_flag in [vec!["--host", "bravo"], vec!["--host=bravo"]] {
-            let mut args = command.clone();
-            args.extend(host_flag);
-            args.extend(["--workspace", "bravo-ws", "--json"]);
-            let (code, message) = routed.refused(&args);
-            assert_eq!(code, "usage_error", "{args:?}: {message}");
-            assert!(message.contains("--host"), "the refusal names the flag");
-            let mut expected = vec!["orbit"];
-            expected.extend(command.iter().copied());
-            expected.extend(["--workspace", "bravo-ws", "--json"]);
-            assert_eq!(
-                ssh_hint_remote_argv(&message),
-                expected,
-                "the refusal gives the original command on the registered host: {message}"
-            );
+    let add = [
+        "task",
+        "add",
+        "--title",
+        "must not be created",
+        "--complexity",
+        "low",
+    ];
+    for command in [vec!["task", "list"], add.to_vec()] {
+        let tail = ["--workspace", "bravo-ws", "--json"];
+        for host_flag in ["--host bravo", "--host=bravo"] {
+            let args = [command.clone(), words(host_flag), tail.to_vec()].concat();
+            let message = routed.refused_as(&args, "usage_error");
+            has(&message, "--host", "the refusal names the flag");
+            let original = [vec!["orbit"], command.clone(), tail.to_vec()].concat();
+            let hint = ssh_hint_remote_argv(&message);
+            assert_eq!(hint, original, "hint is the original: {message}");
         }
 
-        let mut args = command;
-        args.extend(["--workspace", &selector, "--json"]);
-        let (code, message) = routed.refused(&args);
-        assert_eq!(code, "invalid_input", "{args:?}: {message}");
-        assert!(
-            message.contains("--workspace"),
-            "the refusal names the selector flag"
-        );
-        assert!(
-            message.contains("--host"),
-            "the refusal explains the host restriction"
-        );
-        assert!(
-            message.contains("orbit tool run"),
-            "the refusal names the supported remote surface: {message}"
-        );
+        let args = [command.clone(), vec!["--workspace", &selector, "--json"]].concat();
+        let message = routed.refused_as(&args, "invalid_input");
+        for (needle, why) in [
+            ("--workspace", "names the selector flag"),
+            ("--host", "explains the host restriction"),
+            ("orbit tool run", "names the supported remote surface"),
+        ] {
+            has(&message, needle, &format!("the refusal {why}"));
+        }
     }
 
-    assert!(
-        routed.take_remote_argv().is_empty(),
-        "refused local commands never contact the remote host"
-    );
-    assert_eq!(
-        task::list_tasks(routed.local_runtime.stored()).expect("local tasks"),
-        local_before,
-        "refused commands leave the local tasks unchanged"
-    );
-    assert_eq!(
-        task::list_tasks(routed.remote_runtime.stored()).expect("remote tasks"),
-        remote_before,
-        "refused commands leave the remote tasks unchanged"
-    );
+    routed.assert_nothing_dialed("refused local commands never contact the remote host");
+    let local_after = task::list_tasks(routed.local_runtime.stored()).expect("local tasks");
+    let remote_after = task::list_tasks(routed.remote_runtime.stored()).expect("remote tasks");
+    assert_eq!(local_after, local_before, "local tasks changed");
+    assert_eq!(remote_after, remote_before, "remote tasks changed");
 }
 
 /// The backtick-quoted commands a refusal message offers, in order.
@@ -1186,31 +984,21 @@ fn hinted_commands(message: &str) -> Vec<String> {
 fn routed_task_update_refusals_offer_a_command_that_works() {
     let routed = Routed::new();
     let id = routed.remote_task.as_str();
-    let selector = routed.bravo_selector();
     let before = task::get_task(routed.remote_runtime.stored(), id).unwrap();
-    for route in [
-        vec!["--workspace", selector.as_str()],
-        vec!["--host", "bravo", "--workspace", "bravo-ws"],
-    ] {
+    for route in &routed.routes()[1..] {
         routed.take_remote_argv();
-        let mut args = vec!["task", "update", id, "--pr-status", "aproved", "--json"];
-        args.extend(route);
-        let (code, message) = routed.refused(&args);
-        assert_eq!(code, "invalid_input", "{message}");
-        assert!(message.contains("unknown PR status 'aproved'"), "{message}");
-        assert_eq!(
-            task::get_task(routed.remote_runtime.stored(), id).unwrap(),
-            before
+        let message = routed.refused_as(
+            &cmd!("task update {id} --pr-status aproved --json {route}"),
+            "invalid_input",
         );
+        has(&message, "unknown PR status 'aproved'", "a typo'd status");
+        let now = task::get_task(routed.remote_runtime.stored(), id).unwrap();
+        assert_eq!(now, before, "a refused update changes nothing");
         // The qualified selector needs no discovery call. Starting an MCP
         // session here proves the CLI did not refuse the typo before routing.
-        assert!(
-            routed
-                .take_remote_argv()
-                .iter()
-                .any(|arg| arg.contains("mcp")),
-            "unknown statuses must reach the destination's core validation"
-        );
+        let dialed = routed.take_remote_argv();
+        let reached = dialed.iter().any(|arg| arg.contains("mcp"));
+        assert!(reached, "an unknown status must reach the owner");
     }
     for value in [
         "approve",
@@ -1225,283 +1013,145 @@ fn routed_task_update_refusals_offer_a_command_that_works() {
         "",
         "   ",
     ] {
+        let set = |status: &str| {
+            routed.json(&cmd!(
+                "task update {id} --host bravo --workspace bravo-ws --json --pr-status",
+                status
+            ))
+        };
         if value.trim().is_empty() {
-            routed.json(&[
-                "task",
-                "update",
-                id,
-                "--host",
-                "bravo",
-                "--workspace",
-                "bravo-ws",
-                "--pr-status",
-                "approve",
-                "--json",
-            ]);
+            set("approve");
         }
-        routed.json(&[
-            "task",
-            "update",
-            id,
-            "--host",
-            "bravo",
-            "--workspace",
-            "bravo-ws",
-            "--pr-status",
-            value,
-            "--json",
-        ]);
+        set(value);
         let expected = (!value.trim().is_empty()).then(|| value.trim().to_string());
-        assert_eq!(
-            task::get_task(routed.remote_runtime.stored(), id)
-                .unwrap()
-                .pr_status,
-            expected,
-            "{value:?}"
-        );
+        let stored = task::get_task(routed.remote_runtime.stored(), id).unwrap();
+        assert_eq!(stored.pr_status, expected, "{value:?}");
     }
-    let bravo_before = routed.comments_on_bravo(id);
+    let bravo_before = comments_in(&routed.remote_runtime, id);
     routed.take_remote_argv();
-    let ssh_argv = |hint: &str| {
-        let words = posix_shell_split(hint);
-        assert_eq!(&words[..2], &["ssh", "bravo"], "{hint}");
-        posix_shell_split(&words[2..].join(" "))
-    };
-
     // `--artifact` is not an `orbit.task.update` field; the routed command is
     // `orbit task artifact put`, one per artifact path.
-    let (code, message) = routed.refused(&[
-        "task",
-        "update",
-        id,
-        "--artifact",
-        "notes.md=a=b",
-        "--artifact",
-        "dir/two words.md=x",
-        "--json",
-    ]);
-    assert_eq!(code, "invalid_input", "{message}");
+    let message = routed.refused_as(
+        &cmd!(
+            "task update {id} --json",
+            "--artifact",
+            "notes.md=a=b",
+            "--artifact",
+            "dir/two words.md=x"
+        ),
+        "invalid_input",
+    );
     let puts = hinted_commands(&message)
         .iter()
         // The placeholder is for the caller to fill in; make it one shell word.
         .map(|hint| posix_shell_split(&hint.replace("<source-file>", "SRC")))
         .collect::<Vec<_>>();
-    assert_eq!(
-        puts,
+    let expected = ["notes.md", "dir/two words.md"].map(|path| {
         vec![
-            vec![
-                "orbit", "task", "artifact", "put", id, "SRC", "--path", "notes.md"
-            ],
-            vec![
-                "orbit",
-                "task",
-                "artifact",
-                "put",
-                id,
-                "SRC",
-                "--path",
-                "dir/two words.md"
-            ],
-        ],
-        "each artifact gets its routed put: {message}"
-    );
+            "orbit", "task", "artifact", "put", id, "SRC", "--path", path,
+        ]
+    });
+    assert_eq!(puts, expected, "one routed put per artifact: {message}");
 
-    // `--approve` is a human lifecycle action on the owning host.
-    let (code, message) = routed.refused(&["task", "update", id, "--approve", "--json"]);
-    assert_eq!(code, "invalid_input", "{message}");
-    let hints = hinted_commands(&message);
-    assert_eq!(hints.len(), 1, "{message}");
-    assert_eq!(
-        ssh_argv(&hints[0]),
-        ["orbit", "task", "update", id, "--approve"],
-        "{message}"
-    );
-    let (_, message) = routed.refused(&[
-        "task",
-        "update",
-        id,
-        "--approve",
-        "--note",
-        "ok by me",
-        "--json",
-    ]);
-    assert_eq!(
-        ssh_argv(&hinted_commands(&message)[0]),
-        [
-            "orbit",
-            "task",
-            "update",
-            id,
-            "--approve",
-            "--note",
-            "ok by me"
-        ],
-        "the note survives both shells: {message}"
-    );
-
-    // `--force` and `--discard-candidate` keep the ssh remedy.
-    for flag in [
-        vec!["--status", "backlog", "--force"],
-        vec!["--discard-candidate"],
+    // `--approve` is a human lifecycle action on the owning host (its note
+    // survives both shells); `--force` and `--discard-candidate` keep the ssh
+    // remedy.
+    for (args, tail) in [
+        (cmd!("task update {id} --approve --json"), vec!["--approve"]),
+        (
+            cmd!("task update {id} --approve --json --note", "ok by me"),
+            vec!["--approve", "--note", "ok by me"],
+        ),
+        (
+            cmd!("task update {id} --status backlog --force --json"),
+            vec!["…"],
+        ),
+        (
+            cmd!("task update {id} --discard-candidate --json"),
+            vec!["…"],
+        ),
     ] {
-        let mut args = vec!["task", "update", id];
-        args.extend(&flag);
-        args.push("--json");
-        let (code, message) = routed.refused(&args);
-        assert_eq!(code, "invalid_input", "{args:?}: {message}");
+        let message = routed.refused_as(&args, "invalid_input");
         let hints = hinted_commands(&message);
-        assert_eq!(hints.len(), 1, "{message}");
-        assert_eq!(
-            ssh_argv(&hints[0]),
-            ["orbit", "task", "update", id, "…"],
-            "{message}"
-        );
+        assert_eq!(hints.len(), 1, "{args:?}: {message}");
+        let words = posix_shell_split(&hints[0]);
+        assert_eq!(&words[..2], &["ssh", "bravo"], "{message}");
+        let hinted = posix_shell_split(&words[2..].join(" "));
+        let original = [&["orbit", "task", "update", id][..], &tail].concat();
+        assert_eq!(hinted, original, "{args:?}: {message}");
     }
 
-    assert!(
-        routed.take_remote_argv().is_empty(),
-        "refused updates never contact the owning host"
-    );
-    assert_eq!(
-        routed.comments_on_bravo(id),
-        bravo_before,
-        "refused updates write nothing on the owning host"
-    );
+    routed.assert_nothing_dialed("refused updates never contact the owning host");
+    let after = comments_in(&routed.remote_runtime, id);
+    assert_eq!(after, bravo_before, "a refusal wrote on the owner");
 }
 
 fn host_flag_resolves_to_the_selector_that_host_lists() {
     let routed = Routed::new();
     let remote = routed.remote_task.as_str();
     let selector = routed.bravo_selector();
+    let machine = &routed.bravo.machine_id;
 
-    let by_host = routed.json(&[
-        "task",
-        "show",
-        remote,
-        "--host",
-        "bravo",
-        "--workspace",
-        "bravo-ws",
-        "--json",
-    ]);
-    let by_selector = routed.json(&["task", "show", remote, "--workspace", &selector, "--json"]);
+    let show = cmd!("task show {remote} --host bravo --workspace bravo-ws --json");
+    let by_host = routed.json(&show);
+    let by_selector = routed.json(&cmd!("task show {remote} --workspace {selector} --json"));
     assert_eq!(by_host, by_selector, "`--host` is the raw selector");
     assert_eq!(by_host["workspace"]["name"], "bravo-ws");
 
-    let list_input = |workspace: &str| json!({ "workspace": workspace }).to_string();
-    let by_host = routed.json(&[
-        "tool",
-        "run",
-        "orbit.task.list",
-        "--host",
-        &routed.bravo.machine_id,
-        "--input",
-        &list_input("bravo-ws"),
-    ]);
-    let by_selector = routed.json(&[
-        "tool",
-        "run",
-        "orbit.task.list",
-        "--input",
-        &list_input(&selector),
-    ]);
-    assert_eq!(
-        by_host, by_selector,
-        "a host's machine id resolves the same way"
-    );
+    let list = |host: &str, ws: &str| {
+        let input = json!({ "workspace": ws });
+        routed.json(&cmd!("tool run orbit.task.list {host} --input", input))
+    };
+    let by_host = list(&format!("--host {machine}"), "bravo-ws");
+    let by_selector = list("", &selector);
+    assert_eq!(by_host, by_selector, "a machine id resolves the same way");
 
     // `--pull` resolves to the same selector, so both forms meet the same
     // pull admission on this (non-replica) checkout.
     let pull = |args: &[&str]| {
         let output = routed.fleet.orbit(&routed.fleet.local_repo, args);
-        assert!(
-            !output.status.success(),
-            "{args:?}: this checkout is no replica"
-        );
-        String::from_utf8_lossy(&output.stderr).into_owned()
+        assert!(!output.status.success(), "{args:?}: no replica here");
+        err(&output)
     };
-    assert_eq!(
-        pull(&["run", "auto", "--pull", "bravo-ws", "--host", "bravo"]),
-        pull(&["run", "auto", "--pull", &selector]),
-        "`--pull <ws> --host` meets the raw selector's admission"
-    );
+    let by_host = pull(&["run", "auto", "--pull", "bravo-ws", "--host", "bravo"]);
+    let by_selector = pull(&["run", "auto", "--pull", &selector]);
+    assert_eq!(by_host, by_selector, "`--pull <ws> --host` admission");
 
     routed.take_remote_argv();
-    let (code, _) = routed.refused(&[
-        "task",
-        "update",
-        remote,
-        "--host",
-        "nowhere",
-        "--workspace",
-        "bravo-ws",
-        "--comment",
-        "never",
-        "--json",
-    ]);
-    assert_eq!(code, "unknown_host");
-    assert!(
-        routed.take_remote_argv().is_empty(),
-        "an unknown host dials nothing"
-    );
+    let update = |host: &str, ws: &str| {
+        cmd!(
+            "task update {remote} --host {host} --workspace {ws} --json --comment",
+            "never"
+        )
+    };
+    routed.refused_as(&update("nowhere", "bravo-ws"), "unknown_host");
+    routed.assert_nothing_dialed("an unknown host dials nothing");
 
-    let (code, message) = routed.refused(&[
-        "task",
-        "update",
-        remote,
-        "--host",
-        "bravo",
-        "--workspace",
-        "no-such-ws",
-        "--comment",
-        "never",
-        "--json",
-    ]);
-    assert_eq!(code, "stale_route", "{message}");
-    assert!(
-        message.contains("bravo-ws"),
-        "the refusal lists what the host does list: {message}"
-    );
-    assert!(
-        !routed
-            .comments_on_bravo(remote)
-            .contains(&"never".to_string()),
-        "a refused resolution delivers nothing"
-    );
+    let message = routed.refused_as(&update("bravo", "no-such-ws"), "stale_route");
+    has(&message, "bravo-ws", "refusal lists the host's workspaces");
+    let delivered = routed.bravo_has_comment(remote, "never");
+    assert!(!delivered, "a refused resolution delivers nothing");
 
     let (code, message) = routed.refused(&["run", "auto", "--pull", "bravo-ws", "--json"]);
-    assert!(
-        message.contains("--host"),
-        "a bare `--pull` workspace asks for its host: {code}: {message}"
+    has(
+        &message,
+        "--host",
+        &format!("bare `--pull` asks for a host ({code})"),
     );
 
-    let output = routed.fleet.orbit(
-        &routed.fleet.local_repo,
-        &["workspace", "list", "--host", "bravo"],
-    );
-    assert_eq!(
-        output.status.code(),
-        Some(2),
-        "a host-local command takes no --host"
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("ssh bravo orbit workspace list"),
-        "the usage error says where to run it: {stderr}"
+    let list = ["workspace", "list", "--host", "bravo"];
+    let output = routed.fleet.orbit(&routed.fleet.local_repo, &list);
+    let code = output.status.code();
+    assert_eq!(code, Some(2), "a host-local command takes no --host");
+    let stderr = err(&output);
+    has(
+        &stderr,
+        "ssh bravo orbit workspace list",
+        "usage says where to run",
     );
 
     routed.fleet.unroute("bravo");
-    let (code, message) = routed.refused(&[
-        "task",
-        "show",
-        remote,
-        "--host",
-        "bravo",
-        "--workspace",
-        "bravo-ws",
-        "--json",
-    ]);
-    assert_eq!(code, "unreachable_destination", "{message}");
+    routed.refused_as(&show, "unreachable_destination");
 }
 
 /// Parse a command string using POSIX shell word splitting and quote removal.
@@ -1588,56 +1238,34 @@ fn routed_artifact_export_writes_the_same_bytes_as_the_holders_export() {
 
     for (index, (path, _, content)) in cases.iter().enumerate() {
         let held = exports.join(format!("held-{index}"));
-        let args = [
-            "task",
-            "artifact",
-            "get",
-            remote,
-            path,
-            "--out",
-            held.to_str().expect("export path"),
-            "--json",
-        ];
-        let output = routed
-            .fleet
-            .orbit_in(&routed.bravo.home, &routed.bravo.repo(), &args)
-            .output()
-            .expect("spawn the holder's own artifact export");
-        assert!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let local = parse(&output.stdout, &args);
+        let held_path = held.to_str().expect("export path");
+        let args = cmd!("task artifact get {remote} {path} --out {held_path} --json");
+        let local = routed.bravo_json(&args);
 
-        let out = exports.join(format!("routed-{index}"));
-        let out_path = out.to_str().expect("export path");
-        let args = [
-            "task", "artifact", "get", remote, path, "--out", out_path, "--json",
-        ];
-        let doc = routed.json(&args);
-        assert_eq!(
-            fs::read(&out).expect("routed export"),
-            *content,
-            "{path}: a routed --out writes the stored bytes"
-        );
+        let routed_out = exports.join(format!("routed-{index}"));
+        let out_path = routed_out.to_str().expect("export path");
+        let doc = routed.json(&cmd!(
+            "task artifact get {remote} {path} --out {out_path} --json"
+        ));
+        let written = fs::read(&routed_out).expect("routed export");
+        assert_eq!(written, *content, "{path}: routed --out bytes");
         assert_eq!(fs::read(&held).expect("holder export"), *content, "{path}");
         assert_eq!(doc["size"], content.len(), "{path}: the stored size: {doc}");
         assert_eq!(doc["written_to"], out_path, "{path}");
         assert_eq!(doc["host"]["name"], "bravo", "{path}: {doc}");
         assert_eq!(doc["host"]["machine_id"], routed.bravo.machine_id);
-        assert_eq!(
+        let (routed_doc, held_doc) = (
             without(doc, &["host", "written_to"]),
             without(local, &["written_to"]),
-            "{path}: the routed export reports the holder's document"
         );
+        assert_eq!(routed_doc, held_doc, "{path}: routed export document");
 
-        let human = routed.fleet.orbit_ok(
-            &routed.fleet.local_repo,
-            &["task", "artifact", "get", remote, path, "--out", out_path],
+        let human = routed.ok_with(
+            &cmd!("task artifact get {remote} {path} --out {out_path}"),
+            &[],
         );
         assert_eq!(
-            String::from_utf8_lossy(&human.stdout).trim(),
+            out(&human).trim(),
             format!(
                 "Wrote {} bytes of '{path}' from host 'bravo' to {out_path}",
                 content.len()
@@ -1646,39 +1274,32 @@ fn routed_artifact_export_writes_the_same_bytes_as_the_holders_export() {
         );
     }
 
-    let text = ["task", "artifact", "get", remote, "notes/readme.txt"];
-    let printed = routed.fleet.orbit_ok(&routed.fleet.local_repo, &text);
+    let text = cmd!("task artifact get {remote} notes/readme.txt");
+    let printed = routed.ok_with(&text, &[]);
     assert_eq!(printed.stdout, cases[0].2, "routed text prints as stored");
-    let doc = routed.json(&[&text[..], &["--json"]].concat());
-    assert_eq!(
-        doc["size"],
-        cases[0].2.len(),
-        "text size is the stored size"
-    );
+    let doc = routed.json(&[&text[..], &["--json".to_string()]].concat());
+    assert_eq!(doc["size"], cases[0].2.len(), "text size is stored size");
     assert_eq!(doc["presentation"], "text");
     assert_eq!(doc["written_to"], Value::Null);
 
     for (path, _, _) in &cases[1..] {
-        let (code, message) = routed.refused(&["task", "artifact", "get", remote, path, "--json"]);
-        assert_eq!(code, "invalid_input", "{path}: {message}");
-        assert!(
-            message.contains("is not text; read it on host 'bravo'")
-                && message.contains("--out <FILE>"),
-            "{path}: without --out a binary read names the holding host: {message}"
+        let message = routed.refused_as(
+            &cmd!("task artifact get {remote} {path} --json"),
+            "invalid_input",
         );
-        let local = routed
-            .fleet
-            .orbit_in(
-                &routed.bravo.home,
-                &routed.bravo.repo(),
-                &["task", "artifact", "get", remote, path],
-            )
-            .output()
-            .expect("spawn the holder's own artifact read");
-        let stderr = String::from_utf8_lossy(&local.stderr);
+        let why = format!("{path}: without --out a binary read names the holding host");
+        has(&message, "is not text; read it on host 'bravo'", &why);
+        has(&message, "--out <FILE>", &why);
+        let get = cmd!("task artifact get {remote} {path}");
+        let local = routed.bravo_in(&routed.bravo.repo(), &get);
         assert!(
-            !local.status.success() && stderr.contains("re-run with --out <FILE>"),
-            "{path}: the holder's own read names --out: {stderr}"
+            !local.status.success(),
+            "{path}: holder refuses a binary read"
+        );
+        has(
+            &err(&local),
+            "re-run with --out <FILE>",
+            &format!("{path}: holder"),
         );
     }
 }
@@ -1686,60 +1307,34 @@ fn routed_artifact_export_writes_the_same_bytes_as_the_holders_export() {
 fn host_ssh_command_hint_quotes_metacharacters_and_roundtrips_posix_argv() {
     let routed = Routed::new();
     let marker = routed.fleet.temp.path().join("injected_marker");
+    let m = marker.display();
     let titles = [
-        format!("fix Daniel's build; touch {}", marker.display()),
-        format!("fix the build; touch {}", marker.display()),
-        format!(
-            "literal $HOME $(touch {}) `touch {}` * \"quoted\"",
-            marker.display(),
-            marker.display()
-        ),
+        format!("fix Daniel's build; touch {m}"),
+        format!("fix the build; touch {m}"),
+        format!("literal $HOME $(touch {m}) `touch {m}` * \"quoted\""),
         "".to_string(),
         "~/build # comment".to_string(),
         "修复 build".to_string(),
     ];
 
     for title in titles {
+        let args = ["task", "add", "--title", &title, "--complexity", "low"];
         let output = routed.fleet.orbit(
             &routed.fleet.local_repo,
-            &[
-                "task",
-                "add",
-                "--title",
-                &title,
-                "--complexity",
-                "low",
-                "--host",
-                "bravo",
-            ],
+            &[&args[..], &["--host", "bravo"]].concat(),
         );
-        assert_eq!(
-            output.status.code(),
-            Some(2),
-            "a host-local command takes no --host"
-        );
+        let code = output.status.code();
+        assert_eq!(code, Some(2), "a host-local command takes no --host");
         assert!(
             !marker.exists(),
-            "shell metacharacters must not execute when constructing the command"
+            "metacharacters executed building the hint"
         );
-
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(
-            ssh_hint_remote_argv(&stderr),
-            &[
-                "orbit",
-                "task",
-                "add",
-                "--title",
-                &title,
-                "--complexity",
-                "low"
-            ],
-            "hint round-trips through POSIX shell word splitting to the original argv"
-        );
+        let hint = ssh_hint_remote_argv(&err(&output));
+        let original = [&["orbit"][..], &args].concat();
+        assert_eq!(hint, original, "hint round-trips to the original argv");
         assert!(
             !marker.exists(),
-            "evaluating the hint through a POSIX shell must not execute embedded metacharacters"
+            "evaluating the hint executed metacharacters"
         );
     }
 }
@@ -1747,131 +1342,78 @@ fn host_ssh_command_hint_quotes_metacharacters_and_roundtrips_posix_argv() {
 fn routed_tool_run_carries_the_declared_model_to_the_owner() {
     let routed = Routed::new();
     let selector = routed.bravo_selector();
-    // Run a routed `orbit.task.add` on host A addressed to bravo and return
-    // `(answer, remote argv)`. `parse` needs the argv slice, so keep it owned.
-    let run_add = |title: &str, extra: &[&str], env: &[(&str, &str)]| -> (Value, Vec<String>) {
-        let input =
-            json!({ "workspace": selector, "title": title, "description": "routed model regression", "complexity": "low" }).to_string();
-        let mut args: Vec<String> = vec![
-            "tool".into(),
-            "run".into(),
-            "orbit.task.add".into(),
-            "--input".into(),
-            input,
-        ];
-        args.extend(extra.iter().map(|arg| arg.to_string()));
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        routed.take_remote_argv();
-        let mut command = routed.fleet.orbit_in(
-            &routed.fleet.local.home,
-            &routed.fleet.local_repo,
-            &arg_refs,
-        );
-        for (name, value) in env {
-            command.env(name, value);
+    // Run a routed `orbit.task.add` on host A addressed to bravo, optionally
+    // with an input `model`, and return `(answer, remote argv)`.
+    let run_add = |title: &str, extra: &[&str], env: &[(&str, &str)], model: Option<&str>| {
+        let mut input = json!({
+            "workspace": selector, "title": title,
+            "description": "routed model regression", "complexity": "low",
+        });
+        if let Some(model) = model {
+            input["model"] = json!(model);
         }
-        let output = command.output().expect("spawn routed tool run");
-        assert!(
-            output.status.success(),
-            "{arg_refs:?} failed: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        (parse(&output.stdout, &arg_refs), routed.take_remote_argv())
+        let mut args = cmd!("tool run orbit.task.add --input", input);
+        args.extend(extra.iter().map(|arg| arg.to_string()));
+        routed.take_remote_argv();
+        let added = routed.json_with(&args, env);
+        (added, routed.take_remote_argv())
     };
     let owner_task = |added: &Value| {
         let id = added["id"].as_str().expect("routed task id");
         task::get_task(routed.remote_runtime.stored(), id).expect("task on the owning host")
+    };
+    // The owner records the declared model, attributed to its provider.
+    let assert_declared = |added: &Value, model: &str| {
+        let task = owner_task(added);
+        assert_eq!(task.created_by.as_deref(), Some("claude"), "{added}");
+        assert_eq!(task.created_by_model.as_deref(), Some(model), "{added}");
+        task
     };
 
     // Flag: the same attribution the owner records for a local `--model`.
     let (added, dialed) = run_add(
         "routed model flag",
         &["--model", "claude-fable-5-2"],
-        &[("ORBIT_OPERATOR", "1")],
+        OPERATOR,
+        None,
     );
+    let no_operator = dialed.iter().all(|line| !line.contains("--operator"));
     assert!(
-        dialed.iter().all(|line| !line.contains("--operator")),
-        "a call declaring a model never asks for operator authority: {dialed:?}"
+        no_operator,
+        "a declared model asked for operator: {dialed:?}"
     );
-    let task = owner_task(&added);
-    assert_eq!(task.created_by.as_deref(), Some("claude"), "{added}");
-    assert_eq!(
-        task.created_by_model.as_deref(),
-        Some("claude-fable-5-2"),
-        "{added}"
-    );
+    assert_declared(&added, "claude-fable-5-2");
 
     // The owner receives the launcher's native session metadata over SSH.
     // New records carry no automatic room or seat: only provider, session,
     // and model attribution crosses the route.
     let session_id = "native-session-on-launching-host";
-    let (added, _) = run_add(
-        "routed model env",
-        &[],
-        &[
-            ("ORBIT_AGENT_MODEL", "claude-fable-5-2"),
-            ("CLAUDE_CODE_SESSION_ID", session_id),
-        ],
-    );
-    let task = owner_task(&added);
-    assert_eq!(task.created_by.as_deref(), Some("claude"), "{added}");
-    assert_eq!(
-        task.created_by_model.as_deref(),
-        Some("claude-fable-5-2"),
-        "{added}"
-    );
-    let shown = routed.json(&["task", "show", &task.id, "--json"]);
+    let env = [
+        ("ORBIT_AGENT_MODEL", "claude-fable-5-2"),
+        ("CLAUDE_CODE_SESSION_ID", session_id),
+    ];
+    let (added, _) = run_add("routed model env", &[], &env, None);
+    let task = assert_declared(&added, "claude-fable-5-2");
+    let task_id = &task.id;
+    let shown = routed.json(&cmd!("task show {task_id} --json"));
     assert_eq!(shown["actor"]["session_id"], session_id);
     assert!(shown["actor"].get("formation_room").is_none());
     assert!(shown["actor"].get("seat").is_none());
     assert_eq!(shown["actor"]["provider"], "anthropic");
 
     // An input `model` keeps its precedence over the flag: only it is sent.
-    let input_model = json!({
-        "workspace": selector,
-        "title": "routed input model",
-        "description": "routed model regression",
-        "complexity": "low",
-        "model": "claude-opus-5-5",
-    })
-    .to_string();
-    let (added, _) = {
-        let args = [
-            "tool",
-            "run",
-            "orbit.task.add",
-            "--model",
-            "gpt-5.6-terra",
-            "--input",
-            &input_model,
-        ];
-        let output = routed
-            .fleet
-            .orbit_in(&routed.fleet.local.home, &routed.fleet.local_repo, &args)
-            .output()
-            .expect("spawn routed tool run");
-        assert!(
-            output.status.success(),
-            "{args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        (parse(&output.stdout, &args), routed.take_remote_argv())
-    };
-    let task = owner_task(&added);
-    assert_eq!(task.created_by.as_deref(), Some("claude"), "{added}");
-    assert_eq!(
-        task.created_by_model.as_deref(),
+    let (added, _) = run_add(
+        "routed input model",
+        &["--model", "gpt-5.6-terra"],
+        &[],
         Some("claude-opus-5-5"),
-        "{added}"
     );
+    assert_declared(&added, "claude-opus-5-5");
 
     // No declared model: today's operator routing is unchanged.
-    let (added, dialed) = run_add("routed no model", &[], &[("ORBIT_OPERATOR", "1")]);
-    assert!(
-        dialed.iter().any(|line| line.contains("--operator")),
-        "a call declaring no model keeps operator authority: {dialed:?}"
-    );
+    let (added, dialed) = run_add("routed no model", &[], OPERATOR, None);
+    let operator = dialed.iter().any(|line| line.contains("--operator"));
+    assert!(operator, "no declared model keeps operator: {dialed:?}");
     let task = owner_task(&added);
     assert_eq!(task.created_by_model, None, "{added}");
     assert_ne!(task.created_by.as_deref(), Some("claude"), "{added}");
@@ -1882,158 +1424,59 @@ fn routed_status_notes_use_owner_validation() {
     let id = &routed.remote_task;
     let token = format!("ghp_{}", "a".repeat(36));
     let note = format!("GITHUB_TOKEN={token}");
-    routed.json(&[
-        "task",
-        "update",
-        id,
-        "--host",
-        "bravo",
-        "--workspace",
-        "bravo-ws",
-        "--status",
-        "blocked",
-        "--note",
-        &note,
-        "--json",
-    ]);
+    let update = |flags: &str, note: &str| {
+        cmd!(
+            "task update {id} --host bravo --workspace bravo-ws {flags} --json --note",
+            note
+        )
+    };
+    routed.json(&update("--status blocked", &note));
     let history = task::get_task_history(routed.remote_runtime.stored(), id).unwrap();
-    assert!(
-        history
-            .iter()
-            .any(|event| event.note.as_deref() == Some("GITHUB_TOKEN=[REDACTED_SECRET]"))
-    );
-    for args in [
-        vec![
-            "task",
-            "update",
-            id,
-            "--host",
-            "bravo",
-            "--workspace",
-            "bravo-ws",
-            "--note",
-            "orphan",
-            "--json",
-        ],
-        vec![
-            "task",
-            "update",
-            id,
-            "--host",
-            "bravo",
-            "--workspace",
-            "bravo-ws",
-            "--status",
-            "blocked",
-            "--note",
-            "orphan",
-            "--json",
-        ],
-    ] {
-        let (_, message) = routed.refused(&args);
-        assert!(
-            message.contains(
-                "`note` requires a status change; use `comment` for free-form discussion"
-            ),
-            "{message}"
-        );
+    let redacted = history
+        .iter()
+        .any(|e| e.note.as_deref() == Some("GITHUB_TOKEN=[REDACTED_SECRET]"));
+    assert!(redacted, "the note is redacted by the owner");
+    for flags in ["", "--status blocked"] {
+        let (_, message) = routed.refused(&update(flags, "orphan"));
+        let need = "`note` requires a status change; use `comment` for free-form discussion";
+        has(&message, need, flags);
     }
 }
 
 #[test]
 fn host_routing_contracts_0() {
-    if crate::isolated_test::run_in_child("host_routing::host_routing_contracts_0") {
-        return;
-    }
-    for (name, check) in [
-        (
-            "task_show_projections_match_the_owning_host",
-            task_show_projections_match_the_owning_host as fn(),
-        ),
-        (
-            "cli_task_ids_route_to_the_host_their_prefix_names",
-            cli_task_ids_route_to_the_host_their_prefix_names as fn(),
-        ),
-        (
-            "federated_mcp_routes_an_id_only_call_by_prefix",
-            federated_mcp_routes_an_id_only_call_by_prefix as fn(),
-        ),
-        (
-            "a_routed_call_carries_the_callers_authority_and_no_more",
-            a_routed_call_carries_the_callers_authority_and_no_more as fn(),
-        ),
-        (
-            "routed_task_show_prints_the_same_blocked_guidance",
-            routed_task_show_prints_the_same_blocked_guidance as fn(),
-        ),
-        (
-            "routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json",
-            routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json as fn(),
-        ),
-    ] {
-        tracing::info!(case = name, "CLI contract row");
-        check();
-    }
+    contract_wrapper!(
+        host_routing_contracts_0,
+        task_show_projections_match_the_owning_host,
+        cli_task_ids_route_to_the_host_their_prefix_names,
+        federated_mcp_routes_an_id_only_call_by_prefix,
+        a_routed_call_carries_the_callers_authority_and_no_more,
+        routed_task_show_prints_the_same_blocked_guidance,
+        routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json,
+    );
 }
 
 #[test]
 fn host_routing_contracts_1() {
-    if crate::isolated_test::run_in_child("host_routing::host_routing_contracts_1") {
-        return;
-    }
-    for (name, check) in [
-        (
-            "a_write_through_a_mirror_selector_is_refused_by_that_hosts_sole_writer_rule",
-            a_write_through_a_mirror_selector_is_refused_by_that_hosts_sole_writer_rule as fn(),
-        ),
-        (
-            "local_task_commands_refuse_remote_selection_without_delivering_or_mutating",
-            local_task_commands_refuse_remote_selection_without_delivering_or_mutating as fn(),
-        ),
-        (
-            "routed_status_notes_use_owner_validation",
-            routed_status_notes_use_owner_validation as fn(),
-        ),
-        (
-            "routed_task_update_refusals_offer_a_command_that_works",
-            routed_task_update_refusals_offer_a_command_that_works as fn(),
-        ),
-        (
-            "host_flag_resolves_to_the_selector_that_host_lists",
-            host_flag_resolves_to_the_selector_that_host_lists as fn(),
-        ),
-        (
-            "a_shell_without_a_capability_reads_no_attention_through_a_selector",
-            a_shell_without_a_capability_reads_no_attention_through_a_selector as fn(),
-        ),
-    ] {
-        tracing::info!(case = name, "CLI contract row");
-        check();
-    }
+    contract_wrapper!(
+        host_routing_contracts_1,
+        a_write_through_a_mirror_selector_is_refused_by_that_hosts_sole_writer_rule,
+        local_task_commands_refuse_remote_selection_without_delivering_or_mutating,
+        routed_status_notes_use_owner_validation,
+        routed_task_update_refusals_offer_a_command_that_works,
+        host_flag_resolves_to_the_selector_that_host_lists,
+        a_shell_without_a_capability_reads_no_attention_through_a_selector,
+    );
 }
 
 #[test]
 fn host_routing_contracts_2() {
-    if crate::isolated_test::run_in_child("host_routing::host_routing_contracts_2") {
-        return;
-    }
-    for (name, check) in [
-        (
-            "host_ssh_command_hint_quotes_metacharacters_and_roundtrips_posix_argv",
-            host_ssh_command_hint_quotes_metacharacters_and_roundtrips_posix_argv as fn(),
-        ),
-        (
-            "routed_artifact_export_writes_the_same_bytes_as_the_holders_export",
-            routed_artifact_export_writes_the_same_bytes_as_the_holders_export as fn(),
-        ),
-        (
-            "routed_tool_run_carries_the_declared_model_to_the_owner",
-            routed_tool_run_carries_the_declared_model_to_the_owner as fn(),
-        ),
-    ] {
-        tracing::info!(case = name, "CLI contract row");
-        check();
-    }
+    contract_wrapper!(
+        host_routing_contracts_2,
+        host_ssh_command_hint_quotes_metacharacters_and_roundtrips_posix_argv,
+        routed_artifact_export_writes_the_same_bytes_as_the_holders_export,
+        routed_tool_run_carries_the_declared_model_to_the_owner,
+    );
 }
 
 #[test]
@@ -2100,199 +1543,144 @@ fn routed_artifact_put_preserves_disabled_cycle_write_sidecars() {
         "path": "resident/mandate.json",
         "source_path": source,
         "model": "codex",
-    })
-    .to_string();
-    for flags in [vec!["--full"], vec![], vec!["--fields", "id"]] {
-        let mut args = vec![
-            "tool",
-            "run",
-            "orbit.task.artifact",
-            "--host",
-            "bravo",
-            "--input",
-            &input,
-        ];
-        args.extend(&flags);
+    });
+    // What every complete response reports about the disabled cycle routine
+    // and the unpersisted audit row.
+    let assert_sidecars = |result: &Value| {
+        assert_eq!(result["status"], "in-progress", "{result}");
+        assert_eq!(result["cycle_routine_disabled"], true, "{result}");
+        for key in ["cycle_routine_name", "warning"] {
+            assert!(result[key].as_str().is_some(), "{result}");
+        }
+        let warnings = result["warnings"].as_array().unwrap();
+        assert!(!warnings.is_empty(), "{result}");
+        assert_eq!(result["redactions_applied"], false, "{result}");
+        assert_eq!(result["redactions"], json!([]), "{result}");
+    };
+    let unpersisted = |result: &Value| {
+        let code = &result["audit_warning"]["code"];
+        assert_eq!(code, "audit_row_unpersisted", "{result}");
+    };
+    for flags in [&["--full"][..], &[], &["--fields", "id"]] {
+        let mut args = cmd!("tool run orbit.task.artifact --host bravo --input", input);
+        args.extend(flags.iter().map(|flag| flag.to_string()));
         let result = routed.json(&args);
         assert_eq!(result["id"], routed.remote_task, "{result}");
-        assert_eq!(
-            result["audit_warning"]["code"], "audit_row_unpersisted",
-            "{result}"
-        );
+        unpersisted(&result);
         if flags.first() == Some(&"--fields") {
-            assert_eq!(
-                result.as_object().unwrap().len(),
-                2,
-                "explicit fields stay filtered: {result}"
-            );
+            let len = result.as_object().unwrap().len();
+            assert_eq!(len, 2, "explicit fields stay filtered: {result}");
         } else {
-            assert_eq!(result["status"], "in-progress", "{result}");
-            assert_eq!(result["cycle_routine_disabled"], true, "{result}");
-            assert!(result["cycle_routine_name"].as_str().is_some(), "{result}");
-            assert!(result["warning"].as_str().is_some(), "{result}");
-            assert!(
-                !result["warnings"].as_array().unwrap().is_empty(),
-                "{result}"
-            );
-            assert_eq!(result["redactions_applied"], false, "{result}");
-            assert_eq!(result["redactions"], json!([]), "{result}");
-            assert_eq!(
-                result.get("description").is_some(),
-                flags.first() == Some(&"--full"),
-                "{result}"
-            );
+            assert_sidecars(&result);
+            let full = flags.first() == Some(&"--full");
+            assert_eq!(result.get("description").is_some(), full, "{result}");
         }
     }
 
-    let mut client = StdioClient::spawn(&routed.fleet, &["mcp", "serve", "--mode", "federated"]);
-    let mut mcp_input: Value = serde_json::from_str(&input).unwrap();
+    let mut client = StdioClient::spawn(&routed.fleet, FEDERATED);
+    let mut mcp_input = input;
     mcp_input["workspace"] = json!(routed.bravo_selector());
     let mcp = client.call_ok("orbit_task_artifact", mcp_input);
-    assert_eq!(mcp["status"], "in-progress", "{mcp}");
-    assert_eq!(mcp["cycle_routine_disabled"], true, "{mcp}");
-    assert!(mcp["cycle_routine_name"].as_str().is_some(), "{mcp}");
+    assert_sidecars(&mcp);
+    unpersisted(&mcp);
     assert!(
         mcp.get("description").is_some(),
-        "MCP keeps the complete response: {mcp}"
+        "MCP keeps the response: {mcp}"
     );
-    assert!(mcp["warning"].as_str().is_some(), "{mcp}");
-    assert!(!mcp["warnings"].as_array().unwrap().is_empty(), "{mcp}");
-    assert_eq!(
-        mcp["audit_warning"]["code"], "audit_row_unpersisted",
-        "{mcp}"
-    );
-    assert_eq!(mcp["redactions_applied"], false, "{mcp}");
-    assert_eq!(mcp["redactions"], json!([]), "{mcp}");
 }
 
-#[cfg(unix)]
 #[test]
 fn routed_operator_requeue_shares_discard_admission() {
+    use JobRunState::{Interrupted, Running};
+    use TaskStatus::{Archived, Backlog, Blocked, Done, Review};
     use chrono::Utc;
     use orbit_core::app::run as core_run;
-    use orbit_types::task::{ExternalRef, TaskStatus};
+    use orbit_types::task::ExternalRef;
     use orbit_types::workflow::{JobRunState, PipelineState};
     use std::os::unix::fs::PermissionsExt;
 
     let routed = Routed::new();
     let remote_rt = &routed.remote_runtime;
-
-    let add_remote_with_status = |title: &str, status: TaskStatus| -> String {
-        let initial = if status == TaskStatus::Archived {
-            TaskStatus::Backlog
-        } else {
-            status
-        };
-        let id = task::add_task(
-            remote_rt,
-            TaskAddParams {
-                title: title.into(),
-                description: "Routed requeue parity fixture".into(),
-                complexity: TaskComplexity::Low,
-                status: Some(initial),
-                ..Default::default()
-            },
-        )
-        .expect("seed remote task")
-        .id;
-        if status == TaskStatus::Archived {
-            task::archive_task_as_operator(remote_rt, &id, false).expect("archive remote task");
-        }
-        id
-    };
-    let seed_remote_candidate = |id: &str, state: JobRunState, pr_number: Option<&str>| {
-        let run = remote_rt
-            .stored()
-            .stores()
-            .jobs()
-            .insert_job_run(
-                "task_pr_pipeline",
-                1,
-                Utc::now(),
-                Some(json!({"task_id": id, "task_ids": [id]})),
-                None,
-            )
+    let jobs = remote_rt.stored().stores().jobs();
+    // A live remote run of `job`, or one stopped by `state`.
+    let start = |job: &str, payload: &Value, state: JobRunState| {
+        let run = jobs
+            .insert_job_run(job, 1, Utc::now(), Some(payload.clone()), None)
             .expect("insert remote run");
-        if state == JobRunState::Running {
-            remote_rt
-                .stored()
-                .stores()
-                .jobs()
-                .mark_job_run_running(
-                    &run.run_id,
-                    Utc::now() - chrono::Duration::seconds(60),
-                    std::process::id(),
-                )
+        if state == Running {
+            let since = Utc::now() - chrono::Duration::seconds(60);
+            jobs.mark_job_run_running(&run.run_id, since, std::process::id())
                 .expect("mark live remote run");
         } else {
-            remote_rt
-                .stored()
-                .stores()
-                .jobs()
-                .finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
+            jobs.finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
                 .expect("finalize remote run");
         }
-        let mut pipeline = PipelineState::new(
-            run.run_id.clone(),
-            run.job_id.clone(),
-            json!({"task_id": id, "task_ids": [id]}),
-        );
+        run
+    };
+    // A remote task in `status`, with a stopped (or live) task pipeline run
+    // that pushed a candidate branch, and optionally a recorded PR number.
+    let seed = |title: &str, status: TaskStatus, run: Option<(JobRunState, Option<&str>)>| {
+        let params = TaskAddParams {
+            description: "Routed requeue parity fixture".into(),
+            // An archived task is created in the backlog and archived below.
+            status: Some(if status == Archived { Backlog } else { status }),
+            ..low(title)
+        };
+        let id = task::add_task(remote_rt, params).expect("seed task").id;
+        if status == Archived {
+            task::archive_task_as_operator(remote_rt, &id, false).expect("archive remote task");
+        }
+        let Some((state, pr_number)) = run else {
+            return id;
+        };
+        let payload = json!({"task_id": id, "task_ids": [id]});
+        let run = start("task_pr_pipeline", &payload, state);
+        let mut pipeline = PipelineState::new(run.run_id.clone(), run.job_id.clone(), payload);
         pipeline.pipeline["push"] =
             json!({"branch": format!("orbit/{id}-aaaa1111"), "head_sha": "abc"});
         core_run::write_run_state(remote_rt.stored(), &run.run_id, &pipeline)
             .expect("write remote pipeline state");
         if let Some(pr) = pr_number {
-            orbit_core::test_support::EngineHost::new(remote_rt)
-                .apply_task_automation_update(
-                    id,
-                    TaskAutomationUpdate {
-                        job_run_id: Some(run.run_id),
-                        external_refs: vec![ExternalRef::github_pr(pr.to_string()).unwrap()],
-                        ..Default::default()
-                    },
-                )
+            let update = TaskAutomationUpdate {
+                job_run_id: Some(run.run_id),
+                external_refs: vec![ExternalRef::github_pr(pr.to_string()).unwrap()],
+                ..Default::default()
+            };
+            let engine = orbit_core::test_support::EngineHost::new(remote_rt);
+            engine
+                .apply_task_automation_update(&id, update)
                 .expect("record remote PR ref");
         }
+        id
     };
-
-    let review_id = add_remote_with_status("Routed stopped review candidate", TaskStatus::Review);
-    seed_remote_candidate(&review_id, JobRunState::Interrupted, Some("17"));
-
-    let live_owner_id = add_remote_with_status("Routed live owner review", TaskStatus::Review);
-    seed_remote_candidate(&live_owner_id, JobRunState::Running, None);
-
-    let live_parent_id = add_remote_with_status("Routed live parent review", TaskStatus::Review);
-    seed_remote_candidate(&live_parent_id, JobRunState::Interrupted, None);
-    let parent = remote_rt
-        .stored()
-        .stores()
-        .jobs()
-        .insert_job_run(
-            "task_auto_pipeline",
-            1,
-            Utc::now(),
-            Some(json!({"task_ids": [live_parent_id]})),
-            None,
-        )
-        .expect("insert remote parent");
-    remote_rt
-        .stored()
-        .stores()
-        .jobs()
-        .mark_job_run_running(
-            &parent.run_id,
-            Utc::now() - chrono::Duration::seconds(60),
-            std::process::id(),
-        )
-        .expect("mark live remote parent");
-
-    let done_id = add_remote_with_status("Routed done candidate", TaskStatus::Done);
-    seed_remote_candidate(&done_id, JobRunState::Interrupted, None);
-    let archived_id = add_remote_with_status("Routed archived candidate", TaskStatus::Archived);
-    seed_remote_candidate(&archived_id, JobRunState::Interrupted, None);
-    let empty_review_id =
-        add_remote_with_status("Routed review without candidate", TaskStatus::Review);
-    let blocked_id = add_remote_with_status("Routed blocked plain requeue", TaskStatus::Blocked);
+    let stopped = Some((Interrupted, None));
+    let [
+        review_id,
+        live_owner_id,
+        live_parent_id,
+        done_id,
+        archived_id,
+        empty_review_id,
+        blocked_id,
+    ] = [
+        (
+            "Routed stopped review candidate",
+            Review,
+            Some((Interrupted, Some("17"))),
+        ),
+        ("Routed live owner review", Review, Some((Running, None))),
+        ("Routed live parent review", Review, stopped),
+        ("Routed done candidate", Done, stopped),
+        ("Routed archived candidate", Archived, stopped),
+        ("Routed review without candidate", Review, None),
+        ("Routed blocked plain requeue", Blocked, None),
+    ]
+    .map(|(title, status, run)| seed(title, status, run));
+    start(
+        "task_auto_pipeline",
+        &json!({"task_ids": [live_parent_id]}),
+        Running,
+    );
 
     // Plant stub `gh` in the fleet's shared bin directory (first on PATH for bravo too).
     let closed_pr = routed.fleet.temp.path().join("routed-closed-pr");
@@ -2308,217 +1696,148 @@ esac
 "##,
         closed = closed_pr.display()
     );
-    fs::write(routed.fleet.bin.join("gh"), script).expect("write routed gh stub");
-    fs::set_permissions(
-        routed.fleet.bin.join("gh"),
-        fs::Permissions::from_mode(0o755),
-    )
-    .expect("chmod routed gh");
+    let gh = routed.fleet.bin.join("gh");
+    fs::write(&gh, script).expect("write routed gh stub");
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("chmod routed gh");
 
-    let operator_json = |args: &[&str]| -> Value {
-        let output = routed
-            .fleet
-            .orbit_in(&routed.fleet.local.home, &routed.fleet.local_repo, args)
-            .env("ORBIT_OPERATOR", "1")
-            .output()
-            .expect("spawn routed operator command");
-        assert!(
-            output.status.success(),
-            "{args:?} failed: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        parse(&output.stdout, args)
+    let requeue = |id: &str, flags: &str, reason: &str| {
+        cmd!("task requeue {id} {flags} --json --reason", reason)
+    };
+    // A refused operator `task requeue` of `id`: the shared admission names
+    // `phrase`, and neither the task's status nor its history changes.
+    let assert_refused = |id: &str, flags: &str, reason: &str, phrase: &str, status: TaskStatus| {
+        let history = history_len(remote_rt, id);
+        let (code, message) = routed.refused_with(&requeue(id, flags, reason), OPERATOR);
+        assert_eq!(code, "invalid_input", "{id}: {message}");
+        has(&message, phrase, id);
+        let after = task::get_task(remote_rt.stored(), id).unwrap();
+        assert_eq!(after.status, status, "{id}: status changed");
+        assert_eq!(history_len(remote_rt, id), history, "{id}: history changed");
     };
 
     // An agent session stays refused on bravo even with ORBIT_OPERATOR set.
-    let review_history_before = task::get_task_history(remote_rt.stored(), &review_id).unwrap();
-    let (agent_code, agent_msg) = routed.refused_with(
-        &[
-            "task",
-            "requeue",
-            &review_id,
-            "--discard-candidate",
-            "--reason",
-            "agent attempt",
-            "--json",
-        ],
-        &[("ORBIT_OPERATOR", "1"), ("ORBIT_AGENT_NAME", "codex")],
-    );
+    let review_history_before = history_len(remote_rt, &review_id);
+    let args = requeue(&review_id, "--discard-candidate", "agent attempt");
+    let (agent_code, agent_msg) = routed.refused_with(&args, OPERATOR_AGENT);
+    let denied = ["capability_denied", "capability_refused"];
     assert!(
-        ["capability_denied", "capability_refused"].contains(&agent_code.as_str()),
-        "agent must be refused: {agent_code}: {agent_msg}"
+        denied.contains(&agent_code.as_str()),
+        "agent: {agent_code}: {agent_msg}"
     );
-    assert_eq!(
-        task::get_task_history(remote_rt.stored(), &review_id)
-            .unwrap()
-            .len(),
-        review_history_before.len()
-    );
+    assert_eq!(history_len(remote_rt, &review_id), review_history_before);
 
-    // Blank reason hits the shared core reason invariant without changing history.
-    let (blank_code, blank_msg) = routed.refused_with(
-        &[
-            "task",
-            "requeue",
-            &review_id,
-            "--discard-candidate",
-            "--reason",
-            "   ",
-            "--json",
-        ],
-        &[("ORBIT_OPERATOR", "1")],
-    );
-    assert_eq!(blank_code, "invalid_input", "{blank_msg}");
-    assert!(
-        blank_msg.contains(orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE),
-        "{blank_msg}"
-    );
-    assert_eq!(
-        task::get_task_history(remote_rt.stored(), &review_id)
-            .unwrap()
-            .len(),
-        review_history_before.len()
-    );
-
-    // Non-discard requeue stays blocked-only.
-    let (no_discard_code, no_discard_msg) = routed.refused_with(
-        &[
-            "task",
-            "requeue",
-            &review_id,
-            "--reason",
-            "resume review",
-            "--json",
-        ],
-        &[("ORBIT_OPERATOR", "1")],
-    );
-    assert_eq!(no_discard_code, "invalid_input", "{no_discard_msg}");
-    assert!(
-        no_discard_msg.contains("only a blocked task can be requeued"),
-        "{no_discard_msg}"
-    );
-    assert_eq!(
-        task::get_task(remote_rt.stored(), &review_id)
-            .unwrap()
-            .status,
-        TaskStatus::Review
-    );
-    assert_eq!(
-        task::get_task_history(remote_rt.stored(), &review_id)
-            .unwrap()
-            .len(),
-        review_history_before.len()
-    );
+    // A blank reason hits the shared core reason invariant, and a non-discard
+    // requeue stays blocked-only.
+    let blank = orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE;
+    assert_refused(&review_id, "--discard-candidate", "   ", blank, Review);
+    let blocked_only = "only a blocked task can be requeued";
+    assert_refused(&review_id, "", "resume review", blocked_only, Review);
 
     // Routed operator discard on the stopped review candidate succeeds on bravo and closes PR #17.
-    let discarded = operator_json(&[
-        "task",
-        "requeue",
-        &review_id,
-        "--discard-candidate",
-        "--reason",
-        "discard stale review remotely",
-        "--json",
-    ]);
-    assert_eq!(discarded["id"], json!(review_id));
-    assert_eq!(discarded["status"], json!("backlog"));
-    assert_eq!(discarded["candidate_discarded"], json!(true));
-    assert_eq!(discarded["discard_closure"], json!("settled"));
+    let reason = "discard stale review remotely";
+    let discard = requeue(&review_id, "--discard-candidate", reason);
+    let discarded = routed.json_with(&discard, OPERATOR);
+    for (key, expected) in [
+        ("id", json!(review_id)),
+        ("status", json!("backlog")),
+        ("candidate_discarded", json!(true)),
+        ("discard_closure", json!("settled")),
+    ] {
+        assert_eq!(discarded[key], expected, "{key}: {discarded}");
+    }
     assert!(discarded["resumes"].is_null(), "{discarded}");
-    assert!(
-        discarded["next_step"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("implements fresh"),
-        "{discarded}"
-    );
+    let next = discarded["next_step"].as_str().unwrap_or_default();
+    has(next, "implements fresh", "next step");
     assert_eq!(fs::read_to_string(&closed_pr).unwrap().trim(), "17");
     let task_after = task::get_task(remote_rt.stored(), &review_id).unwrap();
-    assert_eq!(task_after.status, TaskStatus::Backlog);
+    assert_eq!(task_after.status, Backlog);
     assert!(!task::task_has_discardable_candidate(remote_rt, &task_after).unwrap());
     let history_after = task::get_task_history(remote_rt.stored(), &review_id).unwrap();
+    for event in [
+        "candidate_discarded",
+        "operator_requeued",
+        "pull_request_closed",
+    ] {
+        assert!(history_after.iter().any(|e| e.event == event), "{event}");
+    }
+    let noted = history_after.iter().any(|e| {
+        e.event == "operator_requeued" && e.note.as_deref().unwrap_or_default().contains(reason)
+    });
+    assert!(noted, "the requeue note carries the reason");
+    let comments = comments_in(remote_rt, &review_id);
     assert!(
-        history_after
-            .iter()
-            .any(|e| e.event == "candidate_discarded")
-    );
-    assert!(history_after.iter().any(|e| {
-        e.event == "operator_requeued"
-            && e.note
-                .as_deref()
-                .unwrap_or_default()
-                .contains("discard stale review remotely")
-    }));
-    assert!(
-        history_after
-            .iter()
-            .any(|e| e.event == "pull_request_closed")
-    );
-    assert!(
-        routed
-            .comments_on_bravo(&review_id)
-            .iter()
-            .any(|c| c.contains("discard stale review remotely"))
+        comments.iter().any(|c| c.contains(reason)),
+        "reason commented"
     );
 
     // Live owners, terminal tasks, and non-blocked tasks with no candidate are
     // refused on bravo without changing history.
-    for (id, expected_status, expected_phrase) in [
-        (&live_owner_id, TaskStatus::Review, "cannot be requeued yet"),
-        (
-            &live_parent_id,
-            TaskStatus::Review,
-            "cannot be requeued yet",
-        ),
-        (&done_id, TaskStatus::Done, "only a blocked task"),
-        (&archived_id, TaskStatus::Archived, "only a blocked task"),
-        (
-            &empty_review_id,
-            TaskStatus::Review,
-            "no candidate to discard",
-        ),
-        (&review_id, TaskStatus::Backlog, "no candidate to discard"),
+    let (live, none) = ("cannot be requeued yet", "no candidate to discard");
+    for (id, status, phrase) in [
+        (&live_owner_id, Review, live),
+        (&live_parent_id, Review, live),
+        (&done_id, Done, "only a blocked task"),
+        (&archived_id, Archived, "only a blocked task"),
+        (&empty_review_id, Review, none),
+        (&review_id, Backlog, none),
     ] {
-        let before_history = task::get_task_history(remote_rt.stored(), id).unwrap();
-        let (code, message) = routed.refused_with(
-            &[
-                "task",
-                "requeue",
-                id,
-                "--discard-candidate",
-                "--reason",
-                "should refuse",
-                "--json",
-            ],
-            &[("ORBIT_OPERATOR", "1")],
-        );
-        assert_eq!(code, "invalid_input", "{id}: {message}");
-        assert!(message.contains(expected_phrase), "{id}: {message}");
-        assert_eq!(
-            task::get_task(remote_rt.stored(), id).unwrap().status,
-            expected_status
-        );
-        assert_eq!(
-            task::get_task_history(remote_rt.stored(), id)
-                .unwrap()
-                .len(),
-            before_history.len()
-        );
+        assert_refused(id, "--discard-candidate", "should refuse", phrase, status);
     }
 
     // Routed blocked requeue without discard keeps its existing behavior.
-    let blocked = operator_json(&[
-        "task",
-        "requeue",
-        &blocked_id,
-        "--reason",
-        "retry blocked remotely",
-        "--json",
-    ]);
+    let retry = requeue(&blocked_id, "", "retry blocked remotely");
+    let blocked = routed.json_with(&retry, OPERATOR);
     assert_eq!(blocked["status"], json!("backlog"));
     assert_eq!(blocked["candidate_discarded"], json!(false));
     assert!(blocked["discard_closure"].is_null());
+}
+
+/// A decision option whose act posts an info notice with `title`.
+fn notice_option(title: &str) -> Value {
+    json!({
+        "label": "Post notice",
+        "consequence": "Posts an info notice on bravo.",
+        "acts": [{
+            "kind": "orbit",
+            "tool": "orbit.notice.post",
+            "input": {"kind": "info", "title": title, "expires_in_hours": 1},
+            "reason": "Scheduled maintenance."
+        }]
+    })
+}
+
+/// A raise by `model` over `options`; `extra` keys (`host`, `task_id`,
+/// `workspace`) are merged in.
+fn raise(model: &str, options: Value, extra: Value) -> Value {
+    let mut payload = json!({
+        "action": "raise", "model": model, "question": "Which path?", "options": options,
+    });
+    payload
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    payload
+}
+
+/// Options with one act that comments on `secondary`.
+fn update_option(secondary: &str) -> Value {
+    let act = json!({
+        "kind": "orbit", "tool": "orbit.task.update",
+        "input": {"id": secondary, "comment": "example"}, "reason": "Record it."
+    });
+    json!([{"label": "Update", "consequence": "Add a comment.", "acts": [act]}])
+}
+
+/// The holder task an `act_request` raise filed on bravo.
+fn bravo_act_request_holder<'a>(raised: &'a Value, via: &str) -> &'a str {
+    let result = raised.get("result").unwrap_or(raised);
+    assert_eq!(result["gate"], "act_request", "{raised}");
+    let holder = result["task_id"].as_str().expect("act-request holder task");
+    assert!(
+        holder.starts_with("BR-"),
+        "{via} holder not on bravo: {raised}"
+    );
+    holder
 }
 
 #[test]
@@ -2532,319 +1851,124 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
     let charlie = fleet.install("charlie", "charlie-box", "CH");
     fleet.route("bravo-ssh", &bravo, "plain");
     fleet.json(&["host", "add", "bravo-ssh", "--name", "peer-alias", "--json"]);
-
-    let bravo_global = bravo.home.join(".orbit");
-    orbit_registry::hosts::load_host_registry(&bravo_global)
+    let colliding = orbit_registry::hosts::HostEntry {
+        name: "peer-alias".to_string(),
+        ssh: "charlie-ssh".to_string(),
+        machine_id: charlie.machine_id.clone(),
+        task_prefix: "CH".to_string(),
+        host_os: None,
+        offline: None,
+    };
+    orbit_registry::hosts::load_host_registry(&bravo.home.join(".orbit"))
         .expect("bravo host registry")
-        .commit(vec![orbit_registry::hosts::HostEntry {
-            name: "peer-alias".to_string(),
-            ssh: "charlie-ssh".to_string(),
-            machine_id: charlie.machine_id.clone(),
-            task_prefix: "CH".to_string(),
-            host_os: None,
-            offline: None,
-        }])
+        .commit(vec![colliding])
         .expect("register colliding peer alias on bravo");
+    make_dk_human(&bravo.home);
 
-    let bravo_config_path = bravo_global.join("config.toml");
-    let mut bravo_config: toml_edit::DocumentMut = fs::read_to_string(&bravo_config_path)
-        .expect("read bravo config")
-        .parse()
-        .expect("parse bravo config");
-    bravo_config["crews"]["dk"]["kind"] = toml_edit::value("human");
-    fs::write(&bravo_config_path, bravo_config.to_string()).expect("write bravo human crew");
-
-    let bravo_ws_output = fleet
-        .orbit_in(
-            &bravo.home,
-            &bravo.repo(),
-            &["workspace", "show", "--format", "json"],
-        )
-        .output()
-        .expect("spawn bravo workspace show");
-    assert!(
-        bravo_ws_output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&bravo_ws_output.stderr)
-    );
-    let bravo_ws_shown: Value = parse(
-        &bravo_ws_output.stdout,
-        &["workspace", "show", "--format", "json"],
-    );
-    let bravo_ws_id = bravo_ws_shown["workspace"]["id"]
+    let on_bravo = |args: &[&str]| {
+        let output = fleet
+            .orbit_in(&bravo.home, &bravo.repo(), args)
+            .output()
+            .unwrap();
+        expect_ok(output, args)
+    };
+    let shown_args = ["workspace", "show", "--format", "json"];
+    let bravo_ws_shown = parse(&on_bravo(&shown_args).stdout, &shown_args);
+    let ws_id = bravo_ws_shown["workspace"]["id"]
         .as_str()
-        .expect("bravo workspace id")
-        .to_string();
-    let set_acts = fleet
-        .orbit_in(
-            &bravo.home,
-            &bravo.repo(),
-            &[
-                "config",
-                "set",
-                "--global",
-                "acts.host_workspace",
-                &bravo_ws_id,
-            ],
-        )
-        .output()
-        .expect("set acts.host_workspace on bravo");
-    assert!(
-        set_acts.status.success(),
-        "{}",
-        String::from_utf8_lossy(&set_acts.stderr)
-    );
+        .expect("bravo workspace id");
+    on_bravo(&["config", "set", "--global", "acts.host_workspace", ws_id]);
 
     let remote_runtime = owner_runtime(&bravo.home, &bravo.repo());
-    let add_human_task = |title: &str| {
-        task::add_task(
-            &remote_runtime,
-            TaskAddParams {
-                title: title.into(),
-                complexity: TaskComplexity::Low,
-                crew: Some("dk".into()),
-                status: Some(orbit_types::task::TaskStatus::Backlog),
-                ..Default::default()
-            },
-        )
-        .expect("bravo human task")
-        .id
-        .to_string()
-    };
-    let task_for_prefix_route = add_human_task("task-targeted raise target");
-    let task_for_workspace_route = add_human_task("workspace-qualified raise target");
-
-    let mut client = StdioClient::spawn(
-        &fleet,
-        &[
-            "mcp",
-            "serve",
-            "--mode",
-            "federated",
-            "--toolset",
-            "decisions",
-        ],
-    );
-    let bravo_selector = format!("{}/{}", bravo.machine_id, bravo_ws_id);
+    let human = |title: &str| add_human_task(&remote_runtime, title);
+    let mut client = StdioClient::spawn(&fleet, &federated_decisions());
+    let bravo_selector = format!("{}/{ws_id}", bravo.machine_id);
 
     // 1. Host-only raise over federated MCP resolves acts.host_workspace on bravo.
-    let host_only = client.call_ok(
-        "orbit_decision",
-        json!({
-            "action": "raise",
-            "host": "peer-alias",
-            "model": "codex",
-            "question": "Post a maintenance notice on bravo via MCP?",
-            "options": [{
-                "label": "Post notice",
-                "consequence": "Posts an info notice on bravo.",
-                "acts": [{
-                    "kind": "orbit",
-                    "tool": "orbit.notice.post",
-                    "input": {
-                        "kind": "info",
-                        "title": "MCP host-only maintenance",
-                        "expires_in_hours": 1
-                    },
-                    "reason": "Scheduled maintenance."
-                }]
-            }]
-        }),
-    );
-    assert_eq!(host_only["gate"], "act_request", "{host_only}");
-    let host_only_holder = host_only["task_id"]
-        .as_str()
-        .expect("auto-filed act-request holder task");
-    assert!(
-        host_only_holder.starts_with("BR-"),
-        "holder filed on bravo: {host_only}"
-    );
-    assert!(
-        task::get_task(remote_runtime.stored(), host_only_holder)
-            .expect("holder task in bravo acts.host_workspace")
-            .tags
-            .iter()
-            .any(|tag| tag == "act-request"),
-        "holder lives in bravo acts.host_workspace: {host_only}"
-    );
+    let options = json!([notice_option("MCP host-only maintenance")]);
+    let host_args = raise("codex", options, json!({"host": "peer-alias"}));
+    let host_only = client.call_ok("orbit_decision", host_args);
+    let holder = bravo_act_request_holder(&host_only, "MCP");
+    let holder_tags = task::get_task(remote_runtime.stored(), holder)
+        .expect("holder task")
+        .tags;
+    let act = holder_tags.iter().any(|tag| tag == "act-request");
+    assert!(act, "holder not in bravo acts.host_workspace: {host_only}");
 
-    // 2. Task-targeted raise carrying a colliding caller-local host alias succeeds.
-    let task_routed = client.call_ok(
-        "orbit_decision",
-        json!({
-            "action": "raise",
-            "host": "peer-alias",
-            "task_id": task_for_prefix_route,
-            "model": "codex",
-            "question": "Choose a path for the task-targeted raise?",
-            "options": [
-                { "label": "Option A", "consequence": "Path A.", "recommended": true },
-                { "label": "Option B", "consequence": "Path B.", "recommended": false }
-            ]
-        }),
-    );
-    assert_eq!(
-        task_routed["task_id"], task_for_prefix_route,
-        "{task_routed}"
-    );
+    // 2./3. A task-targeted raise, and a workspace-qualified one, carrying a
+    // colliding caller-local host alias succeed.
+    let ab = json!([
+        { "label": "Option A", "consequence": "Path A.", "recommended": true },
+        { "label": "Option B", "consequence": "Path B.", "recommended": false }
+    ]);
+    for (target, extra) in [
+        (human("task-targeted raise target"), json!({})),
+        (
+            human("workspace-qualified raise target"),
+            json!({"workspace": bravo_selector}),
+        ),
+    ] {
+        let mut extra = extra;
+        extra["host"] = json!("peer-alias");
+        extra["task_id"] = json!(target);
+        let routed = client.call_ok("orbit_decision", raise("codex", ab.clone(), extra));
+        assert_eq!(routed["task_id"], target, "{routed}");
+    }
 
-    // 3. Workspace-qualified raise carrying a colliding caller-local host alias succeeds.
-    let workspace_routed = client.call_ok(
-        "orbit_decision",
-        json!({
-            "action": "raise",
-            "host": "peer-alias",
-            "workspace": bravo_selector,
-            "task_id": task_for_workspace_route,
-            "model": "codex",
-            "question": "Choose a path for the workspace-qualified raise?",
-            "options": [
-                { "label": "Option A", "consequence": "Path A.", "recommended": true },
-                { "label": "Option B", "consequence": "Path B.", "recommended": false }
-            ]
-        }),
-    );
-    assert_eq!(
-        workspace_routed["task_id"], task_for_workspace_route,
-        "{workspace_routed}"
-    );
     // Both surfaces deliver a same-owner multi-target request exactly once.
-    let mcp_primary = add_human_task("MCP multi-target primary");
-    let cli_primary = add_human_task("CLI multi-target primary");
-    let secondary = add_human_task("multi-target secondary");
-    let before = task::list_decision_requests(&remote_runtime, None, None, true)
-        .expect("list remote decisions")
-        .len();
-    let payload = |primary: &str| {
-        json!({
-            "action": "raise", "host": bravo.machine_id, "task_id": primary,
-            "model": "claude", "question": "Update the related task?",
-            "options": [{"label": "Update", "consequence": "Add a comment.", "acts": [{
-                "kind": "orbit", "tool": "orbit.task.update",
-                "input": {"id": secondary, "comment": "example"}, "reason": "Record it."
-            }]}]
-        })
-    };
-    client.call_ok("orbit_decision", payload(&mcp_primary));
-    assert_eq!(
-        task::list_decision_requests(&remote_runtime, None, None, true)
-            .expect("list remote decisions")
-            .len(),
-        before + 1
+    let (mcp_primary, cli_primary, secondary) = (
+        human("MCP primary"),
+        human("CLI primary"),
+        human("secondary"),
     );
-    let cli_payload = payload(&cli_primary).to_string();
+    let count = || {
+        let requests = task::list_decision_requests(&remote_runtime, None, None, true);
+        requests.expect("list remote decisions").len()
+    };
+    let before = count();
+    let multi = |primary: &str| {
+        let extra = json!({"host": bravo.machine_id, "task_id": primary});
+        raise("claude", update_option(&secondary), extra)
+    };
+    client.call_ok("orbit_decision", multi(&mcp_primary));
+    assert_eq!(count(), before + 1);
+    let cli_payload = multi(&cli_primary);
     fleet.orbit_ok(
         &fleet.local_repo,
-        &[
-            "tool",
-            "run",
-            "orbit.decision",
-            "--input",
-            &cli_payload,
-            "--json",
-        ],
+        &strs(&cmd!(
+            "tool run orbit.decision --input",
+            cli_payload,
+            "--json"
+        )),
     );
-    assert_eq!(
-        task::list_decision_requests(&remote_runtime, None, None, true)
-            .expect("list remote decisions")
-            .len(),
-        before + 2
-    );
+    assert_eq!(count(), before + 2);
     drop(client);
 
     // 4. CLI `orbit tool run orbit.decision --host <alias>` forwards machine_id
     // and resolves acts.host_workspace on bravo.
-    let cli_tool_payload = json!({
-        "action": "raise",
-        "model": "codex",
-        "question": "Post a notice via tool run --host?",
-        "options": [{
-            "label": "Post notice",
-            "consequence": "Posts an info notice on bravo.",
-            "acts": [{
-                "kind": "orbit",
-                "tool": "orbit.notice.post",
-                "input": {
-                    "kind": "info",
-                    "title": "CLI tool run maintenance",
-                    "expires_in_hours": 1
-                },
-                "reason": "Scheduled maintenance."
-            }]
-        }]
-    })
-    .to_string();
-    let tool_out = fleet.orbit_ok(
-        &fleet.local_repo,
-        &[
-            "tool",
-            "run",
-            "orbit.decision",
-            "--host",
-            "peer-alias",
-            "--input",
-            &cli_tool_payload,
-            "--json",
-        ],
+    let options = json!([notice_option("CLI tool run maintenance")]);
+    let args = cmd!(
+        "tool run orbit.decision --host peer-alias --json --input",
+        raise("codex", options, json!({}))
     );
-    let tool_json: Value = parse(&tool_out.stdout, &["tool", "run", "orbit.decision"]);
-    let tool_result = tool_json.get("result").unwrap_or(&tool_json);
-    assert_eq!(tool_result["gate"], "act_request", "{tool_json}");
-    let cli_tool_holder = tool_result["task_id"].as_str().expect("cli tool holder");
-    assert!(
-        cli_tool_holder.starts_with("BR-"),
-        "cli tool holder filed on bravo: {tool_json}"
-    );
+    let tool = fleet.orbit_ok(&fleet.local_repo, &strs(&args));
+    let tool_json = parse(&tool.stdout, &args);
+    bravo_act_request_holder(&tool_json, "cli tool");
 
     // 5. CLI `orbit decision raise --host <alias>` forwards machine_id and
     // resolves acts.host_workspace on bravo.
-    let cli_options = json!([{
-        "label": "Post notice",
-        "consequence": "Posts an info notice on bravo.",
-        "acts": [{
-            "kind": "orbit",
-            "tool": "orbit.notice.post",
-            "input": {
-                "kind": "info",
-                "title": "CLI decision raise maintenance",
-                "expires_in_hours": 1
-            },
-            "reason": "Scheduled maintenance."
-        }]
-    }])
-    .to_string();
-    let raise_out = fleet
-        .orbit_in(
-            &fleet.local.home,
-            &fleet.local_repo,
-            &[
-                "decision",
-                "raise",
-                "--host",
-                "peer-alias",
-                "--question",
-                "Post a notice via decision raise --host?",
-                "--options",
-                &cli_options,
-                "--json",
-            ],
-        )
-        .env("ORBIT_AGENT_MODEL", "codex")
-        .output()
-        .expect("spawn decision raise --host");
-    assert!(
-        raise_out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&raise_out.stdout),
-        String::from_utf8_lossy(&raise_out.stderr)
+    let options = json!([notice_option("CLI decision raise maintenance")]);
+    let args = cmd!(
+        "decision raise --host peer-alias --json --question",
+        "Post a notice via decision raise --host?",
+        "--options",
+        options
     );
-    let raise_json: Value = parse(&raise_out.stdout, &["decision", "raise", "--host"]);
-    assert_eq!(raise_json["gate"], "act_request", "{raise_json}");
-    let cli_raise_holder = raise_json["task_id"].as_str().expect("cli raise holder");
-    assert!(
-        cli_raise_holder.starts_with("BR-"),
-        "cli raise holder filed on bravo: {raise_json}"
-    );
+    let mut command = fleet.orbit_in(&fleet.local.home, &fleet.local_repo, &strs(&args));
+    command.env("ORBIT_AGENT_MODEL", "codex");
+    let raised = expect_ok(command.output().unwrap(), &strs(&args));
+    let raise_json = parse(&raised.stdout, &args);
+    bravo_act_request_holder(&raise_json, "cli raise");
 }
 
 #[test]
@@ -2852,103 +1976,56 @@ fn decision_raise_rejects_mixed_owners_before_delivery() {
     let routed = Routed::new();
     // Valid human holders on both hosts, so a refusal that is not the
     // pre-delivery owner check cannot come from holder validation.
-    for home in [&routed.fleet.local.home, &routed.bravo.home] {
-        let path = home.join(".orbit/config.toml");
-        let mut config: toml_edit::DocumentMut = fs::read_to_string(&path)
-            .expect("read config")
-            .parse()
-            .expect("parse config");
-        config["crews"]["dk"]["kind"] = toml_edit::value("human");
-        fs::write(&path, config.to_string()).expect("write human crew");
-    }
-    let human_task = |runtime: &Run, title: &str| {
-        task::add_task(
-            runtime,
-            TaskAddParams {
-                title: title.into(),
-                complexity: TaskComplexity::Low,
-                crew: Some("dk".into()),
-                status: Some(orbit_types::task::TaskStatus::Backlog),
-                ..Default::default()
-            },
-        )
-        .expect("human task")
-        .id
-        .to_string()
-    };
-    let local_owner = owner_runtime(&routed.fleet.local.home, &routed.fleet.local_repo);
-    let remote_owner = owner_runtime(&routed.bravo.home, &routed.bravo.repo());
-    let local_task = human_task(&local_owner, "local holder");
-    let local_other = human_task(&local_owner, "local secondary");
-    let remote_task = human_task(&remote_owner, "remote holder");
-    let remote_other = human_task(&remote_owner, "remote secondary");
-    let raise = |first: &str, second: &str| {
-        json!({
-            "action": "raise", "model": "codex", "task_id": first,
-            "question": "Update the other task?",
-            "options": [{"label": "Update", "consequence": "Add a comment.", "acts": [{
-                "kind": "orbit", "tool": "orbit.task.update",
-                "input": {"id": second, "comment": "example"}, "reason": "Record it."
-            }]}]
-        })
-    };
+    make_dk_human(&routed.fleet.local.home);
+    make_dk_human(&routed.bravo.home);
+    let human = |runtime: &Run, title: &str| add_human_task(runtime, title);
+    let local_task = human(&routed.local_runtime, "local holder");
+    let local_other = human(&routed.local_runtime, "local secondary");
+    let remote_task = human(&routed.remote_runtime, "remote holder");
+    let remote_other = human(&routed.remote_runtime, "remote secondary");
     let count = |runtime: &Run| {
-        task::list_decision_requests(runtime, None, None, true)
-            .expect("list decisions")
-            .len()
+        let requests = task::list_decision_requests(runtime, None, None, true);
+        requests.expect("list decisions").len()
     };
     // Decision raises that reached a runtime, as that host's own audit log
     // records them; a pre-delivery refusal never opens one.
-    let dispatched = |home: &Path, repo: &Path| {
+    let dispatched = |bravo: bool| {
         let args = ["audit", "list", "--limit", "1000", "--json"];
-        let output = routed
-            .fleet
-            .orbit_in(home, repo, &args)
-            .output()
-            .expect("audit");
-        assert!(output.status.success(), "{args:?}");
-        parse(&output.stdout, &args)
-            .as_array()
+        let output = if bravo {
+            routed.bravo_ok(&args)
+        } else {
+            routed.ok_with(&args, &[])
+        };
+        let rows = parse(&output.stdout, &args);
+        let named = |row: &&Value| {
+            row["tool_name"]
+                .as_str()
+                .is_some_and(|n| n.starts_with("orbit.decision"))
+        };
+        rows.as_array()
             .expect("audit rows")
             .iter()
-            .filter(|row| {
-                row["tool_name"]
-                    .as_str()
-                    .is_some_and(|name| name.starts_with("orbit.decision"))
-            })
+            .filter(named)
             .count()
     };
-    let mut client = StdioClient::spawn(
-        &routed.fleet,
-        &[
-            "mcp",
-            "serve",
-            "--mode",
-            "federated",
-            "--toolset",
-            "decisions",
-        ],
-    );
+    let raise = |first: &str, second: &str| {
+        raise("codex", update_option(second), json!({"task_id": first}))
+    };
+    let mut client = StdioClient::spawn(&routed.fleet, &federated_decisions());
     // Same-owner raises over the same holders are delivered, so the mixed
     // refusals below cannot come from holder or act validation.
     client.call_ok("orbit_decision", raise(&remote_task, &remote_other));
-    let encoded = raise(&local_task, &local_other).to_string();
-    routed.json(&[
-        "tool",
-        "run",
-        "orbit.decision",
-        "--input",
-        &encoded,
-        "--json",
-    ]);
+    routed.json(&cmd!(
+        "tool run orbit.decision --json --input",
+        raise(&local_task, &local_other)
+    ));
 
-    let local_before = count(&routed.local_runtime);
-    let remote_before = count(&routed.remote_runtime);
-    let local_dispatched = dispatched(&routed.fleet.local.home, &routed.fleet.local_repo);
-    let remote_dispatched = dispatched(&routed.bravo.home, &routed.bravo.repo());
+    let (local_before, remote_before) =
+        (count(&routed.local_runtime), count(&routed.remote_runtime));
+    let (local_dispatched, remote_dispatched) = (dispatched(false), dispatched(true));
     routed.take_remote_argv();
+    // Mixed owners, in both orders, then a requested host that is not the owner.
     let cases = [
-        // Mixed owners, in both orders, then a requested host that is not the owner.
         raise(&local_task, &remote_other),
         raise(&remote_task, &local_other),
         {
@@ -2960,29 +2037,13 @@ fn decision_raise_rejects_mixed_owners_before_delivery() {
     for payload in cases {
         let refusal = client.call_err("orbit_decision", payload.clone());
         assert_eq!(refusal["code"], "invalid_input", "{refusal}");
-        let encoded = payload.to_string();
-        let (code, _) = routed.refused(&[
-            "tool",
-            "run",
-            "orbit.decision",
-            "--input",
-            &encoded,
-            "--json",
-        ]);
-        assert_eq!(code, "invalid_input", "{payload}");
+        let args = cmd!("tool run orbit.decision --json --input", payload);
+        routed.refused_as(&args, "invalid_input");
         // Refused before any host ran it: nothing dialed, no runtime saw the
         // raise, nothing persisted.
         assert_eq!(routed.take_remote_argv(), Vec::<String>::new(), "{payload}");
-        assert_eq!(
-            dispatched(&routed.fleet.local.home, &routed.fleet.local_repo),
-            local_dispatched,
-            "{payload}"
-        );
-        assert_eq!(
-            dispatched(&routed.bravo.home, &routed.bravo.repo()),
-            remote_dispatched,
-            "{payload}"
-        );
+        assert_eq!(dispatched(false), local_dispatched, "{payload}");
+        assert_eq!(dispatched(true), remote_dispatched, "{payload}");
         assert_eq!(count(&routed.local_runtime), local_before);
         assert_eq!(count(&routed.remote_runtime), remote_before);
     }
