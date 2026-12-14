@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::fact::{Problem, Record, RegressionLink, Review, TaskFacts, filing_attempt};
 use super::record::{Cause, label};
-use super::role::pilots::{Graded, costly_charge_detail, wait_charge_detail};
+use super::role::pilots::{Graded, costly_charge_detail};
 use super::{AgentFacts, AgentRole, WindowBounds};
 use crate::app::task::FindingVerdict;
 
@@ -339,8 +339,7 @@ fn record_charge(task: &TaskFacts, record: &Record) -> Charge {
         | Problem::FalseReject
         | Problem::RejectedFinding
         | Problem::IncompleteReview
-        | Problem::CostlyMiss
-        | Problem::LockWait => draft.not_scored("no_cause"),
+        | Problem::CostlyMiss => draft.not_scored("no_cause"),
     }
 }
 
@@ -427,40 +426,27 @@ fn regression_charge(task: &TaskFacts, link: &RegressionLink) -> Charge {
     charge
 }
 
-/// An assessment's costly misses and the lock waits it caused, charged to
-/// the pilot run behind it in the window of the assessment.
+/// Only costly misses contribute pilot problems. Wait time is diagnostic.
 fn pilot_charges(graded: &Graded) -> impl Iterator<Item = Charge> + '_ {
-    let charge = move |problem, at, detail| {
+    graded.costly.iter().map(move |(path, contest)| {
         let run = graded.run.as_ref();
         Charge {
             task_id: graded.task_id.clone(),
-            problem,
+            problem: Problem::CostlyMiss,
             owner: Owner::Role(AgentRole::Pilots),
             crew: run.and_then(|run| run.crew.clone()),
             model: run.and_then(|run| run.model.clone()),
             run_id: graded.run_id(),
-            at,
+            at: contest.at,
             anchor: graded.at,
-            detail,
+            detail: costly_charge_detail(path, contest),
             activity_id: run.and_then(|run| run.activity_id.clone()),
             after: None,
             severity: None,
             sites: Vec::new(),
             reported_effort: None,
         }
-    };
-    let misses = graded.costly.iter().map(move |(path, contest)| {
-        charge(
-            Problem::CostlyMiss,
-            contest.at,
-            costly_charge_detail(path, contest),
-        )
-    });
-    let waits = graded
-        .waits
-        .iter()
-        .map(move |wait| charge(Problem::LockWait, wait.started_at, wait_charge_detail(wait)));
-    misses.chain(waits)
+    })
 }
 
 /// The window's problems by owner, with Not scored by reason and each

@@ -2332,7 +2332,25 @@ analytics_test!(
     lock_contention_survives_audit_gc_and_upgrade_backfill,
     |fixture| {
         let at = Utc::now() - Duration::days(75);
-        reserve(&fixture, "old-reservation", "HF-1", &["src/shared.rs"], at);
+        // The retained denials need eligible requesters, including the one
+        // whose backlog entry predates the original audit record.
+        let old = add(&fixture, "old requester", &[], vec![]);
+        let current = add(&fixture, "current requester", &[], vec![]);
+        append_event(
+            &fixture,
+            &old,
+            at - Duration::hours(1),
+            "approved",
+            None,
+            Some(TaskStatus::Backlog),
+        );
+        reserve(
+            &fixture,
+            "old-reservation",
+            "HF-999",
+            &["src/shared.rs"],
+            at,
+        );
         super::support::rewind_retention_analytics(&fixture);
         // These old rows predate the upgrade; unscoped and foreign rows must
         // not become local evidence merely because they name the same path.
@@ -2344,7 +2362,7 @@ analytics_test!(
             lock_denial_in_workspace(
                 &fixture,
                 index,
-                Some("HF-2"),
+                Some(&old),
                 None,
                 "src/shared.rs",
                 workspace,
@@ -2365,7 +2383,7 @@ analytics_test!(
         super::support::upgrade_retention_analytics(&fixture);
         super::support::upgrade_retention_analytics(&fixture); // backfill runs once
         // A post-upgrade attempt exercises the ongoing durable write, too.
-        lock_denial(&fixture, 3, Some("HF-3"), None, "src/shared.rs");
+        lock_denial(&fixture, 3, Some(&current), None, "src/shared.rs");
         let read = |window: &str| {
             // A fresh server avoids the dashboard facts cache masking a prune.
             analytics(

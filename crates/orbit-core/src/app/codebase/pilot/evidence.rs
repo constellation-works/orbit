@@ -46,12 +46,8 @@ pub(crate) struct Contest {
 pub(crate) struct HeldWait {
     /// The assessed task holding the path.
     pub(crate) holder: String,
-    pub(crate) waiter: String,
     pub(crate) path: Anchor,
-    pub(crate) started_at: DateTime<Utc>,
     pub(crate) wait_ms: i64,
-    /// How the wait ended: `admitted`, `left_backlog` or `waiting`.
-    pub(crate) end: &'static str,
 }
 
 /// What the pilots scorecard reads from one codebase scan.
@@ -161,11 +157,8 @@ pub(crate) fn pilot_evidence(
         {
             waits.push(HeldWait {
                 holder: holder.clone(),
-                waiter: episode.task_id.clone(),
                 path: path.clone(),
-                started_at: episode.started_at,
                 wait_ms: episode.wait_ms(),
-                end: episode.end.as_str(),
             });
         }
     }

@@ -3,7 +3,8 @@
 //! No record stores a wait's duration. Every refused `orbit.task.locks.reserve`
 //! is kept as a lock denial with the tasks it named, outside audit retention;
 //! every grant is in the reservation history, and every status change is in
-//! task history; a wait is read off those. It starts at a task's first denial on a path and ends at its
+//! task history; a wait is read off those. It starts at a backlog task's first denial
+//! on a path and ends at its
 //! admission (its next reservation grant) or at the end of its eligibility
 //! (its next status change away from `backlog`). Retries in between are the
 //! same wait. Each denial names the tasks holding the conflicting files, so
@@ -92,18 +93,15 @@ pub(super) fn wait_summary(waits: &[WaitEpisode]) -> Value {
 /// A wait is measured whole even when it began before the window, so the
 /// figure a row shows does not depend on where the window cuts it.
 pub(super) fn wait_episodes(facts: &CodebaseFacts, params: &Params) -> Vec<(String, WaitEpisode)> {
-    let left_backlog: BTreeMap<&str, &[DateTime<Utc>]> = facts
+    let tasks: BTreeMap<_, _> = facts
         .tasks
         .iter()
-        .map(|task| (task.id.as_str(), task.left_backlog.as_slice()))
+        .map(|task| (task.id.as_str(), task))
         .collect();
-    let first_at_or_after = |times: Option<&[DateTime<Utc>]>, at: DateTime<Utc>| {
-        times.and_then(|times| times.iter().find(|time| **time >= at).copied())
-    };
     let mut denials: Vec<_> = facts
         .lock_denials
         .iter()
-        .filter(|denial| !denial.task_ids.is_empty())
+        .filter(|denial| denial.at <= facts.computed_at && !denial.task_ids.is_empty())
         .collect();
     denials.sort_by_key(|denial| denial.at);
 
@@ -113,6 +111,39 @@ pub(super) fn wait_episodes(facts: &CodebaseFacts, params: &Params) -> Vec<(Stri
     for denial in denials {
         let within = params.within(denial.at);
         for task_id in &denial.task_ids {
+            let Some(task) = tasks.get(task_id.as_str()) else {
+                continue;
+            };
+            // Look up eligibility at the refusal, not just the next exit. A stale
+            // refusal after closure must not attach to a later backlog interval.
+            let changes = &task.backlog_changes;
+            let next = changes.partition_point(|&(at, _)| at <= denial.at);
+            if next == 0 || !changes[next - 1].1 {
+                continue;
+            }
+            let left = changes
+                .get(next)
+                .map(|&(at, _)| at)
+                .filter(|at| *at <= facts.computed_at);
+            let admitted = facts
+                .admissions
+                .get(task_id)
+                .and_then(|times| {
+                    times
+                        .get(times.partition_point(|at| *at < denial.at))
+                        .copied()
+                })
+                .filter(|at| *at <= facts.computed_at);
+            let (ended_at, end) = match (admitted, left) {
+                (Some(admitted), Some(left)) if left < admitted => (left, WaitEnd::LeftBacklog),
+                (Some(admitted), _) => (admitted, WaitEnd::Admitted),
+                (None, Some(left)) => (left, WaitEnd::LeftBacklog),
+                (None, None) if task.status == orbit_types::task::TaskStatus::Backlog => {
+                    (facts.computed_at, WaitEnd::Waiting)
+                }
+                // Incomplete history cannot prove a continuing wait.
+                (None, None) => continue,
+            };
             for key in params.rollup.keys(&denial.files) {
                 let holders = denial
                     .holders
@@ -131,16 +162,6 @@ pub(super) fn wait_episodes(facts: &CodebaseFacts, params: &Params) -> Vec<(Stri
                         continue;
                     }
                 }
-                let admitted =
-                    first_at_or_after(facts.admissions.get(task_id).map(Vec::as_slice), denial.at);
-                let left =
-                    first_at_or_after(left_backlog.get(task_id.as_str()).copied(), denial.at);
-                let (ended_at, end) = match (admitted, left) {
-                    (Some(admitted), Some(left)) if left < admitted => (left, WaitEnd::LeftBacklog),
-                    (Some(admitted), _) => (admitted, WaitEnd::Admitted),
-                    (None, Some(left)) => (left, WaitEnd::LeftBacklog),
-                    (None, None) => (facts.computed_at.max(denial.at), WaitEnd::Waiting),
-                };
                 open.insert((task_id.as_str(), key.clone()), episodes.len());
                 episodes.push((
                     key,

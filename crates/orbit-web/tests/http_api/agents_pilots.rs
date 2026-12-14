@@ -777,15 +777,15 @@ fn calibrated(fixture: &Fixture, repo: &std::path::Path, sample: CalibrationFixt
 }
 
 /// A lock wait on a path the holder reserved only through a pilot selector
-/// that covered none of its landed files is charged to the holder's pilot;
+/// that covered none of its landed files is shown only as a diagnostic;
 /// a wait on a path a useful selector reserved is not. An uncovered landed
 /// file the task's own lock request was refused on is a costly miss, one
 /// nothing contested is not. The observed tier cuts the cost ranking in the
 /// assessed proportions, and calibration counts the matrix diagonal.
 #[test]
-fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
+fn pilots_report_waits_without_scoring_them_and_grade_misses_and_tiers() {
     isolated(
-        "agents_pilots::pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers",
+        "agents_pilots::pilots_report_waits_without_scoring_them_and_grade_misses_and_tiers",
         || {
             let fixture = Fixture::new();
             let repo = init_repo(&fixture);
@@ -821,22 +821,16 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
             );
             let wasted = add(&fixture, "waits on the unused selector", &[], vec![]);
             let useful = add(&fixture, "waits on the useful selector", &[], vec![]);
-            denial(
-                &fixture,
-                "denial-wasted",
-                &wasted,
-                "src/held.rs",
-                ("reservation", "res-holder"),
-                now - Duration::hours(5),
-            );
-            reserve_request(
-                &fixture,
-                "res-wasted",
-                &[&wasted],
-                None,
-                &["src/held.rs"],
-                now - Duration::hours(3),
-            );
+            for waiter in [&wasted, &useful] {
+                append_event(
+                    &fixture,
+                    waiter,
+                    now - Duration::hours(6),
+                    "approved",
+                    None,
+                    Some(TaskStatus::Backlog),
+                );
+            }
             denial(
                 &fixture,
                 "denial-useful",
@@ -921,20 +915,105 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
                 },
             );
 
+            // Hold all score inputs fixed while the wasted-path diagnostic changes.
+            let before = scorecard(&fixture, "30d");
+            for (minutes, status) in [
+                (240, TaskStatus::Review),
+                (238, TaskStatus::Done),
+                (180, TaskStatus::Backlog),
+            ] {
+                append_event(
+                    &fixture,
+                    &wasted,
+                    now - Duration::minutes(minutes),
+                    "updated",
+                    None,
+                    Some(status),
+                );
+            }
+            let closed = add_with_status(&fixture, "closed waiter", &[], vec![], TaskStatus::Done);
+            for (minutes, status) in [
+                (300, TaskStatus::Backlog),
+                (250, TaskStatus::Review),
+                (245, TaskStatus::Done),
+            ] {
+                append_event(
+                    &fixture,
+                    &closed,
+                    now - Duration::minutes(minutes),
+                    "updated",
+                    None,
+                    Some(status),
+                );
+            }
+            denial(
+                &fixture,
+                "stale-after-done",
+                &closed,
+                "src/held.rs",
+                ("task", &holder),
+                now - Duration::minutes(244),
+            );
+            // One hour before leaving backlog, one hour after re-entry.
+            // Neither the retry nor the post-close refusal starts a new wait.
+            for (id, minutes) in [("retry", 270), ("after-close", 237), ("reopened", 180)] {
+                denial(
+                    &fixture,
+                    id,
+                    &wasted,
+                    "src/held.rs",
+                    ("reservation", "res-holder"),
+                    now - Duration::minutes(minutes),
+                );
+            }
+            denial(
+                &fixture,
+                "denial-wasted",
+                &wasted,
+                "src/held.rs",
+                ("reservation", "res-holder"),
+                now - Duration::hours(5),
+            );
+            reserve_request(
+                &fixture,
+                "res-wasted",
+                &[&wasted],
+                None,
+                &["src/held.rs"],
+                now - Duration::hours(2),
+            );
             let card = scorecard(&fixture, "30d");
             assert_eq!(card["status"], "ok", "{card}");
             let a = row(&card, "pilot-a", "model-a");
             let b = row(&card, "pilot-b", "model-b");
             assert_eq!((&a["units"], &b["units"]), (&json!(3), &json!(2)));
             assert_eq!(
-                a["counts"]["lock_wait_hours"], 2,
+                stat(a, "lock_wait_hours"),
+                2,
                 "the two-hour wait on the unused selector, not the hour on the useful one"
             );
             assert_eq!(
                 a["counts"]["costly_misses"], 1,
                 "src/missed.rs was contested; src/quiet.rs was not"
             );
-            assert_eq!(b["counts"]["lock_wait_hours"], 0);
+            assert_eq!(stat(b, "lock_wait_hours"), 0);
+            assert_eq!(
+                stat(row(&before, "pilot-a", "model-a"), "lock_wait_hours"),
+                0
+            );
+            assert_eq!(card["fleet_average"], before["fleet_average"]);
+            for (old, new) in before["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(card["rows"].as_array().unwrap())
+            {
+                for key in ["model", "raw", "score", "interval", "counts", "per_100"] {
+                    assert_eq!(old[key], new[key], "{key}");
+                }
+                assert!(new["counts"].get("lock_wait_hours").is_none());
+                assert!(new["per_100"].get("lock_wait_hours").is_none());
+            }
             assert_eq!(b["counts"]["costly_misses"], 0);
 
             let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
@@ -948,9 +1027,11 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
                 StdDuration::ZERO,
             )
             .unwrap();
-            let waits = &term(&detail, "lock_wait_hours")["tasks"];
-            assert_eq!(waits.as_array().unwrap().len(), 1, "{waits}");
-            assert_eq!(waits[0]["task_id"], holder, "charged to the holder");
+            for payload in [&card, &detail] {
+                let terms = payload["terms"].as_array().unwrap();
+                assert_eq!(terms.len(), 6);
+                assert!(terms.iter().all(|term| term["key"] != "lock_wait_hours"));
+            }
             let costly = &term(&detail, "costly_misses")["tasks"];
             assert_eq!(costly[0]["task_id"], holder, "{costly}");
 
@@ -1003,10 +1084,10 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
 
             let server = fixture.server(false);
             let strip = json_ok(server.get(&format!("/api/agents/attribution?{WS}&window=30d")));
-            assert_eq!(strip["owners"]["pilots"], 2, "{strip}");
+            assert_eq!(strip["owners"]["pilots"], 1, "{strip}");
             assert_eq!(
                 strip["charged"]["pilots"],
-                json!([{"crew": "pilot-a", "crews": ["pilot-a"], "model": "model-a", "reasoning_effort": "unknown", "effort_label": "effort unknown", "label": "model-a @ effort unknown", "problems": 2}]),
+                json!([{"crew": "pilot-a", "crews": ["pilot-a"], "model": "model-a", "reasoning_effort": "unknown", "effort_label": "effort unknown", "label": "model-a @ effort unknown", "problems": 1}]),
                 "{strip}"
             );
         },
