@@ -130,7 +130,15 @@ The drain checks freshness under the approval lock. It compares against the exac
 
 A fresh assessment from an explicit or routine pilot is approved without another pilot.
 
-A stale one is selected again for a fresh drain pilot, like a new proposal, when its certified description or criteria, or other material, drifted and no live execution claim holds it. A failed repilot, a holding warning, a live claim or a running pilot keeps it proposed until the task changes or an operator acts.
+A stale one is selected again for a fresh drain pilot, like a new proposal, when its
+certified description or criteria, or other material, drifted and no live execution
+claim holds it. A failed repilot, a warning with findings, a live claim or a running
+pilot keeps it proposed until that hold is resolved. A typed `warnings` hold is
+rechecked on each drain pass; when no findings remain, for example because a named
+prerequisite has finished or is already enforced by a dependency, the drain selects
+the proposal for a fresh pilot without a task edit or operator action. Legacy
+note-derived warning holds have no typed receipt to re-evaluate, so they stay held
+until the task changes or an operator acts.
 
 ### Backlog work with no footprint
 
