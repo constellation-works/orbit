@@ -2,7 +2,9 @@
 //! with `tag`, invalid input, friction listings and decision-only searches.
 
 use orbit_common::OrbitError;
-use orbit_core::app::search::{GlobalSearchKind, GlobalSearchParams};
+use orbit_core::app::search::{
+    Command, GlobalSearchKind, GlobalSearchParams, Outcome, SearchRequest,
+};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::Run;
@@ -11,6 +13,17 @@ use orbit_store::contract::FrictionAddParams;
 use tempfile::TempDir;
 
 const TERM: &str = "quasarbeacon";
+
+/// Friction tags as the store keeps them: non-ASCII letters keep their case.
+const FRICTION_TAGS: [&[&str]; 7] = [
+    &["Équipe"],
+    &["É:x"],
+    &["tooling"],
+    &["Équipe", "tooling"],
+    &[],
+    &["É:y", "docs"],
+    &["Équipe"],
+];
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_string()).collect()
@@ -265,4 +278,114 @@ fn friction_listing_honors_exclude_tag_and_decision_search_is_unaffected() {
     .unwrap();
     assert!(decisions.skipped_kinds.is_empty(), "{:?}", decisions.notes);
     assert!(decisions.results.is_empty());
+}
+
+/// Seeds `tag_sets` under a custom taxonomy that adds the non-ASCII
+/// categories, since friction tags are validated against it on write.
+fn seed_frictions(runtime: &Run, tag_sets: &[&[&str]]) {
+    let frictions = orbit_core::runtime::data_root(runtime.base()).join("frictions");
+    std::fs::create_dir_all(&frictions).unwrap();
+    std::fs::write(
+        frictions.join("tags.yaml"),
+        "\"Équipe\": Team friction\n\"É:x\": Accented namespace\n\"É:y\": Accented namespace\n",
+    )
+    .unwrap();
+    let store = FrictionStore::open(
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+        frictions,
+    )
+    .unwrap();
+    for (index, tags) in tag_sets.iter().enumerate() {
+        store
+            .add(FrictionAddParams {
+                actor: None,
+                model: "codex".into(),
+                title: Some(format!("{TERM} task {index}")),
+                body: format!("Friction body {index}"),
+                tags: strings(tags),
+                status: orbit_types::record::FrictionStatus::Open,
+                during_task: None,
+                applicable_workspace_ids: Vec::new(),
+                created_at: chrono::DateTime::from_timestamp(1_800_000_000 + index as i64, 0)
+                    .unwrap(),
+            })
+            .unwrap();
+    }
+}
+
+/// Titles of one page of the shared friction branch, in response order. A
+/// `scope` of `shared` takes that branch, and so does any positive `offset`.
+fn shared_friction(
+    root: &TempDir,
+    offset: usize,
+    limit: usize,
+    exclude_tags: &[&str],
+) -> Vec<String> {
+    let core = orbit_core::composition::core_for_command(runtime(root));
+    let Outcome::DashboardSearch(response) = orbit_core::app::search::exec(
+        &core,
+        Command::DashboardSearch(SearchRequest {
+            query: Some(TERM.into()),
+            kind: GlobalSearchKind::Friction,
+            limit: Some(limit),
+            exclude_tags: strings(exclude_tags),
+            scope: Some("shared".into()),
+            offset,
+            ..Default::default()
+        }),
+    )
+    .unwrap() else {
+        panic!("the dashboard search answers with a dashboard response");
+    };
+    response
+        .results
+        .into_iter()
+        .filter_map(|hit| hit.title)
+        .collect()
+}
+
+#[test]
+fn exclude_tag_folds_non_ascii_case_on_shared_friction_pages() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime(&root);
+    seed_frictions(&runtime, &FRICTION_TAGS);
+    // Équipe sits on 0, 3 and 6; É:* on 1 and 5; tooling on 2 and 3.
+    let cases: &[(&[&str], &[usize])] = &[
+        (&[], &[0, 1, 2, 3, 4, 5, 6]),
+        (&["Équipe"], &[1, 2, 4, 5]),
+        (&["équipe"], &[1, 2, 4, 5]),
+        (&["É:*"], &[0, 2, 3, 4, 6]),
+        (&["é:*"], &[0, 2, 3, 4, 6]),
+        (&["É:x"], &[0, 2, 3, 4, 5, 6]),
+        (&["é:x"], &[0, 2, 3, 4, 5, 6]),
+        (&["TOOLING", "É:*"], &[0, 4, 6]),
+        (&["Équipe", "É:*"], &[2, 4]),
+    ];
+    for (exclude, kept) in cases {
+        let expected = titles(kept);
+        assert_eq!(
+            search(&runtime, GlobalSearchKind::Friction, &[], exclude).unwrap(),
+            expected,
+            "local search, exclude {exclude:?}"
+        );
+        let mut shared = shared_friction(&root, 0, 50, exclude);
+        shared.sort();
+        assert_eq!(shared, expected, "shared search, exclude {exclude:?}");
+    }
+
+    // Pages slice the filtered rows: a skipped row never occupies an offset.
+    let exclude = &["Équipe"];
+    let all = shared_friction(&root, 0, 50, exclude);
+    assert_eq!(all.len(), 4);
+    for offset in 0..=4 {
+        for limit in 1..=3 {
+            let expected: Vec<String> = all.iter().skip(offset).take(limit).cloned().collect();
+            assert_eq!(
+                shared_friction(&root, offset, limit, exclude),
+                expected,
+                "offset {offset}, limit {limit} pages the filtered rows"
+            );
+        }
+    }
 }
