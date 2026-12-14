@@ -243,9 +243,9 @@ impl<Access> ProviderLimitRepository<'_, Access> {
                     })?,
                     resets_at: row
                         .get::<_, Option<String>>(5)?
-                        .map(|at| crate::parse_timestamp(&at))
+                        .map(|at| crate::parse_timestamp_column(&at, 5))
                         .transpose()?,
-                    observed_at: crate::parse_timestamp(&row.get::<_, String>(6)?)?,
+                    observed_at: crate::parse_timestamp_column(&row.get::<_, String>(6)?, 6)?,
                     run_id: row.get(7)?,
                     crew: row.get(8)?,
                     detail: row.get(9)?,
@@ -279,8 +279,8 @@ impl<Access> ProviderLimitRepository<'_, Access> {
                 Ok(ProviderCrewOutage {
                     provider: (!provider.is_empty()).then_some(provider),
                     crew: row.get(1)?,
-                    until: crate::parse_timestamp(&row.get::<_, String>(2)?)?,
-                    observed_at: crate::parse_timestamp(&row.get::<_, String>(3)?)?,
+                    until: crate::parse_timestamp_column(&row.get::<_, String>(2)?, 2)?,
+                    observed_at: crate::parse_timestamp_column(&row.get::<_, String>(3)?, 3)?,
                     run_id: row.get(4)?,
                 })
             })

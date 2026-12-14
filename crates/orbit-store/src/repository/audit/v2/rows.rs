@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 
 use crate::contract::V2AuditEventRow;
-use crate::parse_timestamp;
+use crate::parse_timestamp_column;
 
 pub(super) fn row_to_v2_audit_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<V2AuditEventRow> {
     let ts_raw: String = row.get(6)?;
@@ -14,7 +14,7 @@ pub(super) fn row_to_v2_audit_event(row: &rusqlite::Row<'_>) -> rusqlite::Result
         source: row.get(3)?,
         schema_version: schema_version as u32,
         event_type: row.get(5)?,
-        ts: parse_timestamp(&ts_raw)?,
+        ts: parse_timestamp_column(&ts_raw, 6)?,
         run_id: row.get(7)?,
         agent_identity: row.get(8)?,
         parent_event_id: row.get(9)?,

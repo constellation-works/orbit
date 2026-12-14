@@ -259,7 +259,7 @@ impl<Access> ResourceUsageRepository<'_, Access> {
             .map_err(sqlite_store_error)?;
         Ok(DeliveryRunsFreshness {
             newest_finished_at: newest
-                .map(|at| crate::parse_timestamp(&at))
+                .map(|at| crate::parse_timestamp_column(&at, 0))
                 .transpose()
                 .map_err(sqlite_store_error)?,
             finished_runs: unsigned(finished),
@@ -326,7 +326,7 @@ impl<Access> ResourceUsageRepository<'_, Access> {
                 Ok(AdmissionForecastRecord {
                     workspace_id: row.get(0)?,
                     run_id: row.get(1)?,
-                    forecast_at: crate::parse_timestamp(&row.get::<_, String>(2)?)?,
+                    forecast_at: crate::parse_timestamp_column(&row.get::<_, String>(2)?, 2)?,
                     mode: row.get(3)?,
                     cpu_count: row.get(4)?,
                     memory_total_bytes: row.get::<_, Option<i64>>(5)?.map(unsigned),
@@ -446,10 +446,10 @@ impl<Access> ResourceUsageRepository<'_, Access> {
             .collect::<Vec<_>>();
         let rows = statement
             .query_map(params_from_iter(values), |row| {
-                let started_at = crate::parse_timestamp(&row.get::<_, String>(0)?)?;
+                let started_at = crate::parse_timestamp_column(&row.get::<_, String>(0)?, 0)?;
                 let finished_at = row
                     .get::<_, Option<String>>(1)?
-                    .map(|at| crate::parse_timestamp(&at))
+                    .map(|at| crate::parse_timestamp_column(&at, 1))
                     .transpose()?;
                 Ok(DeliveryRunInterval {
                     started_at,

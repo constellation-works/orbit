@@ -127,7 +127,7 @@ pub(in crate::repository::invocation) fn list_provider_ledger_entries(
         .query_map(param_refs.as_slice(), |row| {
             let ts_raw: String = row.get(0)?;
             Ok(ProviderLedgerEntry {
-                ts: crate::parse_timestamp(&ts_raw)?,
+                ts: crate::parse_timestamp_column(&ts_raw, 0)?,
                 tokens: (row.get::<_, i64>(1)? as u64).saturating_add(row.get::<_, i64>(2)? as u64),
                 cost_usd: row.get(3)?,
             })

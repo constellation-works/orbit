@@ -382,12 +382,12 @@ fn hydrate_notice(row: &Row<'_>) -> rusqlite::Result<NoticeRow> {
         author_task_id: row.get(7)?,
         linked_task_id: row.get(8)?,
         close_on_linked_done: row.get(9)?,
-        expires_at: crate::parse_timestamp(&row.get::<_, String>(10)?)?,
-        opened_at: crate::parse_timestamp(&row.get::<_, String>(11)?)?,
-        updated_at: crate::parse_timestamp(&row.get::<_, String>(12)?)?,
+        expires_at: crate::parse_timestamp_column(&row.get::<_, String>(10)?, 10)?,
+        opened_at: crate::parse_timestamp_column(&row.get::<_, String>(11)?, 11)?,
+        updated_at: crate::parse_timestamp_column(&row.get::<_, String>(12)?, 12)?,
         closed_at: row
             .get::<_, Option<String>>(13)?
-            .map(|at| crate::parse_timestamp(&at))
+            .map(|at| crate::parse_timestamp_column(&at, 13))
             .transpose()?,
         revision: row.get(14)?,
         record_json: row.get(15)?,
@@ -398,7 +398,7 @@ fn hydrate_event(row: &Row<'_>) -> rusqlite::Result<NoticeEventRow> {
     Ok(NoticeEventRow {
         workspace_id: row.get(0)?,
         notice_id: row.get(1)?,
-        at: crate::parse_timestamp(&row.get::<_, String>(2)?)?,
+        at: crate::parse_timestamp_column(&row.get::<_, String>(2)?, 2)?,
         action: row.get(3)?,
         poster_class: row.get(4)?,
         poster_crew: row.get(5)?,

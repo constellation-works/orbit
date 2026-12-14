@@ -148,7 +148,7 @@ impl<Access> AdmissionLoadRepository<'_, Access> {
                     work_class: row.get(2)?,
                     complexity: row.get(3)?,
                     base_class: row.get(4)?,
-                    reserved_at: crate::parse_timestamp(&row.get::<_, String>(5)?)?,
+                    reserved_at: crate::parse_timestamp_column(&row.get::<_, String>(5)?, 5)?,
                 })
             })
             .map_err(sqlite_store_error)?;
@@ -192,13 +192,13 @@ impl<Access> AdmissionLoadRepository<'_, Access> {
                     let run_id = row.get(1)?;
                     let job_id = row.get(2)?;
                     let live = row.get(3)?;
-                    let created_at = crate::parse_timestamp(&row.get::<_, String>(4)?)?;
+                    let created_at = crate::parse_timestamp_column(&row.get::<_, String>(4)?, 4)?;
                     let input = row
                         .get::<_, Option<String>>(5)?
                         .and_then(|raw| serde_json::from_str(&raw).ok());
                     let started_at = row
                         .get::<_, Option<String>>(6)?
-                        .map(|at| crate::parse_timestamp(&at))
+                        .map(|at| crate::parse_timestamp_column(&at, 6))
                         .transpose()?;
                     Ok(AdmissionRun {
                         workspace_id,
@@ -287,13 +287,13 @@ impl<Access> AdmissionLoadRepository<'_, Access> {
                 Ok(AdmissionRunMinute {
                     workspace_id: row.get(0)?,
                     run_id: row.get(1)?,
-                    minute_started_at: crate::parse_timestamp(&row.get::<_, String>(2)?)?,
+                    minute_started_at: crate::parse_timestamp_column(&row.get::<_, String>(2)?, 2)?,
                     cpu_cores: row.get(3)?,
                     memory_bytes: unsigned(row.get(4)?),
                     samples: row.get(5)?,
                     run_finished_at: row
                         .get::<_, Option<String>>(6)?
-                        .map(|at| crate::parse_timestamp(&at))
+                        .map(|at| crate::parse_timestamp_column(&at, 6))
                         .transpose()?,
                 })
             })

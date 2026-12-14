@@ -330,7 +330,7 @@ impl<Access> RetentionRepository<'_, Access> {
             let timestamp: String = row.get(1)?;
             Ok(TaskLockDenialRecord {
                 execution_id: row.get(0)?,
-                timestamp: crate::parse_timestamp(&timestamp)?,
+                timestamp: crate::parse_timestamp_column(&timestamp, 1)?,
                 job_run_id: row.get(2)?,
                 arguments_json: row.get(3)?,
             })

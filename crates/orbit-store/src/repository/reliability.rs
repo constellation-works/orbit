@@ -115,7 +115,7 @@ impl<Access> ReliabilityRepository<'_, Access> {
                         run_id: row.get(0)?,
                         job_id: row.get(1)?,
                         state: row.get(2)?,
-                        created_at: crate::parse_timestamp(&row.get::<_, String>(3)?)?,
+                        created_at: crate::parse_timestamp_column(&row.get::<_, String>(3)?, 3)?,
                         interrupted_error_code: row.get(4)?,
                     })
                 },
