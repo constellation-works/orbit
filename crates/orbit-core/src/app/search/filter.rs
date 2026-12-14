@@ -94,7 +94,8 @@ impl SearchStatusFilters {
 ///
 /// An entry ending in `:*` names a namespace and drops every tag that starts
 /// with the text before the `*`; any other entry drops only that exact tag.
-/// Matching ignores ASCII case, like the `tag` filter.
+/// Matching ignores case with Unicode lowercasing, the normalization stored
+/// task tags get.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct ExcludeTags {
     exact: Vec<String>,
@@ -109,7 +110,7 @@ impl ExcludeTags {
     pub(super) fn parse(tags: &[String], excluded: &[String]) -> Result<Self, OrbitError> {
         let mut parsed = Self::default();
         for raw in excluded {
-            let entry = raw.trim().to_ascii_lowercase();
+            let entry = raw.trim().to_lowercase();
             if let Some(namespace) = entry.strip_suffix('*') {
                 if namespace.len() < 2 || !namespace.ends_with(':') || namespace.contains('*') {
                     return Err(invalid_exclude_entry(raw));
@@ -122,7 +123,7 @@ impl ExcludeTags {
             }
         }
         for tag in tags {
-            let tag = tag.trim().to_ascii_lowercase();
+            let tag = tag.trim().to_lowercase();
             if tag.is_empty() {
                 continue;
             }
@@ -149,10 +150,7 @@ impl ExcludeTags {
 
     /// Whether `tags` holds a tag this filter drops.
     pub(super) fn excludes(&self, tags: &[String]) -> bool {
-        !self.is_empty()
-            && tags
-                .iter()
-                .any(|tag| self.matches_tag(&tag.to_ascii_lowercase()))
+        !self.is_empty() && tags.iter().any(|tag| self.matches_tag(&tag.to_lowercase()))
     }
 
     fn matches_tag(&self, lowercase_tag: &str) -> bool {

@@ -147,6 +147,41 @@ fn exclude_tag_composes_with_tag_and_refuses_contradictions() {
 }
 
 #[test]
+fn exclude_tag_folds_non_ascii_case_like_stored_tags() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime(&root);
+    // 0 untagged, 1 stored as `équipe`, 2 stored as `é:x`.
+    add_tasks(&runtime, &[&[], &["Équipe"], &["É:x"]]);
+    let task = GlobalSearchKind::Task;
+
+    for entry in ["Équipe", "équipe"] {
+        assert_eq!(
+            search(&runtime, task, &[], &[entry]).unwrap(),
+            titles(&[0, 2]),
+            "`{entry}` drops the task whose tag was stored lowercase"
+        );
+    }
+    for entry in ["É:*", "é:*"] {
+        assert_eq!(
+            search(&runtime, task, &[], &[entry]).unwrap(),
+            titles(&[0, 1]),
+            "`{entry}` drops the namespace whatever its case"
+        );
+    }
+    for (tags, exclude) in [
+        (&["Équipe"][..], &["équipe"][..]),
+        (&["équipe"][..], &["Équipe"][..]),
+        (&["É:x"][..], &["é:*"][..]),
+    ] {
+        let error = search(&runtime, task, tags, exclude).unwrap_err();
+        assert!(
+            matches!(&error, OrbitError::InvalidInput(message) if message.contains("`exclude_tag`")),
+            "requiring and dropping equivalent spellings is invalid input: {error}"
+        );
+    }
+}
+
+#[test]
 fn exclude_tag_refuses_invalid_entries_naming_the_accepted_forms() {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime(&root);
