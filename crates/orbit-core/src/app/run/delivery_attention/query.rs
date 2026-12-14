@@ -44,10 +44,33 @@ pub(crate) enum ReviewDeliverySource<'a> {
 pub(crate) fn latest_delivery_holds(
     rt: &Stored,
     ids: &[String],
-) -> Result<BTreeMap<String, Value>, OrbitError> {
+) -> (BTreeMap<String, Value>, BTreeMap<String, Value>) {
     let mut latest: BTreeMap<String, JobRun> = BTreeMap::new();
+    let mut errors = BTreeMap::new();
     for job in workflow::DELIVERY_LEAF_JOBS {
-        for (id, runs) in rt.stores().jobs().recent_job_runs_for_tasks(job, ids, 1)? {
+        let read = |ids: &[String]| rt.stores().jobs().recent_job_runs_for_tasks(job, ids, 1);
+        // Keep the normal batched read; only isolate tasks if a batch fails.
+        let runs = match read(ids) {
+            Ok(runs) => runs,
+            Err(_) => {
+                let mut isolated = BTreeMap::new();
+                for id in ids {
+                    match read(std::slice::from_ref(id)) {
+                        Ok(runs) => isolated.extend(runs),
+                        Err(error) => {
+                            errors.insert(
+                                id.clone(),
+                                serde_json::json!({
+                                    "task_id": id, "job_id": job, "error": error.to_string(),
+                                }),
+                            );
+                        }
+                    }
+                }
+                isolated
+            }
+        };
+        for (id, runs) in runs {
             if let Some(run) = runs.into_iter().next()
                 && latest
                     .get(&id)
@@ -59,16 +82,30 @@ pub(crate) fn latest_delivery_holds(
     }
     let mut holds = BTreeMap::new();
     for (id, run) in latest {
+        // An unreadable job may be newer, so do not report a known-latest hold.
+        if errors.contains_key(&id) {
+            continue;
+        }
         if let Some(hold) = delivery_hold(&run) {
-            if hold["code"] == "delivery_stale_branch"
-                && crate::app::run::stale_owner_base_cleared(rt, &run)?
-            {
-                continue;
+            if hold["code"] == "delivery_stale_branch" {
+                match crate::app::run::stale_owner_base_cleared(rt, &run) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(error) => {
+                        errors.insert(
+                            id.clone(),
+                            serde_json::json!({
+                                "task_id": id, "run_id": run.run_id, "error": error.to_string(),
+                            }),
+                        );
+                        continue;
+                    }
+                }
             }
             holds.insert(id, hold);
         }
     }
-    Ok(holds)
+    (holds, errors)
 }
 
 pub(crate) fn delivery_hold(run: &JobRun) -> Option<Value> {
