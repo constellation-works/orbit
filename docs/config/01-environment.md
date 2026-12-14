@@ -87,7 +87,7 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `CLICOLOR_FORCE` | Terminal color preference. It cannot enable color on non-terminals or bypass `NO_COLOR` or `TERM=dumb`. | Unset. | — |
 | `CODEX_CA_CERTIFICATE` | PEM CA bundle for Codex under the macOS Seatbelt sandbox. A nonempty value takes precedence over `SSL_CERT_FILE`; Orbit validates the selected path is a readable file and fails the launch otherwise. When both are unset or empty, Orbit supplies `/etc/ssl/cert.pem` through this variable. Bare macOS launches, other providers, and Linux are unaffected. | Unset. On a macOS Seatbelt Codex launch, Orbit supplies `/etc/ssl/cert.pem` when both this and `SSL_CERT_FILE` are unset or empty. | — |
 | `CODEX_HOME` | Codex configuration and state directory. | `~/.codex` where Orbit derives the directory. | — |
-| `CODEX_SESSION_ID` | Native Codex session identifier used for record attribution. | Unset. | — |
+| `CODEX_SESSION_ID` | Native Codex session identifier exempt from credential redaction as session metadata. | Unset. | — |
 | `CODEX_THREAD_ID` | Native Codex thread identifier used for record attribution. | Unset. | — |
 | `COLUMNS` | Preferred terminal width in columns. | Terminal width query, or no truncation when neither supplies a width. | — |
 | `CONSTELLATION_DEFAULT_PROVIDER` | Provider used to resolve the default workflow crew below explicit config. | The built-in default crew. | — |
