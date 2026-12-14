@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::code_groups;
 use super::code_groups::{
-    CodeGroupTaskRequest, CoveredAlert, alert_key, cause_key, code_group_task_params,
-    group_alert_numbers, group_code_alerts, group_paths,
+    CodeGroupTaskRequest, CodeScanningFilingAlert, CoveredAlert, alert_key, cause_key,
+    code_group_task_params, group_alert_numbers, group_code_alerts, group_paths,
 };
 use super::codeql_bundle::{
     BundleHold, LocalCodeqlBundle, hold_section, open_prerequisite, prerequisite_task_params,
@@ -289,8 +289,13 @@ where
     // nobody owns are grouped by shared cause into bounded remediation tasks.
     // Coverage stays per alert, so an existing per-alert task keeps covering
     // its alert and a newly reported sibling becomes explicit delta work.
-    let mut code_alerts = snapshot.code_scanning.open_alerts.clone();
-    code_alerts.sort_by_key(alert_number);
+    let mut code_alerts = snapshot
+        .code_scanning
+        .open_alerts
+        .iter()
+        .map(CodeScanningFilingAlert::from_row)
+        .collect::<Vec<_>>();
+    code_alerts.sort_by_key(|alert| alert.number);
     let mut uncovered_code_alerts = Vec::new();
     let mut covered_by_cause: BTreeMap<String, Vec<CoveredAlert>> = BTreeMap::new();
     let mut suppressed_code_alerts = 0usize;
@@ -301,18 +306,18 @@ where
     };
     let mut completed_deferrals = CodeScanningDeferralChecker::new(&repair_env);
     for alert in code_alerts {
-        let number = alert_number(&alert);
+        let number = alert.number;
         if number == 0 {
             continue;
         }
-        let security_severity = field(&alert, "security_severity").to_ascii_lowercase();
+        let security_severity = alert.security_severity.to_ascii_lowercase();
         let rank = severity_rank(&security_severity);
         if rank.is_none_or(|rank| rank < floor) {
             excluded_below_min_severity.push(json!({
                 "family": "code_scanning",
                 "alert_number": number,
-                "rule_id": field(&alert, "rule_id"),
-                "path": field(&alert, "path"),
+                "rule_id": alert.rule_id,
+                "path": alert.path,
                 "security_severity": security_severity,
                 "reason": if rank.is_some() {
                     "below_min_severity"
@@ -391,18 +396,19 @@ where
             covered_siblings,
             repo_root: &runtime.base().paths().repo_root,
         });
+        let lead = &group.alerts[0];
         let mut result = json!({
             "family": "code_scanning", "key": group.cause_key,
-            "rule_id": field(&group.alerts[0], "rule_id"),
+            "rule_id": lead.rule_id,
             "paths": group_paths(group),
             "alert_numbers": alert_numbers,
             "alert_count": group.alerts.len(),
             "delta_covered_by": covered_alert_owners(covered_siblings),
         });
-        let hold = if field(&group.alerts[0], "tool_name").eq_ignore_ascii_case("codeql") {
+        let hold = if lead.tool_name.eq_ignore_ascii_case("codeql") {
             local_bundle
                 .get_or_insert_with(|| LocalCodeqlBundle::probe(runtime.stored()))
-                .hold_for(&group.alerts[0])
+                .hold_for(lead)
         } else {
             None
         };

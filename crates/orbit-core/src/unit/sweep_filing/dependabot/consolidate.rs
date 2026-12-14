@@ -25,10 +25,10 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::code_groups::{
-    CodeAlertGroup, CodeGroupTaskRequest, cause_key, code_group_task_params, evidence_to_alert,
-    group_alert_numbers, group_bounds, group_code_alerts, group_paths,
+    AlertLine, CodeAlertGroup, CodeGroupTaskRequest, CodeScanningFilingAlert, cause_key,
+    code_group_task_params, group_alert_numbers, group_bounds, group_code_alerts, group_paths,
 };
-use super::filing::{CODE_KEY_PREFIX, field};
+use super::filing::CODE_KEY_PREFIX;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::runtime::Run;
@@ -43,7 +43,7 @@ const MAX_GROUPS: u64 = 50;
 struct SourceTask {
     id: String,
     repository: String,
-    alert: Value,
+    alert: CodeScanningFilingAlert,
     dependencies: Vec<String>,
     context_files: Vec<String>,
 }
@@ -137,10 +137,10 @@ fn classify(task: &Task, history: &[TaskHistoryEntry]) -> Result<Option<SourceTa
     // entry with no decision consults the single legacy markdown reader;
     // a mismatched decision never falls through to text.
     let (repository, alert) = match CodeScanningAlertEvidence::from_history(history) {
-        Ok(Some(evidence)) => {
-            let repository = evidence.repository.clone();
-            (repository, evidence_to_alert(&evidence))
-        }
+        Ok(Some(evidence)) => (
+            evidence.repository.clone(),
+            CodeScanningFilingAlert::from_evidence(&evidence),
+        ),
         Ok(None) => {
             let Some(parsed) = parse_alert_evidence_legacy(&task.description) else {
                 return Err("unparsable_evidence");
@@ -229,12 +229,8 @@ fn plan(sources: Vec<SourceTask>) -> (Vec<Consolidation>, Vec<Value>) {
 
 /// Cause plus alert number: the identity that maps a grouped alert back to the
 /// task it came from, without assuming alert numbers are unique across causes.
-fn cause_alert_id(repository: &str, alert: &Value) -> String {
-    format!(
-        "{}#{}",
-        cause_key(repository, alert),
-        field(alert, "number")
-    )
+fn cause_alert_id(repository: &str, alert: &CodeScanningFilingAlert) -> String {
+    format!("{}#{}", cause_key(repository, alert), alert.number)
 }
 
 fn union_of<'a>(values: impl Iterator<Item = &'a Vec<String>>) -> Vec<String> {
@@ -251,8 +247,8 @@ fn describe(consolidation: &Consolidation, params: &TaskAddParams) -> Value {
     json!({
         "cause_key": consolidation.group.cause_key,
         "repository": consolidation.repository,
-        "rule_id": field(lead, "rule_id"),
-        "message": field(lead, "message"),
+        "rule_id": lead.rule_id,
+        "message": lead.message,
         "alert_numbers": group_alert_numbers(&consolidation.group),
         "paths": group_paths(&consolidation.group),
         "source_task_ids": consolidation.source_ids,
@@ -341,16 +337,16 @@ fn replacement_params(consolidation: &Consolidation, repo_root: &std::path::Path
 
 /// LEGACY READER — the single compatibility reader for per-alert tasks
 /// filed before typed evidence existed. It reads a swept task's
-/// `## Alert evidence` block back into the alert shape the group builder
-/// consumes, and `classify` consults it only for a creation history entry
-/// with no decision. New tasks are read from their typed decision.
+/// `## Alert evidence` block directly into [`CodeScanningFilingAlert`], and
+/// `classify` consults it only for a creation history entry with no decision.
+/// New tasks are read from their typed decision.
 ///
 /// Only that section is read, so a later section cannot inject a key, and
 /// every field the cause signature depends on is required — a record edited
 /// past recognition is reported as unparsable instead of being grouped on
 /// partial evidence.
 // compat-until: 2026-11-21 (7ed5cad6cf98, ORB-17633)
-fn parse_alert_evidence_legacy(description: &str) -> Option<(String, Value)> {
+fn parse_alert_evidence_legacy(description: &str) -> Option<(String, CodeScanningFilingAlert)> {
     let fields = evidence_fields(description);
     let text = |key: &str| fields.get(key).cloned();
     let quoted = |key: &str| fields.get(key).and_then(|value| backticks(value));
@@ -367,24 +363,24 @@ fn parse_alert_evidence_legacy(description: &str) -> Option<(String, Value)> {
 
     Some((
         repository,
-        json!({
-            "number": number,
-            "rule_id": rule_id,
-            "rule_name": rule_name,
-            "security_severity": quoted("Security severity")?,
-            "tool_name": tool_name,
-            "tool_version": tool_version,
-            "tool_guid": tool_guid,
-            "message": text("Message")?,
-            "ref": quoted("Ref")?,
-            "commit_sha": quoted("Commit")?,
-            "path": path,
-            "start_line": lines.map(|(start, _)| start),
-            "end_line": lines.map(|(_, end)| end),
-            "created_at": quoted("Created").unwrap_or_default(),
-            "updated_at": quoted("Updated").unwrap_or_default(),
-            "html_url": text("Alert URL").unwrap_or_default(),
-        }),
+        CodeScanningFilingAlert {
+            number,
+            rule_id: rule_id.trim().to_string(),
+            rule_name: rule_name.trim().to_string(),
+            security_severity: quoted("Security severity")?.trim().to_string(),
+            tool_name: tool_name.trim().to_string(),
+            tool_version: tool_version.trim().to_string(),
+            tool_guid: tool_guid.trim().to_string(),
+            message: text("Message")?.trim().to_string(),
+            git_ref: quoted("Ref")?.trim().to_string(),
+            commit_sha: quoted("Commit")?.trim().to_string(),
+            path: path.trim().to_string(),
+            start_line: AlertLine::from_line(lines.map(|(start, _)| start)),
+            end_line: AlertLine::from_line(lines.map(|(_, end)| end)),
+            created_at: quoted("Created").unwrap_or_default().trim().to_string(),
+            updated_at: quoted("Updated").unwrap_or_default().trim().to_string(),
+            html_url: text("Alert URL").unwrap_or_default().trim().to_string(),
+        },
     ))
 }
 
