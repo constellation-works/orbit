@@ -1477,4 +1477,84 @@ fn condition_wakes_enforce_hold_cursor_rights_floor_and_fifty_item_cap() {
         !due_mandates(&fx.runtime, now + Duration::minutes(30)).contains(&capped_mandate),
         "omitted items past the 50-item cap must not cause a wake loop"
     );
+
+    // Clearing a high condition promotes an unchanged omitted condition into
+    // the grant. Change another omitted condition without promoting it.
+    let granted: BTreeSet<_> = cap_items
+        .iter()
+        .filter_map(|item| item["refs"]["task_id"].as_str())
+        .collect();
+    let omitted: Vec<_> = shortfall_ids
+        .iter()
+        .filter(|id| !granted.contains(id.as_str()))
+        .collect();
+    assert_eq!(omitted.len(), 5);
+    let changed_overflow = omitted[4];
+    for item in &cap_items[..2] {
+        fx.update_task(
+            item["refs"]["task_id"].as_str().unwrap(),
+            TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        );
+    }
+    fx.append_history(
+        changed_overflow,
+        UNMET_CRITERIA_REPORTED_EVENT,
+        json!({
+            "run_id": "jrun-cap-changed",
+            "criteria": [{"criterion": 2, "status": "partial", "reason": "Manual QA skipped"}],
+        })
+        .to_string(),
+    );
+    fx.append_history(
+        changed_overflow,
+        UNMET_CRITERIA_HELD_EVENT,
+        "held for review".into(),
+    );
+
+    // An unrelated new high condition starts another cycle. Only it and the
+    // changed overflow condition should appear, including after promotion.
+    let new_blocked = fx.task("New condition after capped checkpoint");
+    block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &new_blocked,
+        Some(&escalate_without_options()),
+    );
+    let next_run = fx.cycle_run(&capped_mandate, "cap-cycle-3");
+    let next_brief = fx.begin_cycle(&next_run, now + Duration::minutes(31));
+    assert_eq!(next_brief["cycle_count"], 1, "{next_brief}");
+    assert_eq!(next_brief["condition_items_total"], 2, "{next_brief}");
+    assert_eq!(next_brief["condition_items_omitted"], 0, "{next_brief}");
+    let next_items = next_brief["condition_items"].as_array().unwrap();
+    assert_eq!(next_items.len(), 2, "{next_brief}");
+    assert_eq!(
+        next_items[0]["refs"]["task_id"], new_blocked,
+        "{next_brief}"
+    );
+    assert_eq!(
+        next_items[1]["refs"]["task_id"], *changed_overflow,
+        "{next_brief}"
+    );
+    assert!(
+        omitted
+            .iter()
+            .any(|id| next_brief["authority"]["wake_items"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|key| key.starts_with("attention:") && key.ends_with(id.as_str()))),
+        "an unchanged overflow item must be promoted: {next_brief}"
+    );
+    assert!(
+        !next_brief["authority"]["wake_items"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|key| key.starts_with("attention:") && key.ends_with(changed_overflow)),
+        "changed item must remain outside the grant cap: {next_brief}"
+    );
+    fx.stop_run(&next_run, JobRunState::Success);
 }

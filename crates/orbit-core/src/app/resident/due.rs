@@ -42,7 +42,8 @@ use std::collections::BTreeSet;
 use super::ResidentEffectiveAuthority;
 use super::cycle::live_cycle_from_history;
 use super::wake::{
-    ResidentTaskWakeItem, ResidentWakeItemKey, ResidentWakeObservation, settled_decisions,
+    CONDITION_BASELINE_EVENT, ConditionBaseline, ResidentTaskWakeItem, ResidentWakeItemKey,
+    ResidentWakeObservation, settled_decisions,
 };
 use super::would_wake::{ConditionWakeBrief, QualifyingAttention};
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter};
@@ -302,6 +303,15 @@ pub(super) fn resident_wake_baseline(
 ) -> Option<ResidentWakeObservation> {
     let mut observation =
         ResidentWakeObservation::from_legacy(cycle_grant(history, cycle)?.wake_items?);
+    if let Some(snapshot) = history
+        .iter()
+        .rev()
+        .filter(|entry| entry.event == CONDITION_BASELINE_EVENT)
+        .filter_map(|entry| serde_json::from_str::<ConditionBaseline>(entry.note.as_deref()?).ok())
+        .find(|snapshot| snapshot.cycle == cycle)
+    {
+        observation.set_condition_baseline(snapshot.items);
+    }
     if let Some(settled) = history
         .iter()
         .rev()
