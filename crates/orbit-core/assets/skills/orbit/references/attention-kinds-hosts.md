@@ -28,9 +28,9 @@ When the workspace's resident cycle routine is disabled, the stall reason names 
 
 `routine_tripped` reports a routine whose circuit breaker is open on this host: its last three fires failed with the same error class, so the sweep stopped firing it. It is default-selected, high severity, and each checkout reports the routines its workspace defines. `detail` carries `error_class`, `last_run_id`, `trips` and `next_trial_at`; `since` is the trip time.
 
-`next_trial_at` is the backoff expiry during backoff, but the admission time while a trial runs
-or a bypass is pending (possibly past for an event-driven trial); upcoming-trial readers use
-`trial_phase` and `trial_expected_at`.
+`next_trial_at` is the stored backoff expiry: it is not rewritten when a trial is admitted or a bypass is
+requested, so it still shows the last backoff expiry while a trial runs or a bypass is pending. For the
+trial phase and expected fire time, run `orbit routine show <name>` (breaker `trial_phase`, `trial_expected_at`).
 
 The sweep lets one trial fire through after a backoff (15 minutes, doubling per failed trial up to 4 hours) and on the first sweep after the host's Orbit build changes; a successful trial closes the breaker. `next` suggests `orbit routine breaker reset <name>` once the cause is fixed, with `orbit routine show <name>` and `orbit routine breaker bypass <name>` (one fire on the next sweep) as follow-ups.
 
