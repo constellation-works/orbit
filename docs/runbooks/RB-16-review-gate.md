@@ -685,7 +685,7 @@ A result or log an agent attached never counts ([review gate design §4](../desi
 1. Attach a passing `ReviewExternalEvidence` result at each named path with `orbit task artifact put`.
 2. Attach its nonempty log artifact the same way.
 
-Each result must match the kind, exact command and candidate tree. Attempt, commit, display name and artifact path changes do not expire a result on the same tree. Unrelated, different-tree, failed or incomplete evidence leaves the hold in place.
+Each result must match the kind, exact command and candidate tree, and the host OS when the requirement names one. Attempt, commit, display name and artifact path changes do not expire a result on the same tree. Unrelated, different-tree, failed or incomplete evidence leaves the hold in place.
 
 ### A reviewer whose host denied a required check
 
@@ -1059,7 +1059,7 @@ The run admits only these commands, written in `[A-Za-z0-9._/:@+=-]` and spaces:
 
 A single `--` immediately before the one filter is also admitted and normalized to the same host command; a bare `--`, further arguments and test-harness options remain refused. A command outside that allowlist refuses the whole hold before anything runs.
 
-An admitted command runs without a shell at the held commit, in a detached worktree with the validation environment and a run-local build target. It runs outside any sandbox because the namespaces it tests cannot nest. The worktree and target are removed afterwards. A test that executed and passed attaches the result as `system` and requeues review. Anything else attaches only the log.
+An admitted command runs without a shell at the held commit, in a detached worktree with the validation environment. It runs outside any sandbox because the namespaces it tests cannot nest. The detached worktree is removed afterwards. With `workflow.validation_env.build_output_env` configured, build output goes to a host target keyed by the detached source path, under a lease, and stays until managed worktree GC reclaims it ([compiler cache](RB-05-compiler-cache.md#where-host-validation-builds), [worktree reclaim](RB-24-worktree-reclaim.md#host-validation-output)). Without bindings no output path is injected, so the build lives under the detached worktree and goes with it. A test that executed and passed attaches the result as `system` and requeues review. Anything else attaches only the log.
 
 Inspect a fulfilment run:
 
