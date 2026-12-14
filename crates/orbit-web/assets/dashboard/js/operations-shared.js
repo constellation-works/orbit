@@ -192,6 +192,7 @@ export function nextEvaluationText(projection, fallbackAt, trigger) {
   if (state === "never_observed") return "Never observed";
   if (state === "unavailable") return "Unavailable";
   if (state === "scheduled") return when || "Scheduled";
+  if (state === "tripped") return when || "Tripped";
   return when || "Unavailable";
 }
 

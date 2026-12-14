@@ -130,9 +130,8 @@ impl RoutineStatus {
             RoutineField::LastEvaluatedSlot => json!(self.last_evaluated_slot),
             RoutineField::NextDue => json!(self.next_due),
             RoutineField::NextEvaluation => match self.schedule_display_state() {
-                ScheduleDisplayState::Tripped => {
-                    ScheduleDisplayState::Tripped.next_evaluation(self.next_trial_at())
-                }
+                ScheduleDisplayState::Tripped => ScheduleDisplayState::Tripped
+                    .next_evaluation(self.breaker_trial_expected_at.clone()),
                 state => state.next_evaluation(self.next_due.clone()),
             },
             RoutineField::State => json!(self.schedule_display_state().as_str()),
