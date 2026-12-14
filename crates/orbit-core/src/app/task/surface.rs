@@ -4,9 +4,9 @@
 
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
-    DASHBOARD_TASK_NEXT_STEP_RUN, DASHBOARD_TASK_PILOT_ADMISSION, DASHBOARD_TASK_POST_DEPLOY,
-    DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED, GovernedOperation,
-    agent_context_declared,
+    DASHBOARD_TASK_CLOSE, DASHBOARD_TASK_NEXT_STEP_RUN, DASHBOARD_TASK_PILOT_ADMISSION,
+    DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED,
+    GovernedOperation, agent_context_declared,
 };
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
@@ -126,6 +126,7 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
 /// admission before request parsing or workspace work.
 pub(super) fn dashboard_operation(operation: DashboardOperation) -> Operation {
     let subcommand = match operation {
+        DashboardOperation::Close => "close",
         DashboardOperation::Requeue => "requeue",
         DashboardOperation::SettleMerged => "settle_merged",
         DashboardOperation::PilotAdmission => "pilot_admission",
@@ -139,6 +140,7 @@ pub(super) fn governed_dashboard_operation(
     operation: DashboardOperation,
 ) -> &'static GovernedOperation {
     match operation {
+        DashboardOperation::Close => &DASHBOARD_TASK_CLOSE,
         DashboardOperation::Requeue => &DASHBOARD_TASK_REQUEUE,
         DashboardOperation::SettleMerged => &DASHBOARD_TASK_SETTLE_MERGED,
         DashboardOperation::PilotAdmission => &DASHBOARD_TASK_PILOT_ADMISSION,
@@ -159,6 +161,15 @@ fn apply_dashboard_governance(operation: Operation, write: &DashboardWrite) -> O
 
 fn dashboard_governance(write: &DashboardWrite) -> Option<(DashboardOperation, String, Value)> {
     match &write.action {
+        DashboardAction::Close { id, request } => Some((
+            DashboardOperation::Close,
+            id.clone(),
+            json!({
+                "status": request.status,
+                "force": request.force,
+                "confirmed_runs": request.confirmed_runs,
+            }),
+        )),
         DashboardAction::Requeue {
             id,
             discard_candidate,

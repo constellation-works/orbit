@@ -290,6 +290,17 @@ fn block_tasks_for_terminal_run(
     } else {
         (None, None)
     };
+    if task_cancellation_policy
+        .as_ref()
+        .and_then(|policy| policy.provenance.as_ref())
+        .is_some_and(|provenance| {
+            provenance.source.as_deref() == Some(super::action::TASK_CLOSE_CANCEL_SOURCE)
+        })
+    {
+        // The closing operator owns the status change, including when one
+        // stop fails. Never requeue, block, or settle a PR from this cancel.
+        return Ok(());
+    }
     let mut tasks: BTreeMap<_, _> = task::list_run_tasks(rt.stored(), run_id)?
         .into_iter()
         .map(|task| (task.id.clone(), task))

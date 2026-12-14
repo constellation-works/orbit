@@ -310,7 +310,11 @@ The first two close nothing unless an open task is discarded through the dashboa
 
 Orbit refuses an ordinary status change while a non-terminal local job run lists the task in its submitted `task_ids`. Ordinary means `orbit task update --status`, the dashboard or `orbit.task.update`. The refusal names the run, even when the task has no `job_run_id` or distributed execution claim.
 
-Stop the run before moving the task. Or override deliberately with the human CLI's `--force`, or `force: true` in the dashboard. The override records a `forced` status event. The tool has no force override. Same-status writes, field edits and pipeline-internal transitions remain available.
+For a manual close in the dashboard, choose **Archive**, **Reject**, or **Done**. When the task has active runs of its own, one confirmation names the task, the outcome, and the number of runs to cancel. **Keep working** dismisses it. Orbit checks the transition first, stops the confirmed runs on the owner, and applies the status once they have settled. **Done** uses the normal completion requirements, and closing a task does not merge a pull request.
+
+If the active runs changed, refresh and confirm the current list. If any stop fails, the closure reports which runs still need attention and leaves the requested status unapplied. Refresh the run list and retry. A drain can continue with its other tasks. A local execution claim is released once its worker stops and the task closes. A shared run or a claim held on another host must be resolved before closing the task.
+
+For other status moves, stop the run before moving the task, or override deliberately with the human CLI's `--force` or `force: true` in the task update API. The override records a `forced` status event. The tool has no force override. Same-status writes, field edits and pipeline-internal transitions remain available.
 
 <a id="the-commit-message-standard"></a>
 

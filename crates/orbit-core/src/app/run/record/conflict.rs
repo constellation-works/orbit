@@ -192,7 +192,25 @@ fn cleanup_after_terminal_write(
     // worker delivers it — no longer only the drain that admitted it.
     // Not gated on `Finalized`: recording and delivery are idempotent,
     // and a replay retries a delivery an earlier attempt lost.
-    crate::app::port::JobPullSettlement(rt).settle_terminalized_leaf(run_id, diagnostic);
+    // A confirmed task closure revokes the stopped local claim in the
+    // same commit as the task decision. Ordinary settlement would change
+    // the task before that commit could compare and set its status.
+    let task_close = state == JobRunState::Cancelled
+        && rt
+            .stored()
+            .stores()
+            .jobs()
+            .read_run_state(run_id)
+            .ok()
+            .flatten()
+            .and_then(|state| state.task_cancellation_policy)
+            .and_then(|policy| policy.provenance)
+            .is_some_and(|provenance| {
+                provenance.source.as_deref() == Some(super::action::TASK_CLOSE_CANCEL_SOURCE)
+            });
+    if !task_close {
+        crate::app::port::JobPullSettlement(rt).settle_terminalized_leaf(run_id, diagnostic);
+    }
     // [ORB-13890] A run never ends holding a review attempt open.
     // Idempotent, so not gated on `Finalized` either.
     ReviewAdmissionHook::release_run_review_attempts(

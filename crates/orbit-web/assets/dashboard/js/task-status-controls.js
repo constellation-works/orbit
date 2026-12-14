@@ -1,19 +1,15 @@
 // Orbit dashboard task status and crew controls: the status and crew selects, their forced-status confirmation and their apply functions.
 
 import { captureWorkspaceVisit, el, openModalDialog, patchJson, isAggregateView, confirmForceOverride, forceOverrideGuardText } from './common.js';
-import { taskState, rerender, statusOrder, statusTransitions, statusTransition, usesHumanCrewBypass, canMutateTask, aggregateRefusalTitle, taskMutationPath, MUTATION_UNDO_WINDOW_MS, STATUS_LABELS, taskDispatchIdentity, isSelectedTask } from './task-shared.js';
+import { taskState, rerender, statusOrder, statusTransitions, statusTransition, usesHumanCrewBypass, canMutateTask, refreshTasks, aggregateRefusalTitle, taskMutationPath, MUTATION_UNDO_WINDOW_MS, STATUS_LABELS, taskDispatchIdentity, isSelectedTask } from './task-shared.js';
 import { scheduleFeedbackExpiry, buildMutationFeedback, explicitCrewValue, hasStaleExplicitCrew, findConfiguredCrew, resolvedCrewName, defaultCrewOptionText, crewOptionTitle, aggregateCrewPayload, aggregateCrewUnavailable } from './task-crew.js';
 import { applyUpdatedTask, currentCrewTask, currentTaskRecord, loadTaskDetail, mergeTaskRecord } from './task-data.js';
 import { collapseTask, stopRowInteraction } from './task-nav.js';
+import { closesTask, postTaskClose } from './task-actions.js';
 
 // Group heading for the status targets the lifecycle table refuses. Choosing one
 // is the operator override recorded in task history as `forced`.
 const FORCED_STATUS_GROUP_LABEL = "force (off-table)";
-
-// Hold-like status targets that stop or drop active work. Selecting one from the
-// status dropdown asks for confirmation and offers an optional note before the
-// PATCH leaves the browser.
-const HOLD_STATUS_TARGETS = new Set(["blocked", "archived", "rejected"]);
 
 
 export function buildStatusUpdateControl(task, context) {
@@ -24,13 +20,10 @@ export function buildStatusUpdateControl(task, context) {
   const targets = humanBypass
     ? statusOrder(context).filter((status) => status && status !== task.status)
     : statusTransitions(task).map((transition) => transition.status);
-  // ORB-12445: an operator may move a task to any status from any status, the
-  // same override the bare CLI spells `--force`. The governed targets keep the
-  // plain list; everything else the lifecycle table refuses is offered under a
-  // marked group so the two are never confused, and a terminal task is no
-  // longer a dead control.
+  // Off-table targets are marked so a deliberate override is visible.
+  // Dashboard completion always uses the applicable evidence gates.
   const forcedTargets = humanBypass ? [] : statusOrder(context).filter(
-    (status) => status && status !== task.status && !targets.includes(status),
+    (status) => status && status !== "done" && status !== task.status && !targets.includes(status),
   );
   const mutable = canMutateTask(task);
   const feedback = taskState.statusFeedback.get(taskDispatchIdentity(task));
@@ -279,17 +272,18 @@ export async function applyTaskStatusChange(task, nextStatus, context) {
     refuse(`status update unavailable: ${task.status} cannot move to ${nextStatus}`);
     return;
   }
-  const requiresHoldConfirm = HOLD_STATUS_TARGETS.has(nextStatus);
+  const terminal = closesTask(nextStatus);
+  const requiresHoldConfirm = nextStatus === "blocked";
   let holdNote = "";
   if (requiresHoldConfirm) {
-    const confirmedHold = await confirmHoldStatusChange(task, nextStatus, { forced });
+    const confirmedHold = await confirmBlockedStatusChange(task, { forced });
     if (!visit.isCurrent()) return;
     if (!confirmedHold) {
       refuse("status update cancelled");
       return;
     }
     holdNote = confirmedHold.note;
-  } else if (forced && !confirmForcedStatusChange(task, nextStatus)) {
+  } else if (forced && !terminal && !confirmForcedStatusChange(task, nextStatus)) {
     refuse(typeof window.confirm === "function"
       ? "status update cancelled"
       : `status update unavailable: forcing ${task.status} → ${nextStatus} needs a confirmation`);
@@ -305,6 +299,36 @@ export async function applyTaskStatusChange(task, nextStatus, context) {
       return;
     }
     payload[transition.required_field] = evidence;
+  }
+
+  const key = taskDispatchIdentity(task);
+  if (terminal) {
+    taskState.statusFeedback.set(key, { kind: "pending", text: "checking…" });
+    rerender(context);
+    let accepted = false;
+    try {
+      const collectNote = nextStatus !== "done";
+      const result = await postTaskClose(task, payload, visit, { confirmEvenWithoutRuns: collectNote, collectNote });
+      if (!visit.isCurrent()) return;
+      accepted = Boolean(result);
+      taskState.statusFeedback.delete(key);
+      if (accepted) {
+        const pinned = taskState.pinnedExternalTask?.id === task.id;
+        if (!pinned && taskState.taskPageId !== task.id && isSelectedTask(task)) {
+          taskState.rowFocusAfterRender = task.id;
+          collapseTask(task.id, task.workspace_id);
+        }
+        if (await refreshTasks(context, { reportFailure: false }) === false) {
+          throw new Error("Reload the page to see the saved status.");
+        }
+      }
+    } catch (error) {
+      if (!visit.isCurrent()) return;
+      refuse(accepted ? `Status saved. ${error.message}` : `Status update failed: ${error.message}`);
+      return;
+    }
+    if (visit.isCurrent()) rerender(context);
+    return;
   }
 
   const previousValue = task.status;
@@ -376,25 +400,14 @@ export async function applyTaskStatusChange(task, nextStatus, context) {
   scheduleFeedbackExpiry(taskState.statusFeedback, taskDispatchIdentity(task), context, MUTATION_UNDO_WINDOW_MS + 500);
 }
 
-function holdStatusConsequence(nextStatus) {
-  if (nextStatus === "blocked") {
-    return "Moving this task to blocked holds automated dispatch until an operator requeues or updates it.";
-  }
-  if (nextStatus === "archived") {
-    return "Archiving removes this task from the active backlog without completing its work.";
-  }
-  return "Rejecting closes this task without completing its work.";
-}
-
-// Accessible modal confirmation + optional history note before moving a task to
-// `blocked`, `archived`, or `rejected` from the status select.
-function confirmHoldStatusChange(task, nextStatus, { forced = false } = {}) {
+// Blocking is a hold and keeps its own status confirmation.
+function confirmBlockedStatusChange(task, { forced }) {
   const fromLabel = STATUS_LABELS[task.status] || task.status || "current status";
-  const toLabel = STATUS_LABELS[nextStatus] || nextStatus;
+  const toLabel = STATUS_LABELS.blocked || "blocked";
   const heading = forced
     ? `Force ${task.id} from ${fromLabel} to ${toLabel}?`
     : `Move ${task.id} from ${fromLabel} to ${toLabel}?`;
-  const consequence = holdStatusConsequence(nextStatus);
+  const consequence = "Moving this task to blocked holds automated dispatch until an operator requeues or updates it.";
   const forcedNote = "This overrides the lifecycle table and is recorded in task history as a forced change.";
   const fallback = () => {
     if (typeof window.confirm !== "function") return null;
@@ -409,8 +422,7 @@ function confirmHoldStatusChange(task, nextStatus, { forced = false } = {}) {
     if (forced) paragraphs.push(el("p", { text: forcedNote }));
     paragraphs.push(el("label", { class: "status-hold-note-field" }, [el("span", { class: "status-hold-note-label", text: "Note (optional)" }), noteInput]));
     const body = el("div", { class: "dialog-body" }, paragraphs);
-    const tone = nextStatus === "rejected" ? "reject" : nextStatus === "archived" ? "archive" : "save";
-    const confirm = el("button", { class: `action ${tone}`, text: forced ? `Force to ${toLabel}` : `Move to ${toLabel}`, type: "button" });
+    const confirm = el("button", { class: "action save", text: forced ? `Force to ${toLabel}` : `Move to ${toLabel}`, type: "button" });
     const cancel = el("button", { class: "action cancel", text: "Cancel", type: "button" });
     const accept = () => settle({ note: noteInput.value.trim() });
     confirm.addEventListener("click", accept);

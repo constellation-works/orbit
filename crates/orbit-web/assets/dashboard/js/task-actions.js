@@ -1,6 +1,6 @@
 // Orbit dashboard task actions row: Ship, the comment and reject forms, Approve and the shared action runner.
 
-import { captureWorkspaceVisit, el, postJson, hostWriteRefusal, isAggregateView, submissionNoticeLines, confirmForceOverride, forceOverrideGuardText } from './common.js';
+import { captureWorkspaceVisit, el, postJson, hostWriteRefusal, isAggregateView, submissionNoticeLines, openModalDialog } from './common.js';
 import { renderMarkdown } from './markdown.js';
 import { claimedReviewApproval, handoffApprovalRequest, invalidateDistributedConsole } from './distributed.js';
 import { $, taskState, rerender, refreshTasks, canMutateTask, aggregateRefusalTitle, taskWorkspacePath, taskMutationPath, actionErrorNode } from './task-shared.js';
@@ -13,7 +13,7 @@ import { appendFixPrControls, appendPilotControls, appendRecoveryControls, appen
 const reviewApprovalsInFlight = new Set();
 
 export const APPROVE_STATUSES = new Set(["proposed", "review"]);
-const REJECT_STATUSES = new Set(["proposed", "review", "backlog"]);
+const REJECT_STATUSES = new Set(["proposed", "review", "backlog", "in-progress"]);
 // Ship dispatches a task through the pipeline, which admits it out of backlog —
 // so backlog is the only status where the control means anything.
 export const SHIP_STATUSES = new Set(["backlog"]);
@@ -89,9 +89,10 @@ export function buildActionsRow(task, detail, context, { includeLifecycle = true
     btn.disabled = !mutable;
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (window.confirm(`Archive task ${task.id}?`)) {
-        archiveTaskWithForce(task, detail, btn, context);
-      }
+      runAction(task, "archive", detail, null, btn, context, {
+        close: { status: "archived", force: task.status === "done" || task.status === "rejected" },
+        confirmEvenWithoutRuns: true,
+      });
     });
     actions.appendChild(btn);
   }
@@ -319,6 +320,7 @@ function showRejectForm(task, detail, actions, context) {
       return;
     }
     runAction(task, "reject", detail, { note }, submit, context, {
+      close: { status: "rejected" },
       onAccepted: () => form.replaceWith(actions),
     });
   });
@@ -337,76 +339,66 @@ function showRejectForm(task, detail, actions, context) {
   ta.focus();
 }
 
-// Archive, with the force-override popup when a guard `--force`
-// overrides refuses it (a run still owns the task). Force retries the
-// same archive with `force: true`; Cancel leaves the task unchanged.
-async function archiveTaskWithForce(task, detail, btnNode, context) {
-  const visit = captureWorkspaceVisit();
-  const requestPath = visit.path(taskMutationPath(task, "/archive"));
-  if (!canMutateTask(task)) return;
-  const restoreControls = disableActionControls(detail);
-  const oldText = btnNode && btnNode.tagName === "BUTTON" ? btnNode.textContent : "";
-  if (btnNode && btnNode.tagName === "BUTTON") btnNode.innerHTML = `<span class="spinner"></span>wait`;
-  const prior = detail.querySelector(".action-error");
-  if (prior) prior.remove();
-  const restore = () => {
-    restoreControls();
-    if (btnNode && btnNode.tagName === "BUTTON") btnNode.textContent = oldText;
-  };
-  let archived = false;
-  // One archive submit: post, then collapse and refresh. `archived` marks the
-  // server's acceptance so a refresh failure is reported as such.
-  const submitArchive = async (body) => {
-    await postJson(requestPath, body);
-    archived = true;
-    if (!visit.isCurrent()) return;
-    collapseTask(task.id, task.workspace_id);
-    await requireTaskRefresh(context);
-    if (visit.isCurrent()) restore();
-  };
-  try {
-    await submitArchive({});
-  } catch (error) {
-    if (!visit.isCurrent()) return;
-    if (archived) {
-      restore();
-      reportRefreshFailure(task, context, refreshFailureText("Archive", error));
-      return;
-    }
-    if (!error || error.code !== "force_overridable") {
-      restore();
-      const live = liveTaskDetail(task);
-      if (live) live.prepend(actionErrorNode(`archive failed: ${error.message || String(error)}`));
-      else { taskState.taskActionNotice = `archive failed: ${error.message || String(error)}`; rerender(context); }
-      return;
-    }
-    const confirmed = await confirmForceOverride({
-      heading: `Force archive ${task.id}?`,
-      guard: forceOverrideGuardText(error.body),
-      effect: "Forcing does not cancel the run. The task is archived and the change is recorded in task history as forced.",
-    });
-    if (!visit.isCurrent()) return;
-    if (!confirmed) {
-      restore();
-      const live = liveTaskDetail(task);
-      if (live) live.prepend(actionErrorNode("archive cancelled"));
-      return;
-    }
-    try {
-      await submitArchive({ force: true });
-    } catch (retryError) {
-      if (!visit.isCurrent()) return;
-      if (archived) {
-        restore();
-        reportRefreshFailure(task, context, refreshFailureText("Archive", retryError));
-        return;
-      }
-      restore();
-      const current = liveTaskDetail(task);
-      if (current) current.prepend(actionErrorNode(`archive failed: ${retryError.message || String(retryError)}`));
-      else { taskState.taskActionNotice = `archive failed: ${retryError.message || String(retryError)}`; rerender(context); }
-    }
+const CLOSE_LABELS = {
+  archived: "Archive",
+  rejected: "Reject",
+  done: "Mark done",
+};
+
+export function closesTask(status) {
+  return Object.hasOwn(CLOSE_LABELS, status);
+}
+
+// The first request only inspects the owner's current state. The second
+// carries the run IDs covered by the confirmation, including an empty list.
+export async function postTaskClose(task, payload, visit, { confirmEvenWithoutRuns = false, collectNote = false } = {}) {
+  const path = visit.path(taskMutationPath(task, "/close"));
+  const body = { ...payload, expected_status: task.status };
+  const { active_runs: runs } = await postJson(path, body);
+  if (!visit.isCurrent()) return null;
+  if (runs.length || confirmEvenWithoutRuns) {
+    const confirmed = await confirmTaskClose(task, payload, runs.length, collectNote);
+    if (!confirmed || !visit.isCurrent()) return null;
+    if (confirmed.note) body.note = confirmed.note;
   }
+  return postJson(path, { ...body, confirmed_runs: runs });
+}
+
+function confirmTaskClose(task, { status, force }, count, collectNote) {
+  const action = CLOSE_LABELS[status];
+  const runCount = `${count} active run${count === 1 ? "" : "s"}`;
+  const target = status === "done" ? `Mark ${task.id} done` : `${action} ${task.id}`;
+  const title = `${target}?`;
+  const button = count ? `${action} and cancel ${count === 1 ? "run" : "runs"}` : action;
+  const override = "This overrides the task’s normal status transitions and is recorded in its history.";
+  const consequence = count ? `This will cancel ${runCount}.` : "";
+  const fallback = () => {
+    const prompt = [title, consequence, force ? override : ""].filter(Boolean).join("\n\n");
+    return typeof window.confirm === "function" && window.confirm(prompt) ? {} : null;
+  };
+  return openModalDialog({
+    title,
+    className: "force-override-dialog status-hold-dialog",
+    fallback,
+    build: settle => {
+      const body = el("div", { class: "dialog-body" });
+      if (consequence) body.append(el("p", { text: consequence }));
+      if (force) body.append(el("p", { text: override }));
+      const input = collectNote ? el("input", { class: "status-hold-note-input", type: "text", maxlength: "500" }) : null;
+      if (input) body.append(el("label", { class: "status-hold-note-field" }, [
+        el("span", { class: "status-hold-note-label", text: "Note (optional)" }), input,
+      ]));
+      const keep = el("button", { class: "action cancel", text: "Keep working", type: "button" });
+      const confirm = el("button", { class: `action ${status === "done" ? "save" : status === "archived" ? "archive" : "reject"}`, text: button, type: "button" });
+      keep.addEventListener("click", () => settle(null));
+      confirm.addEventListener("click", () => settle({ note: input?.value.trim() }));
+      return {
+        body: body.childElementCount ? body : null,
+        actions: el("div", { class: "force-override-actions dialog-actions" }, [confirm, keep]),
+        initialFocus: keep,
+      };
+    },
+  });
 }
 
 async function runAction(task, kind, detail, body, btnNode, context, opts = {}) {
@@ -427,7 +419,16 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
   let accepted = false;
   try {
     try {
-      await postJson(requestPath, body || {}, { ignoreSuccessBody: true });
+      if (opts.close) {
+        const result = await postTaskClose(task, { ...opts.close, ...body }, visit, opts);
+        if (!result) {
+          restoreControls();
+          if (btnNode) btnNode.textContent = oldText;
+          return;
+        }
+      } else {
+        await postJson(requestPath, body || {}, { ignoreSuccessBody: true });
+      }
     } catch (error) {
       // A typed refusal (the handoff approval's stale or uncertain-merge
       // conflicts) names what to do next; keep its remedy with the message.
@@ -515,7 +516,10 @@ async function approveReviewTask(task, detail, btnNode, context) {
     // Admission is asynchronous; a task detail from an earlier workspace visit
     // must not approve a same-named task through the new ambient workspace.
     if (!visit.isCurrent()) return;
-    if (!claimed) return await runAction(task, "approve", detail, null, btnNode, context, { visit });
+    if (!claimed) return await runAction(task, "approve", detail, null, btnNode, context, {
+      visit,
+      close: { status: "done", review_approval: true },
+    });
     if (claimed.refusal) {
       const prior = detail.querySelector(".action-error");
       if (prior) prior.remove();

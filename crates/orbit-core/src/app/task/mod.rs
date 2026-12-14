@@ -494,7 +494,7 @@ pub(crate) use terminal_dates::task_terminal_dates;
 pub(crate) use transient_infra::{
     requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks,
 };
-pub use transition::InfraBlockedTask;
+pub use transition::{DashboardClose, InfraBlockedTask};
 pub(crate) use transition::{
     DeferredApprovalEffects, INFRA_BLOCK_CLEARED_EVENT, admit_task_for_workflow_as_system,
     approve_task_for_dashboard, approve_task_guarded_deferring_effects,
@@ -515,6 +515,7 @@ pub(crate) use transition::{
     infra_blocked_in_rows, infra_blocked_tasks, reject_task, requeue_cleared_infra_blocked_tasks,
     start_task_with_identity_and_crew,
 };
+pub(crate) use transition::{ensure_task_not_closing, task_close_in_progress};
 pub(crate) use update::{
     TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted, may_publish_live_mandate,
     task_field_writer, update_task, update_task_as_decision_automation, update_task_as_precedent,
@@ -893,7 +894,8 @@ impl Command<'static> {
             DashboardAction::AnswerDecision { .. } => {
                 Self::Decision(DecisionVerb::Answer, input(write))
             }
-            DashboardAction::Archive { .. }
+            DashboardAction::Close { .. }
+            | DashboardAction::Archive { .. }
             | DashboardAction::SettleMerged { .. }
             | DashboardAction::PilotAdmission { .. }
             | DashboardAction::PostDeploy { .. }
@@ -1070,6 +1072,8 @@ pub struct DashboardWrite {
 /// before request parsing or workspace work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DashboardOperation {
+    /// Close a task and stop its own active runs.
+    Close,
     /// Requeue a blocked task or discard its published candidate.
     Requeue,
     /// Settle a task whose delivery pull request merged outside Orbit.
@@ -1084,6 +1088,13 @@ pub enum DashboardOperation {
 
 /// What one dashboard write does.
 pub enum DashboardAction {
+    /// Close a dashboard task after explicit operator confirmation.
+    Close {
+        /// The task.
+        id: String,
+        /// Target status and confirmed runs.
+        request: DashboardClose,
+    },
     /// Create a task.
     Add {
         /// The task's creation fields.

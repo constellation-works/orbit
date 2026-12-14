@@ -176,6 +176,9 @@ fn literal_paths(source: &'static str) -> Vec<&'static str> {
 
 fn body(path: &str) -> Value {
     match path {
+        "/tasks/{id}/close" => {
+            json!({"expected_status":"backlog", "status":"archived"})
+        }
         "/distributed/handoffs/{id}/retry" => {
             json!({"expected_candidate_commit":"a","expected_base_commit":"b","expected_latest_attempt":1,"expected_latest_state":"stopped","reason":"HTTP guard check","request_key":"guard-fixture"})
         }

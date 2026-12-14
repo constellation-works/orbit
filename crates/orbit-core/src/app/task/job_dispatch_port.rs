@@ -42,6 +42,14 @@ impl ActFailure {
 
 /// The dispatch operations task code calls, implemented by `job`.
 pub(crate) trait TaskDispatchPort {
+    /// Stop a task-only run for an admitted operator closure.
+    fn cancel_for_task_close(
+        &self,
+        run_id: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<bool, OrbitError>;
+
     /// One admission pass's view of whether the PR route would find a forge;
     /// it reads the checkout's remotes at most once.
     type PrForge: Default;

@@ -39,6 +39,9 @@ use crate::runtime::Stored;
 /// `source` recorded on a cancellation a parent propagated to its child.
 const CHILD_CASCADE_SOURCE: &str = "parent_cascade";
 
+/// The closer owns the task transition. Run cleanup only settles this attempt.
+pub(super) const TASK_CLOSE_CANCEL_SOURCE: &str = "task_close";
+
 /// Backstop against a cycle in persisted dispatch records.
 const MAX_CHILD_CANCEL_CASCADE_DEPTH: usize = 8;
 
@@ -74,6 +77,39 @@ pub(super) struct CancellationRequest<'a> {
 struct ActiveCancellation {
     request_id: String,
     requested_at: Option<DateTime<Utc>>,
+}
+
+pub(in crate::app::run) fn cancel_job_run_for_task_close(
+    rt: &Run,
+    run_id: &str,
+    actor: &str,
+    reason: &str,
+) -> Result<bool, OrbitError> {
+    let source = TASK_CLOSE_CANCEL_SOURCE;
+    // Queued cancellation wins atomically against worker start. If the
+    // worker won, the ordinary owner path must verify that it stops.
+    let result = match super::queued_cancel::cancel_queued_job_run(
+        rt,
+        run_id,
+        actor,
+        source,
+        Some(reason),
+        true,
+    ) {
+        Err(OrbitError::JobRunStateTransition(_)) => {
+            cancel_job_run_with_reason_and_policy_and_signal(
+                rt,
+                run_id,
+                actor,
+                source,
+                Some(reason),
+                true,
+                signal_run_owner_confirmed,
+            )?
+        }
+        result => result?,
+    };
+    Ok(result.outcome == JobRunCancelOutcome::Cancelled)
 }
 
 pub fn cancel_job_run(rt: &Run, run_id: &str) -> Result<JobRunCancelResult, OrbitError> {
@@ -152,7 +188,9 @@ where
         keep_candidate: false,
     };
     let mut result = cancel_job_run_cascading(rt, run_id, request, signal, 0)?;
-    result.pull_settlements = pull_settlements_after_cancel(rt, run_id);
+    if source != TASK_CLOSE_CANCEL_SOURCE {
+        result.pull_settlements = pull_settlements_after_cancel(rt, run_id);
+    }
     Ok(result)
 }
 
@@ -246,7 +284,9 @@ where
             provenance: Some(provenance),
         },
     )?;
-    let signal_attempted = run.state == JobRunState::Running && run.pid.is_some();
+    let signal_attempted = run.pid.is_some()
+        && (run.state == JobRunState::Running
+            || (request.source == TASK_CLOSE_CANCEL_SOURCE && run.state == JobRunState::Retrying));
     let signal_outcome = if signal_attempted {
         match signal(&run) {
             Ok(outcome) => {
@@ -335,7 +375,9 @@ where
 
     // [ORB-15314] With the reviewer stopped, keep its uncommitted repair
     // before finalization settles the run on what it left.
-    super::interrupted_review::keep_interrupted_review(rt, &after_signal, true);
+    if request.source != TASK_CLOSE_CANCEL_SOURCE {
+        super::interrupted_review::keep_interrupted_review(rt, &after_signal, true);
+    }
     if request.keep_candidate {
         super::child_timeout::keep_timed_out_candidate(rt, &after_signal, request);
     }
@@ -757,7 +799,13 @@ pub(super) fn settle_child_dispatches_on_cancel(
         .map(|dispatch| {
             (
                 dispatch.child_run_id.clone(),
-                dispatch.cancellation_policy(),
+                if request.source == TASK_CLOSE_CANCEL_SOURCE {
+                    // The task closure cancels task-only children from its
+                    // confirmed set. A shared child must keep running.
+                    ChildCancellationPolicy::Detach
+                } else {
+                    dispatch.cancellation_policy()
+                },
             )
         })
         .collect();
