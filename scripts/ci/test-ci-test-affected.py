@@ -161,8 +161,8 @@ class MarkdownReaderDeclarationTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         self.assertEqual(undeclared_markdown_reads(repo, module.FILE_READERS), [])
-        # The check must catch an omitted reader, including the two former gaps.
-        for path in ("docs/config/01-environment.md", "website/src/content/docs/reference/resident-mandates.md"):
+        # The check must catch an omitted reader for current external Markdown reads.
+        for path in ("docs/config/01-environment.md", "docs/development/qa.md"):
             with self.subTest(path=path):
                 readers = [(prefix, names) for prefix, names in module.FILE_READERS if prefix != Path(path)]
                 self.assertTrue(any(str(target) == path for _, target, _ in undeclared_markdown_reads(repo, readers)))
