@@ -62,8 +62,11 @@ pub(crate) struct ForecastAdmission {
     pub(super) held: Vec<ForecastTaskSet>,
     /// `surface[a]` holds `b` when `a`'s surface overlaps `b`'s declared
     /// surface: the same-wave and reservation checks, which do not ask
-    /// whether `b` will hold a lock.
+    /// whether `b` will hold a lock. An editing task only: a
+    /// `no-diff-expected` task adds nothing to a wave.
     pub(super) surface: Vec<ForecastTaskSet>,
+    /// Whether the task edits: it declares a surface and is not
+    /// `no-diff-expected`. Its selectors still feed `surface_hash`.
     pub(super) edits: Vec<bool>,
     pub(super) no_footprint: Vec<bool>,
     /// Hours from the forecast until which a task pilot may still prepare

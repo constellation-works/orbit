@@ -1,7 +1,9 @@
 //! Resource fit in the backlog forecast [ORB-18689]: where the drain enforces
 //! gap fit, heavy-profile work drains with less parallelism than light work
 //! at the same ceiling, and a profile larger than the host still runs on an
-//! idle one.
+//! idle one. The same fixture holds the wave comparison: a `no-diff-expected`
+//! task takes a slot beside an overlapping writer in the forecast as in live
+//! selection.
 
 use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
@@ -9,12 +11,17 @@ use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::Run;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
-use orbit_core::unit::backlog_forecast::backlog_forecast;
+use orbit_core::unit::backlog_forecast::{
+    backlog_forecast, backlog_forecasts, serve_backlog_forecast,
+};
+use orbit_engine::Dispatch;
 use orbit_store::contract::{InvocationInsertParams, RunResourceMinute};
-use orbit_types::task::{TaskComplexity, TaskStatus};
+use orbit_tools::ToolContext;
+use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage};
-use orbit_types::workflow::{JobRun, JobRunState};
+use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -29,6 +36,26 @@ impl Fixture {
     /// A workspace whose medium deliveries each took one hour and used
     /// `cores` throughout, with four independent medium tasks in backlog.
     fn new(cores: f64) -> Self {
+        let fixture = Self::without_tasks(cores);
+        let runtime = fixture.runtime("enforce");
+        for path in ["a", "b", "c", "d"] {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
+                    title: format!("Pending {path}"),
+                    status: Some(TaskStatus::Backlog),
+                    complexity: TaskComplexity::Medium,
+                    context_files: vec![format!("file:{path}.rs")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        fixture
+    }
+
+    /// The same host and delivery history, with no pending task.
+    fn without_tasks(cores: f64) -> Self {
         let fixture = Self {
             root: tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
         };
@@ -53,19 +80,6 @@ impl Fixture {
         profile_delivery(&runtime, cores);
         for _ in 0..5 {
             delivery(&runtime);
-        }
-        for path in ["a", "b", "c", "d"] {
-            task::add_task(
-                &runtime,
-                TaskAddParams {
-                    title: format!("Pending {path}"),
-                    status: Some(TaskStatus::Backlog),
-                    complexity: TaskComplexity::Medium,
-                    context_files: vec![format!("file:{path}.rs")],
-                    ..Default::default()
-                },
-            )
-            .unwrap();
         }
         fixture
     }
@@ -281,8 +295,149 @@ fn resource_fit_applies_only_where_the_drain_enforces_it() {
     }
 }
 
+/// One backlog task for the wave comparison: ready for live selection, so
+/// only its tag and footprint decide how it competes.
+fn wave_task(runtime: &Run, title: &str, tags: &[&str], path: &str) -> Task {
+    let file = runtime.base().paths().repo_root.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "fn queued() {}\n").unwrap();
+    task::add_task(
+        runtime,
+        TaskAddParams {
+            title: title.into(),
+            description: format!("Wave task: {title}"),
+            acceptance_criteria: vec!["The task is observable.".into()],
+            plan: "Fixture plan.".into(),
+            tags: tags.iter().map(ToString::to_string).collect(),
+            status: Some(TaskStatus::Backlog),
+            complexity: TaskComplexity::Medium,
+            context_files: vec![format!("file:{path}")],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
+/// The wave a drain with `slots` leaf slots admits now: the live selection
+/// the forecast's passes mirror.
+fn live_wave(runtime: &Run, slots: u32) -> Value {
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        runtime.stored().sqlite_store().unwrap(),
+        runtime.base().workspace_id().unwrap(),
+    );
+    let run = jobs
+        .insert_job_run(
+            "workspace_auto_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({})),
+            None,
+        )
+        .unwrap();
+    orbit_core::app::run::write_run_state(
+        runtime.stored(),
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .unwrap();
+    jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
+        .unwrap();
+    orbit_core::test_support::EngineHost::new(runtime)
+        .run_deterministic(
+            "classify_workspace_auto_tasks",
+            &json!({}),
+            &json!({"run_id": run.run_id, "max_active_leaf_runs": slots}),
+            ToolContext::default(),
+        )
+        .unwrap()
+}
+
+/// With two slots, a `no-diff-expected` task and a writer on one file start
+/// together, as live selection starts them, whichever the dispatch order;
+/// the unrelated writer waits for a slot. With three slots a second writer
+/// on that file still waits behind the first. The no-diff selector still
+/// feeds the footprint digest a stored prediction reports.
+fn a_no_diff_task_does_not_displace_a_writer_in_the_forecast_wave() {
+    for (no_diff_first, slots) in [(true, 2u32), (false, 2), (true, 3), (false, 3)] {
+        let fixture = Fixture::without_tasks(0.5);
+        let runtime = fixture.runtime("off");
+        let (review, writer);
+        if no_diff_first {
+            review = wave_task(&runtime, "review", &["no-diff-expected"], "shared.rs");
+            writer = wave_task(&runtime, "writer", &[], "shared.rs");
+        } else {
+            writer = wave_task(&runtime, "writer", &[], "shared.rs");
+            review = wave_task(&runtime, "review", &["no-diff-expected"], "shared.rs");
+        }
+        let rival = wave_task(&runtime, "rival", &[], "shared.rs");
+        let unrelated = wave_task(&runtime, "unrelated", &[], "other.rs");
+        let case = format!("no_diff_first={no_diff_first} slots={slots}");
+
+        let live: BTreeSet<String> = live_wave(&runtime, slots)["loose_task_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap().to_string())
+            .collect();
+        let forecast = backlog_forecast(&runtime, Default::default(), Some(slots), None).unwrap();
+        let predictions = forecast["forecast"]["task_predictions"].as_array().unwrap();
+        let starts_now: BTreeSet<String> = predictions
+            .iter()
+            .filter(|row| row["predicted_start_hours"]["p50"].as_f64() == Some(0.0))
+            .map(|row| row["id"].as_str().unwrap().to_string())
+            .collect();
+
+        assert_eq!(
+            starts_now, live,
+            "{case}: the forecast's first starts match live selection: {predictions:#?}"
+        );
+        assert!(live.contains(&review.id), "{case}: {live:?}");
+        assert_eq!(
+            [&writer.id, &rival.id]
+                .into_iter()
+                .filter(|id| live.contains(*id))
+                .count(),
+            1,
+            "{case}: ordinary writers on one file still conflict: {live:?}"
+        );
+        assert_eq!(live.contains(&unrelated.id), slots == 3, "{case}: {live:?}");
+    }
+
+    // The selectors a no-diff task declares stay reportable: its stored
+    // footprint digest is its file's, not the empty surface's.
+    let fixture = Fixture::without_tasks(0.5);
+    let runtime = fixture.runtime("off");
+    let review = wave_task(&runtime, "review", &["no-diff-expected"], "shared.rs");
+    let writer = wave_task(&runtime, "writer", &[], "shared.rs");
+    let bare = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "bare".into(),
+            status: Some(TaskStatus::Backlog),
+            complexity: TaskComplexity::Medium,
+            tags: vec!["no-diff-expected".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    serve_backlog_forecast(&runtime, Default::default(), None, None, true).unwrap();
+    let stored: Vec<Value> =
+        serde_json::from_str(&backlog_forecasts(runtime.stored(), 1).unwrap()[0].tasks_json)
+            .unwrap();
+    let footprint = |id: &str| {
+        stored
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap_or_else(|| panic!("no stored row for {id}: {stored:?}"))["footprint"]
+            .clone()
+    };
+    assert_eq!(footprint(&review.id), footprint(&writer.id));
+    assert_ne!(footprint(&review.id), footprint(&bare.id));
+}
+
 crate::scenario_table!(
     resource_fit,
     heavy_profiles_drain_with_less_parallelism_at_the_same_ceiling,
     resource_fit_applies_only_where_the_drain_enforces_it,
+    a_no_diff_task_does_not_displace_a_writer_in_the_forecast_wave,
 );
