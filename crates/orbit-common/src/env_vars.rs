@@ -95,7 +95,7 @@ env_vars! {
         "`~/.codex` where Orbit derives the directory.",
     );
     const CODEX_SESSION_ID: codex_session_id = (
-        "Native Codex session identifier used for record attribution.",
+        "Native Codex session identifier exempt from credential redaction as session metadata.",
         "Unset.",
     );
     const CODEX_THREAD_ID: codex_thread_id = (
