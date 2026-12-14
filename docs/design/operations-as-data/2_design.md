@@ -45,7 +45,7 @@ verb into exactly one of two homes:
 
 | Kind of fact | Home | Examples |
 |---|---|---|
-| Needed by two or more surfaces, or by the single tool entry every surface traverses | The spec, in `orbit-common` | names, parameters, effect, redaction class, MCP placement, aliases, retired fields and cross-field presence rules |
+| Needed by two or more surfaces, or by the registered-tool entry | The spec, in `orbit-common` | names, parameters, effect, redaction class, MCP placement, aliases, retired fields and cross-field presence rules |
 | Needed by one surface only | An exhaustive `match` on the verb enum, in that surface's crate | handlers (`orbit-core`), CLI renderers and CLI-only request shaping (`orbit-cli`), claimed-worker routing (`orbit-core`); later MCP schema extensions (`orbit-tools`) |
 
 The second home keeps the property that makes the split table work: adding a
@@ -96,7 +96,9 @@ pub struct OperationSpec<V: 'static> {
     pub at_least_one_of: &'static [&'static str],
     pub retired_fields: &'static [RetiredField], // name + where it went
     pub unknown_fields: UnknownFields,  // Warn | Refuse (§4)
+    pub additional_properties: bool,  // advertised schema policy, independent of runtime refusal
     pub mcp_scope: Option<McpToolScope>,
+    pub id_route: McpIdRouteDeclaration,
 }
 
 pub struct ParamSpec {
@@ -190,7 +192,7 @@ What each kernel v2 piece is for:
 
 ```rust
 pub enum ParamType {
-    String, Path, StringList, Integer, UnsignedInteger, Boolean,
+    String, RawString, Path, StringList, Integer, UnsignedInteger, Boolean,
     Switch,                          // presence flag on the CLI; boolean on the wire
     Enum(&'static [EnumValue]),      // fixed values; a string on the wire
     EnumList(&'static [EnumValue]),  // several fixed values; a string list on the wire
@@ -202,6 +204,7 @@ pub struct EnumValue {
     pub name: &'static str,          // CLI spelling
     pub help: Option<&'static str>,  // per-value `--help` line
     pub aliases: &'static [&'static str], // hidden spellings
+    pub wire_name: Option<&'static str>, // override for the wire spelling
 }
 
 pub enum CliArgKind {
@@ -279,9 +282,11 @@ What each addition is for:
   [the multiplexed-action decision](./4_decisions.md#a-multiplexed-tools-action-is-an-enum-parameter-per-action-rules-are-guarded-modes)
   requires. Each action's arguments are CLI-only parameters named after the
   wire field they fill.
-- **Enum membership is a content rule.** The tool entry checks only that an
-  `Enum` value is a string; the handler (or the serde type it deserializes
-  into) owns the allowed set. The CLI spells values in kebab-case
+- **Ordinary enum membership is a content rule.** The tool entry checks the
+  shape of ordinary `Enum` values; the handler (or its serde type) owns the
+  allowed set. A required standalone `action` selector is different: the spec
+  checks its allowed wire names before ordinary required-field checks. Family
+  selectors follow their separate family validation. The CLI spells values in kebab-case
   (`skip-if-open`, `in-progress`) and the wire in snake_case; the auto-task
   `prepare` table converts.
 
@@ -345,8 +350,11 @@ In order, it:
    both and naming both;
 3. refuses retired fields with their hint;
 4. collects unknown fields — anything that is not a parameter, an alias, a
-   retired field, a transport wrapper key (`_meta`, `workspace`,
-   `task_list_compact`) or the unadvertised `model` attribution key;
+   retired field, a transport wrapper key from `TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`
+   in [tool_input.rs](../../../crates/orbit-common/src/protocol/tool_input.rs)
+   (including `consensus`), or the unadvertised `model` attribution key.
+   This transport envelope is distinct from advertised parameters and accepted
+   operational fields;
 5. checks each present value against its `ParamType` (`StringList` keeps
    accepting a string, an array, or a comma-separated string) and drops `null`
    values, which mean "absent";
@@ -354,7 +362,8 @@ In order, it:
    hint, and that `at_least_one_of` is met. An identity key that is a required
    parameter is left to identity resolution, because the session may supply it.
 
-It checks presence and shape only. Content rules, such as refusing a
+Apart from required standalone action membership, it checks presence and shape.
+Content rules, such as refusing a
 whitespace-only required value or validating a status name, stay in the handler
 where the domain rules live; that preserves the trimming behaviour the friction
 migration was careful to keep.
@@ -367,18 +376,15 @@ between those phases. Unknown fields, with their structured suggestions, are
 therefore refused before missing family fields, without a second shape check.
 When there is no close match, the shared refusal lists the schema's accepted
 fields in declaration order ([ORB-29169]).
-Other tool implementations use the hook's default check before execution. After
-host preparation and any guarded-mode preemption, the noun's `normalize_input`
-hook preserves accepted legacy shapes before strict spec parsing: task writes
-normalize selected boolean spellings and a single relation object, and search
-normalizes string booleans for `all` and its workspace aliases. The default hook
-changes nothing. Every surface reaches the tool registry: MCP,
-`orbit tool run`, the CLI's `run_tool`, the dashboard, and the deterministic
-dispatcher. So one call site
-gives every surface the same validation. Handlers read canonical names from
-`OperationInput` and never see an alias; the friction handlers re-parse at
-their own entry, which is idempotent, so a direct core call gets the same
-canonical input.
+Other tool implementations use the hook's default check before execution. Host
+preparation and normalization precede spec parsing. Guarded-mode preemption can
+run early or after parsing (§6). Task writes normalize selected boolean spellings
+and a single relation object, and search normalizes string booleans for `all`
+and its workspace aliases. MCP, `orbit tool run`, ordinary CLI app commands,
+and the deterministic dispatcher use the tool port. Dashboard friction list
+and rates use dedicated app read commands: local-store branches validate the
+spec directly, while managed-owner branches use the tool port. Friction handlers
+re-parse at their entry, so direct calls also get canonical input.
 
 Refusing unknown fields is a wire change for any caller that sends extra fields
 today. Each noun turns it on in two steps: first a `warn!` and an audit row per
@@ -497,16 +503,16 @@ on the inner verb. Friction needs no module of its own in `orbit-tools`.
 Auto-task has one MCP surface table, `GuardedModes` in
 [auto_task.rs](../../../crates/orbit-tools/src/builtin/orbit/auto_task.rs), an
 exhaustive match on `AutoTaskVerb` that `OperationTool::execute` consults after
-`parse_input`. Three verbs have an input-selected mode that routes to a desktop
-host action instead of the handler: `list` with `view: "bounded"` (bounded
-read), `update` with `expected_enabled` (operator-checked toggle) and `mint`
-with `acknowledge_unconditional` (operator-acknowledged mint). Every other verb,
+`parse_input`. Three verbs have input-selected modes: `list` with `view: "bounded"` uses a
+desktop projection, `update` with `expected_enabled` uses desktop automation,
+and `mint` with `acknowledge_unconditional` calls `AutoTask(AutoTaskVerb::Mint)`
+directly after its checks. Every other verb,
 every friction verb, and every drain/workspace-claim verb keep the default of no mode.
 The task table in
 [task/operation.rs](../../../crates/orbit-tools/src/builtin/orbit/task/operation.rs)
 does the same for `show` (`view: "bounded"`, and `snapshot: true` for the
 versioned snapshot) and `list` (`view: "bounded"`); `eligible` and `lint`
-return none. `GuardedModes::preempt` runs before `parse_input`, for a mode
+return none. `GuardedModes::preempt` normally runs before `parse_input`, for a mode
 whose input the spec's flat parameter list does not describe: guarded
 creation and guarded update (`add` and `update` carrying `request_id`,
 `expected_revision`, `verdict` or `complete`) keep their own field rules, and `update` refuses a managed
@@ -517,15 +523,15 @@ spec's field-shape parser on their accepted fields, require string-list arrays
 without normalization, and retain their own envelope and unknown-field remedies.
 The authenticated preloaded artifact payload also keeps its own input contract
 before ordinary parsing; ordinary artifact calls use the spec and family
-required-field remedies.
+required-field remedies. Resume delivery requests late preemption, after parsing
+and required-field checks.
 
 **Schema extensions** are the same table's `schema_extension(verb)`, an
-exhaustive match applied after the derived schema. Only `orbit.task.add` and
-`orbit.task.update` return one
-([guarded.rs](../../../crates/orbit-tools/src/builtin/orbit/task/guarded.rs)):
-the JSON Schema conditionals for guarded creation and update, which the flat
-parameter list cannot express and only MCP needs. The MCP snapshot did not
-move.
+exhaustive match applied after the derived schema. `orbit.task.add` and `orbit.task.update` use it for guarded creation and
+update conditionals ([guarded.rs](../../../crates/orbit-tools/src/builtin/orbit/task/guarded.rs));
+`orbit.attention` adds minimum 1 and maximum 500 to `limit`. Schema
+`additional_properties` advertises extra-key policy independently of the
+operation's runtime `unknown_fields` refusal.
 
 The `list` spec also declares the tool-only `response_mode` parameter (no CLI
 flag; `list` is not advertised over MCP, where agents list frictions with
@@ -657,8 +663,8 @@ command's did.
 **Implemented.** The dashboard is the partial case, and deliberately so.
 `FrictionCall` takes tool names from `FrictionVerb::tool_name()` and validates
 every field name it sets against the verb's spec, so a registry rename the
-dashboard misses surfaces as a 4xx naming the field rather than as a silently
-dropped filter. What stays hand-written is HTTP: the REST route shapes, the serde
+dashboard misses surfaces as HTTP 500 naming the field: this is a server-side
+programming mismatch rather than a silently dropped filter. What stays hand-written is HTTP: the REST route shapes, the serde
 request bodies, and dashboard defaults (the `limit` cap, the human-actor
 fallback for `model`, the `tag_options` enrichment on GET). A REST path is an
 interface design choice, not a property of the verb; see
@@ -734,13 +740,12 @@ dispatched, are replaced by `Workflow(WorkflowVerb)`. After phase 3d, they
 are 7 and 5: the review, reject and delete tool impls and their four action
 variants are gone, so `Task(TaskVerb)` covers every task tool. After phase 5,
 they are 6 and 4: search's tool impl is gone and its
-standalone action is `Search(SearchVerb)`. The five hand-wired tool impls
-are routine control, agent invocation, command execution and pipeline
-invoke/wait; the sixth is the generic `OperationTool<V>`. The four standalone
-variants belong to those tools except routine control, which uses the desktop
-host actions. Their explicit verdicts follow. The weekly code-health sweep
-reports
-both numbers. Neither is a merge gate.
+standalone action is `Search(SearchVerb)`. At that phase the five hand-wired implementations were routine control, agent
+invocation, command execution and pipeline invoke/wait; the sixth was generic
+`OperationTool<V>`. These are historical migration measurements, not the current
+roster below. Neither count is a merge gate. The tracked code-health sweep is
+disabled by default, runs every 4,320 minutes when enabled, and does not report
+these counts.
 
 ### Phase 2: tool-only nouns (Implemented)
 
@@ -920,8 +925,9 @@ added tool would move the all-tools authorization golden.
 
 ### Phase 4: workflow run (Implemented)
 
-`orbit.workflow` action `ship`, `orbit.run` action `show`, `orbit.run` action `list`,
-`orbit.run` action `resume` and `orbit.workflow` action `auto` are declared in
+The registry currently declares `orbit.workflow` actions `ship`, `auto`,
+`land` and `refresh`, and `orbit.run` actions `show`, `list`, `resume` and
+`observe` in
 [governance/workflow.rs](../../../crates/orbit-common/src/governance/workflow.rs)
 and served by `OperationTool<WorkflowVerb>`. The handler table in
 [dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs)
@@ -938,15 +944,14 @@ holds what the specs cannot:
 - `preempt` refuses a managed run before any field check: ship and resume
   with the dispatch refusal, auto with the automation-control refusal.
 - `guarded_mode` serves the bounded `view` of `run.show` and `run.list`
-  (with the optional job catalog) as desktop projection reads, and refuses
-  `include_catalog` outside it.
+  as desktop projection reads. Only `orbit.run` action `list` accepts
+  `include_catalog`, and only in bounded mode.
 - `guarded_mode` also serves auto's `status` action as the drain readiness
   read, after its own settings check. `start`, `stop` and `resize` reach the
   verb's handler.
 
-`orbit.workflow` action `auto` refuses unknown fields, as it did before migrating. Its
-`agent` refusal keeps its shipped wording as a verbatim retired field. The other
-four tools warn about and audit unknown fields (§4). The action shape this
+The workflow operations refuse unknown fields (§4). Auto's `agent` refusal
+keeps its shipped wording as a verbatim retired field. The action shape this
 tool sets for multiplexed tools is recorded in
 [A multiplexed tool's action is an enum parameter; per-action rules are guarded modes](./4_decisions.md#a-multiplexed-tools-action-is-an-enum-parameter-per-action-rules-are-guarded-modes).
 
@@ -979,7 +984,7 @@ capability outcomes and CLI audit rows on isolated fixtures. The existing
 `search.txt` and the captured `search-reindex.txt` pass unchanged. MCP parameter
 order, descriptions and scope, and the authorization matrix remain unchanged.
 Accepted aliases and retired lexical-only fields live in the spec. Unknown
-fields start in warn-and-audit mode, as for other migrated reads. The behaviour
+fields are refused at the generic entry (§4). The behaviour
 comparison is recorded in [4_decisions.md](./4_decisions.md#migrated-cli-verbs-execute-through-the-tool-path).
 
 After phase 5, the read-only `codebase` and agent scorecard nouns also adopted
@@ -991,7 +996,7 @@ rendered by the CLI adapter in
 dispatched by Orbit Core in
 [dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs).
 Each operation has `Effect::Read` and a workspace-required MCP scope. The
-`agents` operations `scorecard` and `show` use `AgentsVerb` in
+`agents` operations `scorecard`, `show` and `ci_failures` use `AgentsVerb` in
 [governance/agents.rs](../../../crates/orbit-common/src/governance/agents.rs),
 the CLI renderer in [command/agents/](../../../crates/orbit-cli/src/command/agents/),
 and the handler table in
@@ -1012,10 +1017,12 @@ name. Similar CLI names do not establish equivalent operations:
 | `orbit.command.exec` | Keep hand-wired. No equivalent CLI; `orbit tool run` is the generic tool transport, not an independent operation surface. The tool requires explicit argv, confined working directory, operator capability and a workspace claim. |
 | `orbit.pipeline.invoke` | Keep hand-wired. `run job` is a wider catalog-or-local-YAML command with key=value inputs, optional waiting and failure exit behavior. The tool takes a registered job name and JSON input, with a distinct default-input guarded mode and managed-child admission. There is no equivalent standalone CLI operation. |
 | `orbit.pipeline.wait` | Keep hand-wired. No independent wait CLI; the single-run `--wait` renderer in `run job` is not the multi-run tool's bounded polling operation. The tool remains off MCP. |
+| `orbit.pipeline.cancel` | Keep hand-wired; it cancels a pipeline run. |
+| `orbit.config.set` | Keep hand-wired; the resident reaches this configuration write through the cycle broker. |
 
 All folder documents were already `Accepted`, reflecting the operator's accepted
 kernel and migration decisions; that status is preserved. The scoped migration
-is complete. The five exceptions retain their current contracts, not an open
+is complete. The six hand-written builtins retain their current contracts, not an open
 migration phase.
 
 ## 10. Concerns & Honest Limitations
@@ -1048,7 +1055,7 @@ migration phase.
 - **Dashboard routes are not derived** (§8). Adding a verb that should be
   reachable over HTTP still needs a route, and nothing catches a forgotten one.
 - **The remaining hand-wired exceptions retain distinct contracts.** The scoped
-  migration is complete, but five tools remain outside the registry for the
+  migration is complete, but six hand-written builtins remain outside the operation registry for the
   reasons recorded in phase 5. Future equivalent surfaces should revisit them.
 - **There are no per-verb Rust request or response structs.** `serde_json::Value`
   stays on the wire, wrapped by `OperationInput` after validation. Declared

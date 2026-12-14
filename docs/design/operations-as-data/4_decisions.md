@@ -231,27 +231,30 @@ The gap the earlier entry named has therefore closed by deletion, not by a fix: 
 
 4. **An advertised governed tool must not list `agent` among its allowed capabilities.** Governing an operation the ordinary MCP caller already holds the capability for buys nothing and dilutes the entries that do refuse. A second assertion enforces it.
 
-Current surface addition (2026-10-14): `orbit.task.retry_handoff` is advertised for
+Historical surface addition (2026-10-14): `orbit.task.retry_handoff` was advertised for
 operator discovery and governed by the operator capability. The dashboard's
 `handoff.retry` action uses the same operator floor. Managed agents are refused;
 advertisement grants no execution authority. The retry reserves a durable receipt
 for the existing handoff and uses normal owner landing, as specified in
 [owner handoff retry](../distributed-drain/specs/task-pull.md#owner-retry-of-an-authorized-handoff).
 
-Current surface addition (2026-11-01): `orbit.task.repilot` is advertised for
+Historical surface addition (2026-11-01): `orbit.task.repilot` was advertised for
 operator discovery and governed by the operator capability. The `repilot` field
 on `orbit.task.update` has the same operator floor. This explicitly authorizes
 one new pilot; ordinary edits never authorize another assessment. Managed workers
 cannot request it. Answering an already authorized decision option still uses
 the canonical decision-answer path and its existing binding and caller checks.
 
-Current surface addition (2026-10-16): `orbit.task.requeue` is advertised for
+Historical surface addition (2026-10-16): `orbit.task.requeue` was advertised for
 operator discovery and governed by the operator capability, like
 `review_reset`. Managed agents are refused at the tool entry as well.
 Requeuing a blocked task supersedes its recorded escalation and preserves the
 publication its failure handoff made; the next run still re-authenticates that
 publication before adopting it, as described in
 [stuck job runs](../../runbooks/RB-27-requeue-published-candidate.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
+
+Today these recovery operations are advertised as actions of `orbit.task.recover`,
+not as the older dotted operation keys.
 
 Current surface addition (2026-11-22): `orbit.task.resume_delivery` is
 advertised through `orbit.task.recover` in the task-repair toolset. Its
@@ -482,7 +485,7 @@ including ones nobody has met yet: ask which surfaces need it, then place it.
 ## Declare effect, aliases, and redaction in the spec, and validate input once at the tool entry
 
 **Recorded:** 2026-10-12 · accepted from the 2026-10-12 design review; `effect` and `redact` built on friction by [ORB-15932], input validation by [ORB-15933]
-**Paths:** `crates/orbit-common/src/governance/operation/mod.rs`, `crates/orbit-core/src/adapter/tool_host/friction_tools.rs`, `crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs`, `crates/orbit-tools/src/builtin/orbit/operation.rs`, `crates/orbit-common/src/protocol/tool_input.rs`
+**Paths (historical; friction handlers now live in `crates/orbit-core/src/app/friction/mod.rs`):** `crates/orbit-common/src/governance/operation/mod.rs`, `crates/orbit-core/src/adapter/tool_host/friction_tools.rs`, `crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs`, `crates/orbit-tools/src/builtin/orbit/operation.rs`, `crates/orbit-common/src/protocol/tool_input.rs`
 
 ### Context
 
@@ -815,9 +818,9 @@ all reviewed:
   right type still get the drain control's own messages.
 - **Null is absent.** `run.show` with `view: null` reads the full record and
   `run.list` with `include_catalog: null` lists, where both were refused.
-- **Unknown fields.** Ship, run show, list and resume warn about and audit an
+- **Unknown fields (migration capture, 2026-10-13; current workflow operations refuse unknown fields).** Ship, run show, list and resume warned about and audited an
   unknown field ("ignored unknown input field"), adding one `unknown_field`
-  audit row per call; the field still has no effect. `workflow.auto` refuses
+  audit row per call; the field had no effect. `workflow.auto` refused
   them as before, and its bounded and status modes keep their allowlists.
 
 **Review and lifecycle outcome ([ORB-15940]).** `orbit task review-reset`
@@ -860,7 +863,7 @@ The generic adapter trims optional strings and list entries and drops blank
 list entries before dispatch, as for the earlier migrated CLIs. The tool keeps
 its legacy string booleans and scalar-tag semantics. Supplying a canonical
 field together with its alias is now refused by the shared parser instead of
-silently choosing one, and unknown fields at the generic entry warn and audit.
+silently choosing one, and unknown fields at the generic entry then warned and audited. Current search operations refuse them.
 The ordinary tool transport's existing schema admission still runs first.
 The tool's u32 limit bound now also applies to the query CLI. These parser
 rules are shared kernel behavior; the representative capture does not claim
@@ -883,10 +886,11 @@ of an unrelated feature. Neither happened.
 
 Migrate the remaining nouns in a planned order, one Orbit task per phase (tagged
 `operations-as-data`), as in [2_design.md §9](./2_design.md#9-migration-plan).
-Progress is two counts the weekly code-health sweep reports: hand-written
+Migration progress was measured with two counts: hand-written
 `impl Tool for` under `crates/orbit-tools/src/builtin/orbit/`, and
 `OrbitBuiltinAction` variants that are not the `Desktop*` actions or a noun's
-single variant. This amends the adoption model of bearing 1 of
+single variant. The tracked code-health sweep is disabled by default, runs every
+4,320 minutes when enabled, and does not collect these counts. This amends the adoption model of bearing 1 of
 [North-star architecture bearing: operations as data behind an operation registry](../orbit-core/4_decisions.md#north-star-architecture-bearing-operations-as-data-behind-an-operation-registry)
 only; the migration is still incremental, one noun at a time.
 
@@ -971,10 +975,10 @@ a `routing` field could replace them without leaving a second home behind.
 
 ### Context
 
-`orbit.workflow.auto` and `orbit.routine.control` multiplex several actions
-behind one required `action` field. Each action accepts its own fields and
-may reach a different host action: auto's `status` is a desktop read that
-accepts only `workspace`, while `start`, `stop` and `resize` reach the drain
+`orbit.workflow` action `auto` and `orbit.routine.control` multiplex several modes
+behind selectors. Each mode accepts its own fields and may reach a different
+host action: auto's `status` is a desktop read accepting `workspace`, `task`,
+`concurrency`, `limit` and `allow_crew`, while `start`, `stop` and `resize` reach the drain
 control, which refuses a field from another action by name ("`force` is a
 stop setting; start does not accept it"). Routine control's `list` and
 `toggle` differ in the same way. The kernel declares one flat parameter list

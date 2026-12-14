@@ -45,7 +45,7 @@ workflow-run tools followed in [ORB-15941] (phase 4) as a tool-only noun; the
 `orbit run` CLI stays hand-wired. Phase 5 migrated search in [ORB-15942]. The
 original phase 0–5 migration is complete. The read-only codebase noun was added
 separately with `analytics`, `show`, and `related` using the same registry
-pattern. Routine control and the four host invocation/execution tools remain
+pattern. Routine control, command execution, pipeline invoke/wait/cancel and config set remain
 hand-wired with per-tool verdicts in [2_design.md §9](./2_design.md#9-migration-plan). A
 2026-10-12 review found that the friction kernel declared a verb's *names* once
 but still restated its *behaviour* — read/write class, redaction, accepted
@@ -117,15 +117,15 @@ and again in the tool handler.
 | The kernel: noun, operation, parameter, effect and redaction vocabulary; the `OperationVerb` trait and `operation_registry!` | [crates/orbit-common/src/governance/operation/mod.rs](../../../crates/orbit-common/src/governance/operation/mod.rs) | [ORB-10358], [ORB-15932] |
 | The friction registry (single declaration site) | [crates/orbit-common/src/governance/friction/operations.rs](../../../crates/orbit-common/src/governance/friction/operations.rs) | [ORB-10358] |
 | The auto-task registry (single declaration site) | [crates/orbit-common/src/governance/auto_task/operations.rs](../../../crates/orbit-common/src/governance/auto_task/operations.rs) | [ORB-15935] |
-| The drain registry (six active tool-only verbs, including `orbit.task.pull`) | [crates/orbit-common/src/governance/drain.rs](../../../crates/orbit-common/src/governance/drain.rs) | [ORB-15936] |
+| The drain registry (seven active tool-only verbs, including `orbit.task.pull` and claim effort) | [crates/orbit-common/src/governance/drain.rs](../../../crates/orbit-common/src/governance/drain.rs) | [ORB-15936] |
 | The workspace-claim registry (three inactive tool-only verbs) | [crates/orbit-common/src/governance/workspace_claim.rs](../../../crates/orbit-common/src/governance/workspace_claim.rs) | [ORB-15936] |
 | The task registry and task enum value tables | [crates/orbit-common/src/governance/task/operations.rs](../../../crates/orbit-common/src/governance/task/operations.rs) | [ORB-15937] |
 | Task nested artifact and lock operations | [crates/orbit-common/src/governance/task/nested_operations.rs](../../../crates/orbit-common/src/governance/task/nested_operations.rs) | [ORB-15939] |
 | Task review and lifecycle operations (`reconcile_review` and its CLI actions, `review_reset`, inactive `reject` and `delete`) | [crates/orbit-common/src/governance/task/lifecycle_operations.rs](../../../crates/orbit-common/src/governance/task/lifecycle_operations.rs) | [ORB-15940] |
-| The workflow-run registry (five MCP-advertised tool-only verbs, including the multiplexed `orbit.workflow` action `auto`) | [crates/orbit-common/src/governance/workflow.rs](../../../crates/orbit-common/src/governance/workflow.rs) | [ORB-15941] |
+| The workflow registry (eight tool-only operations: workflow `auto`, `ship`, `land`, `refresh`; run `list`, `show`, `resume`, `observe`) | [crates/orbit-common/src/governance/workflow.rs](../../../crates/orbit-common/src/governance/workflow.rs) | [ORB-15941] |
 | The search registry (root CLI query and tool-only friction listing) | [crates/orbit-common/src/governance/search.rs](../../../crates/orbit-common/src/governance/search.rs) | [ORB-15942] |
 | The codebase registry (read-only `analytics`, `show`, and `related`, on the CLI and MCP) | [crates/orbit-common/src/governance/codebase.rs](../../../crates/orbit-common/src/governance/codebase.rs) | [ORB-16787] |
-| The agent scorecard registry (`scorecard` and `show`, on the CLI and MCP) | [crates/orbit-common/src/governance/agents.rs](../../../crates/orbit-common/src/governance/agents.rs) | [ORB-16957] |
+| The agent registry (`scorecard`, `show`, and `ci_failures`) | [crates/orbit-common/src/governance/agents.rs](../../../crates/orbit-common/src/governance/agents.rs) | [ORB-16957] |
 | The governed resident checkpoint write | [crates/orbit-common/src/governance/resident.rs](../../../crates/orbit-common/src/governance/resident.rs), [dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs) | [ORB-21243] |
 | MCP adapter: generic `OperationTool<V>`, schema, scope and execution kind | [crates/orbit-tools/src/builtin/orbit/operation.rs](../../../crates/orbit-tools/src/builtin/orbit/operation.rs) | [ORB-10358], [ORB-15932], [ORB-28222] |
 | Auto-task guarded modes (bounded list, acknowledged mint, checked toggle), keyed on `AutoTaskVerb` | [crates/orbit-tools/src/builtin/orbit/auto_task.rs](../../../crates/orbit-tools/src/builtin/orbit/auto_task.rs) | [ORB-15935] |

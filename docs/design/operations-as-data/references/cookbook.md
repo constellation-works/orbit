@@ -54,11 +54,15 @@ help output for the parent command and every subcommand, including nested ones:
 
 ```sh
 cargo build -p orbit-cli --bin orbit
-mkdir -p .orbit/tmp
-for sub in "" add list show …; do
-  ./target/debug/orbit <noun> $sub --help > .orbit/tmp/<noun>-help-${sub:-root}.txt 2>&1
-done
+mkdir -p .orbit/tmp/task-help-before
+./target/debug/orbit task --help > .orbit/tmp/task-help-before/task.txt 2>&1
+./target/debug/orbit task artifact get --help > .orbit/tmp/task-help-before/artifact-get.txt 2>&1
 ```
+
+This concrete task example captures a parent and a nested command. For another
+noun, enumerate every explicit argv, including nested commands, and reuse the
+same argv and output names for the after capture. The `*.cases.json` fixtures
+bind argv arrays to relative golden paths.
 
 `crates/orbit-cli/tests/snapshots/mcp_tools_list.json` is already in-tree, so
 `git diff` on it at the end is the MCP proof.
@@ -87,7 +91,7 @@ For a noun with verbs `v₁…vₙ`, find:
 | MCP registration + workspace scope | `crates/orbit-tools/src/builtin/orbit/register.rs` |
 | Action enum variants | `crates/orbit-tools/src/host.rs` (`OrbitBuiltinAction`) |
 | Handler dispatch | `crates/orbit-core/src/adapter/tool_host/dispatch.rs` |
-| Handlers, and the input names and aliases they read | `crates/orbit-core/src/adapter/tool_host/<noun>_tools.rs` |
+| Handlers, and the input names and aliases they read | `crates/orbit-core/src/app/task/operation.rs` or `app/auto_task/operation.rs` |
 | Redaction policy | `crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs` |
 | Claimed-worker routing | `crates/orbit-core/src/adapter/tool_host/worker_tools.rs` |
 | CLI args + `ExecuteCore` impls | `crates/orbit-cli/src/command/<noun>/` |
@@ -209,7 +213,8 @@ it. The noun's `GuardedModes::preempt` table owns this surface restriction;
 keep noun-specific field rules out of the generic tool registry.
 
 If a tool routed some inputs elsewhere before dispatch (auto-task's bounded
-`list`, acknowledged `mint` and checked `update` go to desktop host actions),
+`list` uses a desktop projection, checked `update` uses desktop automation,
+and acknowledged `mint` invokes `AutoTask(AutoTaskVerb::Mint)` after checks),
 implement the noun's `GuardedModes` table in `orbit-tools`, overriding
 `guarded_mode` with an exhaustive match on the verb that returns `None` for
 every verb without such a mode. Every noun implements the trait, but each
@@ -217,9 +222,12 @@ method defaults to no behavior, so a noun overrides only the methods it uses
 and one with none declares an empty `impl GuardedModes for <Verb> {}` in
 `operation.rs`, as friction does. A mode whose input the
 flat spec does not describe (task's guarded creation and update) goes in
-`preempt`, which runs before `parse_input`.
+`preempt`, which normally runs before `parse_input`. Authenticated artifact
+put is also early; resume delivery requests late preemption after parsing and
+required-field checks.
 
-If one tool multiplexes actions behind an `action` field (`orbit.workflow` action `auto`),
+If one operation multiplexes modes behind an `action` field (`orbit.workflow`
+action `auto` exposes that field as `mode`),
 declare the selector as an `Enum` and the union of the actions' fields. An
 action served by another host action is a guarded mode that checks its own
 field allowlist; the others leave their field rules to the verb's handler
@@ -230,7 +238,7 @@ use the host's `prepare_operation_input` hook before `parse_input` (drain pull).
 
 If a handler accepts legacy value shapes beyond `ParamType`'s strict types,
 preserve them in the noun's `normalize_input` hook. It runs after host preparation
-and guarded-mode preemption, before `parse_input`. Task writes normalize selected
+and any early guarded-mode preemption, before `parse_input`. Task writes normalize selected
 string booleans and a single relation object; search normalizes string booleans.
 Keep equivalent normalization at a direct core entry that bypasses the tool.
 
@@ -290,9 +298,10 @@ format and the normal and explicit-update commands.
 
 ### Step 7. Derive the handler table
 
-Add `dispatch(runtime, verb, input, model)` to `<noun>_tools.rs` with one
-exhaustive `match` on the verb, make the per-verb handlers private to it, and
-reduce `dispatch.rs` to a single arm. Handlers take `OperationInput` and read
+Put the typed operation handler in the app boundary, following
+`crates/orbit-core/src/app/task/operation.rs` or `app/auto_task/operation.rs`;
+route the corresponding action from `adapter/tool_host/dispatch.rs` and use
+an exhaustive match on the verb. Handlers take `OperationInput` and read
 canonical names only; delete their alias lists and any presence or type check
 `parse_input` performs. Keep content checks. Delete any CLI-side restatement of
 `at_least_one_of`: the CLI adapter's `Invocation::require_at_least_one_of`
@@ -318,8 +327,12 @@ gates; the delivery pipeline owns required PR checks and any configured final
 validation. Then:
 
 ```sh
+cargo build -p orbit-cli --bin orbit
+mkdir -p .orbit/tmp/task-help-after
+./target/debug/orbit task --help > .orbit/tmp/task-help-after/task.txt 2>&1
+./target/debug/orbit task artifact get --help > .orbit/tmp/task-help-after/artifact-get.txt 2>&1
 git diff --stat crates/orbit-cli/tests/snapshots/mcp_tools_list.json   # empty, or explained
-diff -ru .orbit/tmp/<noun>-help-before .orbit/tmp/<noun>-help-after                # must be empty
+diff -ru .orbit/tmp/task-help-before .orbit/tmp/task-help-after       # must be empty
 ```
 
 An empty MCP snapshot diff plus an empty help diff is what "wire compatible"
