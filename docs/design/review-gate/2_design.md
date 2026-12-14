@@ -2,7 +2,7 @@
 title: Review Gate — Design
 owner: codex
 created_date: 2026-09-21
-updated_date: 2026-12-09
+updated_date: 2026-12-13
 last_validated: 2026-11-27
 status: Implemented
 feature: review-gate
