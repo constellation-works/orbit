@@ -6,7 +6,7 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_common::fs::git::{GIT_REMOTE_TIMEOUT, run_git_within};
+use orbit_common::fs::git::GIT_REMOTE_TIMEOUT;
 use orbit_common::fs::selector::overlaps;
 use orbit_engine::ReviewGate;
 use orbit_store::contract::JobRunQuery;
@@ -270,18 +270,7 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
         else {
             return Ok(None);
         };
-        let remote = run_git_within(
-            runtime.base().environment().delivery_environment(),
-            &runtime.base().paths().repo_root,
-            &[
-                "ls-remote",
-                "--exit-code",
-                "origin",
-                &format!("refs/heads/{branch}"),
-            ],
-            GIT_REMOTE_TIMEOUT,
-        )?;
-        if !remote.success || remote.stdout.split_whitespace().next() != Some(head) {
+        if probe_published_head(runtime, branch)?.as_deref() != Some(head) {
             return Ok(None);
         }
         protected.extend(candidate_paths(&repo, base, head).map_err(observation_error)?);
@@ -401,6 +390,29 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
             Ok(())
         })?;
     Ok(updated)
+}
+
+/// The published tip of `branch` on `origin`, or `None` when the branch is
+/// absent there. Runs under the repository Git environment from the startup
+/// snapshot so transport variables (`GIT_SSH_COMMAND`, proxies, ...) reach
+/// the child; the stripped delivery projection drops them, and a host that
+/// reaches origin through one of them would silently report every
+/// replacement publication as missing.
+fn probe_published_head(runtime: &Run, branch: &str) -> Result<Option<String>, OrbitError> {
+    let remote = runtime.base().run_repository_git_within(
+        &runtime.base().paths().repo_root,
+        &[
+            "ls-remote",
+            "--exit-code",
+            "origin",
+            &format!("refs/heads/{branch}"),
+        ],
+        GIT_REMOTE_TIMEOUT,
+    )?;
+    if !remote.success {
+        return Ok(None);
+    }
+    Ok(remote.stdout.split_whitespace().next().map(str::to_string))
 }
 
 fn candidate_paths(

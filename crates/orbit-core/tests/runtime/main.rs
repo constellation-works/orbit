@@ -54,6 +54,7 @@ pub(crate) use scenario_table;
 mod actor_identity;
 mod admission_audit;
 mod admission_forecast;
+mod admission_recovery_context;
 mod admitted_crew_write_back;
 mod agent_sandbox_mask;
 mod artifact_tools;
