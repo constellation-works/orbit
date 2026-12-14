@@ -2850,13 +2850,74 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
 #[test]
 fn decision_raise_rejects_mixed_owners_before_delivery() {
     let routed = Routed::new();
+    // Valid human holders on both hosts, so a refusal that is not the
+    // pre-delivery owner check cannot come from holder validation.
+    for home in [&routed.fleet.local.home, &routed.bravo.home] {
+        let path = home.join(".orbit/config.toml");
+        let mut config: toml_edit::DocumentMut = fs::read_to_string(&path)
+            .expect("read config")
+            .parse()
+            .expect("parse config");
+        config["crews"]["dk"]["kind"] = toml_edit::value("human");
+        fs::write(&path, config.to_string()).expect("write human crew");
+    }
+    let human_task = |runtime: &Run, title: &str| {
+        task::add_task(
+            runtime,
+            TaskAddParams {
+                title: title.into(),
+                complexity: TaskComplexity::Low,
+                crew: Some("dk".into()),
+                status: Some(orbit_types::task::TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .expect("human task")
+        .id
+        .to_string()
+    };
+    let local_owner = owner_runtime(&routed.fleet.local.home, &routed.fleet.local_repo);
+    let remote_owner = owner_runtime(&routed.bravo.home, &routed.bravo.repo());
+    let local_task = human_task(&local_owner, "local holder");
+    let local_other = human_task(&local_owner, "local secondary");
+    let remote_task = human_task(&remote_owner, "remote holder");
+    let remote_other = human_task(&remote_owner, "remote secondary");
+    let raise = |first: &str, second: &str| {
+        json!({
+            "action": "raise", "model": "codex", "task_id": first,
+            "question": "Update the other task?",
+            "options": [{"label": "Update", "consequence": "Add a comment.", "acts": [{
+                "kind": "orbit", "tool": "orbit.task.update",
+                "input": {"id": second, "comment": "example"}, "reason": "Record it."
+            }]}]
+        })
+    };
     let count = |runtime: &Run| {
         task::list_decision_requests(runtime, None, None, true)
             .expect("list decisions")
             .len()
     };
-    let local_before = count(&routed.local_runtime);
-    let remote_before = count(&routed.remote_runtime);
+    // Decision raises that reached a runtime, as that host's own audit log
+    // records them; a pre-delivery refusal never opens one.
+    let dispatched = |home: &Path, repo: &Path| {
+        let args = ["audit", "list", "--limit", "1000", "--json"];
+        let output = routed
+            .fleet
+            .orbit_in(home, repo, &args)
+            .output()
+            .expect("audit");
+        assert!(output.status.success(), "{args:?}");
+        parse(&output.stdout, &args)
+            .as_array()
+            .expect("audit rows")
+            .iter()
+            .filter(|row| {
+                row["tool_name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("orbit.decision"))
+            })
+            .count()
+    };
     let mut client = StdioClient::spawn(
         &routed.fleet,
         &[
@@ -2868,40 +2929,11 @@ fn decision_raise_rejects_mixed_owners_before_delivery() {
             "decisions",
         ],
     );
-    for (first, second) in [
-        (&routed.local_task, &routed.remote_task),
-        (&routed.remote_task, &routed.local_task),
-    ] {
-        let payload = json!({
-            "action": "raise", "model": "codex", "task_id": first,
-            "question": "Update the other task?",
-            "options": [{"label": "Update", "consequence": "Add a comment.", "acts": [{
-                "kind": "orbit", "tool": "orbit.task.update",
-                "input": {"id": second, "comment": "example"}, "reason": "Record it."
-            }]}]
-        });
-        client.call_err("orbit_decision", payload.clone());
-        let encoded = payload.to_string();
-        routed.refused(&[
-            "tool",
-            "run",
-            "orbit.decision",
-            "--input",
-            &encoded,
-            "--json",
-        ]);
-        assert_eq!(count(&routed.local_runtime), local_before);
-        assert_eq!(count(&routed.remote_runtime), remote_before);
-    }
-    let mismatch = json!({
-        "action": "raise", "host": "bravo", "model": "codex",
-        "task_id": routed.local_task, "question": "Choose a path?",
-        "options": [{"label": "A", "consequence": "Path A.", "recommended": true},
-                    {"label": "B", "consequence": "Path B."}]
-    });
-    client.call_err("orbit_decision", mismatch.clone());
-    let encoded = mismatch.to_string();
-    routed.refused(&[
+    // Same-owner raises over the same holders are delivered, so the mixed
+    // refusals below cannot come from holder or act validation.
+    client.call_ok("orbit_decision", raise(&remote_task, &remote_other));
+    let encoded = raise(&local_task, &local_other).to_string();
+    routed.json(&[
         "tool",
         "run",
         "orbit.decision",
@@ -2909,6 +2941,49 @@ fn decision_raise_rejects_mixed_owners_before_delivery() {
         &encoded,
         "--json",
     ]);
-    assert_eq!(count(&routed.local_runtime), local_before);
-    assert_eq!(count(&routed.remote_runtime), remote_before);
+
+    let local_before = count(&routed.local_runtime);
+    let remote_before = count(&routed.remote_runtime);
+    let local_dispatched = dispatched(&routed.fleet.local.home, &routed.fleet.local_repo);
+    let remote_dispatched = dispatched(&routed.bravo.home, &routed.bravo.repo());
+    routed.take_remote_argv();
+    let cases = [
+        // Mixed owners, in both orders, then a requested host that is not the owner.
+        raise(&local_task, &remote_other),
+        raise(&remote_task, &local_other),
+        {
+            let mut mismatch = raise(&local_task, &local_other);
+            mismatch["host"] = json!("bravo");
+            mismatch
+        },
+    ];
+    for payload in cases {
+        let refusal = client.call_err("orbit_decision", payload.clone());
+        assert_eq!(refusal["code"], "invalid_input", "{refusal}");
+        let encoded = payload.to_string();
+        let (code, _) = routed.refused(&[
+            "tool",
+            "run",
+            "orbit.decision",
+            "--input",
+            &encoded,
+            "--json",
+        ]);
+        assert_eq!(code, "invalid_input", "{payload}");
+        // Refused before any host ran it: nothing dialed, no runtime saw the
+        // raise, nothing persisted.
+        assert_eq!(routed.take_remote_argv(), Vec::<String>::new(), "{payload}");
+        assert_eq!(
+            dispatched(&routed.fleet.local.home, &routed.fleet.local_repo),
+            local_dispatched,
+            "{payload}"
+        );
+        assert_eq!(
+            dispatched(&routed.bravo.home, &routed.bravo.repo()),
+            remote_dispatched,
+            "{payload}"
+        );
+        assert_eq!(count(&routed.local_runtime), local_before);
+        assert_eq!(count(&routed.remote_runtime), remote_before);
+    }
 }
