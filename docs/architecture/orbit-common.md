@@ -46,4 +46,4 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `test_env`: Ambient-process isolation and validation helpers for re-executed child tests; imports `env`, `env_vars`, `fs`, `process`, `security`, and `orbit-types`.
 - `test_fixtures`: Frozen model-name constants for deterministic tests; imports `std` only.
 - `test_process`: Bounded retries for launching freshly written test executables on Linux; imports `std` only.
-- `text`: UTF-8-safe byte-index bounding, Unicode-scalar edit-distance helpers, and the per-character Unicode lowercase (`unicode_lower`) that friction tag matching folds with; imports `std` only.
+- `text`: UTF-8-safe byte-index bounding, Unicode-scalar edit-distance helpers, and the shared per-character case fold (`unicode_lower`) used by friction tag matching. It lowercases each character and maps final sigma `ς` to `σ`, so friction tag filters treat `Σ`, `σ` and `ς` as equal; imports `std` only.
