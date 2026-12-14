@@ -3,9 +3,9 @@
 
 use orbit_common::OrbitError;
 use orbit_engine::{
-    CompletionObservationAdmission, CrewConfig, DispatchError, FinalRecoveryAdmission,
-    FinalRecoveryAdmissionRequest, FinalRecoveryApplication, FinalRecoveryApplied,
-    RebaseRecoveryAttemptScope, Recovery, ResolvedActivityTools,
+    CompletionObservationAdmission, CompletionPollWait, CrewConfig, DispatchError,
+    FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
+    FinalRecoveryApplied, RebaseRecoveryAttemptScope, Recovery, ResolvedActivityTools,
 };
 use orbit_tools::{FsAuditLogger, ToolContext};
 use serde_json::Value;
@@ -182,6 +182,32 @@ impl Recovery for EngineHost<'_> {
         proposed: u64,
     ) -> Result<u64, OrbitError> {
         checkpoints::completion_deadline(self.runtime.stored(), run_id, pull_request, proposed)
+    }
+
+    fn wait_for_completion_checks(
+        &self,
+        publication: &CompletionPollWait<'_>,
+        wait: &mut dyn FnMut(),
+    ) -> Result<bool, OrbitError> {
+        if self.bound_run_id() != Some(publication.run_id) {
+            wait();
+            return Ok(false);
+        }
+        let merge_pending =
+            crate::app::task::offer_completion_wait(self.runtime, publication, wait)?;
+        self.ensure_bound_run_not_terminal()?;
+        Ok(merge_pending)
+    }
+
+    fn pending_operator_merge(
+        &self,
+        task_id: &str,
+        pr_number: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        if self.runtime.base().role().claimed_run().is_some() || self.bound_run_id().is_none() {
+            return Ok(None);
+        }
+        crate::app::task::pending_operator_merge(self.runtime.stored(), task_id, pr_number)
     }
 
     fn completion_policy_digest(

@@ -75,7 +75,9 @@ pub use context::{
     blocked_workflow_failure_update, blocked_workflow_interruption_update,
     blocked_workflow_owner_signoff_update,
 };
-pub use context::{Dispatch, HostEnvironment, Recovery, ReviewGate, RunLifecycle, RunSettings};
+pub use context::{
+    CompletionPollWait, Dispatch, HostEnvironment, Recovery, ReviewGate, RunLifecycle, RunSettings,
+};
 pub use executor::automation::ci::log_signature as ci_log_signature;
 pub use executor::automation::ci::run_event as ci_run_event;
 pub use executor::automation::execute_action as execute_deterministic_action;

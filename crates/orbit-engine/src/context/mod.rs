@@ -25,7 +25,7 @@ pub use execution_environment::{
 pub use hosts::{
     AGENT_STALL_MINUTES, AutoTaskAdmission, AutoTaskObservation, AutoTaskReadiness,
     AutoTaskStepRequest, ClaimExecutionContext, CompletionObservationAdmission,
-    CompletionOwnerLiveness, CrewConfig, Dispatch, FinalRecoveryAdmission,
+    CompletionOwnerLiveness, CompletionPollWait, CrewConfig, Dispatch, FinalRecoveryAdmission,
     FinalRecoveryAdmissionRequest, FinalRecoveryApplication, FinalRecoveryApplied, GeneratedPath,
     HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate, HostEnvironment,
     PLUGIN_BROKER_ENV, PluginBrokerHandle, PluginBrokerRun, PrAutoFixAdmission, PrAutoFixRequest,

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::context::dispatch_contract::{DispatchError, DispatchInvocationTrace};
 use crate::context::hosts::{AutoTaskAdmission, AutoTaskObservation, AutoTaskStepRequest};
 use crate::context::hosts::{
-    CompletionObservationAdmission, CrewConfig, FinalRecoveryAdmission,
+    CompletionObservationAdmission, CompletionPollWait, CrewConfig, FinalRecoveryAdmission,
     FinalRecoveryAdmissionRequest, FinalRecoveryApplication, FinalRecoveryApplied,
     RebaseRecoveryAttemptScope, ResolvedActivityTools,
 };
@@ -188,6 +188,28 @@ pub trait Recovery: Send + Sync {
         _pull_request: &str,
         proposed: u64,
     ) -> Result<u64, OrbitError>;
+
+    /// Allow the owning host to offer a manual landing while this worker
+    /// sleeps. The host must withdraw the offer before returning control.
+    /// `true` reports that an operator may have sent a merge request.
+    fn wait_for_completion_checks(
+        &self,
+        _publication: &CompletionPollWait<'_>,
+        wait: &mut dyn FnMut(),
+    ) -> Result<bool, OrbitError> {
+        wait();
+        Ok(false)
+    }
+
+    /// A prior operator request for this pull request may still be in
+    /// flight. Return its URL so a restarted worker only observes the merge.
+    fn pending_operator_merge(
+        &self,
+        _task_id: &str,
+        _pr_number: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        Ok(None)
+    }
 
     /// Bind native validation to task meaning and the effective completion policy.
     /// Hosts without this evidence never reuse a published completion prefix.

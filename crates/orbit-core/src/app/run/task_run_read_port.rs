@@ -24,6 +24,22 @@ impl TaskRunReadPort for TaskPort<'_> {
         run_owner_liveness(run) == RunOwnerLiveness::Stopped
     }
 
+    fn run_cancellation_pending(&self, run_id: &str) -> Result<bool, OrbitError> {
+        #[cfg(unix)]
+        {
+            crate::app::run::active_cancellation_request(
+                self.0.stored().stores().host_store(),
+                run_id,
+            )
+            .map(|request| request.is_some())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = run_id;
+            Ok(false)
+        }
+    }
+
     fn stored_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
         crate::app::run::get_job_run_backend(self.0.stored(), run_id)
     }

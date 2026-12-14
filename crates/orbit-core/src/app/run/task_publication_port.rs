@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
-use orbit_types::workflow::SourceRepairBinding;
+use orbit_types::workflow::{JobRun, SourceRepairBinding};
 
 use super::TaskPort;
 use crate::app::task::{
@@ -11,6 +11,10 @@ use crate::app::task::{
 use crate::app::task::{NativePublicationIdentity, TaskPublicationPort};
 
 impl TaskPublicationPort for TaskPort<'_> {
+    fn reconcile_delivery_owner(&self, run: &JobRun) -> Result<bool, OrbitError> {
+        crate::app::run::reconcile_stale_job_run(self.0, run)
+    }
+
     fn unbound_publication(&self, task: &Task) -> Result<bool, OrbitError> {
         crate::app::run::unbound_publication_on_record_with(self.0.stored(), task, None)
     }

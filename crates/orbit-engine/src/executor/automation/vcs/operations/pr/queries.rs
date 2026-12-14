@@ -23,6 +23,9 @@ const PR_STATUS_VIEW_FIELDS: &str = concat!(
     "mergeCommit,url,autoMergeRequest",
 );
 
+const PR_WAIT_VIEW_FIELDS: &str =
+    "number,state,headRefName,headRefOid,baseRefName,url,autoMergeRequest,mergedAt";
+
 /// The pull requests on one head branch in `state`.
 pub(in crate::executor::automation::vcs::operations) fn pr_list(
     process_env: &dyn VcsEnvironment,
@@ -304,22 +307,22 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
             "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
         )));
     };
+    let identity_only = input["identity_only"] == true;
+    let (fields, label) = if identity_only {
+        (PR_WAIT_VIEW_FIELDS, "PR check-wait identity")
+    } else {
+        (PR_STATUS_VIEW_FIELDS, "PR status")
+    };
     let args = vec![
         "pr".to_string(),
         "view".to_string(),
         selector.to_string(),
         "--json".to_string(),
-        PR_STATUS_VIEW_FIELDS.to_string(),
+        fields.to_string(),
     ];
     let result = if input.get("deadline_ms").is_some() {
         crate::executor::automation::vcs::completion_deadline::Deadline::from_input(input)?
-            .execute(
-                process_env,
-                "gh",
-                args,
-                Path::new(workspace_path),
-                "PR status",
-            )?
+            .execute(process_env, "gh", args, Path::new(workspace_path), label)?
     } else {
         execute_with_transient_retry(
             process_env,
@@ -327,7 +330,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
             &args,
             Some(Path::new(workspace_path)),
             DEFAULT_TIMEOUT_MS,
-            "PR status",
+            label,
         )?
     };
     let mut pull_request: Value = serde_json::from_str(&result.stdout).map_err(|error| {
@@ -335,13 +338,15 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
             "private automation VCS PR status returned invalid JSON: {error}"
         ))
     })?;
-    super::status_rollup::attach_status_check_rollup(
-        process_env,
-        input,
-        Path::new(workspace_path),
-        pr_number,
-        &mut pull_request,
-    )?;
+    if !identity_only {
+        super::status_rollup::attach_status_check_rollup(
+            process_env,
+            input,
+            Path::new(workspace_path),
+            pr_number,
+            &mut pull_request,
+        )?;
+    }
     Ok(json!({ "pull_request": pull_request }))
 }
 

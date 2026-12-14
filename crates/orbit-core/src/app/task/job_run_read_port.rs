@@ -62,6 +62,9 @@ pub(crate) trait TaskRunReadPort {
     /// independently of the run's persisted state.
     fn run_owner_stopped(&self, run: &JobRun) -> bool;
 
+    /// Whether a cancellation request may still settle this run.
+    fn run_cancellation_pending(&self, run_id: &str) -> Result<bool, OrbitError>;
+
     /// The run `run_id` as stored, without reconciliation or liveness checks.
     fn stored_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError>;
 

@@ -30,6 +30,18 @@ pub fn settle_externally_merged_tasks(
     let mut claims_cache = None;
     for status in SETTLEABLE_STATUSES {
         for task in settleable_tasks(rt.stored(), status)? {
+            let task = match super::interrupted::reconcile_completion_owner(rt, &task) {
+                Ok(true) => task::get_task(rt.stored(), &task.id)?,
+                Ok(false) => task,
+                Err(error) => {
+                    tracing::warn!(
+                        target: "orbit.core.external_merge",
+                        task_id = %task.id, %error,
+                        "could not reconcile interrupted completion ownership"
+                    );
+                    continue;
+                }
+            };
             if let Ok(candidate) = settlement_candidate_with_claims(
                 rt,
                 task,
@@ -93,6 +105,14 @@ pub(crate) fn settle_externally_merged_task_as(
     rt.stored().ensure_coordination_task_write_permitted()?;
     let carried = crate::app::port::TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?;
     let task = task::get_task(rt.stored(), id)?;
+    if let Some(reason) = super::waiting::waiting_merge_reason(rt, &task)? {
+        return Err(refusal::refused(id, &reason));
+    }
+    let task = if super::interrupted::reconcile_completion_owner(rt, &task)? {
+        task::get_task(rt.stored(), id)?
+    } else {
+        task
+    };
     let pre_merge = landed
         .map(|landed| landed.pre_merge.as_slice())
         .unwrap_or(&[]);

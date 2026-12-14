@@ -2,15 +2,18 @@
 //! read-only reconciliation of an ambiguous or in-progress merge reply.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::DeliveryRefusal;
 use serde_json::json;
 
 use super::drive::{DeliveredMerge, Delivery};
 use super::poll_state::{DriveScope, MergeState, WaitBudget};
-use super::reviewed::ensure_pr_head_is_reviewed;
+use super::reviewed::{ensure_pr_head_is_reviewed, landing_owed_hosted_checks};
 use crate::context::HostEnvironment;
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::pr::delivery::{OwedHostedChecks, owed_hosted_checks};
 use crate::executor::automation::vcs::pr_answers::answers::{
-    PullRequestStatus, read_pr_status_final_before,
+    PullRequestStatus, RequiredChecksQuota, read_pr_status_final_before,
+    read_required_checks_with_policy,
 };
 use crate::executor::automation::vcs::pr_answers::{DeliveryPin, PrMergeState, classify_pr_state};
 
@@ -27,7 +30,10 @@ pub(super) struct MergeEvidence<'r, 'a, H: ?Sized> {
 impl<H: ?Sized> MergeEvidence<'_, '_, H> {
     /// Shared landing evidence and truthful attribution for normal and
     /// reconciled reads.
-    pub(super) fn delivered(&self, status: &PullRequestStatus) -> Result<Delivery, OrbitError> {
+    pub(super) fn delivered(&self, status: &PullRequestStatus) -> Result<Delivery, OrbitError>
+    where
+        H: HostEnvironment,
+    {
         let scope = self.scope;
         if scope.exact_review_required {
             ensure_pr_head_is_reviewed(
@@ -43,6 +49,39 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
             .requested_landed_commit
             .as_deref()
             .is_some_and(|requested| Some(requested) == landed_commit);
+        if status
+            .number_selector
+            .as_deref()
+            .is_some_and(|number| number != scope.pr_number)
+        {
+            return Err(OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::EvidenceStale,
+                message: format!(
+                    "the forge did not report the requested pull request #{}",
+                    scope.pr_number
+                ),
+            });
+        }
+        if !managed_merge {
+            if let Some(url) = self.merge.waited_pr_url.as_deref()
+                && (status.url.as_deref() != Some(url)
+                    || status.number_selector.as_deref() != Some(scope.pr_number)
+                    || !status
+                        .merged_at
+                        .as_deref()
+                        .is_some_and(|at| chrono::DateTime::parse_from_rfc3339(at).is_ok())
+                    || !landed_commit.is_some_and(orbit_types::plugin::is_full_commit_id))
+            {
+                return Err(OrbitError::DeliveryRefused {
+                    refusal: DeliveryRefusal::EvidenceStale,
+                    message: format!(
+                        "pull request #{} lacks an exact merge for the waiting publication",
+                        scope.pr_number
+                    ),
+                });
+            }
+            self.verify_external_merge_checks(status)?;
+        }
         let preflight_bubblewrap = self
             .merge
             .preflight_bubblewrap
@@ -153,5 +192,49 @@ impl<H: ?Sized> MergeEvidence<'_, '_, H> {
             )?;
         }
         self.delivered(&status).map(Some)
+    }
+
+    /// Verify the review's named jobs and, when the worker was waiting for
+    /// checks, re-read the complete branch policy on the landed head.
+    fn verify_external_merge_checks(&self, status: &PullRequestStatus) -> Result<(), OrbitError>
+    where
+        H: HostEnvironment,
+    {
+        let hold = |reason| OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::RequirementsUnsatisfied,
+            message: format!(
+                "pull request #{} merged without passing check evidence: {reason}; \
+                 the task stays in review",
+                self.scope.pr_number,
+            ),
+        };
+        let owed = landing_owed_hosted_checks(self.scope.input);
+        match owed_hosted_checks(status, &owed) {
+            OwedHostedChecks::Passed => {}
+            OwedHostedChecks::Waiting(names) => return Err(hold(names.join(", "))),
+            OwedHostedChecks::Failed(reason) => return Err(hold(reason)),
+        }
+        if let Some(head) = self
+            .pin
+            .candidate_sha()
+            .filter(|_| self.merge.waited_pr_url.is_some())
+        {
+            let required = read_required_checks_with_policy(
+                self.scope.host,
+                self.scope.workspace(),
+                self.scope.pr_number,
+                RequiredChecksQuota::FinalPass,
+                self.budget.observation_budget(),
+            )
+            .map_err(|error| hold(error.to_string()))?;
+            if required.reported_base.as_deref() != self.pin.base()
+                || !required.complete_pass(head, false)
+            {
+                return Err(hold(format!(
+                    "required checks on head {head} are incomplete or unverified"
+                )));
+            }
+        }
+        Ok(())
     }
 }

@@ -40,6 +40,7 @@ pub(super) struct Candidate {
     /// The task's handed-off claim whose landing stopped or whose completion
     /// authority was revoked. Only its candidate PR settles it with the claim.
     pub(super) revoked: Option<RevokedHandoff>,
+    pub(super) interrupted_completion: bool,
 }
 
 impl Candidate {
@@ -287,7 +288,7 @@ pub(super) fn refresh_candidate(
     let mut claims_cache = None;
     let claims = settlement_claims(rt, &mut claims_cache);
     let handoff = refresh_handoff_with_claims(rt, &task, claims)?;
-    build_candidate(rt.stores().tasks(), task, claims, None, handoff)
+    build_candidate(rt.stores().tasks(), task, claims, None, handoff, false)
 }
 
 /// Assembles a candidate for `task` with its follower PRs: the single
@@ -299,6 +300,7 @@ fn build_candidate(
     claims: Option<&[ClaimInspection]>,
     backlog_delivery: Option<BacklogDelivery>,
     revoked: Option<RevokedHandoff>,
+    interrupted_completion: bool,
 ) -> Result<Candidate, String> {
     let follower_prs = match &revoked {
         Some(revoked) => BTreeMap::from([(revoked.pull_request, revoked.landing_branch.clone())]),
@@ -315,6 +317,7 @@ fn build_candidate(
         follower_prs,
         backlog_delivery,
         revoked,
+        interrupted_completion,
     };
     if candidate.pr_numbers().is_empty() {
         return Err("Orbit recorded no delivery pull request for it".to_string());
@@ -452,7 +455,9 @@ pub(super) fn settlement_candidate_with_claims(
         None
     };
     if let Some(live) = task::live_task_run(rt.stored(), &task) {
-        return Err(format!("{live}; that run lands or fails the task itself"));
+        return Err(format!(
+            "{live}; wait for its current step and check the owning run before retrying"
+        ));
     }
     if carried.contains(&task.id) {
         return Err(
@@ -467,6 +472,8 @@ pub(super) fn settlement_candidate_with_claims(
         return Err(unsettled_claim_reason(&claim));
     }
     let revoked = revoked_handoff_with_claims(rt.stored(), &task, claims)?;
+    let interrupted_completion = revoked.is_none()
+        && super::interrupted::interrupted_completion(rt, &task).map_err(super::refusal::reason)?;
     let mut anticipated: Vec<ObservedEvidence> = match revoked {
         Some(_) => Vec::new(),
         None => std::iter::once(ObservedEvidence::new(
@@ -476,6 +483,11 @@ pub(super) fn settlement_candidate_with_claims(
         .chain(pre_merge.iter().cloned())
         .collect(),
     };
+    if interrupted_completion && stage == SettlementStage::PostMerge {
+        anticipated.extend(super::land::anticipated_landing_evidence(
+            &task::get_task_history(rt.stored(), &task.id).map_err(super::refusal::reason)?,
+        ));
+    }
     let mut hold = settlement_hold(rt, &task.id, task.status, revoked.as_ref(), &anticipated);
     if hold.is_some() && revoked.is_none() {
         // A merge Orbit made after observing its required checks recorded
@@ -504,6 +516,7 @@ pub(super) fn settlement_candidate_with_claims(
         claims,
         backlog_delivery,
         revoked,
+        interrupted_completion,
     )
 }
 
@@ -816,6 +829,12 @@ pub(super) fn delivery_merge(
                 ),
             )),
         };
+    }
+    if candidate.interrupted_completion {
+        return Err(super::refusal::refused(
+            &task.id,
+            "the interrupted run's publication could not be authenticated",
+        ));
     }
     Ok(matching
         .filter(|merged| {
