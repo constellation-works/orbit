@@ -168,7 +168,7 @@ fn push_rows(
         let admitted = text(row, 6)?;
         if !continues || admitted != admitted_raw {
             // Every minute's stamp must parse, as when each row was read whole.
-            let parsed = parse_stamp(admitted)?;
+            let parsed = parse_stamp(admitted, 6)?;
             if !continues {
                 admitted_raw.clear();
                 admitted_raw.push_str(admitted);
@@ -214,7 +214,7 @@ fn push_rows(
         if let Some(version) = optional_text(row, 13)? {
             replace_if_changed(&mut run.orbit_version, version);
         }
-        let minute_started_at = parse_stamp(text(row, 7)?)?;
+        let minute_started_at = parse_stamp(text(row, 7)?, 7)?;
         let cpu_cores = row.get(8).map_err(sqlite_store_error)?;
         let memory_bytes = unsigned(row.get(9).map_err(sqlite_store_error)?);
         let cpu_accounting = row.get(10).map_err(sqlite_store_error)?;
@@ -258,7 +258,9 @@ fn run_shapes(conn: &Connection) -> Result<Vec<DeliveryRunShape>, OrbitError> {
             minute_rows: unsigned(row.get(2).map_err(sqlite_store_error)?),
             last_minute_index: row.get(3).map_err(sqlite_store_error)?,
             job_id: row.get(4).map_err(sqlite_store_error)?,
-            finished_at: optional_text(row, 5)?.map(parse_stamp).transpose()?,
+            finished_at: optional_text(row, 5)?
+                .map(|raw| parse_stamp(raw, 5))
+                .transpose()?,
             crew_model: row.get(6).map_err(sqlite_store_error)?,
         });
     }
@@ -296,10 +298,10 @@ fn optional_text<'row>(
 /// (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), read here without the general parser;
 /// any other text goes through it, so what it accepts and refuses is
 /// unchanged.
-fn parse_stamp(raw: &str) -> Result<DateTime<Utc>, OrbitError> {
+fn parse_stamp(raw: &str, index: usize) -> Result<DateTime<Utc>, OrbitError> {
     match fixed_width_stamp(raw) {
         Some(at) => Ok(at),
-        None => crate::parse_timestamp(raw).map_err(sqlite_store_error),
+        None => crate::parse_timestamp_column(raw, index).map_err(sqlite_store_error),
     }
 }
 

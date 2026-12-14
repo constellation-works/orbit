@@ -5,7 +5,7 @@ use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
 use orbit_types::tool::{McpCapability, McpTransport};
 use std::collections::BTreeSet;
 
-use crate::parse_timestamp;
+use crate::parse_timestamp_column;
 
 /// Canonical `SELECT` column list for a full [`AuditEvent`] row, in the order
 /// [`audit_event_from_row`] indexes. Shared by every query that hydrates whole
@@ -24,7 +24,7 @@ pub(crate) const AUDIT_EVENT_COLUMNS: &str = "id, execution_id, timestamp, comma
 pub(crate) fn audit_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditEvent> {
     let ts_raw: String = row.get(2)?;
     let status_raw: String = row.get(9)?;
-    let timestamp = parse_timestamp(&ts_raw)?;
+    let timestamp = parse_timestamp_column(&ts_raw, 2)?;
     let status = status_raw
         .parse::<AuditEventStatus>()
         .map_err(|error| invalid_text(9, &status_raw, error))?;

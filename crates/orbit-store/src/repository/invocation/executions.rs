@@ -285,7 +285,8 @@ pub(super) fn agent_executions_for_slot(
         let (identity_json, started_at) = row.map_err(sqlite_store_error)?;
         let stored: StoredAgentExecutionIdentity = serde_json::from_str(&identity_json)
             .map_err(|error| OrbitError::Store(error.to_string()))?;
-        let started_at = crate::parse_timestamp(&started_at).map_err(sqlite_store_error)?;
+        let started_at =
+            crate::parse_timestamp_column(&started_at, 1).map_err(sqlite_store_error)?;
         Ok(AgentExecutionSlotRow {
             started_at,
             backfill: stored.backfill,
@@ -307,7 +308,7 @@ fn decode_execution_row(
         provider,
         model,
         identity: stored.identity,
-        started_at: crate::parse_timestamp(&at).map_err(sqlite_store_error)?,
+        started_at: crate::parse_timestamp_column(&at, 6).map_err(sqlite_store_error)?,
         backfill: stored.backfill,
     })
 }

@@ -204,7 +204,7 @@ impl<Access> BacklogForecastRepository<'_, Access> {
 fn hydrate(row: &Row<'_>) -> rusqlite::Result<StoredBacklogForecast> {
     Ok(StoredBacklogForecast {
         workspace_id: row.get(0)?,
-        forecast_at: crate::parse_timestamp(&row.get::<_, String>(1)?)?,
+        forecast_at: crate::parse_timestamp_column(&row.get::<_, String>(1)?, 1)?,
         model_version: row.get(2)?,
         inputs_json: row.get(3)?,
         result_json: row.get(4)?,
