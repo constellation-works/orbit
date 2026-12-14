@@ -585,6 +585,15 @@ condition, all of them must match. `below_files` and `below_lines` mean fewer
 than the stated count. Bounds must be positive, and each band must set at least
 one condition and an effort accepted by that crew's provider and model.
 
+On one in ten seeded `@auto` draws with another effort available, Orbit explores
+by running a different effort named by the crew's bands or its own `effort`
+setting; if that setting is unset, the provider default may also be tried. This
+applies to implementer, task-pilot and reviewer draws; an explicit task-pilot
+escalation uses its specified effort. With no signal or no matching band, the
+crew's configured `effort` (or the provider default if it is unset) is the
+policy choice, though an exploration draw may still use another available
+effort.
+
 The available signal depends on the role:
 
 | Role | Signal used for bands |
@@ -603,9 +612,6 @@ Use `@auto` only in `workflow.<tier>_complexity_crews`,
 `workflow.default_crew`, a task's `crew` and `--crew`. Every crew named with
 `@auto` needs at least one band under its own name in
 `workflow.auto_effort.bands`.
-
-If there is no signal or no band matches, Orbit uses the crew's configured
-`effort`; when that is unset, the provider's default applies.
 
 ### Crew pools
 

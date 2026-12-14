@@ -79,6 +79,15 @@ bands.opus = [
 Each band sets an `effort` and at least one condition. The first band whose every
 condition the draw's signal meets chooses the effort.
 
+On one in ten seeded `@auto` draws with another effort available, Orbit explores
+by running a different effort named by the crew's bands or its own `effort`
+setting; if that setting is unset, the provider default may also be tried. This
+applies to implementer, task-pilot and reviewer draws; an explicit task-pilot
+escalation uses its specified effort. With no signal or no matching band, the
+crew's configured `effort` (or the provider default if it is unset) is the
+policy choice, though an exploration draw may still use another available
+effort.
+
 | Condition | Met when |
 |---|---|
 | `complexity = [..]` | The signal's tier is listed (`low`, `medium`, `hard`, `xhard`) |
@@ -107,9 +116,8 @@ Each role resolves its effort at admission, from the best signal it has.
 
 The implementer's footprint is the size the task-risk forecast uses before dispatch.
 
-With no signal, or no band that matches, the crew's own `effort` applies. That is `opus`,
-or `opus@high` when its table sets `effort = "high"`. Tune the bands from the size curves
-under Analytics › Agents › Implementers. Orbit ships none.
+Tune the bands from the size curves under Analytics › Agents › Implementers.
+Orbit ships none.
 
 | Key | Default | What it does |
 |---|---|---|
