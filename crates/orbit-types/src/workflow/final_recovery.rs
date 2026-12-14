@@ -182,22 +182,6 @@ impl FinalRecoveryDecision {
         "friction_reported",
     ];
 
-    /// The `decision` tag of this value.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Resume { .. } => "resume",
-            Self::CompleteNoDiff { .. } => "complete_no_diff",
-            Self::Reject { .. } => "reject",
-            Self::Archive { .. } => "archive",
-            Self::Requeue { .. } => "requeue",
-            Self::Escalate { .. } => "escalate",
-            Self::Decide { .. } => "decide",
-            Self::ResumeRun { .. } => "resume_run",
-            Self::RerunCi { .. } => "rerun_ci",
-            Self::FrictionReported { .. } => "friction_reported",
-        }
-    }
-
     /// Parse an activity result strictly: one known decision, no unknown
     /// fields, every text field non-empty and bounded, and a full or
     /// abbreviated hexadecimal `evidence_commit`.
@@ -305,29 +289,6 @@ impl FinalRecoveryDecision {
         )
     }
 
-    /// This decision as an activity result, with `fault` and
-    /// `fault_evidence` beside its own fields: the shape the applier reads.
-    pub fn to_attributed_value(
-        &self,
-        fault: &FaultAttribution,
-    ) -> Result<Value, serde_json::Error> {
-        let mut value = serde_json::to_value(self)?;
-        if let Value::Object(object) = &mut value {
-            object.insert("fault".to_string(), Value::from(fault.fault.as_str()));
-            object.insert(
-                "fault_evidence".to_string(),
-                Value::String(fault.fault_evidence.clone()),
-            );
-            if let Some(judge) = &fault.judged_by {
-                object.insert(
-                    FAULT_JUDGED_BY_FIELD.to_string(),
-                    Value::String(judge.clone()),
-                );
-            }
-        }
-        Ok(value)
-    }
-
     /// The decision an activity result stands for. A missing or malformed
     /// result escalates, naming why, so a broken agent never moves a task.
     pub fn from_output(output: Option<&Value>) -> Self {
@@ -350,6 +311,45 @@ impl FinalRecoveryDecision {
             summary: None,
             act: Some(FinalRecoveryAct::Reversible),
         }
+    }
+
+    /// The `decision` tag of this value.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Resume { .. } => "resume",
+            Self::CompleteNoDiff { .. } => "complete_no_diff",
+            Self::Reject { .. } => "reject",
+            Self::Archive { .. } => "archive",
+            Self::Requeue { .. } => "requeue",
+            Self::Escalate { .. } => "escalate",
+            Self::Decide { .. } => "decide",
+            Self::ResumeRun { .. } => "resume_run",
+            Self::RerunCi { .. } => "rerun_ci",
+            Self::FrictionReported { .. } => "friction_reported",
+        }
+    }
+
+    /// This decision as an activity result, with `fault` and
+    /// `fault_evidence` beside its own fields: the shape the applier reads.
+    pub fn to_attributed_value(
+        &self,
+        fault: &FaultAttribution,
+    ) -> Result<Value, serde_json::Error> {
+        let mut value = serde_json::to_value(self)?;
+        if let Value::Object(object) = &mut value {
+            object.insert("fault".to_string(), Value::from(fault.fault.as_str()));
+            object.insert(
+                "fault_evidence".to_string(),
+                Value::String(fault.fault_evidence.clone()),
+            );
+            if let Some(judge) = &fault.judged_by {
+                object.insert(
+                    FAULT_JUDGED_BY_FIELD.to_string(),
+                    Value::String(judge.clone()),
+                );
+            }
+        }
+        Ok(value)
     }
 
     /// The checks a derived `Deserialize` cannot make: option sets, optional
@@ -558,14 +558,6 @@ impl FaultAttribution {
         }
     }
 
-    /// This attribution, judged by `judge` when Orbit observed one.
-    pub fn judged_by(mut self, judge: Option<String>) -> Self {
-        self.judged_by = judge
-            .map(|judge| judge.trim().to_string())
-            .filter(|judge| !judge.is_empty());
-        self
-    }
-
     /// An `unknown` fault, with why it could not be determined.
     pub fn unknown(evidence: impl AsRef<str>) -> Self {
         Self::new(RecoveryFault::Unknown, evidence)
@@ -591,6 +583,14 @@ impl FaultAttribution {
                 .and_then(Value::as_str)
                 .map(str::to_string),
         )
+    }
+
+    /// This attribution, judged by `judge` when Orbit observed one.
+    pub fn judged_by(mut self, judge: Option<String>) -> Self {
+        self.judged_by = judge
+            .map(|judge| judge.trim().to_string())
+            .filter(|judge| !judge.is_empty());
+        self
     }
 }
 

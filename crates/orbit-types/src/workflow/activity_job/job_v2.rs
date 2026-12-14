@@ -263,31 +263,6 @@ pub struct JobStage {
 }
 
 impl JobStage {
-    /// The text a stage indicator shows: the declared label, or the id.
-    pub fn display_label(&self) -> &str {
-        self.label.as_deref().unwrap_or(&self.id)
-    }
-
-    fn validate(id: &str, label: Option<&str>) -> Result<(), String> {
-        let id_ok = !id.is_empty()
-            && id.len() <= 64
-            && id.as_bytes()[0].is_ascii_lowercase()
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
-        if !id_ok {
-            return Err(format!(
-                "invalid stage id `{id}` (want a lowercase letter then lowercase letters, digits, `_` or `-`, at most 64 bytes)"
-            ));
-        }
-        if let Some(label) = label
-            && (label.trim().is_empty() || label.len() > 80)
-        {
-            return Err("stage label must be non-empty and at most 80 bytes".to_string());
-        }
-        Ok(())
-    }
-
     fn from_value(value: &Value) -> Result<Self, String> {
         let stage = match value {
             Value::String(id) => JobStage {
@@ -321,6 +296,31 @@ impl JobStage {
         };
         JobStage::validate(&stage.id, stage.label.as_deref())?;
         Ok(stage)
+    }
+
+    fn validate(id: &str, label: Option<&str>) -> Result<(), String> {
+        let id_ok = !id.is_empty()
+            && id.len() <= 64
+            && id.as_bytes()[0].is_ascii_lowercase()
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+        if !id_ok {
+            return Err(format!(
+                "invalid stage id `{id}` (want a lowercase letter then lowercase letters, digits, `_` or `-`, at most 64 bytes)"
+            ));
+        }
+        if let Some(label) = label
+            && (label.trim().is_empty() || label.len() > 80)
+        {
+            return Err("stage label must be non-empty and at most 80 bytes".to_string());
+        }
+        Ok(())
+    }
+
+    /// The text a stage indicator shows: the declared label, or the id.
+    pub fn display_label(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.id)
     }
 }
 

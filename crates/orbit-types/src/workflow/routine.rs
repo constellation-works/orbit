@@ -210,20 +210,6 @@ pub enum RoutineTarget {
 }
 
 impl RoutineTarget {
-    /// The catalog job name this target dispatches.
-    pub fn job_name(&self) -> &str {
-        match self {
-            Self::Job(name) => name,
-        }
-    }
-
-    /// Canonical string form (`job:<name>`).
-    pub fn as_ref_string(&self) -> String {
-        match self {
-            Self::Job(name) => format!("{ROUTINE_JOB_TARGET_PREFIX}{name}"),
-        }
-    }
-
     fn parse(raw: &str) -> Result<Self, String> {
         let value = raw.trim();
         if let Some(name) = value.strip_prefix(ROUTINE_JOB_TARGET_PREFIX) {
@@ -254,6 +240,20 @@ impl RoutineTarget {
             "target '{value}' must be a catalog reference of the form 'job:<name>'; \
              inline commands are not supported"
         ))
+    }
+
+    /// The catalog job name this target dispatches.
+    pub fn job_name(&self) -> &str {
+        match self {
+            Self::Job(name) => name,
+        }
+    }
+
+    /// Canonical string form (`job:<name>`).
+    pub fn as_ref_string(&self) -> String {
+        match self {
+            Self::Job(name) => format!("{ROUTINE_JOB_TARGET_PREFIX}{name}"),
+        }
     }
 }
 

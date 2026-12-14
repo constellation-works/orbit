@@ -134,20 +134,20 @@ pub enum ScriptNetwork {
 }
 
 impl ScriptNetwork {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ScriptNetwork::None => "none",
-            ScriptNetwork::Https => "https",
-            ScriptNetwork::Any => "any",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "none" => Some(ScriptNetwork::None),
             "https" => Some(ScriptNetwork::Https),
             "any" => Some(ScriptNetwork::Any),
             _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ScriptNetwork::None => "none",
+            ScriptNetwork::Https => "https",
+            ScriptNetwork::Any => "any",
         }
     }
 }
@@ -168,18 +168,18 @@ pub enum ScriptHostRole {
 }
 
 impl ScriptHostRole {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ScriptHostRole::Owner => "owner",
-            ScriptHostRole::Follower => "follower",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "owner" => Some(ScriptHostRole::Owner),
             "follower" => Some(ScriptHostRole::Follower),
             _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ScriptHostRole::Owner => "owner",
+            ScriptHostRole::Follower => "follower",
         }
     }
 }
