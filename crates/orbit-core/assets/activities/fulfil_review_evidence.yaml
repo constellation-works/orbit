@@ -18,10 +18,11 @@ spec:
     `detail` states the admitted command and the published script to install;
     a custom command is not fulfilled. The Linux owner must have
     working Bubblewrap namespaces, and the scratch filesystem must have
-    `min_free_mib` free (default 30 GiB). Each command runs without a shell at
-    the held commit: CodeQL in a standalone shallow checkout confined by
-    Bubblewrap, a sandbox test in a detached worktree outside any sandbox
-    with its own build target, because the namespaces it tests cannot nest.
+    `min_free_mib` free (default 30 GiB). Each command runs at the held commit:
+    CodeQL's script directly, without a shell, in a standalone shallow checkout
+    confined by Bubblewrap; a sandbox test through `/bin/sh -c` in a detached
+    worktree outside any sandbox with its own build target, because the
+    namespaces it tests cannot nest.
     Both scratch trees are removed. It attaches every run's log. Only when
     every run passed (CodeQL with no findings, a test that executed without
     skipping or deferring) does it also attach the results, which queues a

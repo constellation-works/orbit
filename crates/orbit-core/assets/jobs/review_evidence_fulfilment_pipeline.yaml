@@ -20,10 +20,11 @@
 # - `fulfil` admits every command against its kind's allowlist first, so a
 #   command outside it runs nothing and leaves only its refusal log. It then
 #   re-checks the hold, the host and free disk, fetches the held commit from
-#   origin when needed, and runs each command at it without a shell. CodeQL
-#   runs in a standalone shallow checkout, holding its own Git metadata,
-#   confined by Bubblewrap: the host filesystem is read-only and the checkout
-#   is the only writable task-controlled path. A sandbox test runs in a
+#   origin when needed, and runs each command at it. CodeQL runs its script
+#   directly, without a shell, in a standalone shallow checkout, holding its
+#   own Git metadata, confined by Bubblewrap: the host filesystem is read-only
+#   and the checkout is the only writable task-controlled path. A sandbox test
+#   runs through `/bin/sh -c`, which admission keeps to plain words, in a
 #   detached worktree with a run-local build target, outside any sandbox, as
 #   required validation does. It attaches each run's log, and the results
 #   only when every run passed; receipt of every result queues a fresh

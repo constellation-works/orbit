@@ -1059,7 +1059,7 @@ The run admits only these commands, written in `[A-Za-z0-9._/:@+=-]` and spaces:
 
 A single `--` immediately before the one filter is also admitted and normalized to the same host command; a bare `--`, further arguments and test-harness options remain refused. A command outside that allowlist refuses the whole hold before anything runs.
 
-An admitted command runs without a shell at the held commit, in a detached worktree with the validation environment. It runs outside any sandbox because the namespaces it tests cannot nest. The detached worktree is removed afterwards.
+An admitted host sandbox test runs through `/bin/sh -c` at the held commit, in a detached worktree with the validation environment. Admission allows only the characters `[A-Za-z0-9._/:@+=-]` and spaces, so the shell only resolves the program on the validation `PATH`. It runs outside any sandbox because the namespaces it tests cannot nest. The detached worktree is removed afterwards. CodeQL is different: [owner fulfilment](RB-04-codeql-local.md#owner-fulfilment) executes `scripts/codeql-rust-local.sh` directly, without a shell.
 
 With `workflow.validation_env.build_output_env` configured, build output goes to a host target keyed by the detached source path, under a lease, and stays until managed worktree GC reclaims it ([compiler cache](RB-05-compiler-cache.md#where-host-validation-builds), [worktree reclaim](RB-24-worktree-reclaim.md#host-validation-output)). Without bindings no output path is injected, so the build lives under the detached worktree and goes with it.
 
