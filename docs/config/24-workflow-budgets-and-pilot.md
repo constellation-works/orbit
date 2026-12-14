@@ -124,7 +124,7 @@ The drain checks freshness under the approval lock. It compares against the exac
 - The pilot's OS routing tag, selectors, complexity and automatic crew redraw permit approval.
 - Later tag, crew, assignment provenance, relation or configured material edits withhold it.
 - The `no-auto-approve` and `no-drain` opt-outs always win.
-- A task tagged `no-diff-expected` or `no-diff-needed` is not selected: the drain starts no pilot for it, and records no hold or warning. A pilot of a sibling that adds the tag after selection still completes that approval. The CI failure sweep likewise submits no pilot for a reused owner carrying either tag.
+- A proposal already carrying `no-diff-expected` or `no-diff-needed` is not selected: the drain starts no pilot for it, and records no pilot hold or warning for that skip. An open plugin decision (`decision_pending`), assignment to a human crew (`human_crew`), and the `no-auto-approve`/`no-drain` opt-outs are independent holds and still apply. A pilot of a sibling that adds the tag after selection still completes that approval. The CI failure sweep likewise submits no pilot for a reused owner carrying either tag.
 - Replayed writes use their recorded audit, not the task's current values. A pending approval from an older audit without that record needs a new assessment.
 - Approval preserves routing and native-host admission holds.
 
