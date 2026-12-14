@@ -94,6 +94,10 @@ env_vars! {
         "Codex configuration and state directory.",
         "`~/.codex` where Orbit derives the directory.",
     );
+    const CODEX_SESSION_ID: codex_session_id = (
+        "Native Codex session identifier used for record attribution.",
+        "Unset.",
+    );
     const CODEX_THREAD_ID: codex_thread_id = (
         "Native Codex thread identifier used for record attribution.",
         "Unset.",

@@ -92,6 +92,7 @@ pub const INHERITED_AUTHORITY_ENV: &[&str] = &[
     env_vars::ORBIT_AGENT_CREW,
     env_vars::ANTIGRAVITY_CONVERSATION_ID,
     env_vars::CLAUDE_CODE_SESSION_ID,
+    env_vars::CODEX_SESSION_ID,
     env_vars::CODEX_THREAD_ID,
     env_vars::ORBIT_ACTOR,
     env_vars::ORBIT_OPERATOR,

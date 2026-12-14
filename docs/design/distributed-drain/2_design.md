@@ -639,8 +639,9 @@ commit/tree IDs and evidence hashes: read-only calls fail negotiation;
 mutating calls report `OutcomeUnknown` so the follower reconciles or replays the
 same request.
 Credentials remain scrubbed even when they overlap an identity. Known
-`XDG_SESSION_*`, `DBUS_SESSION_BUS_ADDRESS`, `SESSION_MANAGER` and
-`TERM_SESSION_ID` metadata is excluded from session-name matching; credential
+`XDG_SESSION_*`, `DBUS_SESSION_BUS_ADDRESS`, `SESSION_MANAGER`,
+`TERM_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CODEX_SESSION_ID` and
+`ORBIT_SESSION_ID` metadata is excluded from session-name matching; credential
 words still take precedence, and other session names retain conservative
 handling. Purely numeric environment values shorter than 12 digits are
 excluded from substring substitution.
