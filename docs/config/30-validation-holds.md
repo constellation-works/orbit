@@ -109,7 +109,7 @@ Automatic recovery requires proof that the merge was unsent and that the run sti
 
 ### `base_chase_exhausted`
 
-The base branch advanced past a recovered head again after the step had already followed its base the per-run limit of times. The certified recovery and pull request are kept. The next authorized owner drain pass can resume the run with a fresh per-run chase budget, or an operator can run `orbit job resume <run_id>`. The hold is not handed back to completion by `--auto-fix`.
+The base branch advanced past a recovered head again after the step had already followed its base the per-run limit of times, or advanced after green-base diagnosis during an auto-fix refresh. Any certified recovery and the pull request are kept. The refresh does not publish its stale candidate or dispatch a repair agent. The next authorized owner drain pass can resume the run with a fresh per-run chase budget, or an operator can run `orbit job resume <run_id>`. The hold is not handed back to completion by `--auto-fix`.
 
 ### `delivery_landing_repair_requeue`
 

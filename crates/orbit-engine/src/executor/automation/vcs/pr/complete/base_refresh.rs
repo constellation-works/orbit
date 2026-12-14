@@ -1,8 +1,8 @@
 //! Preparing, validating and publishing a green-base merge during PR completion.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::PrAutoFixBlocker;
 use orbit_types::workflow::handoff::HandoffCandidate;
+use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -21,7 +21,8 @@ use crate::executor::automation::vcs::git::{
     resolve_worktree_start_point,
 };
 use crate::executor::automation::vcs::pr::auto_fix::{
-    AutoFix, record_landed_repair, record_published_repair, reserve_base_refresh, stopped,
+    AutoFix, hold_auto_fix_stop, record_landed_repair, record_published_repair,
+    reserve_base_refresh, stopped,
 };
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
 use crate::executor::automation::vcs::pr_answers::answers::{
@@ -126,9 +127,12 @@ where
 {
     let workspace = Path::new(refresh.workspace_path);
     if commit_sha(env, workspace, refresh.base_ref)? != refresh.base_head {
-        return Err(stopped(
-            refresh.pr_number,
-            "the base advanced after the diagnosed green checks; retry on its current head",
+        return Err(hold_auto_fix_stop(
+            stopped(
+                refresh.pr_number,
+                "the base advanced after the diagnosed green checks; retry on its current head",
+            ),
+            DeliveryRefusal::BaseChaseExhausted,
         ));
     }
     let validation = candidate_validate(
@@ -266,9 +270,12 @@ where
     .ensure_pinned_candidate(&status, refresh.pr_number)?;
     if remote_branch_sha(env, workspace, refresh.base_branch)?.as_deref() != Some(refresh.base_head)
     {
-        return Err(stopped(
-            refresh.pr_number,
-            "the base advanced after the diagnosed green checks; retry on its current head",
+        return Err(hold_auto_fix_stop(
+            stopped(
+                refresh.pr_number,
+                "the base advanced after the diagnosed green checks; retry on its current head",
+            ),
+            DeliveryRefusal::BaseChaseExhausted,
         ));
     }
     push_batch_changes(
@@ -330,9 +337,12 @@ where
         &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
     )?;
     if observed_base != expected_base {
-        return Err(stopped(
-            pr_number,
-            "the base advanced after the diagnosed green checks; retry on its current head",
+        return Err(hold_auto_fix_stop(
+            stopped(
+                pr_number,
+                "the base advanced after the diagnosed green checks; retry on its current head",
+            ),
+            DeliveryRefusal::BaseChaseExhausted,
         ));
     }
     let refresh = RefreshContext {
