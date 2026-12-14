@@ -181,9 +181,10 @@ pub(crate) use pipeline::auto_drain_submission_receipt;
 pub(crate) use pipeline::pipeline_worker_log_test_hook;
 pub use pipeline::{
     AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt,
-    AutoDrainSubmissionSource, PipelineInvokeResult, PipelineWaitEntry, PipelineWaitResult,
-    PipelineWaitStatus, PipelineWorkerLogSnapshot, ShipModeResolutionProfile, ShipRunRequest,
-    ShipSubmissionProfile, ShipSubmissionReceipt, SubmissionKind, SubmissionNotices,
+    AutoDrainSubmissionSource, PipelineInvokeResult, PipelineSubmissionProfile,
+    PipelineSubmissionReceipt, PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus,
+    PipelineWorkerLogSnapshot, ShipModeResolutionProfile, ShipRunRequest, ShipSubmissionProfile,
+    ShipSubmissionReceipt, SubmissionKind, SubmissionNotices,
 };
 pub(crate) use pipeline::{
     ChildPipelineAdmission, ChildSubmission, PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD,

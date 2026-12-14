@@ -8,8 +8,8 @@ use orbit_core::Core;
 use orbit_core::app::run::job_catalog_to_json_with_last_run;
 use orbit_core::app::run::{Command, exec};
 use orbit_core::app::run::{
-    JobFailureStreak, JobRunListParams, ResumeSubmissionProfile, ResumeSubmissionReceipt,
-    RunListFilter, RunListProfile, RunStateSelector,
+    JobFailureStreak, JobRunListParams, PipelineSubmissionProfile, ResumeSubmissionProfile,
+    ResumeSubmissionReceipt, RunListFilter, RunListProfile, RunStateSelector,
 };
 use orbit_types::workflow::JobRunState;
 use serde::Deserialize;
@@ -79,12 +79,11 @@ pub(super) async fn run_job_action(
     .await
     {
         Ok(Err(message)) => bad_request(message),
-        Ok(Ok(invoke)) => Json(json!({
-            "job_id": invoke.job_name,
-            "run_id": invoke.run_id,
-            "state": if invoke.queued { "queued" } else { "submitted" },
-            "submitted_at": invoke.submitted_at,
-        }))
+        Ok(Ok(invoke)) => Json(
+            invoke
+                .receipt(PipelineSubmissionProfile::HttpCatalog)
+                .fields(),
+        )
         .into_response(),
         Err(response) => *response,
     }

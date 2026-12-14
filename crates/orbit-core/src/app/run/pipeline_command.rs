@@ -14,6 +14,7 @@ use super::fields::{
 use super::{Command, Operation};
 use crate::app::run::{
     ChildPipelineAdmission, ChildSubmission, JobCatalogEntry, JobRunCancelResultProfile,
+    PipelineSubmissionProfile,
 };
 use crate::app::tool_fields::{parse_task_priority, serialize_error};
 use crate::runtime::Host;
@@ -91,7 +92,9 @@ impl<'a> Command<'a, Value> {
                 actor.as_deref(),
                 trigger,
             )?;
-            serde_json::to_value(result).map_err(serialize_error("serialize pipeline invoke"))
+            Ok(Value::Object(
+                result.receipt(PipelineSubmissionProfile::Tool).fields(),
+            ))
         })
     }
 
@@ -242,9 +245,9 @@ fn invoke(
         )?),
     };
     match result {
-        ChildSubmission::Submitted(result) | ChildSubmission::Resolved(result) => {
-            serde_json::to_value(result).map_err(serialize_error("serialize pipeline invoke"))
-        }
+        ChildSubmission::Submitted(result) | ChildSubmission::Resolved(result) => Ok(
+            Value::Object(result.receipt(PipelineSubmissionProfile::Tool).fields()),
+        ),
         ChildSubmission::Skipped(reason) => Ok(serde_json::json!({
             "skipped": true,
             "reason": reason,
