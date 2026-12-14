@@ -135,19 +135,25 @@ well-calibrated forecast has about half of actuals under p50 and nine in ten
 under p90, and a share more than five points off its target is amber. Each
 model version is scored only on its own forecasts.
 
-The **Actual vs forecast** card shows one bar per stored forecast, oldest
-first, for the measure picked with **Work hours**, **Cost**, or **Tokens**.
-Each bar is the median across that forecast's finished tasks of how far the
-actual ran from the forecast p50, so tasks of different sizes compare on one
-scale: zero sits on the p50 line, bars above it ran over the forecast and
-bars below it came in under. The scale reaches at least half to double the
-p50, and farther when a residual runs farther, with the top labelled how far
-over and the bottom how far under. A second chart shows **Whole-backlog time
-to drain** for forecasts that have settled, which can take up to 90 days.
-Earlier model versions are muted and start a new labelled segment because
-their quantiles are not comparable. When nothing is scored yet the card says
-so: a task chart waits for a finished task, and the drain chart waits for a
-settled forecast.
+The **Actual vs forecast** card shows one bar per stored forecast with a
+usable residual for the selected measure, oldest first, for the measure
+picked with **Work hours**, **Cost**, or **Tokens**. Each bar is the median
+across that forecast's finished tasks of how far the actual ran from the
+forecast p50, so tasks of different sizes compare on one scale: zero sits on
+the p50 line, bars above it ran over the forecast and bars below it came in
+under. A finished task counts only when both its measured actual and the
+forecast p50 are positive, so a finished task with no measured usage leaves
+no bar. The scale reaches at least half to double the p50, and farther when
+a residual runs farther, with the top labelled how far over and the bottom
+how far under. A second chart shows **Whole-backlog time to drain** only for
+settled forecasts whose whole-backlog total scored, which can take up to 90
+days. Settlement alone does not guarantee a drain bar: the drain residual is
+also null without a positive observed drain time and p50, for example when
+the forecast has exclusions. Earlier model versions are muted and start a new
+labelled segment because their quantiles are not comparable. When nothing is
+scored yet the card says so: a task chart waits for a finished task with
+measured usage, and the drain chart waits for a settled forecast with a
+scored whole-backlog total.
 
 The **Calibration** card rolls the same history into hit rates: **Task
 hours**, **Task cost**, **Task tokens**, and **Whole backlog** time to drain,
