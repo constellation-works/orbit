@@ -223,8 +223,12 @@ Muse, [`/models`](https://dev.meta.ai/docs/muse-code/configuration) lists choice
 catalog ID.
 
 These details vary by CLI version (Orbit's headless contract was checked with
-Muse 1.4.10). Preserve customized `XDG_CONFIG_HOME` and
-`XDG_DATA_HOME` in `pass`: writes cover their `muse` subdirectories (defaults
+Muse 1.4.10). Muse receives `XDG_CONFIG_HOME` and `XDG_DATA_HOME` as provider
+inputs whenever they are exported in the launch environment, so a customized
+pair needs no `execution.env.pass` entry; `pass` would admit those names to
+every provider lane.
+
+Writes cover the `muse` subdirectories of those two roots (defaults
 `~/.config/muse`, `~/.local/share/muse`), plus macOS
 `~/Library/Application Support/Muse`; macOS reads `~/Library/Keychains`.
 `missing meta credentials`: check login/key availability and keychain access.
