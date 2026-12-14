@@ -109,7 +109,6 @@ FILE_READERS = (
     (Path(".github/workflows/codeql.yml"), ("orbit-engine",)),
     (Path("docs/design/auto-tasks/1_overview.md"), ("orbit-core",)),
     (Path("docs/config/01-environment.md"), ("orbit-cli",)),
-    (Path("website/src/content/docs/reference/resident-mandates.md"), ("orbit-core",)),
     (Path("docs/README.md"), ("orbit-core",)),
     # Only stale_branch_guidance in orbit-types reads the delivery-holds guide;
     # other skills under crates/orbit-core/assets/skills belong to orbit-core.
