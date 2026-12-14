@@ -30,7 +30,7 @@ When the workspace's resident cycle routine is disabled, the stall reason names 
 
 `next_trial_at` is the stored backoff expiry: it is not rewritten when a trial is admitted or a bypass is
 requested, so it still shows the last backoff expiry while a trial runs or a bypass is pending. For the
-trial phase and expected fire time, run `orbit routine show <name>` (breaker `trial_phase`, `trial_expected_at`).
+trial phase and expected fire time, run `orbit routine show <name> --json` and read `breaker.trial_phase` and `breaker.trial_expected_at`; the plain and table output print neither. `trial_expected_at` is `null` when `trial_phase` is not `armed` or the routine waits for an event.
 
 The sweep lets one trial fire through after a backoff (15 minutes, doubling per failed trial up to 4 hours) and on the first sweep after the host's Orbit build changes; a successful trial closes the breaker. `next` suggests `orbit routine breaker reset <name>` once the cause is fixed, with `orbit routine show <name>` and `orbit routine breaker bypass <name>` (one fire on the next sweep) as follow-ups.
 
