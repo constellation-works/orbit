@@ -4,7 +4,9 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
 use orbit_common::governance::search::SearchVerb;
-use orbit_common::protocol::tool_input::{optional_string_list_alias, optional_u32_alias};
+use orbit_common::protocol::tool_input::{
+    optional_string_list_alias, optional_string_list_alias_keeping_blank, optional_u32_alias,
+};
 use serde_json::Value;
 use std::str::FromStr;
 
@@ -31,8 +33,13 @@ pub(super) fn dispatch(
                 limit: optional_u32_alias(input.as_value(), &["limit"])?
                     .map(|limit| limit as usize),
                 tags: optional_string_list_alias(input.as_value(), &["tag"])?.unwrap_or_default(),
-                exclude_tags: optional_string_list_alias(input.as_value(), &["exclude_tag"])?
-                    .unwrap_or_default(),
+                // A blank entry reaches the exclusion filter, whose error names
+                // the accepted exact-tag and namespace forms.
+                exclude_tags: optional_string_list_alias_keeping_blank(
+                    input.as_value(),
+                    &["exclude_tag"],
+                )?
+                .unwrap_or_default(),
                 all: input.optional_bool("all")?.unwrap_or(false),
                 status: input.optional_string_list("status")?.unwrap_or_default(),
                 // The shared spec rejects the retired `path` field, so the

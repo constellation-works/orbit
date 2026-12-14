@@ -656,6 +656,43 @@ fn exclude_tag_filters_cli_tool_and_shared_friction_listings() {
         "invalid_input",
     );
     assert_message_parts(&error, &["namespace such as `auto-task:*`"]);
+    // Blank list entries and blank scalars reach the same refusal.
+    for blank in [
+        json!([""]),
+        json!(["  "]),
+        json!(["design", ""]),
+        json!(""),
+        json!("  "),
+    ] {
+        let error = client.assert_tool_error(
+            "orbit_search",
+            json!({"query": "exclude probe", "exclude_tag": blank}),
+            "invalid_input",
+        );
+        assert_message_parts(
+            &error,
+            &[
+                "exact tag such as `design`",
+                "namespace such as `auto-task:*`",
+            ],
+        );
+    }
+    // The scalar and alias spellings still reach the filter.
+    for exclude in [
+        json!({"exclude_tag": "auto-task:*"}),
+        json!({"exclude_tags": ["auto-task:*"]}),
+    ] {
+        let mut input = json!({"query": "exclude probe", "kind": "task"});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(exclude.as_object().unwrap().clone());
+        let found = client.call_tool_ok("orbit_search", input);
+        assert_eq!(
+            titles(&found),
+            ["exclude probe design", "exclude probe plain"]
+        );
+    }
 
     // The shared friction branch pages in SQLite, so it filters there too.
     for tags in ["tooling", "docs"] {
