@@ -691,7 +691,10 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             .expect("open owner route"),
         );
         let session = ToolSessionContext {
-            worker_invocation: orbit_core::runtime::worker_invocation(&bound_leaf).cloned(),
+            worker_invocation: bound_leaf
+                .claim_owner()
+                .map(|owner| owner.binding())
+                .cloned(),
             effective_capabilities: BTreeSet::from([McpCapability::Agent]),
             ..Default::default()
         };
