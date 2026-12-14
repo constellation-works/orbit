@@ -9,6 +9,13 @@ use std::sync::atomic::Ordering;
 
 use super::*;
 
+/// A failure injected before the merge request is sent.
+#[derive(Clone, Copy)]
+enum PreSendFailure {
+    NotSent,
+    QuotaRefused,
+}
+
 struct CompletionForge {
     merge: Mutex<MergedPullRequest>,
     answer: PathBuf,
@@ -16,7 +23,7 @@ struct CompletionForge {
     checks_ready: std::sync::atomic::AtomicBool,
     merge_calls: std::sync::atomic::AtomicUsize,
     lose_merge_reply: bool,
-    fail_before_send: std::sync::atomic::AtomicBool,
+    fail_before_send: Mutex<Option<PreSendFailure>>,
     before_merge: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -29,7 +36,7 @@ impl CompletionForge {
             checks_ready: true.into(),
             merge_calls: 0.into(),
             lose_merge_reply: false,
-            fail_before_send: false.into(),
+            fail_before_send: Mutex::new(None),
             before_merge: Mutex::new(None),
         }
     }
@@ -116,10 +123,24 @@ impl TaskPrForge for CompletionForge {
         head: &str,
         _: &MergeMessage,
     ) -> Result<PullRequestMergeOutcome, OrbitError> {
-        if self.fail_before_send.swap(false, Ordering::SeqCst) {
-            return Ok(PullRequestMergeOutcome::NotSent {
-                reason: "repository method lookup failed".into(),
-            });
+        let pre_send = self.fail_before_send.lock().unwrap().take();
+        match pre_send {
+            Some(PreSendFailure::NotSent) => {
+                return Ok(PullRequestMergeOutcome::NotSent {
+                    reason: "repository method lookup failed".into(),
+                });
+            }
+            Some(PreSendFailure::QuotaRefused) => {
+                return Err(OrbitError::PrivateVcs(Box::new(
+                    orbit_common::PrivateVcsFailure {
+                        operation: "gh api".into(),
+                        class: orbit_common::PrivateVcsFailureClass::LocalMergeQuotaRefused,
+                        message: "merge refused locally without calling GitHub".into(),
+                        read_throttle: None,
+                    },
+                )));
+            }
+            None => {}
         }
         assert_eq!(self.merge_calls.fetch_add(1, Ordering::SeqCst), 0);
         let before_merge = self.before_merge.lock().unwrap().take();
@@ -212,18 +233,22 @@ fn assert_settled_once(rt: &Run, f: &Fixture, reservation: &str, state: JobRunSt
 }
 
 pub(super) fn the_operator_can_merge_during_the_exact_owners_check_wait() {
-    land_during_check_wait(false, false);
+    land_during_check_wait(false, None);
 }
 
 pub(super) fn a_lost_operator_merge_reply_reconciles_without_a_second_request() {
-    land_during_check_wait(true, false);
+    land_during_check_wait(true, None);
 }
 
 pub(super) fn an_unsent_operator_merge_can_be_retried() {
-    land_during_check_wait(false, true);
+    land_during_check_wait(false, Some(PreSendFailure::NotSent));
 }
 
-fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: bool) {
+pub(super) fn a_quota_refused_operator_merge_is_unsent_and_retryable() {
+    land_during_check_wait(false, Some(PreSendFailure::QuotaRefused));
+}
+
+fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: Option<PreSendFailure>) {
     let (mut f, checkout) = completion::fixture_with_auto_fix(false);
     let orbit_common::process::identity::ProbeOutcome::Token(token) =
         orbit_common::process::identity::probe_process_start_identity(std::process::id())
@@ -236,9 +261,7 @@ fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: bool) {
         lose_merge_reply,
         ..CompletionForge::new(&f, false)
     });
-    forge
-        .fail_before_send
-        .store(fail_before_send, Ordering::SeqCst);
+    *forge.fail_before_send.lock().unwrap() = fail_before_send;
     let runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), forge.clone());
     let host = orbit_core::test_support::EngineHost::new(&runtime).with_run_id(&f.source.run_id);
     let reservation = reserve_for_completion(&runtime, &f.source.run_id);
@@ -323,15 +346,22 @@ fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: bool) {
             let pending = task::land_task_pull_request(&wait_runtime, &id, None).unwrap_err();
             assert!(pending.to_string().contains("check"), "{pending}");
             forge.checks_ready.store(true, Ordering::SeqCst);
-            if fail_before_send {
+            if let Some(pre_send) = fail_before_send {
                 let unsent =
                     task::land_task_pull_request(&wait_runtime, &id, Some("operator")).unwrap_err();
-                assert!(
-                    unsent
-                        .to_string()
-                        .contains("repository method lookup failed"),
-                    "{unsent}"
-                );
+                match pre_send {
+                    PreSendFailure::NotSent => assert!(
+                        unsent
+                            .to_string()
+                            .contains("repository method lookup failed"),
+                        "{unsent}"
+                    ),
+                    PreSendFailure::QuotaRefused => assert_eq!(
+                        unsent.private_vcs_failure().map(|failure| failure.class),
+                        Some(orbit_common::PrivateVcsFailureClass::LocalMergeQuotaRefused),
+                        "{unsent}"
+                    ),
+                }
                 assert_eq!(forge.merge_calls.load(Ordering::SeqCst), 0);
                 let retry =
                     orbit_core::test_support::EngineHost::new(&wait_runtime).with_run_id(&run_id);

@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use completion_wait::{
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
+    a_quota_refused_operator_merge_is_unsent_and_retryable,
     an_unsent_operator_merge_can_be_retried,
     the_operator_can_merge_during_the_exact_owners_check_wait,
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
@@ -517,6 +518,7 @@ crate::scenario_table!(
     the_operator_can_merge_during_the_exact_owners_check_wait,
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
     an_unsent_operator_merge_can_be_retried,
+    a_quota_refused_operator_merge_is_unsent_and_retryable,
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
     preserved_backlog_with_a_shortfall_stays_queued_with_a_usable_remedy,
     requeued_publication_requires_the_exact_forge_identity,
