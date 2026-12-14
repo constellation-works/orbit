@@ -98,8 +98,9 @@ impl RunDispatch {
             .filter(|resolved| resolved.starts_with(&self.worktree))
             .ok_or_else(|| {
                 OrbitError::PolicyDenied(format!(
-                    "the plugin broker runs calls only from within this run's worktree; `{}` is \
-                     not",
+                    "the plugin broker runs calls only from within this run's worktree `{}`; `{}` \
+                     is not",
+                    self.worktree.display(),
                     cwd.display()
                 ))
             })?;

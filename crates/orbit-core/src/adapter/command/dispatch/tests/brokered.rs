@@ -381,9 +381,20 @@ fn a_request_outside_the_run_is_refused_before_the_backend_runs() {
     fixture.plugin("demo", ECHO_BACKEND, None);
     let serving = serve(&fixture, fixture.run(&["demo.hello"]));
     let outside = fixture.global_root.clone();
+    let escape = fixture.worktree.join("escape");
+    std::os::unix::fs::symlink(&outside, &escape).expect("symlink out of the worktree");
+    let missing = fixture.worktree.join("no-such-dir");
 
     for (case, mut request) in [
         ("cwd", request("demo.hello", json!({}), &outside)),
+        (
+            "a symlink resolving outside the worktree",
+            request("demo.hello", json!({}), &escape),
+        ),
+        (
+            "a nonexistent cwd",
+            request("demo.hello", json!({}), &missing),
+        ),
         (
             "workspace",
             request("demo.hello", json!({}), &fixture.worktree),
@@ -407,7 +418,7 @@ fn a_request_outside_the_run_is_refused_before_the_backend_runs() {
         );
     }
     let rows = serving.rows("demo.hello");
-    assert_eq!(rows.len(), 3, "each refusal is audited");
+    assert_eq!(rows.len(), 5, "each refusal is audited");
     assert!(
         rows.iter()
             .all(|row| row.status == AuditEventStatus::Denied && row.brokered)
@@ -534,10 +545,16 @@ fn the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else()
             "{case}: {response}"
         );
     }
-    refused(
+    let response = refused(
         &serving,
         "a cwd outside the worktree",
         with("demo.hello", &outside, Some("orbit"), false),
+    );
+    let message = response["error"]["message"].to_string();
+    assert!(
+        message.contains(&fixture.worktree.display().to_string())
+            && message.contains(&outside.display().to_string()),
+        "the refusal names the worktree and the rejected cwd: {response}"
     );
     refused(
         &serving,
