@@ -56,7 +56,7 @@ pub(crate) fn audited_forge_merge(
 ) -> Result<PullRequestMergeOutcome, OrbitError> {
     let pull_request = number.to_string();
     let request = json!({"pull_request": number, "head_sha": head_sha});
-    record_merge_audit(
+    if let Err(error) = record_merge_audit(
         runtime,
         attribution,
         &pull_request,
@@ -64,7 +64,11 @@ pub(crate) fn audited_forge_merge(
         AuditEventStatus::Success,
         None,
         request.clone(),
-    )?;
+    ) {
+        return Ok(PullRequestMergeOutcome::NotSent {
+            reason: error.to_string(),
+        });
+    }
     let outcome = forge.merge_pull_request(repo_root, number, head_sha, message);
     let (phase, status, detail, error_message) = match &outcome {
         Ok(PullRequestMergeOutcome::Merged { merge_commit }) => (
@@ -72,6 +76,12 @@ pub(crate) fn audited_forge_merge(
             AuditEventStatus::Success,
             json!({"merge_commit": merge_commit}),
             None,
+        ),
+        Ok(PullRequestMergeOutcome::NotSent { reason }) => (
+            "failed",
+            AuditEventStatus::Failure,
+            json!({"reason": reason, "merge_not_sent": true}),
+            Some(reason.clone()),
         ),
         Ok(PullRequestMergeOutcome::Refused { reason }) => (
             "refused",

@@ -596,7 +596,8 @@ pub(super) fn merge_delivery_pull_request(
                 pre_merge,
             })
         }
-        PullRequestMergeOutcome::Refused { reason } => {
+        PullRequestMergeOutcome::Refused { reason }
+        | PullRequestMergeOutcome::NotSent { reason } => {
             Ok(DeliveryMergeOutcome::ForgeRefused { reason })
         }
     }

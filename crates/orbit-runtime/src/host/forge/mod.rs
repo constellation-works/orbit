@@ -156,13 +156,18 @@ pub struct CheckRerunOutcome {
     pub uncertain: Option<(u64, String, String)>,
 }
 
-/// How a request to merge a pull request ended when the forge answered it.
+/// The known outcome of an attempted pull request merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestMergeOutcome {
     /// The forge merged it synchronously.
     Merged {
         /// The commit it merged as.
         merge_commit: String,
+    },
+    /// No merge request was sent.
+    NotSent {
+        /// The reason the request could not be sent.
+        reason: String,
     },
     /// The forge refused it, so nothing merged: branch protection, a moved
     /// head, a method the repository forbids or a caller it does not permit.
@@ -345,7 +350,8 @@ pub trait TaskPrForge: Send + Sync {
 
     /// Merge pull request `number` at exactly commit `head_sha`, under every
     /// rule the forge enforces. An error means the outcome is unknown or no
-    /// request was made; a refusal the forge answered is
+    /// request was made; proven pre-send failures return
+    /// [`PullRequestMergeOutcome::NotSent`], and a refusal the forge answered is
     /// [`PullRequestMergeOutcome::Refused`]. The default refuses before a
     /// request. A squash or merge commit carries `message`, Orbit's composed
     /// title and body, never the forge's default.
@@ -356,9 +362,9 @@ pub trait TaskPrForge: Send + Sync {
         _head_sha: &str,
         _message: &MergeMessage,
     ) -> Result<PullRequestMergeOutcome, OrbitError> {
-        Err(OrbitError::Execution(format!(
-            "this forge cannot merge pull request #{number}"
-        )))
+        Ok(PullRequestMergeOutcome::NotSent {
+            reason: format!("this forge cannot merge pull request #{number}"),
+        })
     }
 
     /// Bring pull request `number`'s `head_branch` at `expected_head_sha` up
@@ -715,18 +721,26 @@ impl TaskPrForge for GhTaskPrForge {
         message: &MergeMessage,
     ) -> Result<PullRequestMergeOutcome, OrbitError> {
         if !matches!(head_sha.len(), 40 | 64) || !head_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(OrbitError::InvalidInput(format!(
-                "merging pull request #{number} requires its exact head commit"
-            )));
+            return Ok(PullRequestMergeOutcome::NotSent {
+                reason: format!("merging pull request #{number} requires its exact head commit"),
+            });
         }
-        let stdout = task_forge_gh_request_as(
+        let methods = task_forge_gh_request_as(
             &self.env,
             FORGE_MUTATION_QUOTA_CALLER,
             orbit_tools::github_cli::repository_merge_methods_request(),
             repo_root,
             "gh repo view",
-        )?;
-        let methods = orbit_tools::github_cli::parse_gh_json(&stdout, "gh repo view")?;
+        )
+        .and_then(|stdout| orbit_tools::github_cli::parse_gh_json(&stdout, "gh repo view"));
+        let methods = match methods {
+            Ok(methods) => methods,
+            Err(error) => {
+                return Ok(PullRequestMergeOutcome::NotSent {
+                    reason: error.to_string(),
+                });
+            }
+        };
         let Some(method) = [
             ("squashMergeAllowed", "squash"),
             ("rebaseMergeAllowed", "rebase"),

@@ -3,6 +3,7 @@
 use orbit_core::runtime::task_pr_forge::{
     LeasePullRequest, PullRequestBlockers, PullRequestMergeOutcome,
 };
+use orbit_engine::Recovery;
 use orbit_types::workflow::MergeMessage;
 use std::sync::atomic::Ordering;
 
@@ -15,6 +16,7 @@ struct CompletionForge {
     checks_ready: std::sync::atomic::AtomicBool,
     merge_calls: std::sync::atomic::AtomicUsize,
     lose_merge_reply: bool,
+    fail_before_send: std::sync::atomic::AtomicBool,
     before_merge: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -27,6 +29,7 @@ impl CompletionForge {
             checks_ready: true.into(),
             merge_calls: 0.into(),
             lose_merge_reply: false,
+            fail_before_send: false.into(),
             before_merge: Mutex::new(None),
         }
     }
@@ -113,6 +116,11 @@ impl TaskPrForge for CompletionForge {
         head: &str,
         _: &MergeMessage,
     ) -> Result<PullRequestMergeOutcome, OrbitError> {
+        if self.fail_before_send.swap(false, Ordering::SeqCst) {
+            return Ok(PullRequestMergeOutcome::NotSent {
+                reason: "repository method lookup failed".into(),
+            });
+        }
         assert_eq!(self.merge_calls.fetch_add(1, Ordering::SeqCst), 0);
         let before_merge = self.before_merge.lock().unwrap().take();
         if let Some(before_merge) = before_merge {
@@ -204,14 +212,18 @@ fn assert_settled_once(rt: &Run, f: &Fixture, reservation: &str, state: JobRunSt
 }
 
 pub(super) fn the_operator_can_merge_during_the_exact_owners_check_wait() {
-    land_during_check_wait(false);
+    land_during_check_wait(false, false);
 }
 
 pub(super) fn a_lost_operator_merge_reply_reconciles_without_a_second_request() {
-    land_during_check_wait(true);
+    land_during_check_wait(true, false);
 }
 
-fn land_during_check_wait(lose_merge_reply: bool) {
+pub(super) fn an_unsent_operator_merge_can_be_retried() {
+    land_during_check_wait(false, true);
+}
+
+fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: bool) {
     let (mut f, checkout) = completion::fixture_with_auto_fix(false);
     let orbit_common::process::identity::ProbeOutcome::Token(token) =
         orbit_common::process::identity::probe_process_start_identity(std::process::id())
@@ -224,6 +236,9 @@ fn land_during_check_wait(lose_merge_reply: bool) {
         lose_merge_reply,
         ..CompletionForge::new(&f, false)
     });
+    forge
+        .fail_before_send
+        .store(fail_before_send, Ordering::SeqCst);
     let runtime = orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), forge.clone());
     let host = orbit_core::test_support::EngineHost::new(&runtime).with_run_id(&f.source.run_id);
     let reservation = reserve_for_completion(&runtime, &f.source.run_id);
@@ -308,6 +323,31 @@ fn land_during_check_wait(lose_merge_reply: bool) {
             let pending = task::land_task_pull_request(&wait_runtime, &id, None).unwrap_err();
             assert!(pending.to_string().contains("check"), "{pending}");
             forge.checks_ready.store(true, Ordering::SeqCst);
+            if fail_before_send {
+                let unsent =
+                    task::land_task_pull_request(&wait_runtime, &id, Some("operator")).unwrap_err();
+                assert!(
+                    unsent
+                        .to_string()
+                        .contains("repository method lookup failed"),
+                    "{unsent}"
+                );
+                assert_eq!(forge.merge_calls.load(Ordering::SeqCst), 0);
+                let retry =
+                    orbit_core::test_support::EngineHost::new(&wait_runtime).with_run_id(&run_id);
+                assert_eq!(retry.pending_operator_merge(&id, "17").unwrap(), None);
+                let restarted = execute_deterministic_action(
+                    &retry,
+                    "pr_complete",
+                    &json!({}),
+                    &retry_input,
+                    false,
+                    &HashMap::new(),
+                    None,
+                )
+                .unwrap_err();
+                assert!(restarted.to_string().contains("timed out"), "{restarted}");
+            }
             let first = task::land_task_pull_request(&wait_runtime, &id, Some("operator"));
             if lose_merge_reply {
                 assert!(first.unwrap_err().to_string().contains("reply was lost"));
@@ -322,6 +362,7 @@ fn land_during_check_wait(lose_merge_reply: bool) {
                 });
                 let retry =
                     orbit_core::test_support::EngineHost::new(&wait_runtime).with_run_id(&run_id);
+                assert!(retry.pending_operator_merge(&id, "17").unwrap().is_some());
                 let still_observing = execute_deterministic_action(
                     &retry,
                     "pr_complete",
