@@ -320,6 +320,7 @@ Orbit reads only string `payload.text` of the last `run.terminal.*` record, and 
 - For non-completed terminal diagnostics, Orbit keeps non-empty `payload.text` first. If it is empty or whitespace-only, it tries `payload.message`, then `payload.error` (or `payload.error.message`), then `payload.reason`. Empty or whitespace-only values fall through.
 - These fail the step: `failed`, `cancelled` and unknown terminal values (the field is wire-open), a missing terminal record, a stdout line that is not a JSON record with a `payload_type`, and a non-zero exit even with a completed record.
 - These never count as completion: the prompt echoes (`run.lifecycle.started`, `turn.input.user`), partial `run.output.delta` text and child-task records.
+- A failed terminal whose reason says the model call chain exceeded its wall-clock ceiling with `dominant failure [server]` marks the step failure as an unavailable Muse provider, on either exit code. The hold stays in effect until the backoff expires or a Muse invocation started after the failure succeeds on the same host and account. A reason that also names capacity, refusal, quota, a usage limit or authentication keeps that class.
 - `muse serve` (MSP over stdio) is not used.
 
 #### Muse usage

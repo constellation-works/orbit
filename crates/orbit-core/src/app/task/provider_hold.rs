@@ -23,9 +23,11 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_config::ProviderLimitExplicitCrews;
 use orbit_types::identity::Crew;
-use orbit_types::task::{CrewSource, RedrawReason, Task, TaskHistoryEntry};
+use orbit_types::task::{CrewSource, RedrawReason, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
-use orbit_types::workflow::{ProviderCrewOutage, ProviderFailureClass, ProviderFailureHold};
+use orbit_types::workflow::{
+    ProviderCrewOutage, ProviderFailureClass, ProviderFailureHold, V2AuditEvent, V2AuditEventKind,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
@@ -56,9 +58,145 @@ type HeldCandidates = (
 /// One admission snapshot's provider-outage and provider-limit reads and the
 /// adjusted holds they produced. Nested snapshots share the outer read.
 struct ProviderPassState {
+    reads: ProviderPassReads,
+    holds: BTreeMap<String, Option<ProviderFailureHold>>,
+}
+
+#[derive(Clone)]
+struct ProviderPassReads {
     outages: Vec<ProviderCrewOutage>,
     limits: Vec<ProviderLimitObservation>,
-    holds: BTreeMap<String, Option<ProviderFailureHold>>,
+    muse_successes: MuseSuccesses,
+}
+
+#[derive(Clone, Default)]
+struct MuseAccountOutcome {
+    success_started: Option<DateTime<Utc>>,
+    unavailable_finished: Option<DateTime<Utc>>,
+}
+
+/// Local, completed Muse invocations that can release an unavailable hold.
+/// Compare the invocation's start with the failure so an earlier in-flight
+/// request finishing late cannot release a newer outage.
+#[derive(Clone, Default)]
+pub(super) struct MuseSuccesses {
+    since: Option<DateTime<Utc>>,
+    accounts: BTreeMap<Option<String>, MuseAccountOutcome>,
+}
+
+impl MuseSuccesses {
+    pub(super) fn read(
+        rt: &Stored,
+        outages: &[ProviderCrewOutage],
+        hold: Option<(&ProviderFailureHold, DateTime<Utc>)>,
+        now: DateTime<Utc>,
+    ) -> Self {
+        let since = outages
+            .iter()
+            .filter(|outage| is_muse(outage.provider.as_deref()))
+            .map(|outage| outage.observed_at)
+            .chain(
+                hold.filter(|(hold, _)| {
+                    is_muse_unavailable(hold) && hold.applies_on(rt.automation_machine_identity())
+                })
+                .map(|(_, at)| at),
+            )
+            .min();
+        let Some(since) = since else {
+            return Self::default();
+        };
+        Self::read_since(rt, since, now).unwrap_or_else(|error| {
+            tracing::warn!("could not read successful Muse invocations: {error}");
+            Self::default()
+        })
+    }
+
+    fn read_since(
+        rt: &Stored,
+        since: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> Result<Self, OrbitError> {
+        let rows = rt.list_v2_audit_events(orbit_store::V2AuditEventFilter {
+            since: Some(since),
+            source: Some("v2_envelope".into()),
+            event_type: Some("provider.invocation.observed".into()),
+            limit: Some(1000),
+            ..Default::default()
+        })?;
+        let mut accounts = BTreeMap::<_, MuseAccountOutcome>::new();
+        for row in rows {
+            let Ok(event) = serde_json::from_str::<V2AuditEvent>(&row.payload_json) else {
+                continue;
+            };
+            let V2AuditEventKind::ProviderInvocationObserved {
+                provider,
+                account,
+                started_at,
+                finished_at,
+                success,
+                failure_class,
+                ..
+            } = event.kind
+            else {
+                continue;
+            };
+            if !is_muse(Some(&provider))
+                || (!success && failure_class != Some(ProviderFailureClass::Unavailable))
+                || finished_at <= since
+                || started_at > finished_at
+                || finished_at > now
+            {
+                continue;
+            }
+            let Some(run) = rt.stores().jobs().get_job_run(&row.run_id)? else {
+                continue;
+            };
+            if run.executed_on.as_ref().is_some_and(|location| {
+                Some(location.machine_id.as_str()) != rt.automation_machine_identity()
+            }) {
+                continue;
+            }
+            let latest = accounts.entry(account).or_default();
+            if success {
+                latest.success_started = latest.success_started.max(Some(started_at));
+            } else {
+                // A newer outage can have a shorter backoff and leave the
+                // existing crew outage row in place.
+                latest.unavailable_finished = latest.unavailable_finished.max(Some(finished_at));
+            }
+        }
+        Ok(Self {
+            since: Some(since),
+            accounts,
+        })
+    }
+
+    pub(super) fn retain_outages(&self, base: &Base, outages: &mut Vec<ProviderCrewOutage>) {
+        outages.retain(|outage| {
+            !is_muse(outage.provider.as_deref())
+                || orbit_types::identity::find_crew(&outage.crew, base.settings().crews())
+                    .is_none_or(|crew| {
+                        !self.recovered(&crew.account().map(str::to_owned), outage.observed_at)
+                    })
+        });
+    }
+
+    pub(super) fn releases_hold(
+        &self,
+        rt: &Stored,
+        hold: &ProviderFailureHold,
+        at: DateTime<Utc>,
+    ) -> bool {
+        is_muse_unavailable(hold)
+            && hold.applies_on(rt.automation_machine_identity())
+            && self.recovered(&hold.account, at)
+    }
+
+    fn recovered(&self, account: &Option<String>, at: DateTime<Utc>) -> bool {
+        self.accounts.get(account).is_some_and(|outcome| {
+            outcome.success_started > Some(at).max(outcome.unavailable_finished)
+        })
+    }
 }
 
 /// Keeps one `provider_crew_outages` and `provider_limits` query for every
@@ -77,20 +215,24 @@ impl AdmissionProviderPass {
             next
         });
         if depth == 1 {
-            let outages = runtime
-                .provider_crew_outages(Utc::now())
-                .unwrap_or_else(|error| {
-                    tracing::warn!("could not read this host's provider outages: {error}");
-                    Vec::new()
-                });
+            let now = Utc::now();
+            let mut outages = runtime.provider_crew_outages(now).unwrap_or_else(|error| {
+                tracing::warn!("could not read this host's provider outages: {error}");
+                Vec::new()
+            });
+            let muse_successes = MuseSuccesses::read(runtime, &outages, None, now);
+            muse_successes.retain_outages(runtime.base(), &mut outages);
             let limits = runtime.provider_limits().unwrap_or_else(|error| {
                 tracing::warn!("could not read this host's provider usage limits: {error}");
                 Vec::new()
             });
             PROVIDER_PASS.with(|state| {
                 *state.borrow_mut() = Some(ProviderPassState {
-                    outages,
-                    limits,
+                    reads: ProviderPassReads {
+                        outages,
+                        limits,
+                        muse_successes,
+                    },
                     holds: BTreeMap::new(),
                 });
             });
@@ -113,8 +255,8 @@ impl Drop for AdmissionProviderPass {
 
 /// The hold this host's local admission draws `task` under: its standing
 /// hold as this machine sees it, with any usage-limit exclusions cleared by a
-/// newer below-100% host reading of the same provider account removed, then
-/// widened by this host's crew outages. A hold that excludes no crew already
+/// newer below-100% host reading or a recovered Muse account released, then
+/// widened by this host's open crew outages. A hold that excludes no crew already
 /// defers the task, so it is not widened. Outages alone make an unavailable
 /// hold naming the latest outage's run. An unreadable store is logged and
 /// changes nothing.
@@ -123,13 +265,29 @@ pub(crate) fn admission_provider_hold(rt: &Stored, task: &Task) -> Option<Provid
         return hold;
     }
     let now = Utc::now();
-    let standing = rt.provider_hold_with_at_on(task, rt.automation_machine_identity());
-    if let Some((outages, limits)) = pass_reads() {
-        let hold = standing
-            .and_then(|(hold, held_at)| relieve_limit_hold(rt.base(), hold, held_at, &limits, now));
-        return widen_with_outages(rt.base(), hold, &outages);
+    let standing = (task.status == TaskStatus::Backlog)
+        .then(|| {
+            task::get_task_history(rt, &task.id).unwrap_or_else(|error| {
+                tracing::warn!(task_id = %task.id, "could not read provider failure hold: {error}");
+                Vec::new()
+            })
+        })
+        .and_then(|history| standing_provider_hold_with_at_from_history(task, &history, now));
+    if let Some(reads) = pass_reads() {
+        return admission_hold_from_reads(rt, standing, &reads, now);
     }
-    let hold = standing.and_then(|(hold, held_at)| {
+    let mut outages = rt.provider_crew_outages(now).unwrap_or_else(|error| {
+        tracing::warn!("could not read this host's provider outages: {error}");
+        Vec::new()
+    });
+    let successes = MuseSuccesses::read(
+        rt,
+        &outages,
+        standing.as_ref().map(|(hold, at)| (hold, *at)),
+        now,
+    );
+    successes.retain_outages(rt.base(), &mut outages);
+    let hold = local_hold(rt, standing, &successes).and_then(|(hold, held_at)| {
         if hold.class != ProviderFailureClass::Limit {
             return Some(hold);
         }
@@ -138,16 +296,6 @@ pub(crate) fn admission_provider_hold(rt: &Stored, task: &Task) -> Option<Provid
             Vec::new()
         });
         relieve_limit_hold(rt.base(), hold, held_at, &limits, now)
-    });
-    if hold
-        .as_ref()
-        .is_some_and(|hold| hold.excluded_crews.is_empty())
-    {
-        return hold;
-    }
-    let outages = rt.provider_crew_outages(now).unwrap_or_else(|error| {
-        tracing::warn!("could not read this host's provider outages: {error}");
-        Vec::new()
     });
     widen_with_outages(rt.base(), hold, &outages)
 }
@@ -159,19 +307,16 @@ pub(crate) fn remember_admission_provider_holds<'a>(
     rt: &Stored,
     rows: impl Iterator<Item = (&'a str, &'a Task, &'a [TaskHistoryEntry])>,
 ) {
-    let Some((outages, limits)) = pass_reads() else {
+    let Some(reads) = pass_reads() else {
         return;
     };
     let now = Utc::now();
-    let machine = rt.automation_machine_identity();
     let mut remembered = BTreeMap::new();
     for (id, task, history) in rows {
-        let standing = standing_provider_hold_with_at_from_history(task, history, now)
-            .and_then(|(hold, held_at)| Some((hold.on_machine(machine)?, held_at)))
-            .and_then(|(hold, held_at)| relieve_limit_hold(rt.base(), hold, held_at, &limits, now));
+        let standing = standing_provider_hold_with_at_from_history(task, history, now);
         remembered.insert(
             id.to_string(),
-            widen_with_outages(rt.base(), standing, &outages),
+            admission_hold_from_reads(rt, standing, &reads, now),
         );
     }
     PROVIDER_PASS.with(|state| {
@@ -350,16 +495,59 @@ fn cached_admission_hold(id: &str) -> Option<Option<ProviderFailureHold>> {
     })
 }
 
-fn pass_reads() -> Option<(Vec<ProviderCrewOutage>, Vec<ProviderLimitObservation>)> {
+fn pass_reads() -> Option<ProviderPassReads> {
     if PROVIDER_PASS_DEPTH.with(|depth| depth.get()) == 0 {
         return None;
     }
-    PROVIDER_PASS.with(|state| {
-        state
-            .borrow()
-            .as_ref()
-            .map(|pass| (pass.outages.clone(), pass.limits.clone()))
-    })
+    PROVIDER_PASS.with(|state| state.borrow().as_ref().map(|pass| pass.reads.clone()))
+}
+
+fn admission_hold_from_reads(
+    rt: &Stored,
+    standing: Option<(ProviderFailureHold, DateTime<Utc>)>,
+    reads: &ProviderPassReads,
+    now: DateTime<Utc>,
+) -> Option<ProviderFailureHold> {
+    let task_successes = standing
+        .as_ref()
+        .filter(|(hold, at)| {
+            is_muse_unavailable(hold) && reads.muse_successes.since.is_none_or(|since| since > *at)
+        })
+        .map(|(hold, at)| MuseSuccesses::read(rt, &[], Some((hold, *at)), now));
+    let successes = task_successes.as_ref().unwrap_or(&reads.muse_successes);
+    let hold = local_hold(rt, standing, successes)
+        .and_then(|(hold, at)| relieve_limit_hold(rt.base(), hold, at, &reads.limits, now));
+    widen_with_outages(rt.base(), hold, &reads.outages)
+}
+
+fn is_muse(provider: Option<&str>) -> bool {
+    same_provider(provider, Some("muse"))
+}
+
+fn is_muse_unavailable(hold: &ProviderFailureHold) -> bool {
+    hold.class == ProviderFailureClass::Unavailable && is_muse(hold.provider.as_deref())
+}
+
+fn local_hold(
+    rt: &Stored,
+    standing: Option<(ProviderFailureHold, DateTime<Utc>)>,
+    successes: &MuseSuccesses,
+) -> Option<(ProviderFailureHold, DateTime<Utc>)> {
+    let (mut hold, at) = standing?;
+    let machine = rt.automation_machine_identity();
+    if successes.releases_hold(rt, &hold, at) {
+        let crews = rt.base().settings().crews();
+        hold.excluded_crews.retain(|name| {
+            orbit_types::identity::find_crew(name, crews).is_none_or(|crew| {
+                !is_muse(Some(&crew.assignment.provider))
+                    || crew.account() != hold.account.as_deref()
+            })
+        });
+        if hold.excluded_crews.is_empty() && hold.carried_crews.is_empty() {
+            return None;
+        }
+    }
+    Some((hold.on_machine(machine)?, at))
 }
 
 /// Drop crews covered by a newer below-100% host reading of the same provider

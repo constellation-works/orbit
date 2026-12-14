@@ -3,7 +3,9 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
-use orbit_types::workflow::{FinalRecoveryAfter, PROVIDER_FAILURE_HOLD_EVENT, ProviderFailureHold};
+use orbit_types::workflow::{
+    FinalRecoveryAfter, PROVIDER_FAILURE_HOLD_EVENT, ProviderFailureClass, ProviderFailureHold,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -12,6 +14,7 @@ use super::FINAL_RECOVERY_REQUEUED_EVENT;
 use super::base_check::BaseCheckCache;
 use super::plan::{Plan, RaisedDecision};
 use super::request::FinalRecoveryRequest;
+use crate::app::task::provider_hold::MuseSuccesses;
 use crate::app::task::{
     self, SYSTEM_ACTOR_LABEL, TaskPublicationPort, TaskRecordUpdateParams, TaskRecords,
 };
@@ -70,10 +73,19 @@ impl RecoveryWait {
                     .iter()
                     .rev()
                     .filter(|entry| entry.event == PROVIDER_FAILURE_HOLD_EVENT)
-                    .filter_map(|entry| ProviderFailureHold::from_text(entry.note.as_deref()?))
-                    .find(|hold| same_provider(hold.provider.as_deref(), Some(name)));
-                task_hold.is_some_and(|hold| hold.stands_at(now))
-                    || reads.provider_outage(name, now)?
+                    .filter_map(|entry| {
+                        Some((
+                            ProviderFailureHold::from_text(entry.note.as_deref()?)?,
+                            entry.at,
+                        ))
+                    })
+                    .find(|(hold, _)| same_provider(hold.provider.as_deref(), Some(name)))
+                    .filter(|(hold, _)| hold.stands_at(now));
+                reads.provider_wait_stands(
+                    name,
+                    task_hold.as_ref().map(|(hold, at)| (hold, *at)),
+                    now,
+                )?
             }
         })
     }
@@ -86,7 +98,12 @@ pub(crate) trait RecoveryWaitRead {
 
     fn base_green_since(&self, branch: &str, since: DateTime<Utc>) -> bool;
 
-    fn provider_outage(&self, name: &str, now: DateTime<Utc>) -> Result<bool, OrbitError>;
+    fn provider_wait_stands(
+        &self,
+        name: &str,
+        task_hold: Option<(&ProviderFailureHold, DateTime<Utc>)>,
+        now: DateTime<Utc>,
+    ) -> Result<bool, OrbitError>;
 }
 
 impl RecoveryWaitRead for Run {
@@ -105,10 +122,28 @@ impl RecoveryWaitRead for Run {
         self.recovery_base_cache().green_since(branch, since)
     }
 
-    fn provider_outage(&self, name: &str, now: DateTime<Utc>) -> Result<bool, OrbitError> {
-        Ok(self
-            .stored()
-            .provider_crew_outages(now)?
+    fn provider_wait_stands(
+        &self,
+        name: &str,
+        task_hold: Option<(&ProviderFailureHold, DateTime<Utc>)>,
+        now: DateTime<Utc>,
+    ) -> Result<bool, OrbitError> {
+        let muse = same_provider(Some(name), Some("muse"));
+        if task_hold
+            .is_some_and(|(hold, _)| !muse || hold.class != ProviderFailureClass::Unavailable)
+        {
+            return Ok(true);
+        }
+        let rt = self.stored();
+        let mut outages = rt.provider_crew_outages(now)?;
+        if muse {
+            let successes = MuseSuccesses::read(rt, &outages, task_hold, now);
+            if task_hold.is_some_and(|(hold, at)| !successes.releases_hold(rt, hold, at)) {
+                return Ok(true);
+            }
+            successes.retain_outages(rt.base(), &mut outages);
+        }
+        Ok(outages
             .iter()
             .any(|outage| same_provider(outage.provider.as_deref(), Some(name)))
             || task::provider_limit_gate(self.host(), now).holds_provider(name))

@@ -5,7 +5,10 @@
 //! collected once here, so a new terminal shape is added to one value rather
 //! than to each decision's boolean chain.
 
-use orbit_agent::{DeclaredResponseFailure, ParsedStdout, muse_terminal_failure_diagnostic};
+use orbit_agent::{
+    DeclaredResponseFailure, ParsedStdout, muse_call_chain_server_exhausted,
+    muse_terminal_failure_diagnostic,
+};
 use orbit_common::security::redaction::PatternRedactor;
 use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
 use serde_json::Value;
@@ -36,6 +39,10 @@ pub(super) struct ProviderTerminal {
     pub(super) structured_output_exhaustion: Option<String>,
     /// [ORB-16597] A non-completed Muse terminal's own failure reason.
     pub(super) muse_failure: Option<String>,
+    /// [F2026-12-346] A Muse terminal that says its call chain exhausted the
+    /// wall-clock ceiling on server failures: the provider's server was down
+    /// for the whole run, so the failure is provider-unavailable.
+    pub(super) muse_call_chain_exhausted: bool,
     /// [ORB-24697] A provider `result` terminal's error subtype/reason, for
     /// naming a non-zero exit before its stderr tail.
     pub(super) result_terminal_error: Option<String>,
@@ -59,6 +66,7 @@ impl ProviderTerminal {
                 .flatten()
                 .map(|diagnostic| bounded_diagnostic(&diagnostic, redaction)),
             muse_failure: muse_terminal_failure_diagnostic(provider_enum, bytes),
+            muse_call_chain_exhausted: muse_call_chain_server_exhausted(provider_enum, bytes),
             result_terminal_error: frames::provider_result_terminal_error(provider, bytes),
         }
     }
