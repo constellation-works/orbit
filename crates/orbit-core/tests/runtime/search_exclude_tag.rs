@@ -27,6 +27,10 @@ const FRICTION_TAGS: [&[&str]; 7] = [
     &["Équipe"],
 ];
 
+/// Friction tags with a word-final capital sigma. `str::to_lowercase` writes
+/// it `ς` at a word end, while per-character folding writes `σ` everywhere.
+const GREEK_FRICTION_TAGS: [&[&str]; 4] = [&[], &["AΣ"], &["ΟΔΟΣ"], &["AΣ:x"]];
+
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_string()).collect()
 }
@@ -289,7 +293,7 @@ fn seed_frictions(runtime: &Run, tag_sets: &[&[&str]]) {
     std::fs::create_dir_all(&frictions).unwrap();
     std::fs::write(
         frictions.join("tags.yaml"),
-        "\"Équipe\": Team friction\n\"É:x\": Accented namespace\n\"É:y\": Accented namespace\n",
+        "\"Équipe\": Team friction\n\"É:x\": Accented namespace\n\"É:y\": Accented namespace\n\"AΣ\": Greek friction\n\"ΟΔΟΣ\": Greek friction\n\"AΣ:x\": Greek namespace\n",
     )
     .unwrap();
     let store = FrictionStore::open(
@@ -452,4 +456,67 @@ fn tag_filter_folds_non_ascii_case_on_local_and_shared_friction() {
             );
         }
     }
+}
+
+#[test]
+fn exclude_tag_folds_final_sigma_on_local_and_shared_friction() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime(&root);
+    seed_frictions(&runtime, &GREEK_FRICTION_TAGS);
+    // 0 untagged, 1 stored `AΣ`, 2 stored `ΟΔΟΣ`, 3 stored `AΣ:x`.
+    let cases: &[(&[&str], &[usize])] = &[
+        (&[], &[0, 1, 2, 3]),
+        (&["AΣ"], &[0, 2, 3]),
+        (&["aς"], &[0, 2, 3]),
+        (&["ΟΔΟΣ"], &[0, 1, 3]),
+        (&["AΣ:*"], &[0, 1, 2]),
+        (&["aσ:*"], &[0, 1, 2]),
+    ];
+    for (exclude, kept) in cases {
+        let expected = titles(kept);
+        assert_eq!(
+            search(&runtime, GlobalSearchKind::Friction, &[], exclude).unwrap(),
+            expected,
+            "local search, exclude {exclude:?}"
+        );
+        let mut shared = shared_friction(&root, 0, 50, exclude);
+        shared.sort();
+        assert_eq!(shared, expected, "shared search, exclude {exclude:?}");
+    }
+    assert!(
+        search(&runtime, GlobalSearchKind::Friction, &["AΣ:x"], &["AΣ:*"]).is_err(),
+        "a `tag` the namespace drops is refused for frictions too"
+    );
+}
+
+/// Task tags are stored lowercased by `str::to_lowercase`: `ΟΔΟΣ` is kept as
+/// `οδος` and `AΣ` as `aς`. An exclusion spelled with capitals must still
+/// find them, and so must a namespace whose `*` follows the sigma.
+#[test]
+fn exclude_tag_folds_final_sigma_on_task_search() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime(&root);
+    // 0 untagged, 1 `AΣ:x`, 2 `ΟΔΟΣ`, 3 `AΣ`.
+    add_tasks(&runtime, &[&[], &["AΣ:x"], &["ΟΔΟΣ"], &["AΣ"]]);
+    let task = GlobalSearchKind::Task;
+    let cases: &[(&[&str], &[usize])] = &[
+        (&["AΣ:*"], &[0, 2, 3]),
+        (&["aς:*"], &[0, 2, 3]),
+        (&["ΟΔΟΣ"], &[0, 1, 3]),
+        (&["AΣ"], &[0, 1, 2]),
+        (&["aς"], &[0, 1, 2]),
+    ];
+    for (exclude, kept) in cases {
+        assert_eq!(
+            search(&runtime, task, &[], exclude).unwrap(),
+            titles(kept),
+            "exclude {exclude:?}"
+        );
+    }
+    let error = search(&runtime, task, &["AΣ:x"], &["AΣ:*"]).unwrap_err();
+    assert!(
+        matches!(&error, OrbitError::InvalidInput(message)
+            if message.contains("`exclude_tag`")),
+        "a tag required and dropped by a sigma namespace is invalid input: {error}"
+    );
 }
