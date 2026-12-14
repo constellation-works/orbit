@@ -47,9 +47,142 @@ def command_evidence(command, tests=(), rows=(), cases=()):
 
 
 class SecurityReadinessRegression(unittest.TestCase):
-    def test_deduplicated_findings_preserve_provenance_and_blockers(self):
+    TAG_REV = "1" * 40
+    COMMIT_1 = "2" * 40
+    COMMIT_2 = "3" * 40
+    COMMIT_3 = REVISION
+    COMMIT_4 = "c" * 40
+    BOUNDARIES = (
+        "role-and-room-authorization",
+        "secret-handling-in-shipped-procedures",
+        "update-provenance",
+        "command-rendering",
+        "generated-context-trust",
+    )
+
+    def run_adapter(self, request):
         scratch = ROOT / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
+            input=json.dumps(request), text=True, capture_output=True, timeout=30,
+            cwd=scratch)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout), result.stdout, result.stderr
+
+    def security_request(
+        self,
+        *,
+        head=None,
+        latest_tag="v0.1.0",
+        latest_tag_revision=None,
+        survey_commits=None,
+        security_baseline=None,
+        findings=None,
+        spawned=None,
+        referenced=None,
+        outcome=None,
+        coverage=None,
+        boundaries=None,
+        prior_misses=None,
+        extra_artifacts=None,
+    ):
+        head = head or self.COMMIT_3
+        if latest_tag is not None and latest_tag_revision is None:
+            latest_tag_revision = self.TAG_REV
+        if survey_commits is None:
+            survey_commits = [self.COMMIT_1, self.COMMIT_2, head] if latest_tag else []
+        findings = [] if findings is None else findings
+        spawned = [] if spawned is None else spawned
+        referenced = [] if referenced is None else referenced
+        if outcome is None:
+            outcome = "findings_filed" if (findings or spawned) else "clean"
+        if coverage is None:
+            if latest_tag is not None:
+                coverage = {
+                    "mode": "continuous",
+                    "baseline": {
+                        "kind": "release_tag",
+                        "ref": latest_tag,
+                        "revision": latest_tag_revision,
+                        "task_id": None,
+                    },
+                    "head": head,
+                    "commits": list(survey_commits),
+                    "segments": [
+                        {
+                            "base": latest_tag_revision,
+                            "head": head,
+                            "commits": list(survey_commits),
+                            "kind": "fresh_review",
+                            "review_task_id": "current-review",
+                            "decision": "findings_filed" if (findings or spawned) else "clean",
+                            "affected_boundaries": ["authority", "secret_handling"],
+                            "evidence": ["proof.json"],
+                            "unresolved_gaps": [],
+                        }
+                    ] if survey_commits else [],
+                }
+            else:
+                coverage = {
+                    "mode": "full",
+                    "baseline": {"kind": "missing", "ref": None, "revision": None, "task_id": None},
+                    "head": head,
+                    "commits": [],
+                }
+        if boundaries is None:
+            boundaries = [
+                {
+                    "id": name,
+                    "applicable": True,
+                    "status": "verified",
+                    "evidence": ["proof.json"],
+                    "gap": None,
+                    "follow_up_owner": None,
+                    "finding_task_ids": [],
+                }
+                for name in self.BOUNDARIES
+            ]
+        evidence_doc = {
+            "schema_version": 1,
+            "source_revision": head,
+            "outcome": outcome,
+            "coverage": coverage,
+            "scope": [
+                {"area": area, "summary": "Reviewed with evidence", "evidence": ["proof.json"]}
+                for area in ("application-code", "dependencies", "secret-handling", "configuration")
+            ],
+            "boundaries": boundaries,
+            "prior_misses": [] if prior_misses is None else prior_misses,
+            "findings": findings,
+        }
+        artifacts = {
+            "proof.json": {"json": {}},
+            "security-review-evidence.json": {"json": evidence_doc},
+        }
+        if extra_artifacts:
+            artifacts.update(extra_artifacts)
+        trusted = {
+            "source_revision": head,
+            "task_id": "current-review",
+            "release_survey": {
+                "latest_tag": latest_tag,
+                "latest_tag_revision": latest_tag_revision,
+                "head": head,
+                "commits": list(survey_commits),
+                "breaking": False,
+            },
+            "security_baseline": security_baseline,
+        }
+        return {
+            "contract": "release-readiness/v1",
+            "form": "security-review",
+            "trusted": trusted,
+            "tasks": {"spawned": spawned, "referenced": referenced},
+            "evidence": {"artifacts": artifacts},
+        }
+
+    def test_deduplicated_findings_preserve_provenance_and_blockers(self):
         existing = {
             "id": "existing-finding", "status": "done", "priority": "high",
             "relations": [{"type": "spawned_from", "target": "earlier-review"}],
@@ -95,31 +228,584 @@ class SecurityReadinessRegression(unittest.TestCase):
                                   "blocked", "unresolved-findings"))
         for name, findings, spawned, referenced, status, code in cases:
             with self.subTest(name=name):
-                request = {
-                    "contract": "release-readiness/v1", "form": "security-review",
-                    "trusted": {"source_revision": REVISION, "task_id": "current-review"},
-                    "tasks": {"spawned": spawned, "referenced": referenced},
-                    "evidence": {"artifacts": {
-                        "proof.json": {"json": {}},
-                        "security-review-evidence.json": {"json": {
-                            "source_revision": REVISION,
-                            "scope": [{"area": area, "summary": "Reviewed with evidence",
-                                       "evidence": ["proof.json"]}
-                                      for area in ("application-code", "dependencies",
-                                                   "secret-handling", "configuration")],
-                            "findings": findings,
-                        }},
-                    }},
-                }
-                result = subprocess.run(
-                    [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
-                    input=json.dumps(request), text=True, capture_output=True, timeout=30,
-                    cwd=scratch)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                verdict = json.loads(result.stdout)
+                request = self.security_request(
+                    findings=findings, spawned=spawned, referenced=referenced)
+                verdict, _, _ = self.run_adapter(request)
                 self.assertEqual(verdict["status"], status, verdict)
                 self.assertEqual(verdict["reasons"][0]["code"] if verdict["reasons"] else None,
                                  code, verdict)
+
+    def test_continuous_coverage_and_full_review_passing_cases(self):
+        # 1. Multi-segment continuous coverage: prior ORB-37207 scoped delivery review
+        #    (automation-coverage.json) + fresh review covering manual landing and security fix.
+        prior_scoped_task = {
+            "id": "ORB-101", "status": "done", "priority": "high",
+            "tags": ["security-review", "no-diff-expected"],
+            "relations": [],
+        }
+        prior_coverage_artifact = {
+            "json": {
+                "security": {
+                    "base": {"commit": self.TAG_REV, "tree": "a" * 40},
+                    "head": {"commit": self.COMMIT_1, "tree": "e" * 40},
+                    "affected_boundaries": ["authority"],
+                    "decision": "clean",
+                    "unresolved_gaps": [],
+                    "commit_coverage": [
+                        {"commit": self.COMMIT_1, "delivery": "pr:owner/orbit#1",
+                         "risk": "trust_boundary", "boundaries": ["authority"]},
+                    ],
+                }
+            }
+        }
+        multi_segment = self.security_request(
+            referenced=[prior_scoped_task],
+            extra_artifacts={"seg1-automation-coverage.json": prior_coverage_artifact},
+            coverage={
+                "mode": "continuous",
+                "baseline": {
+                    "kind": "release_tag", "ref": "v0.1.0",
+                    "revision": self.TAG_REV, "task_id": None,
+                },
+                "head": self.COMMIT_3,
+                "commits": [self.COMMIT_1, self.COMMIT_2, self.COMMIT_3],
+                "segments": [
+                    {
+                        "base": self.TAG_REV, "head": self.COMMIT_1,
+                        "commits": [self.COMMIT_1], "kind": "scoped_review",
+                        "review_task_id": "ORB-101", "decision": "clean",
+                        "affected_boundaries": ["authority"],
+                        "evidence": ["seg1-automation-coverage.json"],
+                        "unresolved_gaps": [],
+                    },
+                    {
+                        "base": self.COMMIT_1, "head": self.COMMIT_3,
+                        "commits": [self.COMMIT_2, self.COMMIT_3], "kind": "fresh_review",
+                        "review_task_id": "current-review", "decision": "clean",
+                        "affected_boundaries": ["secret_handling", "command_execution"],
+                        "evidence": ["proof.json"],
+                        "unresolved_gaps": [],
+                    },
+                ],
+            },
+        )
+        verdict, _, _ = self.run_adapter(multi_segment)
+        self.assertEqual(verdict["status"], "passed", verdict)
+
+        # 2. Continuous coverage from a related prior accepted_review baseline
+        #    covering only the newly landed commits since that baseline.
+        accepted_baseline = {
+            "kind": "accepted_review", "revision": self.COMMIT_2,
+            "task_id": "ORB-200", "related": True, "commits": [self.COMMIT_3],
+        }
+        from_accepted = self.security_request(
+            security_baseline=accepted_baseline,
+            coverage={
+                "mode": "continuous",
+                "baseline": {
+                    "kind": "accepted_review", "ref": None,
+                    "revision": self.COMMIT_2, "task_id": "ORB-200",
+                },
+                "head": self.COMMIT_3,
+                "commits": [self.COMMIT_3],
+                "segments": [{
+                    "base": self.COMMIT_2, "head": self.COMMIT_3,
+                    "commits": [self.COMMIT_3], "kind": "fresh_review",
+                    "review_task_id": "current-review", "decision": "clean",
+                    "affected_boundaries": ["installers"],
+                    "evidence": ["proof.json"], "unresolved_gaps": [],
+                }],
+            },
+        )
+        self.assertEqual(self.run_adapter(from_accepted)[0]["status"], "passed")
+
+        # 3. Revalidation of an already-accepted security review at the same pinned head
+        #    (when accepted_history now points to this task itself).
+        prior_accepted_task = {
+            "id": "ORB-200", "status": "done", "priority": "medium",
+            "tags": ["security-review"], "relations": [],
+        }
+        self_revalidated = copy.deepcopy(from_accepted)
+        self_revalidated["trusted"]["security_baseline"] = {
+            "kind": "accepted_review", "revision": self.COMMIT_3,
+            "task_id": "current-review", "related": True, "commits": [],
+        }
+        self_revalidated["tasks"]["referenced"] = [prior_accepted_task]
+        self.assertEqual(self.run_adapter(self_revalidated)[0]["status"], "passed")
+
+        # 4. Unchanged candidate (head == release tag revision, 0 commits).
+        unchanged = self.security_request(
+            head=self.TAG_REV, latest_tag="v0.1.0",
+            latest_tag_revision=self.TAG_REV, survey_commits=[])
+        self.assertEqual(self.run_adapter(unchanged)[0]["status"], "passed")
+
+        # 5. Full review clears when baseline is missing (no reachable v* tag).
+        full_missing = self.security_request(latest_tag=None, latest_tag_revision=None, survey_commits=[])
+        self.assertEqual(self.run_adapter(full_missing)[0]["status"], "passed")
+
+        # 6. Full review clears when prior accepted baseline is unrelated (rebased/diverged).
+        full_unrelated = self.security_request(
+            security_baseline={
+                "kind": "accepted_review", "revision": "9" * 40,
+                "task_id": "ORB-150", "related": False, "commits": [],
+            },
+            coverage={
+                "mode": "full",
+                "baseline": {"kind": "unrelated", "ref": None, "revision": "9" * 40, "task_id": "ORB-150"},
+                "head": self.COMMIT_3,
+                "commits": [self.COMMIT_1, self.COMMIT_2, self.COMMIT_3],
+            },
+        )
+        self.assertEqual(self.run_adapter(full_unrelated)[0]["status"], "passed")
+
+        # 7. Non-applicable boundary with concrete evidence + verified prior misses.
+        custom_boundaries = [
+            {
+                "id": name,
+                "applicable": name != "update-provenance",
+                "status": "not_applicable" if name == "update-provenance" else "verified",
+                "evidence": ["proof.json"],
+                "gap": None, "follow_up_owner": None, "finding_task_ids": [],
+            }
+            for name in self.BOUNDARIES
+        ]
+        with_misses = self.security_request(
+            boundaries=custom_boundaries,
+            prior_misses=[{
+                "miss_ref": "ORB-33705",
+                "checklist_updated": True,
+                "checklist_evidence": "security-review.yaml boundary item 1",
+                "guard_status": "verified",
+                "guard_evidence": "cargo test role_authz_guard",
+                "follow_up_owner": None,
+            }],
+        )
+        self.assertEqual(self.run_adapter(with_misses)[0]["status"], "passed")
+
+    def test_coverage_gaps_stale_heads_and_invalid_baselines_prevent_clearance(self):
+        prior_scoped_task = {
+            "id": "ORB-101", "status": "done", "priority": "high",
+            "tags": ["security-review"], "relations": [],
+        }
+        valid_prior_proof = {
+            "json": {
+                "security": {
+                    "base": {"commit": self.TAG_REV, "tree": "a" * 40},
+                    "head": {"commit": self.COMMIT_1, "tree": "e" * 40},
+                    "decision": "clean", "unresolved_gaps": [],
+                    "commit_coverage": [{"commit": self.COMMIT_1}],
+                }
+            }
+        }
+
+        def mutate(fn, **kwargs):
+            req = self.security_request(**kwargs)
+            fn(req)
+            return req
+
+        cases = {
+            "missing-trusted-survey": (
+                mutate(lambda r: r["trusted"].pop("release_survey")),
+                "trusted-survey-missing",
+            ),
+            "missing-coverage": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"].pop("coverage")),
+                "coverage-missing",
+            ),
+            "continuous-missing-baseline": (
+                self.security_request(
+                    latest_tag=None, latest_tag_revision=None, survey_commits=[],
+                    coverage={
+                        "mode": "continuous",
+                        "baseline": {"kind": "missing", "ref": None, "revision": None, "task_id": None},
+                        "head": self.COMMIT_3, "commits": [], "segments": [],
+                    },
+                ),
+                "baseline-missing",
+            ),
+            "continuous-release-tag-when-none-exists": (
+                self.security_request(
+                    latest_tag=None, latest_tag_revision=None, survey_commits=[],
+                    coverage={
+                        "mode": "continuous",
+                        "baseline": {"kind": "release_tag", "ref": "v0.1.0", "revision": self.TAG_REV, "task_id": None},
+                        "head": self.COMMIT_3, "commits": [], "segments": [],
+                    },
+                ),
+                "baseline-missing",
+            ),
+            "continuous-unrelated-baseline": (
+                self.security_request(
+                    coverage={
+                        "mode": "continuous",
+                        "baseline": {"kind": "unrelated", "ref": None, "revision": "9" * 40, "task_id": None},
+                        "head": self.COMMIT_3, "commits": [self.COMMIT_1, self.COMMIT_2, self.COMMIT_3], "segments": [],
+                    },
+                ),
+                "baseline-unrelated",
+            ),
+            "continuous-rebased-accepted-baseline": (
+                self.security_request(
+                    security_baseline={
+                        "kind": "accepted_review", "revision": "9" * 40,
+                        "task_id": "ORB-150", "related": False, "commits": [],
+                    },
+                    coverage={
+                        "mode": "continuous",
+                        "baseline": {"kind": "accepted_review", "ref": None, "revision": "9" * 40, "task_id": "ORB-150"},
+                        "head": self.COMMIT_3, "commits": [self.COMMIT_3],
+                        "segments": [{
+                            "base": "9" * 40, "head": self.COMMIT_3, "commits": [self.COMMIT_3],
+                            "kind": "fresh_review", "review_task_id": "current-review",
+                            "decision": "clean", "affected_boundaries": ["authority"],
+                            "evidence": ["proof.json"], "unresolved_gaps": [],
+                        }],
+                    },
+                ),
+                "baseline-unrelated",
+            ),
+            "continuous-wrong-tag-revision": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"][
+                    "coverage"]["baseline"].__setitem__("revision", "8" * 40)),
+                "baseline-unrelated",
+            ),
+            "missing-manual-landing-commit": (
+                mutate(lambda r: (
+                    r["evidence"]["artifacts"]["security-review-evidence.json"]["json"]["coverage"]["segments"][0]
+                    .__setitem__("commits", [self.COMMIT_1, self.COMMIT_3]),
+                    r["evidence"]["artifacts"]["security-review-evidence.json"]["json"]["coverage"]
+                    .__setitem__("commits", [self.COMMIT_1, self.COMMIT_3]),
+                )),
+                "coverage-incomplete",
+            ),
+            "broken-segment-chain": (
+                self.security_request(
+                    referenced=[prior_scoped_task],
+                    extra_artifacts={"seg1.json": valid_prior_proof},
+                    coverage={
+                        "mode": "continuous",
+                        "baseline": {"kind": "release_tag", "ref": "v0.1.0", "revision": self.TAG_REV, "task_id": None},
+                        "head": self.COMMIT_3, "commits": [self.COMMIT_1, self.COMMIT_2, self.COMMIT_3],
+                        "segments": [
+                            {
+                                "base": self.TAG_REV, "head": self.COMMIT_1, "commits": [self.COMMIT_1],
+                                "kind": "scoped_review", "review_task_id": "ORB-101",
+                                "decision": "clean", "affected_boundaries": ["authority"],
+                                "evidence": ["seg1.json"], "unresolved_gaps": [],
+                            },
+                            {
+                                # Chain skips COMMIT_1 and starts at COMMIT_2 instead.
+                                "base": self.COMMIT_2, "head": self.COMMIT_3,
+                                "commits": [self.COMMIT_2, self.COMMIT_3],
+                                "kind": "fresh_review", "review_task_id": "current-review",
+                                "decision": "clean", "affected_boundaries": ["authority"],
+                                "evidence": ["proof.json"], "unresolved_gaps": [],
+                            },
+                        ],
+                    },
+                ),
+                "coverage-incomplete",
+            ),
+            "old-head-source-revision": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"]
+                       .__setitem__("source_revision", self.COMMIT_2)),
+                "evidence-stale",
+            ),
+            "old-head-coverage-head": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"][
+                    "coverage"].__setitem__("head", self.COMMIT_2)),
+                "evidence-stale",
+            ),
+            "old-head-segment-end": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"][
+                    "coverage"]["segments"][0].__setitem__("head", self.COMMIT_2)),
+                "evidence-stale",
+            ),
+            "prior-segment-not-done": (
+                self.security_request(
+                    referenced=[{**prior_scoped_task, "status": "in-progress"}],
+                    extra_artifacts={"seg1.json": valid_prior_proof},
+                    coverage={
+                        "mode": "continuous",
+                        "baseline": {"kind": "release_tag", "ref": "v0.1.0", "revision": self.TAG_REV, "task_id": None},
+                        "head": self.COMMIT_3, "commits": [self.COMMIT_1, self.COMMIT_2, self.COMMIT_3],
+                        "segments": [
+                            {
+                                "base": self.TAG_REV, "head": self.COMMIT_1, "commits": [self.COMMIT_1],
+                                "kind": "scoped_review", "review_task_id": "ORB-101",
+                                "decision": "clean", "affected_boundaries": ["authority"],
+                                "evidence": ["seg1.json"], "unresolved_gaps": [],
+                            },
+                            {
+                                "base": self.COMMIT_1, "head": self.COMMIT_3,
+                                "commits": [self.COMMIT_2, self.COMMIT_3],
+                                "kind": "fresh_review", "review_task_id": "current-review",
+                                "decision": "clean", "affected_boundaries": ["authority"],
+                                "evidence": ["proof.json"], "unresolved_gaps": [],
+                            },
+                        ],
+                    },
+                ),
+                "coverage-unverified",
+            ),
+            "prior-segment-without-security-tag": (
+                self.security_request(
+                    referenced=[{**prior_scoped_task, "tags": ["docs"]}],
+                    extra_artifacts={"seg1.json": valid_prior_proof},
+                    coverage={
+                        "mode": "continuous",
+                        "baseline": {"kind": "release_tag", "ref": "v0.1.0", "revision": self.TAG_REV, "task_id": None},
+                        "head": self.COMMIT_3, "commits": [self.COMMIT_1, self.COMMIT_2, self.COMMIT_3],
+                        "segments": [
+                            {
+                                "base": self.TAG_REV, "head": self.COMMIT_1, "commits": [self.COMMIT_1],
+                                "kind": "scoped_review", "review_task_id": "ORB-101",
+                                "decision": "clean", "affected_boundaries": ["authority"],
+                                "evidence": ["seg1.json"], "unresolved_gaps": [],
+                            },
+                            {
+                                "base": self.COMMIT_1, "head": self.COMMIT_3,
+                                "commits": [self.COMMIT_2, self.COMMIT_3],
+                                "kind": "fresh_review", "review_task_id": "current-review",
+                                "decision": "clean", "affected_boundaries": ["authority"],
+                                "evidence": ["proof.json"], "unresolved_gaps": [],
+                            },
+                        ],
+                    },
+                ),
+                "coverage-unverified",
+            ),
+            "prior-segment-spoofed-head-artifact": (
+                self.security_request(
+                    referenced=[prior_scoped_task],
+                    # Proof artifact only covers COMMIT_1, not COMMIT_3.
+                    extra_artifacts={"seg1.json": valid_prior_proof},
+                    coverage={
+                        "mode": "continuous",
+                        "baseline": {"kind": "release_tag", "ref": "v0.1.0", "revision": self.TAG_REV, "task_id": None},
+                        "head": self.COMMIT_3, "commits": [self.COMMIT_1, self.COMMIT_2, self.COMMIT_3],
+                        "segments": [{
+                            "base": self.TAG_REV, "head": self.COMMIT_3,
+                            "commits": [self.COMMIT_1, self.COMMIT_2, self.COMMIT_3],
+                            "kind": "scoped_review", "review_task_id": "ORB-101",
+                            "decision": "clean", "affected_boundaries": ["authority"],
+                            "evidence": ["seg1.json"], "unresolved_gaps": [],
+                        }],
+                    },
+                ),
+                "coverage-unverified",
+            ),
+            "segment-non-certifying-decision": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"][
+                    "coverage"]["segments"][0].__setitem__("decision", "skipped")),
+                "coverage-incomplete",
+            ),
+            "segment-unresolved-gap": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"][
+                    "coverage"]["segments"][0].__setitem__(
+                        "unresolved_gaps", [{"boundary": "authority", "description": "unverified"}])),
+                "coverage-gap",
+            ),
+            "full-review-omits-security-fix": (
+                self.security_request(
+                    coverage={
+                        "mode": "full",
+                        "baseline": {"kind": "release_tag", "ref": "v0.1.0", "revision": self.TAG_REV, "task_id": None},
+                        "head": self.COMMIT_3,
+                        "commits": [self.COMMIT_1, self.COMMIT_2],
+                    },
+                ),
+                "coverage-incomplete",
+            ),
+            "outcome-incomplete": (self.security_request(outcome="incomplete"), "outcome-incomplete"),
+            "outcome-clean-with-finding": (
+                self.security_request(
+                    outcome="clean",
+                    findings=[{"task_id": "ORB-55", "severity": "low"}],
+                    spawned=[{"id": "ORB-55", "status": "done", "priority": "low",
+                              "relations": [{"type": "spawned_from", "target": "current-review"}]}],
+                ),
+                "outcome-inconsistent",
+            ),
+            "outcome-findings-filed-with-zero-findings": (
+                self.security_request(outcome="findings_filed"),
+                "outcome-inconsistent",
+            ),
+            "boundary-missing": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"][
+                    "boundaries"].pop()),
+                "boundary-missing",
+            ),
+            "boundary-gap": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"][
+                    "boundaries"][0].update(status="gap", gap="missing check")),
+                "boundary-gap",
+            ),
+            "boundary-not-applicable-without-evidence": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"][
+                    "boundaries"][0].update(applicable=False, status="not_applicable", evidence=[])),
+                "evidence-missing",
+            ),
+            "boundary-finding-omitted-from-findings": (
+                mutate(lambda r: r["evidence"]["artifacts"]["security-review-evidence.json"]["json"][
+                    "boundaries"][0].update(status="finding", finding_task_ids=["ORB-777"])),
+                "finding-omitted",
+            ),
+            "prior-miss-no-checklist-update": (
+                self.security_request(prior_misses=[{
+                    "miss_ref": "ORB-33705", "checklist_updated": False,
+                    "checklist_evidence": "none", "guard_status": "verified",
+                    "guard_evidence": "test_guard", "follow_up_owner": "captain",
+                }]),
+                "prior-miss-unverified",
+            ),
+            "prior-miss-regressed-guard": (
+                self.security_request(prior_misses=[{
+                    "miss_ref": "ORB-33706", "checklist_updated": True,
+                    "checklist_evidence": "checklist item 2", "guard_status": "regressed",
+                    "guard_evidence": "removed", "follow_up_owner": "captain",
+                }]),
+                "prior-miss-unverified",
+            ),
+        }
+        for name, (request, code) in cases.items():
+            with self.subTest(name=name):
+                verdict, _, _ = self.run_adapter(request)
+                self.assertEqual(verdict["status"], "unavailable", verdict)
+                self.assertEqual(verdict["reasons"][0]["code"], code, verdict)
+
+        # Multiple simultaneous gaps are all reported in reasons.
+        multi_gap = self.security_request(
+            prior_misses=[{
+                "miss_ref": "ORB-33705", "checklist_updated": True,
+                "checklist_evidence": "item", "guard_status": "missing",
+                "guard_evidence": "", "follow_up_owner": "captain",
+            }],
+        )
+        doc = multi_gap["evidence"]["artifacts"]["security-review-evidence.json"]["json"]
+        doc["coverage"]["segments"][0]["commits"] = [self.COMMIT_1, self.COMMIT_2]
+        doc["coverage"]["commits"] = [self.COMMIT_1, self.COMMIT_2]
+        doc["boundaries"][0].update(status="gap", gap="private gap text")
+        verdict, _, _ = self.run_adapter(multi_gap)
+        self.assertEqual(verdict["status"], "unavailable", verdict)
+        codes = {reason["code"] for reason in verdict["reasons"]}
+        self.assertTrue({"coverage-incomplete", "boundary-gap", "prior-miss-unverified"}.issubset(codes), verdict)
+
+    def test_candidate_advance_invalidates_prior_verdict(self):
+        # Prior verdict passes at COMMIT_3 (covering COMMIT_1..COMMIT_3 since v0.1.0).
+        initial = self.security_request(head=self.COMMIT_3)
+        verdict, _, _ = self.run_adapter(initial)
+        self.assertEqual(verdict["status"], "passed", verdict)
+
+        # Candidate advances to COMMIT_4 (e.g. a manual landing or security fix):
+        # replaying the prior verdict's evidence against the new pinned head fails immediately.
+        advanced = copy.deepcopy(initial)
+        advanced["trusted"]["source_revision"] = self.COMMIT_4
+        advanced["trusted"]["release_survey"]["head"] = self.COMMIT_4
+        advanced["trusted"]["release_survey"]["commits"] = [
+            self.COMMIT_1, self.COMMIT_2, self.COMMIT_3, self.COMMIT_4,
+        ]
+        verdict, _, _ = self.run_adapter(advanced)
+        self.assertEqual(verdict["status"], "unavailable", verdict)
+        codes = [reason["code"] for reason in verdict["reasons"]]
+        self.assertIn("evidence-stale", codes, verdict)
+        self.assertIn("coverage-incomplete", codes, verdict)
+        self.assertTrue(any(self.COMMIT_4[:12] in reason["detail"] for reason in verdict["reasons"]), verdict)
+
+        # A fresh review pinned to COMMIT_4 that covers the delta from the accepted
+        # baseline COMMIT_3 clears the new candidate.
+        fresh = self.security_request(
+            head=self.COMMIT_4,
+            survey_commits=[self.COMMIT_1, self.COMMIT_2, self.COMMIT_3, self.COMMIT_4],
+            security_baseline={
+                "kind": "accepted_review", "revision": self.COMMIT_3,
+                "task_id": "prior-review", "related": True, "commits": [self.COMMIT_4],
+            },
+            coverage={
+                "mode": "continuous",
+                "baseline": {
+                    "kind": "accepted_review", "ref": None,
+                    "revision": self.COMMIT_3, "task_id": "prior-review",
+                },
+                "head": self.COMMIT_4,
+                "commits": [self.COMMIT_4],
+                "segments": [{
+                    "base": self.COMMIT_3, "head": self.COMMIT_4,
+                    "commits": [self.COMMIT_4], "kind": "fresh_review",
+                    "review_task_id": "current-review", "decision": "clean",
+                    "affected_boundaries": ["authority"],
+                    "evidence": ["proof.json"], "unresolved_gaps": [],
+                }],
+            },
+        )
+        self.assertEqual(self.run_adapter(fresh)[0]["status"], "passed")
+
+    def test_public_output_excludes_private_advisory_details(self):
+        sentinels = (
+            "PRIVATE-ADVISORY-TEXT-901",
+            "EXPLOIT-REPRODUCER-902",
+            "SECRET-GAP-PROSE-903",
+            "UNDISCLOSED-CVE-904",
+            "PRIVATE-TASK-TITLE-905",
+            "PRIVATE-TASK-BODY-906",
+            "PRIVATE-SCOPE-NOTE-907",
+            "PRIVATE-MISS-DETAIL-908",
+        )
+        open_blocker = {
+            "id": "ORB-999",
+            "title": "PRIVATE-TASK-TITLE-905",
+            "description": "PRIVATE-TASK-BODY-906 EXPLOIT-REPRODUCER-902",
+            "status": "in-progress",
+            "priority": "critical",
+            "relations": [{"type": "spawned_from", "target": "current-review"}],
+        }
+        blocked_req = self.security_request(
+            findings=[{
+                "task_id": "ORB-999", "severity": "critical",
+                "summary": "PRIVATE-ADVISORY-TEXT-901", "advisory": "UNDISCLOSED-CVE-904",
+            }],
+            spawned=[open_blocker],
+            referenced=[open_blocker],
+        )
+        doc = blocked_req["evidence"]["artifacts"]["security-review-evidence.json"]["json"]
+        doc["scope"][0]["summary"] = "PRIVATE-SCOPE-NOTE-907"
+
+        gap_req = copy.deepcopy(blocked_req)
+        gap_doc = gap_req["evidence"]["artifacts"]["security-review-evidence.json"]["json"]
+        gap_doc["boundaries"][0].update(
+            status="gap", gap="SECRET-GAP-PROSE-903", follow_up_owner="PRIVATE-ADVISORY-TEXT-901")
+        gap_doc["coverage"]["segments"][0]["unresolved_gaps"] = [
+            {"boundary": "authority", "description": "EXPLOIT-REPRODUCER-902"}
+        ]
+        gap_doc["prior_misses"] = [{
+            "miss_ref": "ORB-33705",
+            "checklist_updated": False,
+            "checklist_evidence": "PRIVATE-MISS-DETAIL-908",
+            "guard_status": "regressed",
+            "guard_evidence": "UNDISCLOSED-CVE-904",
+            "follow_up_owner": "PRIVATE-ADVISORY-TEXT-901",
+        }]
+        gap_doc["scope"][1]["evidence"] = ["PRIVATE-ADVISORY-TEXT-901.json"]
+
+        malformed_req = self.security_request()
+        m_doc = malformed_req["evidence"]["artifacts"]["security-review-evidence.json"]["json"]
+        m_doc["source_revision"] = "PRIVATE-ADVISORY-TEXT-901"
+        m_doc["outcome"] = "EXPLOIT-REPRODUCER-902"
+        m_doc["findings"] = [{"task_id": "UNDISCLOSED-CVE-904 secret prose", "severity": "high"}]
+        m_doc["prior_misses"] = [{"miss_ref": "PRIVATE-MISS-DETAIL-908 secret prose"}]
+
+        for label, req, expected_status in (
+            ("blocked-open-finding", blocked_req, "blocked"),
+            ("unavailable-gaps", gap_req, "unavailable"),
+            ("unavailable-malformed", malformed_req, "unavailable"),
+        ):
+            with self.subTest(case=label):
+                verdict, stdout, stderr = self.run_adapter(req)
+                self.assertEqual(verdict["status"], expected_status, verdict)
+                self.assertTrue(verdict["reasons"], verdict)
+                for sentinel in sentinels:
+                    self.assertNotIn(sentinel, stdout, f"{label} leaked {sentinel} to stdout")
+                    self.assertNotIn(sentinel, stderr, f"{label} leaked {sentinel} to stderr")
 
 
 class NativeReadinessRegression(unittest.TestCase):

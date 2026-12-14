@@ -7,8 +7,8 @@ use orbit_types::task::{
     ArtifactManifestFileV2, ArtifactWriter, Task, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{
-    AUTO_TASK_EVIDENCE_SCHEMA_VERSION, AutoTaskCompletionContract, AutoTaskEvidenceBinding,
-    AutoTaskEvidenceCandidate, AutoTaskEvidenceRef, AutoTaskStepRecord,
+    AUTO_TASK_EVIDENCE_SCHEMA_VERSION, AutoTaskAcceptedHistory, AutoTaskCompletionContract,
+    AutoTaskEvidenceBinding, AutoTaskEvidenceCandidate, AutoTaskEvidenceRef, AutoTaskStepRecord,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -317,13 +317,14 @@ pub(super) fn trusted_task_facts(
     }))
 }
 
-/// Independently verified pinned release survey for a `release-prep`
-/// adapter: the latest reachable tag and no-merge range come from Git at the
-/// pinned revision, and the breaking classification from owner task records
-/// (a surveyed commit whose subject names a task the owner records with the
-/// `breaking-change` tag). Candidate evidence is never consulted, so a
-/// handoff and a canonical task that merely agree with each other cannot
-/// invent a tag, a range or a version. A Git failure holds the step.
+/// Independently verified pinned release survey for `release-prep` and
+/// `security-review` adapters: the latest reachable tag, its peeled commit
+/// SHA, and the no-merge range come from Git at the pinned revision, and the
+/// breaking classification from owner task records (a surveyed commit whose
+/// subject names a task the owner records with the `breaking-change` tag).
+/// Candidate evidence is never consulted, so a handoff and a canonical task
+/// that merely agree with each other cannot invent a tag, a range or a
+/// version. A Git failure holds the step.
 pub(super) fn trusted_release_survey(runtime: &Stored, pinned: &str) -> Result<Value, String> {
     let source = Source::new(
         &runtime.base().paths().repo_root,
@@ -347,10 +348,58 @@ pub(super) fn trusted_release_survey(runtime: &Stored, pinned: &str) -> Result<V
     });
     Ok(json!({
         "latest_tag": survey.latest_tag,
+        "latest_tag_revision": survey.latest_tag_revision,
         "head": pinned,
         "commits": survey.commits.iter().map(|commit| &commit.sha).collect::<Vec<_>>(),
         "breaking": breaking,
     }))
+}
+
+/// Independently verified prior security-review baseline for a
+/// `security-review` adapter: reads the owner's accepted-result history for
+/// the definition and checks Git ancestry and commits through `pinned`.
+/// Unreadable history fails closed; missing history returns `None`; an
+/// unrelated (diverged or rebased) baseline reports `related: false` so the
+/// adapter requires a full review.
+pub(super) fn trusted_security_baseline(
+    runtime: &Stored,
+    definition: &str,
+    pinned: &str,
+) -> Result<Option<Value>, String> {
+    let receipt = match super::history::accepted_history(runtime.base(), definition) {
+        AutoTaskAcceptedHistory::Latest(receipt) => receipt,
+        AutoTaskAcceptedHistory::Missing => return Ok(None),
+        AutoTaskAcceptedHistory::Unreadable(error) => {
+            return Err(format!(
+                "the accepted security baseline is unreadable: {error}"
+            ));
+        }
+    };
+    let source = Source::new(
+        &runtime.base().paths().repo_root,
+        runtime.base().environment().delivery_environment(),
+    );
+    let related = source
+        .is_ancestor(&receipt.revision, pinned)
+        .map_err(|error| format!("the prior security baseline ancestry is unavailable: {error}"))?;
+    let commits = if related {
+        source
+            .no_merge_commits_between(&receipt.revision, pinned)
+            .map_err(|error| {
+                format!(
+                    "the commit range since the prior security baseline is unavailable: {error}"
+                )
+            })?
+    } else {
+        Vec::new()
+    };
+    Ok(Some(json!({
+        "kind": "accepted_review",
+        "revision": receipt.revision,
+        "task_id": receipt.task_id,
+        "related": related,
+        "commits": commits,
+    })))
 }
 
 /// Task IDs a commit subject names, in `[ORB-123]` bracket form.

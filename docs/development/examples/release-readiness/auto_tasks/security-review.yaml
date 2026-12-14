@@ -89,28 +89,92 @@ completion:
   evidence_artifact: readiness-evidence.json
   max_age_minutes: 1440
   evidence_instructions: |
-    Attach `security-review-evidence.json` and every file it cites, list them in
-    the evidence manifest, and list each finding's task in `task_refs`:
+    Attach `security-review-evidence.json` and every artifact it cites (including
+    prior scoped `automation-coverage.json` proofs when chaining segments), list
+    them in the evidence manifest, and list every referenced finding and prior
+    review task in `task_refs`:
 
     ```json
     {
-      "source_revision": "<the source revision above>",
+      "schema_version": 1,
+      "source_revision": "<the pinned 40-char source revision above>",
+      "outcome": "clean | findings_filed | incomplete",
+      "coverage": {
+        "mode": "continuous | full",
+        "baseline": {
+          "kind": "release_tag | accepted_review | missing | unrelated",
+          "ref": "<latest reachable v* tag or null>",
+          "revision": "<40-char baseline SHA or null when missing>",
+          "task_id": "<prior accepted review task ID when kind is accepted_review, else null>"
+        },
+        "head": "<the pinned 40-char source revision above>",
+        "commits": ["<ordered 40-char commit SHAs through head>"],
+        "segments": [
+          {
+            "base": "<40-char segment base SHA>",
+            "head": "<40-char segment head SHA>",
+            "commits": ["<ordered 40-char commit SHAs in this segment>"],
+            "kind": "scoped_review | full_review | fresh_review",
+            "review_task_id": "<this task ID for fresh review, or a prior done security-review task ID in task_refs>",
+            "decision": "clean | findings_recorded | findings_filed",
+            "affected_boundaries": ["<boundary IDs touched in this segment>"],
+            "evidence": ["<listed artifact path>"],
+            "unresolved_gaps": []
+          }
+        ]
+      },
       "scope": [
         {"area": "application-code", "summary": "<what was reviewed>", "evidence": ["<artifact>"]},
         {"area": "dependencies", "summary": "<what was reviewed>", "evidence": ["<artifact>"]},
         {"area": "secret-handling", "summary": "<what was reviewed>", "evidence": ["<artifact>"]},
         {"area": "configuration", "summary": "<what was reviewed>", "evidence": ["<artifact>"]}
       ],
-      "findings": [{"task_id": "<filed task>", "severity": "<severity>"}]
+      "boundaries": [
+        {
+          "id": "role-and-room-authorization | secret-handling-in-shipped-procedures | update-provenance | command-rendering | generated-context-trust",
+          "applicable": true,
+          "status": "verified | finding | gap | not_applicable",
+          "evidence": ["<artifact>"],
+          "gap": null,
+          "follow_up_owner": null,
+          "finding_task_ids": []
+        }
+      ],
+      "prior_misses": [
+        {
+          "miss_ref": "<opaque private owner task ID>",
+          "checklist_updated": true,
+          "checklist_evidence": "<checklist ref>",
+          "guard_status": "verified | missing | regressed",
+          "guard_evidence": "<test/source ref>",
+          "follow_up_owner": null
+        }
+      ],
+      "findings": [{"task_id": "<filed or existing task ID>", "severity": "<severity>", "disposition": "new | duplicate"}]
     }
     ```
 
-    A clean review has an empty `findings` list. Report every task spawned from
-    this review. New findings omit `disposition` or set it to `new`, and must
-    have the exact `spawned_from` edge to this review. For a duplicate covered
-    by an existing task, report `{"task_id": "<existing task>", "severity":
-    "<severity>", "disposition": "duplicate"}` and include that task in
-    `task_refs` so the owner reads it back. Keep its original provenance; a
-    task spawned from this review cannot be declared a duplicate. An open
-    high or critical finding, including a duplicate, holds the step until it
-    is resolved.
+    The owner independently supplies the pinned `source_revision`, the trusted
+    Git `release_survey` (latest reachable `v*` tag, its peeled commit SHA, and
+    every non-merge commit through `head`, including manual landings and
+    security fixes), and any prior accepted `security_baseline` with its Git
+    ancestry. Use `mode: "continuous"` only from a verified, related baseline
+    with contiguous, gap-free segments reaching `head` and a fresh review for
+    any changed scope not already proven by a completed prior `security-review`
+    task and matching proof artifact. When the baseline is missing or unrelated
+    (diverged or rebased), run a full review (`mode: "full"`) covering all four
+    areas, all five trust boundaries, and every surveyed commit through `head`.
+    Any candidate advance invalidates a prior verdict.
+
+    A clean review records `outcome: "clean"` with an empty `findings` list and
+    zero boundary or coverage gaps; a review with findings records
+    `outcome: "findings_filed"`. Report every task spawned from this review. New
+    findings omit `disposition` or set it to `new` with an exact `spawned_from`
+    edge to this review. For a duplicate covered by an existing task, report
+    `disposition: "duplicate"` and include that task in `task_refs` so the owner
+    reads it back without changing its provenance; a task spawned from this
+    review cannot be declared a duplicate. An open high or critical finding,
+    including a duplicate, holds readiness until resolved. Keep undisclosed
+    advisory details, reproducers, and private finding prose in owner-only
+    records; the adapter reports only opaque IDs, commit SHAs, and structural
+    gap codes in public verdict output.
