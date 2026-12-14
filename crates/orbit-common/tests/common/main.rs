@@ -502,6 +502,8 @@ mod durability_syncs {
     #[test]
     #[ignore = "re-executed by the relaxed-durability regression"]
     fn sync_probe_child() {
+        let env = orbit_common::Env::capture();
+        orbit_common::fs::io::init_durability(&env);
         let relaxed = std::env::var(EXPECT).unwrap() == "relaxed";
         let (_reader, writer) = std::io::pipe().unwrap();
         let pipe = File::from(OwnedFd::from(writer));
