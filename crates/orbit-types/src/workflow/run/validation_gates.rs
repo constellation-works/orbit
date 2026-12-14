@@ -115,6 +115,15 @@ pub struct HostValidationGates {
 }
 
 impl HostValidationGates {
+    /// Gates read from this host's own configuration.
+    #[must_use]
+    pub fn local(gates: ValidationGates) -> Self {
+        Self {
+            gates,
+            source: ValidationGateSource::LocalConfig,
+        }
+    }
+
     /// Required commands a managed invocation may leave to final validation.
     /// A replica fallback is not the owner's captured contract; an empty
     /// list conveys no ownership.
@@ -145,15 +154,6 @@ impl HostValidationGates {
         match (&self.gates.review_skip_tags, self.source) {
             (_, ValidationGateSource::ReplicaConfig) | (None, _) => empty_profiles(),
             (Some(profiles), _) => profiles,
-        }
-    }
-
-    /// Gates read from this host's own configuration.
-    #[must_use]
-    pub fn local(gates: ValidationGates) -> Self {
-        Self {
-            gates,
-            source: ValidationGateSource::LocalConfig,
         }
     }
 

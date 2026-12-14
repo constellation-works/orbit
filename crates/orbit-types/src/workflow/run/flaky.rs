@@ -46,6 +46,29 @@ pub struct FlakyValidation {
 }
 
 impl FlakyValidation {
+    /// The record a history entry carries: its decision, or for an entry
+    /// written before typed decisions, its note. A record that is not
+    /// [`valid`](Self::valid) is none.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        match &entry.decision {
+            Some(TaskDecision::FlakyValidation(record)) => Some(record.clone()),
+            Some(_) => None,
+            None => Self::from_legacy_note(entry.note.as_deref()?),
+        }
+        .filter(Self::valid)
+    }
+
+    /// Legacy reader: the record a note written before typed decisions
+    /// carries after the marker.
+    fn from_legacy_note(text: &str) -> Option<Self> {
+        let (_, rest) = text.split_once(MARKER)?;
+        serde_json::Deserializer::from_str(rest.trim_start())
+            .into_iter::<Self>()
+            .next()?
+            .ok()
+    }
+
     /// Check the record's bounded selection and executed coverage. The owner
     /// also checks its command, run, base and head against the pinned handoff.
     #[must_use]
@@ -88,28 +111,5 @@ impl FlakyValidation {
         format!(
             "{MARKER} {record} Required validation failed, the base passed, and all named tests passed one isolated candidate replay; delivery proceeds."
         )
-    }
-
-    /// The record a history entry carries: its decision, or for an entry
-    /// written before typed decisions, its note. A record that is not
-    /// [`valid`](Self::valid) is none.
-    #[must_use]
-    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
-        match &entry.decision {
-            Some(TaskDecision::FlakyValidation(record)) => Some(record.clone()),
-            Some(_) => None,
-            None => Self::from_legacy_note(entry.note.as_deref()?),
-        }
-        .filter(Self::valid)
-    }
-
-    /// Legacy reader: the record a note written before typed decisions
-    /// carries after the marker.
-    fn from_legacy_note(text: &str) -> Option<Self> {
-        let (_, rest) = text.split_once(MARKER)?;
-        serde_json::Deserializer::from_str(rest.trim_start())
-            .into_iter::<Self>()
-            .next()?
-            .ok()
     }
 }

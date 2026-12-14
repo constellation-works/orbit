@@ -119,6 +119,36 @@ pub struct BaselineRedHold {
 }
 
 impl BaselineRedHold {
+    /// The hold a [`BASELINE_RED_HOLD_EVENT`] history entry records: its
+    /// decision, or for an entry written before typed decisions, its note.
+    /// Any other entry records none, even when its note quotes a step
+    /// failure's hold text.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        match &entry.decision {
+            Some(TaskDecision::BaselineRedHold(hold)) => Some(hold.clone()),
+            Some(_) => None,
+            None if entry.event == BASELINE_RED_HOLD_EVENT => {
+                Self::from_text(entry.note.as_deref()?)
+            }
+            None => None,
+        }
+        .filter(Self::valid)
+    }
+
+    /// The hold a step failure message carries, if any. History entries are
+    /// read with [`Self::from_entry`].
+    #[must_use]
+    pub fn from_text(text: &str) -> Option<Self> {
+        let text = failure_classification_text(text);
+        let (_, rest) = text.split_once(BASELINE_RED_MARKER)?;
+        serde_json::Deserializer::from_str(rest.trim_start())
+            .into_iter::<Self>()
+            .next()?
+            .ok()
+            .filter(Self::valid)
+    }
+
     /// `detail` prefixed with the marker and this hold, the form both the
     /// step failure and the hold note use.
     #[must_use]
@@ -137,39 +167,9 @@ impl BaselineRedHold {
             .unwrap_or_default()
     }
 
-    /// The hold a [`BASELINE_RED_HOLD_EVENT`] history entry records: its
-    /// decision, or for an entry written before typed decisions, its note.
-    /// Any other entry records none, even when its note quotes a step
-    /// failure's hold text.
-    #[must_use]
-    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
-        match &entry.decision {
-            Some(TaskDecision::BaselineRedHold(hold)) => Some(hold.clone()),
-            Some(_) => None,
-            None if entry.event == BASELINE_RED_HOLD_EVENT => {
-                Self::from_text(entry.note.as_deref()?)
-            }
-            None => None,
-        }
-        .filter(Self::valid)
-    }
-
     /// Whether the hold names the base commit and command it holds for.
     fn valid(&self) -> bool {
         !self.base_sha.trim().is_empty() && !self.command.trim().is_empty()
-    }
-
-    /// The hold a step failure message carries, if any. History entries are
-    /// read with [`Self::from_entry`].
-    #[must_use]
-    pub fn from_text(text: &str) -> Option<Self> {
-        let text = failure_classification_text(text);
-        let (_, rest) = text.split_once(BASELINE_RED_MARKER)?;
-        serde_json::Deserializer::from_str(rest.trim_start())
-            .into_iter::<Self>()
-            .next()?
-            .ok()
-            .filter(Self::valid)
     }
 }
 
@@ -319,13 +319,6 @@ pub struct BaselineHoldVerdict {
 }
 
 impl BaselineHoldVerdict {
-    /// The verdict's note text: the verdict as JSON, which readers written
-    /// before typed decisions parse.
-    #[must_use]
-    pub fn text(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
-    }
-
     /// The verdict a [`BASELINE_RED_HOLD_VERDICT_EVENT`] history entry
     /// records: its decision, or for an entry written before typed decisions,
     /// its note. Any other entry records none.
@@ -339,6 +332,13 @@ impl BaselineHoldVerdict {
             }
             None => None,
         }
+    }
+
+    /// The verdict's note text: the verdict as JSON, which readers written
+    /// before typed decisions parse.
+    #[must_use]
+    pub fn text(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
     }
 }
 
@@ -361,14 +361,6 @@ pub struct KnownRedValidation {
 }
 
 impl KnownRedValidation {
-    /// `detail` prefixed with the marker and this record, the task history
-    /// note's form.
-    #[must_use]
-    pub fn text(&self, detail: &str) -> String {
-        let record = serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string());
-        format!("{KNOWN_RED_MARKER} {record} {}", detail.trim())
-    }
-
     /// The record a history entry carries: its decision, or for an entry
     /// written before typed decisions, its note.
     #[must_use]
@@ -390,6 +382,14 @@ impl KnownRedValidation {
             .into_iter::<Self>()
             .next()?
             .ok()
+    }
+
+    /// `detail` prefixed with the marker and this record, the task history
+    /// note's form.
+    #[must_use]
+    pub fn text(&self, detail: &str) -> String {
+        let record = serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string());
+        format!("{KNOWN_RED_MARKER} {record} {}", detail.trim())
     }
 
     /// Every failure kept, as a markdown list item each, then a count of

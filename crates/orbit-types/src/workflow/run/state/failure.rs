@@ -350,6 +350,66 @@ pub enum ClaimFailureClass {
 }
 
 impl ClaimFailureClass {
+    /// The class a typed step failure names, or `None` for an untyped one.
+    /// A provider's refusal is a `provider` failure, as its unavailability
+    /// is. A red base counts only when the failure carries its
+    /// [hold](super::super::BaselineRedHold), which the owner needs to lift it.
+    #[must_use]
+    pub fn of_step_failure(error_code: Option<&str>, message: Option<&str>) -> Option<Self> {
+        // Parse the string code once at this boundary; typed callers use
+        // [`Self::of_step_failure_code`] directly.
+        Self::of_step_failure_code(error_code.map(StepFailureCode::parse).as_ref(), message)
+    }
+
+    /// [`Self::of_step_failure`] for a failure that already carries its
+    /// typed [`StepFailureCode`]. The owner-route branch matches on the
+    /// typed code; the sibling codes not yet converted keep their
+    /// string/marker classification.
+    #[must_use]
+    pub fn of_step_failure_code(
+        failure_code: Option<&StepFailureCode>,
+        message: Option<&str>,
+    ) -> Option<Self> {
+        let error_code = failure_code.map(StepFailureCode::as_str);
+        let typed = |code: &str, marker: &str| {
+            error_code == Some(code)
+                || message
+                    .is_some_and(|message| failure_classification_text(message).contains(marker))
+        };
+        if matches!(
+            failure_code,
+            Some(StepFailureCode::WorktreeMetadataUnavailable)
+        ) {
+            Some(Self::Environment)
+        } else if error_code == Some(crate::workflow::DeliveryRefusal::StaleBranch.error_code()) {
+            // A retained stale-branch setup refusal protects unexplained history
+            // and requires operator inspection before another attempt.
+            Some(Self::Environment)
+        } else if is_provider_failure(error_code, message) {
+            Some(Self::Provider)
+        } else if is_validation_environment_failure(error_code, message) {
+            Some(Self::Environment)
+        } else if is_owner_route_unavailable(failure_code, message) {
+            Some(Self::OwnerRoute)
+        } else if crate::workflow::run::is_baseline_red_failure(error_code, message)
+            && message
+                .and_then(crate::workflow::run::BaselineRedHold::from_text)
+                .is_some()
+        {
+            Some(Self::BaselineRed)
+        } else if is_footprint_unavailable(error_code, message)
+            || error_code == Some(CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE)
+            || typed(STALLED_ERROR_CODE, STALLED_MARKER)
+            || typed(TRANSIENT_FAILURE_ERROR_CODE, TRANSIENT_FAILURE_MARKER)
+            || crate::workflow::run::is_forge_unavailable(error_code, message)
+            || crate::workflow::run::is_upgrade_pending(error_code, message)
+        {
+            Some(Self::Transient)
+        } else {
+            None
+        }
+    }
+
     /// The class's wire name.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -420,66 +480,6 @@ impl ClaimFailureClass {
     #[must_use]
     pub const fn suppresses_host(self) -> bool {
         matches!(self, Self::Environment | Self::OwnerRoute)
-    }
-
-    /// The class a typed step failure names, or `None` for an untyped one.
-    /// A provider's refusal is a `provider` failure, as its unavailability
-    /// is. A red base counts only when the failure carries its
-    /// [hold](super::super::BaselineRedHold), which the owner needs to lift it.
-    #[must_use]
-    pub fn of_step_failure(error_code: Option<&str>, message: Option<&str>) -> Option<Self> {
-        // Parse the string code once at this boundary; typed callers use
-        // [`Self::of_step_failure_code`] directly.
-        Self::of_step_failure_code(error_code.map(StepFailureCode::parse).as_ref(), message)
-    }
-
-    /// [`Self::of_step_failure`] for a failure that already carries its
-    /// typed [`StepFailureCode`]. The owner-route branch matches on the
-    /// typed code; the sibling codes not yet converted keep their
-    /// string/marker classification.
-    #[must_use]
-    pub fn of_step_failure_code(
-        failure_code: Option<&StepFailureCode>,
-        message: Option<&str>,
-    ) -> Option<Self> {
-        let error_code = failure_code.map(StepFailureCode::as_str);
-        let typed = |code: &str, marker: &str| {
-            error_code == Some(code)
-                || message
-                    .is_some_and(|message| failure_classification_text(message).contains(marker))
-        };
-        if matches!(
-            failure_code,
-            Some(StepFailureCode::WorktreeMetadataUnavailable)
-        ) {
-            Some(Self::Environment)
-        } else if error_code == Some(crate::workflow::DeliveryRefusal::StaleBranch.error_code()) {
-            // A retained stale-branch setup refusal protects unexplained history
-            // and requires operator inspection before another attempt.
-            Some(Self::Environment)
-        } else if is_provider_failure(error_code, message) {
-            Some(Self::Provider)
-        } else if is_validation_environment_failure(error_code, message) {
-            Some(Self::Environment)
-        } else if is_owner_route_unavailable(failure_code, message) {
-            Some(Self::OwnerRoute)
-        } else if crate::workflow::run::is_baseline_red_failure(error_code, message)
-            && message
-                .and_then(crate::workflow::run::BaselineRedHold::from_text)
-                .is_some()
-        {
-            Some(Self::BaselineRed)
-        } else if is_footprint_unavailable(error_code, message)
-            || error_code == Some(CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE)
-            || typed(STALLED_ERROR_CODE, STALLED_MARKER)
-            || typed(TRANSIENT_FAILURE_ERROR_CODE, TRANSIENT_FAILURE_MARKER)
-            || crate::workflow::run::is_forge_unavailable(error_code, message)
-            || crate::workflow::run::is_upgrade_pending(error_code, message)
-        {
-            Some(Self::Transient)
-        } else {
-            None
-        }
     }
 }
 

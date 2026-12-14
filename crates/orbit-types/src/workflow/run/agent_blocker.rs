@@ -152,12 +152,6 @@ pub struct AgentBlocker {
 }
 
 impl AgentBlocker {
-    /// The class of this blocker's kind.
-    #[must_use]
-    pub fn class(&self) -> AgentBlockerClass {
-        AgentBlockerClass::of_kind(&self.kind)
-    }
-
     /// The blocker a [`step_failure_message`](Self::step_failure_message)
     /// carries, behind either marker: the `kind=` token, and the text after
     /// it as evidence. `None` when no well-formed kind or no evidence
@@ -173,6 +167,12 @@ impl AgentBlocker {
             evidence: bounded_text(evidence, MAX_EVIDENCE_BYTES),
             requires_os,
         })
+    }
+
+    /// The class of this blocker's kind.
+    #[must_use]
+    pub fn class(&self) -> AgentBlockerClass {
+        AgentBlockerClass::of_kind(&self.kind)
     }
 
     /// The OS this blocker requires when `host` is not it: the claimed-leaf
