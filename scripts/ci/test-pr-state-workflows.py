@@ -1861,8 +1861,9 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         self.assertTrue({"orbit-mcp", "orbit-cli", "orbit-tools"} <= set(selected), selected)
         self.assertEqual(self.pull_request("website/src/content/docs/reference/config.md"),
                          "affected:orbit-auth,orbit-cli,orbit-exec,orbit-policy,orbit-store")
-        # The retired resident-mandates page has no Cargo reader, so it is docs-only.
-        self.assertEqual(self.pull_request("website/src/content/docs/reference/resident-mandates.md"), "docs")
+        # orbit-core's control_admission test reads the resident-mandates page,
+        # so the page selects orbit-core and its dependents like the other core-read pages.
+        self.assertEqual(self.pull_request("website/src/content/docs/reference/resident-mandates.md"), core_scope)
         # The live environment and scripted-QA recipes still select orbit-cli's tests.
         for path in ("docs/config/01-environment.md", "docs/development/qa.md"):
             self.assertEqual(self.pull_request(path),
