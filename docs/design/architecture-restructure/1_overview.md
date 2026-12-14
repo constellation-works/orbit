@@ -164,7 +164,7 @@ Where each concern lives in the codebase and the tasks that built it. The app-an
 - [ORB-32784] — completed the `orbit-store` boundary split (`TaskCoordination` in `claim/`).
 - [ORB-36432] — passed the entry `Env` through composition and deleted the static snapshot accessors.
 - [ORB-36485] — passed resolved environment inputs through the engine and runtime and retired the method-call count.
-- [ORB-36486] — gave the engine a resolved `WorkerClaim`, made the worker invocation private to `orbit-runtime` and retired the last ratchet count.
+- [ORB-36486] — gave the engine a resolved `WorkerClaim`, made the `Role` worker field and the underlying owner route crate-private to `orbit-runtime` while keeping the full binding on the public claimed-owner routing API, and retired the last ratchet count.
 - [ORB-36487] — follow-up: make `app/exec/` the sole caller of authorization and audit functions.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
