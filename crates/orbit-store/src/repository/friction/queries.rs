@@ -9,6 +9,7 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
+use orbit_common::text::unicode_lower;
 use orbit_types::record::{FrictionDedupeKey, FrictionRecord, FrictionStatus};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, Row};
@@ -18,7 +19,7 @@ use std::str::FromStr;
 use crate::contract::{
     FrictionListFilter, FrictionReadFilter, IdentifiedFriction, StoredFrictionRecord,
 };
-use crate::driver::sqlite::host::connection::{UNICODE_LOWER_SQL, unicode_lower};
+use crate::driver::sqlite::host::connection::UNICODE_LOWER_SQL;
 
 /// Columns every record read selects, in decode order.
 const RECORD_COLUMNS: &str = "r.friction_id, r.title, r.model, r.status, \
@@ -80,12 +81,14 @@ pub(super) fn build_predicate(workspaces: &[&str], read: &FrictionReadFilter) ->
             "EXISTS (SELECT 1 FROM json_each(r.applicable_workspace_ids) a WHERE a.value = ?{index})"
         ));
     }
+    // Stored friction tags keep their case, so a `tag` needle and the stored
+    // tag both take the per-character fold `exclude_tag` uses below.
     for tag in &read.tags {
-        let index = bind(&mut params, SqlValue::Text(tag.clone()));
+        let index = bind(&mut params, SqlValue::Text(unicode_lower(tag)));
         clauses.push(format!(
             "EXISTS (SELECT 1 FROM friction_record_tags t
              WHERE t.workspace_id = r.workspace_id AND t.friction_id = r.friction_id
-               AND lower(t.tag) = ?{index})"
+               AND {UNICODE_LOWER_SQL}(t.tag) = ?{index})"
         ));
     }
 

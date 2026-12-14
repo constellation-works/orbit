@@ -2,6 +2,7 @@ use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::storage::sqlite::{
     apply_default_pragmas, open_private, pragma, sqlite_error, sqlite_store_error,
 };
+use orbit_common::text::unicode_lower;
 use orbit_common::{OrbitError, StorageLayer};
 use orbit_types::telemetry::incident::classify_failure;
 use rusqlite::functions::FunctionFlags;
@@ -462,16 +463,6 @@ impl StoreTx<'_> {
     pub(crate) fn connection(&self) -> &Connection {
         &self.tx
     }
-}
-
-/// Lowercase `value` one character at a time.
-///
-/// Per-character mapping (unlike `str::to_lowercase`, which renders a
-/// word-final `Σ` as `ς`) keeps substring matching consistent: lowering a
-/// substring yields a substring of the lowered text. Both the query needle and
-/// the stored columns go through this function.
-pub(crate) fn unicode_lower(value: &str) -> String {
-    value.chars().flat_map(char::to_lowercase).collect()
 }
 
 /// Register Orbit's SQL functions on a freshly opened connection. Every

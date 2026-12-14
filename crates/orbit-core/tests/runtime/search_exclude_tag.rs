@@ -1,5 +1,7 @@
 //! `exclude_tag` on the shared search: exact and namespace drops, composition
 //! with `tag`, invalid input, friction listings and decision-only searches.
+//! `tag` on friction searches matches tags stored in non-ASCII case the same
+//! way `exclude_tag` does.
 
 use orbit_common::OrbitError;
 use orbit_core::app::search::{
@@ -322,6 +324,17 @@ fn shared_friction(
     limit: usize,
     exclude_tags: &[&str],
 ) -> Vec<String> {
+    shared_friction_tagged(root, &[], offset, limit, exclude_tags)
+}
+
+/// [`shared_friction`] that also applies a `tag` filter.
+fn shared_friction_tagged(
+    root: &TempDir,
+    tags: &[&str],
+    offset: usize,
+    limit: usize,
+    exclude_tags: &[&str],
+) -> Vec<String> {
     let core = orbit_core::composition::core_for_command(runtime(root));
     let Outcome::DashboardSearch(response) = orbit_core::app::search::exec(
         &core,
@@ -329,6 +342,7 @@ fn shared_friction(
             query: Some(TERM.into()),
             kind: GlobalSearchKind::Friction,
             limit: Some(limit),
+            tags: strings(tags),
             exclude_tags: strings(exclude_tags),
             scope: Some("shared".into()),
             offset,
@@ -385,6 +399,56 @@ fn exclude_tag_folds_non_ascii_case_on_shared_friction_pages() {
                 shared_friction(&root, offset, limit, exclude),
                 expected,
                 "offset {offset}, limit {limit} pages the filtered rows"
+            );
+        }
+    }
+}
+
+#[test]
+fn tag_filter_folds_non_ascii_case_on_local_and_shared_friction() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime(&root);
+    seed_frictions(&runtime, &FRICTION_TAGS);
+    // Équipe sits on 0, 3 and 6; É:x on 1; tooling on 2 and 3; É:y on 5.
+    let cases: &[(&[&str], &[&str], &[usize])] = &[
+        (&["Équipe"], &[], &[0, 3, 6]),
+        (&["équipe"], &[], &[0, 3, 6]),
+        (&["ÉQUIPE"], &[], &[0, 3, 6]),
+        (&["Équipe"], &["tooling"], &[0, 6]),
+        (&["É:x"], &[], &[1]),
+        (&["é:x"], &[], &[1]),
+        (&["É:y"], &[], &[5]),
+        (&["É"], &[], &[]),
+        (&["TOOLING"], &[], &[2, 3]),
+        (&["Équipe", "tooling"], &[], &[3]),
+        (&["équipe", "TOOLING"], &[], &[3]),
+    ];
+    for (tags, exclude, kept) in cases {
+        let expected = titles(kept);
+        assert_eq!(
+            search(&runtime, GlobalSearchKind::Friction, tags, exclude).unwrap(),
+            expected,
+            "local search, tag {tags:?}, exclude {exclude:?}"
+        );
+        let mut shared = shared_friction_tagged(&root, tags, 0, 50, exclude);
+        shared.sort();
+        assert_eq!(
+            shared, expected,
+            "shared search, tag {tags:?}, exclude {exclude:?}"
+        );
+    }
+
+    // Pages slice the matching rows, as they do for the exclusion above.
+    let tags = &["Équipe"];
+    let all = shared_friction_tagged(&root, tags, 0, 50, &[]);
+    assert_eq!(all.len(), 3);
+    for offset in 0..=3 {
+        for limit in 1..=2 {
+            let expected: Vec<String> = all.iter().skip(offset).take(limit).cloned().collect();
+            assert_eq!(
+                shared_friction_tagged(&root, tags, offset, limit, &[]),
+                expected,
+                "offset {offset}, limit {limit} pages the tagged rows"
             );
         }
     }
