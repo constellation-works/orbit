@@ -76,13 +76,21 @@ does not authorize an operator action; follow the user's instructions.
   no-diff report.
 - Everything else stays `proposed`. `orbit run show` and `orbit run readiness`
   report approved, closed and held counts with each hold reason, and
-  `awaiting_reuse` lists fresh assessments a later pass approves. A
-  pre-tagged no-diff proposal skipped above never enters `held` and so
-  appears in none of the held counts. A task this
-  drain held is not piloted again until it changes, except a stale assessment the drain repilots automatically as above.
-
-  - A fresh explicit or routine assessment is approved without another pilot;
-    a stale one held for a live claim, a failed repilot, or a warning stays
-    proposed until the task changes or an operator acts.
+  `awaiting_reuse` lists fresh assessments a later pass approves.
+  - A pre-tagged no-diff proposal skipped above never enters `held` and so
+    appears in none of the held counts.
+  - A task this drain held can be selected again after it changes, when the
+    drain repilots a stale assessment automatically, or when a typed warning
+    hold clears as described below.
+  - A fresh explicit or routine assessment is approved without another pilot.
+  - A stale assessment held for a live claim or failed repilot stays proposed
+    until that hold is resolved.
+  - The drain rechecks a typed `warnings` hold on each pass. When no findings
+    remain, for example because a named prerequisite has finished or is
+    already enforced by a dependency, the drain selects the proposal for a
+    fresh pilot without a task edit or operator action.
+  - A warning that remains keeps the task proposed.
+  - Legacy note-derived warning holds have no typed receipt to re-evaluate, so
+    they stay held until the task changes or an operator acts.
 - `--approve-proposed` with `--pull` is refused before anything is submitted:
   a follower does not approve another host's tasks.
