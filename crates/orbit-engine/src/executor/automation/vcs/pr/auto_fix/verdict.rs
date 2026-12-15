@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_CHECK_REPAIR_MARKER, PrAutoFixAttempt};
 
 use crate::executor::automation::vcs::pr::delivery::UNSETTLED_BLOCKED_POLLS;
-use crate::executor::automation::vcs::pr_answers::answers::{CheckState, PullRequestStatus};
+use crate::executor::automation::vcs::pr_answers::answer::{CheckState, PullRequestStatus};
 use crate::executor::automation::vcs::pr_answers::merge_state::{
     BlockedCheckRefusal, blocked_checks,
 };

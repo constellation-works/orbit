@@ -17,15 +17,15 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::json;
 use std::ops::ControlFlow;
 
-use super::poll_context::PollContext;
-use super::poll_state::RefreshState;
+use super::poll::context::PollContext;
+use super::poll::state::RefreshState;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::pr::auto_fix::{
     AutoFix, CiRerunRecovery, InheritedRefresh, hold_auto_fix_stop, record_base_path,
     recover_ci_rerun, refresh_inherited_failure, stopped,
 };
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 
 /// How long one head may hold on the CI rerun planner before its failed
 /// checks go to the repair path.

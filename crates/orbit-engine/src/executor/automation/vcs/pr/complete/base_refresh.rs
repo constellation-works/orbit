@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::mutation::record_completion_mutation;
-use super::poll_state::{DriveScope, WaitBudget};
+use super::poll::state::{DriveScope, WaitBudget};
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::candidate_validate::candidate_validate;
 use crate::executor::automation::vcs::checks::BaseTipOutcome;
@@ -25,7 +25,7 @@ use crate::executor::automation::vcs::pr::auto_fix::{
     reserve_base_refresh, stopped,
 };
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     PullRequestStatus, read_pr_status, read_pr_status_before,
 };
 use crate::executor::automation::vcs::push::push_batch_changes;

@@ -4,9 +4,7 @@ use serde_json::{Value, json};
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::freshness::BranchFreshness;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::answers::{
-    PullRequestStatus, PullRequestSummary,
-};
+use crate::executor::automation::vcs::pr_answers::answer::{PullRequestStatus, PullRequestSummary};
 
 pub(super) struct PrOutput<'a> {
     pub(super) decision: &'a str,

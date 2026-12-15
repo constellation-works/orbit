@@ -14,7 +14,7 @@ use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, commit_sha, resolve_worktree_start_point,
 };
 use crate::executor::automation::vcs::pr::auto_fix::{AutoFix, admit, stopped};
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 use crate::executor::automation::vcs::push::push_batch_changes;
 
 pub(super) fn re_review_on_conflict(input: &Value) -> bool {

@@ -16,7 +16,7 @@ use crate::executor::automation::vcs::checks::{
     HeadCheckRead, dependency_base, head_check_evidence, unmoved_red_base,
 };
 use crate::executor::automation::vcs::freshness::{PrBase, PrBaseError, resolve_pr_base};
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     CheckState, PullRequestStatus, RequiredChecks, read_required_checks,
 };
 

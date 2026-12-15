@@ -15,7 +15,7 @@ use crate::context::{
 use crate::executor::automation::vcs::completion_hold::{
     ChangedPaths, evaluate_completion_hold, record_landing_completion_hold,
 };
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, diagnostics};
 
 pub(super) fn record<H: ReviewGate + ?Sized>(

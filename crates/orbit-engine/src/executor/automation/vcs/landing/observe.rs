@@ -13,7 +13,7 @@ use crate::context::{HandoffLandingContext, ReviewGate, VcsEnvironment};
 use crate::executor::automation::vcs::checks::verify_published_base_update;
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success, git_output};
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 
 /// Observe the candidate, recording a durable stop when it cannot be confirmed.
 ///

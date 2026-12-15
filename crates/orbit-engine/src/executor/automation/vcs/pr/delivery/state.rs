@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     CheckState, PullRequestStatus, RequiredChecks, StatusCheck,
 };
 use crate::executor::automation::vcs::pr_answers::current_gate::{

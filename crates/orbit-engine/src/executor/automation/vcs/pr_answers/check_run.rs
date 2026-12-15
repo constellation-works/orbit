@@ -9,7 +9,7 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::answers::{CheckState, classify_check_fields, poll_token};
+use super::answer::{CheckState, classify_check_fields, poll_token};
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
 

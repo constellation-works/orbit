@@ -13,7 +13,7 @@ use super::body;
 use crate::context::{HostEnvironment, PrConfig, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::vcs::handoff::HandoffContext;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 
 pub(super) fn recover_section_gap_draft<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,

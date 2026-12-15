@@ -45,7 +45,7 @@ use crate::executor::automation::vcs::checks::{
 };
 use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::freshness::resolve_pr_base;
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     CheckState, PullRequestStatus, read_pr_status_before,
 };
 use crate::executor::automation::vcs::pr_answers::{

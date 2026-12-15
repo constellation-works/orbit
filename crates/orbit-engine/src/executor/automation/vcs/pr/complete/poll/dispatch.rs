@@ -5,19 +5,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
 use serde_json::json;
 
-use super::base_advance_note::base_advance_note;
-use super::base_refresh::{LandedRefresh, refresh_landed_base};
-use super::conflict::{
-    admit_conflict_repair, completion_conflict_error, has_completion_recovery_checkpoint,
-    is_blocked_merge_state, re_review_on_conflict, rebase_conflicting_pr_branch,
-    refresh_conflicting_pr_branch,
-};
-use super::drive::Delivery;
-use super::merge_evidence::MergeEvidence;
-use super::merge_quota::merge_request_failure;
-use super::mutation::{request_merge, resolved_capabilities};
-use super::poll_state::{DispatchFlow, ObservedPoll, PollDriver, RedBaseStep};
-use super::reviewed::merge_condition_sha;
+use super::state::{DispatchFlow, ObservedPoll, PollDriver, RedBaseStep};
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::{self, CheckReadGap};
 use crate::executor::automation::vcs::operations::BASE_MODIFIED_MERGE_ATTEMPTS;
@@ -25,8 +13,24 @@ use crate::executor::automation::vcs::pr::auto_fix::{
     self, AutoFix, BlockedStopReason, BlockedVerdict, CheckRepair, base_tip_checks,
     blocked_verdict, hold_auto_fix_stop, record_published_repair, repair_failed_checks, stopped,
 };
+use crate::executor::automation::vcs::pr::complete::base_advance_note::base_advance_note;
+use crate::executor::automation::vcs::pr::complete::base_refresh::{
+    LandedRefresh, refresh_landed_base,
+};
+use crate::executor::automation::vcs::pr::complete::conflict::{
+    admit_conflict_repair, completion_conflict_error, has_completion_recovery_checkpoint,
+    is_blocked_merge_state, re_review_on_conflict, rebase_conflicting_pr_branch,
+    refresh_conflicting_pr_branch,
+};
+use crate::executor::automation::vcs::pr::complete::drive::Delivery;
+use crate::executor::automation::vcs::pr::complete::merge_evidence::MergeEvidence;
+use crate::executor::automation::vcs::pr::complete::merge_quota::merge_request_failure;
+use crate::executor::automation::vcs::pr::complete::mutation::{
+    request_merge, resolved_capabilities,
+};
+use crate::executor::automation::vcs::pr::complete::reviewed::merge_condition_sha;
 use crate::executor::automation::vcs::pr::merge::PermittedMerge;
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final_before,
 };
 use crate::executor::automation::vcs::pr_answers::merge_state::PrMergeBlock;
@@ -113,7 +117,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         }
     }
 
-    pub(super) fn dispatch_state(
+    pub(in crate::executor::automation::vcs::pr::complete) fn dispatch_state(
         &mut self,
         observed: ObservedPoll,
     ) -> Result<DispatchFlow, OrbitError>

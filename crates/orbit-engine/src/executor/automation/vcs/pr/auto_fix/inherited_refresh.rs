@@ -26,7 +26,7 @@ use crate::executor::automation::vcs::checks::{
 };
 use crate::executor::automation::vcs::freshness::{PrBase, resolve_pr_base};
 use crate::executor::automation::vcs::git::{git_output, slug};
-use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
+use crate::executor::automation::vcs::pr_answers::answer::read_pr_status;
 
 /// What the base-inherited refresh step decided for one failed head.
 pub(in crate::executor::automation::vcs::pr) enum InheritedRefresh {

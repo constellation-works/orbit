@@ -13,7 +13,7 @@ use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
 use crate::executor::automation::vcs::git::{fetch_remote_base, git_command_success};
-use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
+use crate::executor::automation::vcs::pr_answers::answer::read_pr_status;
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state, diagnostics};
 use crate::executor::automation::vcs::unmet_criteria::{
     PreflightBubblewrap, intent_preflight_bubblewrap, landed_pull_request_evidence,

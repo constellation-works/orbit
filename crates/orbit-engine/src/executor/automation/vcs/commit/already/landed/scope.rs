@@ -1,262 +1,29 @@
-//! Conservative revalidation of a task's existing delivery. The worker's
-//! structured report is a claim; Git identity, scope, and captured checks must
-//! agree before the pipeline can skip creating a new delivery.
-//!
-//! `covering_task_id` names this task (same-task retry) or a sibling whose
-//! covering commit already landed the required change on the pinned HEAD.
-//!
-//! When this run's resumed candidate is already that covering commit's
-//! content, an empty declaration is widened from the candidate's own paths
-//! before the covering-scope check. The empty-scope refusal stays when no
-//! such candidate is absorbed.
-
-mod covering_hunk;
+//! Covering-commit scope verification for an already-landed claim.
 
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{anchor_path, overlaps};
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, Task,
 };
-use orbit_types::workflow::handoff::{
-    AlreadyLandedEvidence as Evidence, already_landed_scope as scope, already_landed_scope_matches,
-};
-use orbit_types::workflow::{DeliveryRefusal, ValidationOutcome, ValidationRole};
-use serde_json::{Value, json};
+use orbit_types::workflow::handoff::already_landed_scope_matches;
+use orbit_types::workflow::{ValidationOutcome, ValidationRole};
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use super::covering_hunk;
+use super::verifier::AlreadyLanded;
 use crate::context::RuntimeHostRunSettings;
-use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
+use crate::context::{RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::commit::checkpoint::pinned_object_id;
-use crate::executor::automation::vcs::commit::clean_tree::{Specification, Verifier};
+use crate::executor::automation::vcs::commit::clean_tree::Verifier;
 use crate::executor::automation::vcs::commit::no_diff;
 use crate::executor::automation::vcs::commit::scope::{self as commit_scope, WideningProvenance};
-use crate::executor::automation::vcs::delivery_marker::delivery_markers;
 use crate::executor::automation::vcs::git;
-use crate::executor::automation::vcs::retry_lineage::{
-    LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage,
-};
-
-pub(in crate::executor::automation::vcs::commit) const ARTIFACT: &str = "already-landed.json";
-
-/// Checkpoint decision for a verified covering delivery.
-pub(in crate::executor::automation::vcs::commit) const DECISION: &str = "verified_already_landed";
-
-pub(in crate::executor::automation::vcs::commit) struct AlreadyLanded;
-
-impl AlreadyLanded {
-    fn verify_evidence<H: RunLifecycle + HostEnvironment + ?Sized>(
-        host: &H,
-        task: &Task,
-        workspace: &Path,
-        run_id: &str,
-        tested_head: &str,
-        supplied_regression_from: &[String],
-        scope_change: ScopeChange,
-    ) -> Result<Value, OrbitError> {
-        let report = Self::artifact(host, &task.id, ARTIFACT)?;
-        let evidence: Evidence = serde_json::from_slice(&report.content).map_err(|error| {
-            let diagnostic = error.to_string();
-            let hints = shape_hints(&diagnostic, &report.content);
-            Self::refused(format!("invalid {ARTIFACT}: {diagnostic}{hints}"))
-        })?;
-        if evidence.schema_version != 1
-            || evidence.task_id != task.id
-            || evidence.covering_task_id.trim().is_empty()
-        {
-            return Err(Self::refused(
-                "evidence must identify this task and a covering delivery",
-            ));
-        }
-        let comments = host.get_task_comments(&task.id)?;
-        if let Some(comparable) = scope_mismatch_after_run_widening(
-            host,
-            &evidence.scope,
-            task,
-            &comments,
-            supplied_regression_from,
-            run_id,
-        )? {
-            let expected_scope = scope(&comparable, &comments);
-            let refused = Self::refused(scope_changed(&evidence.scope, &expected_scope));
-            return Err(match (scope_change, refused) {
-                (ScopeChange::StaleEvidence, OrbitError::Execution(message)) => {
-                    OrbitError::DeliveryRefused {
-                        refusal: DeliveryRefusal::EvidenceStale,
-                        message,
-                    }
-                }
-                (_, refused) => refused,
-            });
-        }
-        if !run_in_lineage(host, run_id, &evidence.run_id)? {
-            return Err(Self::refused(
-                "validation belongs to a different run; capture checks in this run or its recorded retry lineage",
-            ));
-        }
-        let head = pinned_object_id(&evidence.tested_head)?;
-        let covering = pinned_object_id(&evidence.covering_commit)?;
-        if head != tested_head {
-            return Err(Self::refused("tested HEAD is not the owner-observed base"));
-        }
-
-        let process_env = host.run_settings().execution.delivery.clone();
-        git::git_success(
-            &process_env,
-            workspace,
-            &[
-                "--no-replace-objects",
-                "merge-base",
-                "--is-ancestor",
-                &covering,
-                &head,
-            ],
-        )
-        .map_err(|error| {
-            Self::refused(format!(
-                "covering commit is not a verified ancestor of tested HEAD: {error}"
-            ))
-        })?;
-        let message = git::git_output(
-            &process_env,
-            workspace,
-            &[
-                "--no-replace-objects",
-                "show",
-                "-s",
-                "--format=%B",
-                &covering,
-            ],
-        )?;
-        if !delivery_markers(&message).contains(&format!("[{}]", evidence.covering_task_id)) {
-            return Err(Self::refused(
-                "covering commit has no matching task delivery marker",
-            ));
-        }
-        // Verify against local anchors from this run's absorbed candidate
-        // when the declaration is empty. A declaration that is already
-        // present stays as the task recorded it. Nothing is persisted until
-        // every check has passed, so a refusal leaves the task untouched.
-        let absorbed = task_with_absorbed_anchors(host, task, workspace, run_id, &head, &covering)?;
-        verify_covering_scope(
-            &host.run_settings().execution.delivery,
-            &absorbed.task,
-            workspace,
-            &covering,
-            &head,
-        )?;
-        let validation_provenance = verify_checks(host, &evidence, task)?;
-        absorbed.record(host, task, workspace, run_id);
-
-        Ok(json!({
-            "phase": "commit",
-            "decision": DECISION,
-            "committed": false,
-            "skipped_no_diff_expected": true,
-            "task_id": task.id,
-            "job_run_id": run_id,
-            "base_sha": head,
-            "already_landed": evidence,
-            "validation_provenance": validation_provenance,
-        }))
-    }
-}
-
-impl Verifier for AlreadyLanded {
-    const SPEC: Specification = Specification {
-        decision: DECISION,
-        evidence_key: "already_landed",
-        refusal_prefix: "already_landed_unverified",
-        head_changed: "tested HEAD changed; rerun required validation on the pinned current HEAD",
-        dirty_tree: "worktree is no longer clean; deliver or reconcile the pending changes",
-        missing_artifact_suffix: "; attach structured landing proof and required validation logs",
-        task_count: "already-landed completion requires exactly one task",
-        evidence_changed: "accepted landing evidence changed; rerun the commit verification step",
-    };
-
-    fn check_artifacts<H: RunLifecycle + ?Sized>(host: &H, task: &Task) -> Result<(), OrbitError> {
-        if host.get_task_artifact(&task.id, ARTIFACT)?.is_none()
-            && host
-                .get_task_artifact(&task.id, no_diff::ARTIFACT)?
-                .is_none()
-        {
-            return Err(Self::refused(format!(
-                "missing task artifact {ARTIFACT} or {no_diff}; for a task that correctly changed nothing, attach {no_diff} naming this task, its run or retry lineage, the pinned HEAD as tested_head, a reason, and zero-exit validation logs carrying run_id, tested_head, command, exit_code and output; for work a covering commit delivered, attach {ARTIFACT} with structured landing proof and required validation logs",
-                no_diff = no_diff::ARTIFACT,
-            )));
-        }
-        Ok(())
-    }
-
-    fn verify_at_revision<H: RunLifecycle + HostEnvironment + ?Sized>(
-        host: &H,
-        task: &Task,
-        workspace: &Path,
-        run_id: &str,
-        tested_head: &str,
-    ) -> Result<Value, OrbitError> {
-        Self::verify_at_revision_with_supplied_regression_from(
-            host,
-            task,
-            workspace,
-            run_id,
-            tested_head,
-            &[],
-        )
-    }
-
-    fn verify_at_revision_with_supplied_regression_from<
-        H: RunLifecycle + HostEnvironment + ?Sized,
-    >(
-        host: &H,
-        task: &Task,
-        workspace: &Path,
-        run_id: &str,
-        tested_head: &str,
-        supplied_regression_from: &[String],
-    ) -> Result<Value, OrbitError> {
-        Self::verify_evidence(
-            host,
-            task,
-            workspace,
-            run_id,
-            tested_head,
-            supplied_regression_from,
-            ScopeChange::Fails,
-        )
-    }
-
-    /// The owner's recheck of a handoff's pinned evidence. A task whose scope
-    /// changed after the evidence was captured is a deliberate, typed
-    /// [`DeliveryRefusal::EvidenceStale`], so the owner's landing holds the
-    /// candidate in review; every other refusal keeps its plain failure.
-    fn verify_handoff_at_revision_with_supplied_regression_from<
-        H: RunLifecycle + HostEnvironment + ?Sized,
-    >(
-        host: &H,
-        task: &Task,
-        workspace: &Path,
-        run_id: &str,
-        checkpoint: &Value,
-        supplied_regression_from: &[String],
-    ) -> Result<(), OrbitError> {
-        let head = checkpoint["base_sha"].as_str().unwrap_or_default();
-        let checked = Self::verify_evidence(
-            host,
-            task,
-            workspace,
-            run_id,
-            head,
-            supplied_regression_from,
-            ScopeChange::StaleEvidence,
-        )?;
-        Self::compare_checkpoint(checkpoint, &checked)
-    }
-}
 
 /// What a task scope that differs from the recorded evidence's scope raises.
 #[derive(Clone, Copy)]
-enum ScopeChange {
+pub(super) enum ScopeChange {
     /// The implement-side commit step: the agent's evidence is wrong, so the
     /// step fails.
     Fails,
@@ -267,8 +34,8 @@ enum ScopeChange {
 
 /// The task `verify_covering_scope` should see, and the candidate paths to
 /// record on the owner's task once the evidence is fully verified.
-struct AbsorbedAnchors {
-    task: Task,
+pub(super) struct AbsorbedAnchors {
+    pub(super) task: Task,
     paths: BTreeSet<String>,
 }
 
@@ -283,7 +50,7 @@ impl AbsorbedAnchors {
     /// Persists the anchors through the delivery commit's governed widening.
     /// A claim host that persists nothing keeps verifying against the local
     /// anchors alone.
-    fn record<H: RunLifecycle + ?Sized>(
+    pub(super) fn record<H: RunLifecycle + ?Sized>(
         &self,
         host: &H,
         task: &Task,
@@ -314,7 +81,7 @@ impl AbsorbedAnchors {
 ///
 /// Exact equality is tried first, so a declaration whose evidence already
 /// names its files is unchanged. The evidence artifact itself is not rewritten.
-fn scope_mismatch_after_run_widening<H: RunLifecycle + ?Sized>(
+pub(super) fn scope_mismatch_after_run_widening<H: RunLifecycle + ?Sized>(
     host: &H,
     reported: &Value,
     task: &Task,
@@ -375,7 +142,7 @@ fn run_widened_selectors<H: RunLifecycle + ?Sized>(
 /// `covering`. The task carries them in memory only; any declaration that
 /// already has selectors is left unchanged, so a mixed or stale scope keeps
 /// today's refusal.
-fn task_with_absorbed_anchors<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
+pub(super) fn task_with_absorbed_anchors<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
     host: &H,
     task: &Task,
     workspace: &Path,
@@ -456,7 +223,7 @@ fn resumed_absorbed_candidate<H: RunLifecycle + ?Sized>(
 /// names the first differing key (sorted) so a report copied from `task.show`
 /// is not mistaken for a substantive task edit. Only key names appear; task
 /// content never does.
-fn scope_changed(reported: &Value, expected: &Value) -> String {
+pub(super) fn scope_changed(reported: &Value, expected: &Value) -> String {
     let (reported, expected) = (reported.as_object(), expected.as_object());
     let mut keys: Vec<&String> = reported
         .into_iter()
@@ -485,7 +252,7 @@ fn scope_changed(reported: &Value, expected: &Value) -> String {
 /// Field-contract reminders for a report that failed to decode. Type and role
 /// mistakes are located structurally, since serde's message names neither the
 /// field nor, under `flatten`, the accepted role vocabulary.
-fn shape_hints(diagnostic: &str, content: &[u8]) -> String {
+pub(super) fn shape_hints(diagnostic: &str, content: &[u8]) -> String {
     let mut hints = String::new();
     if diagnostic.contains("missing field `command`") {
         hints.push_str("; each validation[] element must flatten command, outcome, role, and log_artifact as sibling fields");
@@ -522,7 +289,7 @@ fn shape_hints(diagnostic: &str, content: &[u8]) -> String {
     hints
 }
 
-fn verify_covering_scope(
+pub(super) fn verify_covering_scope(
     process_env: &dyn VcsEnvironment,
     task: &Task,
     workspace: &Path,
@@ -835,180 +602,4 @@ fn unavailable_anchor_refused(
         "scope anchor is unavailable for selector {selector:?} (anchor {:?}: {reason}); reconcile the task selectors",
         anchor.to_string_lossy()
     ))
-}
-
-/// Whether `evidence_run` is the current run or a run in its recorded retry
-/// lineage. Shared with the no-diff verifier.
-pub(in crate::executor::automation::vcs::commit) fn run_in_lineage<H: RunLifecycle + ?Sized>(
-    host: &H,
-    run_id: &str,
-    evidence_run: &str,
-) -> Result<bool, OrbitError> {
-    let is_evidence = |id: &str| !evidence_run.is_empty() && id == evidence_run;
-    if is_evidence(run_id) {
-        return Ok(true);
-    }
-    let Some(run) = host.get_job_run(run_id)? else {
-        return Ok(false);
-    };
-    // Matches the current run and at most `RETRY_LINEAGE_MAX_HOPS - 1`
-    // ancestors by the id their descendant names, stored or not.
-    let mut lineage = RetryLineage::any_job(&run);
-    for _ in 1..RETRY_LINEAGE_MAX_HOPS {
-        match lineage.step(host)? {
-            LineageStep::Ancestor(source, _) if is_evidence(&source) => return Ok(true),
-            LineageStep::Ancestor(..) => {}
-            LineageStep::Stop(LineageStop::Missing(source)) => return Ok(is_evidence(&source)),
-            LineageStep::Stop(_) => return Ok(false),
-        }
-    }
-    Ok(false)
-}
-
-/// Check captured validation against the workspace's required commands.
-///
-/// `evidence.required_commands` is not the requirement. The requirement is
-/// `HostEnvironment::required_validation_commands`: the list final validation
-/// runs (`workflow.required_validation_commands`, or the owner's captured
-/// gates on a claimed leaf). An empty report list is accepted only when that
-/// set is empty. Passing, exit-0 evidence covers a command whichever accepted
-/// role labelled it. A missing command is refused by name.
-fn verify_checks<H: RunLifecycle + HostEnvironment + ?Sized>(
-    host: &H,
-    evidence: &Evidence,
-    task: &Task,
-) -> Result<Vec<Value>, OrbitError> {
-    if task.acceptance_criteria.is_empty()
-        || evidence.criteria_evidence.len() != task.acceptance_criteria.len()
-        || evidence
-            .criteria_evidence
-            .iter()
-            .any(|item| item.trim().is_empty())
-    {
-        return Err(AlreadyLanded::refused(
-            "list every required workspace/task check and concrete evidence for every acceptance criterion",
-        ));
-    }
-    let declared: BTreeSet<_> = evidence.required_commands.iter().collect();
-    if declared.len() != evidence.required_commands.len()
-        || declared.iter().any(|command| command.trim().is_empty())
-    {
-        return Err(AlreadyLanded::refused(
-            "required_commands must list each command once, without blanks",
-        ));
-    }
-    let required = workspace_required_commands(host);
-    let mut covered = BTreeSet::new();
-    let mut required_labels = BTreeSet::new();
-    let mut logs = Vec::new();
-    for check in &evidence.validation {
-        let validation = &check.validation;
-        match validation.role {
-            ValidationRole::Required => {
-                if validation.outcome != ValidationOutcome::Passed
-                    || validation.command.trim().is_empty()
-                    || !required_labels.insert(validation.command.as_str())
-                {
-                    return Err(AlreadyLanded::refused(
-                        "required validation is missing, duplicated, failed, denied or not run",
-                    ));
-                }
-            }
-            ValidationRole::ExpectedFailure | ValidationRole::Diagnostic => {}
-            ValidationRole::Excluded | ValidationRole::Superseded => {
-                return Err(AlreadyLanded::refused(
-                    "already-landed validation accepts only required, expected_failure or diagnostic checks",
-                ));
-            }
-        }
-        let log = AlreadyLanded::artifact(host, &task.id, &check.log_artifact)?;
-        let provenance: Value = serde_json::from_slice(&log.content).map_err(|error| {
-            AlreadyLanded::refused(format!(
-                "invalid validation log {}: {error}",
-                check.log_artifact
-            ))
-        })?;
-        let exit_code = provenance["exit_code"].as_i64();
-        let exit_matches = match validation.role {
-            ValidationRole::Required => exit_code == Some(0),
-            ValidationRole::ExpectedFailure => exit_code.is_some_and(|code| code != 0),
-            ValidationRole::Diagnostic => exit_code.is_some(),
-            ValidationRole::Excluded | ValidationRole::Superseded => false,
-        };
-        if validation.command.trim().is_empty()
-            || !exit_matches
-            || !log_has_provenance(
-                &provenance,
-                &evidence.run_id,
-                &evidence.tested_head,
-                &validation.command,
-            )
-        {
-            return Err(AlreadyLanded::refused(
-                "validation log must capture the exact run, tested HEAD, command, integer exit code and output; required checks must exit zero and expected_failure checks must exit nonzero",
-            ));
-        }
-        if validation.outcome == ValidationOutcome::Passed
-            && exit_code == Some(0)
-            && required
-                .iter()
-                .any(|command| command == &validation.command)
-        {
-            covered.insert(validation.command.as_str());
-        }
-        logs.push(provenance);
-    }
-    let missing = required
-        .iter()
-        .filter(|command| !covered.contains(command.as_str()))
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    if !missing.is_empty() {
-        return Err(AlreadyLanded::refused(missing_required_commands(&missing)));
-    }
-    Ok(logs)
-}
-
-/// `host.required_validation_commands`, trimmed, with blanks and repeats dropped.
-fn workspace_required_commands<H: HostEnvironment + ?Sized>(host: &H) -> Vec<String> {
-    let mut commands = Vec::new();
-    for command in host.required_validation_commands() {
-        let command = command.trim();
-        if command.is_empty() || commands.iter().any(|seen| seen == command) {
-            continue;
-        }
-        commands.push(command.to_string());
-    }
-    commands
-}
-
-fn missing_required_commands(missing: &[&str]) -> String {
-    let listed = missing
-        .iter()
-        .map(|command| format!("`{command}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    if missing.len() == 1 {
-        format!("missing required command {listed}")
-    } else {
-        format!("missing required commands {listed}")
-    }
-}
-
-/// A captured validation log names the exact run, tested HEAD and command,
-/// with a zero exit code and captured (possibly empty) output.
-pub(in crate::executor::automation::vcs::commit) fn log_matches(
-    provenance: &Value,
-    run_id: &str,
-    tested_head: &str,
-    command: &str,
-) -> bool {
-    log_has_provenance(provenance, run_id, tested_head, command) && provenance["exit_code"] == 0
-}
-
-fn log_has_provenance(provenance: &Value, run_id: &str, tested_head: &str, command: &str) -> bool {
-    provenance["run_id"] == run_id
-        && provenance["tested_head"] == tested_head
-        && provenance["command"] == command
-        && provenance["output"].as_str().is_some()
 }

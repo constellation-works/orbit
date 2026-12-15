@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
-use super::answers::PullRequestStatus;
+use super::answer::PullRequestStatus;
 use crate::executor::automation::input::input_string_field;
 
 /// The candidate identity a completion-authorized run is allowed to deliver.

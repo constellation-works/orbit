@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::pr::delivery::UnreportedChecks;
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 
 pub(super) fn merge_wait_timeout(
     pr_number: &str,

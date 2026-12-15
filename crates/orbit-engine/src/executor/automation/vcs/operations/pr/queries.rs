@@ -361,7 +361,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
 /// `branchProtectionRule.requiredStatusChecks` and active repository or
 /// organization branch rulesets so callers can verify the head rollup covers
 /// every configured check. The answer carries the head commit it describes;
-/// the reader in `pr_answers/answers.rs` refuses one that is truncated or
+/// the reader in `pr_answers/answer/` refuses one that is truncated or
 /// names another head.
 pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     process_env: &dyn VcsEnvironment,

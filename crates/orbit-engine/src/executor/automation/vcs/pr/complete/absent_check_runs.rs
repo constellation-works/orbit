@@ -29,7 +29,7 @@ use std::path::Path;
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 
 /// How long a published head may report no run of any required check
 /// before completion re-requests its checks.

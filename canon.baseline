@@ -510,7 +510,7 @@ STD-12 §R13	1	crates/orbit-engine/src/activity_job/cli_runner/orchestrator/disp
 STD-12 §R13	1	crates/orbit-engine/src/activity_job/cli_runner/supervisor/output.rs
 STD-12 §R13	1	crates/orbit-engine/src/activity_job/cli_runner/supervisor/spawn.rs
 STD-12 §R13	3	crates/orbit-engine/src/activity_job/cli_runner/tests/inspection.rs
-STD-12 §R13	3	crates/orbit-engine/src/activity_job/job_executor/final_recovery/attempt.rs
+STD-12 §R13	3	crates/orbit-engine/src/activity_job/job_executor/final_recovery/attempt/conclude.rs
 STD-12 §R13	3	crates/orbit-engine/src/activity_job/job_executor/final_recovery/input.rs
 STD-12 §R13	1	crates/orbit-engine/src/activity_job/job_executor/loop_block.rs
 STD-12 §R13	3	crates/orbit-engine/src/activity_job/job_executor/recovery/check_scope.rs
@@ -545,7 +545,7 @@ STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/claim/handoff.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/claim/mod.rs
 STD-12 §R13	2	crates/orbit-engine/src/executor/automation/vcs/claim/observe.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/claim/validation.rs
-STD-12 §R13	4	crates/orbit-engine/src/executor/automation/vcs/commit/already/landed.rs
+STD-12 §R13	4	crates/orbit-engine/src/executor/automation/vcs/commit/already/landed/scope.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/failure/handoff.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/failure/review_gate.rs
 STD-12 §R13	1	crates/orbit-engine/src/executor/automation/vcs/freshness/preparation.rs
@@ -1044,7 +1044,7 @@ STD-12 §R22	1	crates/orbit-engine/src/executor/automation/vcs/landing/pull_requ
 STD-12 §R22	2	crates/orbit-engine/src/executor/automation/vcs/operations/ci/jobs.rs
 STD-12 §R22	3	crates/orbit-engine/src/executor/automation/vcs/operations/ci/log_answer.rs
 STD-12 §R22	1	crates/orbit-engine/src/executor/automation/vcs/pr/complete/absent_check_runs.rs
-STD-12 §R22	4	crates/orbit-engine/src/executor/automation/vcs/pr_answers/answers.rs
+STD-12 §R22	4	crates/orbit-engine/src/executor/automation/vcs/pr_answers/answer/model.rs
 STD-12 §R22	3	crates/orbit-engine/src/executor/automation/vcs/pr_answers/pin.rs
 STD-12 §R22	1	crates/orbit-engine/src/executor/automation/vcs/worktree/gc/held.rs
 STD-12 §R22	4	crates/orbit-engine/tests/engine/admission_audit/commit/test_support.rs

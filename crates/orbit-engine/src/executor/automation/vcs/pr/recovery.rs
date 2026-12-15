@@ -9,7 +9,7 @@ use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::{
     HeadCheckEvidence, HeadCheckRead, dependency_base, head_check_evidence,
 };
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     CheckState, RequiredChecks, read_pr_status, read_required_checks,
     read_required_checks_with_base,
 };

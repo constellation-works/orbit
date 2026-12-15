@@ -9,7 +9,7 @@
 //! resume reads the identity predicate from here and does not name `pr`. The
 //! order is `pr_answers < candidate_resume < pr`.
 
-pub(in crate::executor::automation::vcs) mod answers;
+pub(in crate::executor::automation::vcs) mod answer;
 pub(in crate::executor::automation::vcs) mod check_run;
 pub(in crate::executor::automation::vcs) mod current_gate;
 pub(in crate::executor::automation::vcs) mod diagnostics;
@@ -17,10 +17,10 @@ pub(in crate::executor::automation::vcs) mod identity;
 pub(in crate::executor::automation::vcs) mod merge_state;
 mod pin;
 
-pub use answers::{
+pub use answer::{
     CheckState, PullRequestStatus, classify_owed_rollup_context, classify_rollup_context,
 };
-pub(in crate::executor::automation::vcs) use answers::{
+pub(in crate::executor::automation::vcs) use answer::{
     RequiredChecks, ReviewDecision, read_pr_status, read_pr_status_before,
     read_required_checks_observed,
 };

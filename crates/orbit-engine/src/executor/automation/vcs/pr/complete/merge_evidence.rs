@@ -6,12 +6,12 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::json;
 
 use super::drive::{DeliveredMerge, Delivery};
-use super::poll_state::{DriveScope, MergeState, WaitBudget};
+use super::poll::state::{DriveScope, MergeState, WaitBudget};
 use super::reviewed::{ensure_pr_head_is_reviewed, landing_owed_hosted_checks};
 use crate::context::HostEnvironment;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::pr::delivery::{OwedHostedChecks, owed_hosted_checks};
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     PullRequestStatus, RequiredChecksQuota, read_pr_status_final_before,
     read_required_checks_with_policy,
 };

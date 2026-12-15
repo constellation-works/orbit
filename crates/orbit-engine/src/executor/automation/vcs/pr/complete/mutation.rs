@@ -17,7 +17,7 @@ use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::merge::{
     MergeStrategy, PermittedMerge, resolve_permitted_merge,
 };
-use crate::executor::automation::vcs::pr_answers::answers::ReviewedMergeOutcome;
+use crate::executor::automation::vcs::pr_answers::answer::ReviewedMergeOutcome;
 use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// The provider response from a merge request plus any preflight Bubblewrap
