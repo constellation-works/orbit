@@ -191,7 +191,7 @@ request and head.
 A workspace lock serializes the filing and the raise, as it does for the base-repair decision.
 
 **Bound.** The existing caps apply: five open agent-raised requests per filer and twenty per
-workspace (`crates/orbit-core/src/app/task/decision/raise.rs`). At most five stop requests are
+workspace (`crates/orbit-core/src/app/task/decision/raise/agent.rs`). At most five stop requests are
 open at once. A sixth stop keeps its holder and is raised when an answer frees a slot.
 
 ## 6. What clears it

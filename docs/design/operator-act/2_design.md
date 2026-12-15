@@ -571,7 +571,7 @@ one option and no second gets a core-written "Leave it" beside it.
 
 **The holder.** The raise needs no task. Core files the holder itself, as landing stops and
 script grants do (`decision_holder_params`,
-`crates/orbit-core/src/app/task/decision/raise.rs`): one human-crew task for each request,
+`crates/orbit-core/src/app/task/decision/raise/agent.rs`): one human-crew task for each request,
 tagged `act-request`, related to the tasks the acts name, completed or archived with the
 request.
 

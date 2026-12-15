@@ -374,7 +374,7 @@ pub(in crate::app::task::pilot) fn apply_task(
             let mut requirements =
                 crate::app::task::pilot::admission::invoked_operator_requirements(
                     &task.assessment,
-                    crate::app::task::pilot::validation_tools::ImplementationLane::resolve(runtime)
+                    crate::app::task::pilot::validation_tool::ImplementationLane::resolve(runtime)
                         .operator_requirements(&current),
                 );
             // A typed post-deploy measurement is the operator's work after

@@ -807,7 +807,7 @@ listed in
 [write_operations.rs](../../../crates/orbit-common/src/governance/task/write_operations.rs)
 and served by `OperationTool<TaskVerb>`. `orbit task add` and `orbit task
 update` execute through `app::task::exec`, and the one handler in
-[app/task/write.rs](../../../crates/orbit-core/src/app/task/write.rs)
+[app/task/write/mod.rs](../../../crates/orbit-core/src/app/task/write/mod.rs)
 assembles `TaskAddParams` and `TaskUpdateParams` for every surface. The help
 goldens under `crates/orbit-cli/tests/help_goldens/task/` (`add.txt`,
 `update.txt`) were captured before the migration and pass unchanged, and the

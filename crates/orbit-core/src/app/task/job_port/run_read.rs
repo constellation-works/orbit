@@ -13,7 +13,7 @@ use orbit_types::workflow::{JobRun, PipelineState, RunDeliveryObservation};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
-use super::TaskRow;
+use crate::app::task::TaskRow;
 
 /// What a task's newest delivery run says about merging its pull request.
 pub(crate) enum DeliveryCompletion {

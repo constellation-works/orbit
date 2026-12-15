@@ -1,22 +1,4 @@
-//! Drain-scoped promotion authority for `orbit run auto --approve-proposed`.
-//!
-//! A drain started with `approve_proposed` pilots the qualifying `proposed`
-//! tasks it selected and hands this boundary its own run ID as the authority
-//! record. The record is verified rather than trusted: the named run must be
-//! a live auto drain started with the flag, and it must have dispatched the
-//! very pilot run applying the results. A task that then passes the shared
-//! promotion findings is approved through the ordinary approve transition,
-//! with a note naming the drain; any other task stays `proposed` and its pilot
-//! history entry records the hold as its typed decision, so the next pass does
-//! not pilot it again until the task changes. The approval rechecks the opt-out tag and the
-//! pilot-assessed material under the task lock it writes under, so an operator
-//! edit racing the drain is never approved over.
-//!
-//! A `verified_no_diff` assessment of a task not tagged `no-diff-expected`
-//! holds it as `pilot_verified_no_diff`, ahead of the readiness gaps its
-//! empty selectors leave; the apply step then closes it when it qualifies.
-//! A `finding_invalid` assessment holds it as `finding_invalid` ahead of
-//! every other finding; the apply step then rejects it.
+//! The drain-scoped approval of promotable `proposed` tasks and the drain admission assessment.
 
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_engine::DispatchError;
@@ -30,33 +12,31 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::apply::admission::{AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask};
-use super::persist::{assessed_material_drift, with_task_locks};
-use super::promotion::{
+use crate::app::task;
+use crate::app::task::legacy_decision;
+use crate::app::task::pilot::apply::admission::{PreparedTaskSnapshot, ValidatedTask};
+use crate::app::task::pilot::persist::{assessed_material_drift, with_task_locks};
+use crate::app::task::pilot::promotion::{
     DECISION_PENDING, FOOTPRINT_UNRESOLVED, PromotionFindings, auto_approval_hold_classification,
     auto_approval_opted_out, footprint_hold, promotion_findings, promotion_task_ids, warning_text,
 };
-use crate::app::task;
-use crate::app::task::legacy_decision;
 use crate::app::task::pilot::{PILOT_VERIFIED_NO_DIFF, VerifiedNoDiff};
-use crate::app::task::{
-    AdmissionClosure, PromotionDecision, TaskAutomationPort, TaskDispatchPort, TaskRunReadPort,
-};
+use crate::app::task::{AdmissionClosure, PromotionDecision, TaskRunReadPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
-const DRAIN_JOB: &str = "workspace_auto_pipeline";
+pub(super) const DRAIN_JOB: &str = "workspace_auto_pipeline";
 
 /// A verified drain authority record.
-pub(super) struct DrainAuthority {
-    pub(super) run_id: String,
+pub(in crate::app::task::pilot) struct DrainAuthority {
+    pub(in crate::app::task::pilot) run_id: String,
 }
 
 impl DrainAuthority {
     /// Verify `record` (`{"run_id": ...}`) against the stores. `pilot_run_id`
     /// is the engine-injected ID of the run applying these results, never a
     /// value the caller chose.
-    pub(super) fn verify(
+    pub(in crate::app::task::pilot) fn verify(
         runtime: &Stored,
         action: &str,
         record: &Value,
@@ -119,52 +99,52 @@ impl DrainAuthority {
 
 /// A drain admission record, with approval and closure appended in persisted order.
 #[derive(Serialize)]
-pub(super) struct DrainAdmissionDecision {
-    pub(super) task_id: String,
-    pub(super) decision: PromotionDecision,
-    pub(super) classification: String,
-    pub(super) drain_run_id: String,
-    pub(super) evidence: Value,
+pub(in crate::app::task::pilot) struct DrainAdmissionDecision {
+    pub(in crate::app::task::pilot) task_id: String,
+    pub(in crate::app::task::pilot) decision: PromotionDecision,
+    pub(in crate::app::task::pilot) classification: String,
+    pub(in crate::app::task::pilot) drain_run_id: String,
+    pub(in crate::app::task::pilot) evidence: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) approved: Option<bool>,
+    pub(in crate::app::task::pilot) approved: Option<bool>,
     #[serde(flatten)]
-    pub(super) closure: AdmissionClosure,
+    pub(in crate::app::task::pilot) closure: AdmissionClosure,
 }
 
 /// The task, its pilot assessment and its snapshot that one drain admission
 /// decides over.
-pub(super) struct DrainAdmissionTask<'a> {
-    pub(super) action: &'a str,
-    pub(super) task_id: &'a str,
-    pub(super) snapshot: &'a PreparedTaskSnapshot,
-    pub(super) current: &'a Task,
-    pub(super) assessment: &'a Value,
-    pub(super) selectors: &'a [String],
-    pub(super) complexity: TaskComplexity,
-    pub(super) dependencies: &'a [String],
-    pub(super) is_done: &'a dyn Fn(&str) -> bool,
+pub(in crate::app::task::pilot) struct DrainAdmissionTask<'a> {
+    pub(in crate::app::task::pilot) action: &'a str,
+    pub(in crate::app::task::pilot) task_id: &'a str,
+    pub(in crate::app::task::pilot) snapshot: &'a PreparedTaskSnapshot,
+    pub(in crate::app::task::pilot) current: &'a Task,
+    pub(in crate::app::task::pilot) assessment: &'a Value,
+    pub(in crate::app::task::pilot) selectors: &'a [String],
+    pub(in crate::app::task::pilot) complexity: TaskComplexity,
+    pub(in crate::app::task::pilot) dependencies: &'a [String],
+    pub(in crate::app::task::pilot) is_done: &'a dyn Fn(&str) -> bool,
     /// The pilot's write adds `no-diff-expected` to this task, so it is
     /// judged as the tagged task it becomes.
-    pub(super) no_diff_expected: bool,
+    pub(in crate::app::task::pilot) no_diff_expected: bool,
 }
 
 /// The first promotion condition a task fails. Fresh apply records
 /// `classification` and `evidence`; certified reuse records `classification`
 /// and `detail` (footprint holds only).
-struct PromotionHold {
-    classification: &'static str,
+pub(super) struct PromotionHold {
+    pub(super) classification: &'static str,
     evidence: Value,
-    detail: Option<String>,
+    pub(super) detail: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PromotionPolicy {
+pub(in crate::app::task::pilot) enum PromotionPolicy {
     Drain,
     ResidentHeld,
 }
 
 /// What the drain's approve step did with a promoted task.
-pub(super) enum Approval {
+pub(in crate::app::task::pilot) enum Approval {
     Approved,
     /// The task already left `proposed` (a replayed apply, or an operator who
     /// got there first), so it is not approved twice.
@@ -232,7 +212,7 @@ pub(crate) fn approval_note(run_id: &str) -> String {
 /// Approve `task_id` as drain `drain_run_id`, recording the approving drain
 /// (and the reused pilot receipt's `operation_id`) as a typed decision on the
 /// `proposal_approved` event. The note text history views show is unchanged.
-fn approve_as_drain(
+pub(super) fn approve_as_drain(
     runtime: &Run,
     task_id: &str,
     drain_run_id: &str,
@@ -282,7 +262,7 @@ pub(crate) fn held_classification(entry: &TaskHistoryEntry) -> Option<&str> {
 /// the opt-out and status read `current`, and `selectors` and `complexity` are
 /// the assessed values. Certified reuse passes a snapshot built from the task
 /// it certifies, so its readiness and no-diff reads match the task's.
-fn classify_promotion(
+pub(super) fn classify_promotion(
     snapshot: &PreparedTaskSnapshot,
     current: &Task,
     assessment: &Value,
@@ -308,10 +288,10 @@ fn classify_promotion(
     }
     // Apply rejects the task once the pilot write lands; never approve it.
     if let Some(finding) = assessment
-        .get(super::FINDING_INVALID)
+        .get(crate::app::task::pilot::FINDING_INVALID)
         .filter(|finding| !finding.is_null())
     {
-        return hold(super::FINDING_INVALID, finding.clone());
+        return hold(crate::app::task::pilot::FINDING_INVALID, finding.clone());
     }
     if policy == PromotionPolicy::Drain && auto_approval_opted_out(&current.tags) {
         return hold(
@@ -370,7 +350,7 @@ fn classify_promotion(
 
 /// Decide one task under drain authority. Pilot output that is malformed
 /// fails the task; every well-formed finding becomes a classified hold.
-pub(super) fn assess_drain_admission(
+pub(in crate::app::task::pilot) fn assess_drain_admission(
     task: DrainAdmissionTask<'_>,
     authority: &DrainAuthority,
 ) -> Result<Box<DrainAdmissionDecision>, DispatchError> {
@@ -437,7 +417,7 @@ pub(super) fn assess_drain_admission(
 }
 
 /// The typed decision a hold records on the pilot's own history entry.
-pub(super) fn drain_admission_hold_decision(
+pub(in crate::app::task::pilot) fn drain_admission_hold_decision(
     admission: &DrainAdmissionDecision,
 ) -> Option<TaskDecision> {
     match admission.decision {
@@ -472,7 +452,7 @@ fn dependency_is_done(runtime: &Stored, target: &Task) -> bool {
 /// pilots it again. Named prerequisites without stored edges must still be
 /// done under their own locks; an unlocked earlier completion read cannot
 /// authorize approval.
-pub(super) fn approve(
+pub(in crate::app::task::pilot) fn approve(
     runtime: &Run,
     validated: &ValidatedTask,
     snapshot: &PreparedTaskSnapshot,
@@ -521,7 +501,7 @@ pub(super) fn approve(
         lock_ids.sort();
         lock_ids.dedup();
         #[cfg(test)]
-        approval_hook::before_lock(runtime, task_id);
+        super::approval_hook::before_lock(runtime, task_id);
         let mut approval = None;
         let mut entered = false;
         let mut graph_changed = false;
@@ -642,412 +622,4 @@ pub(crate) fn live_execution_claim_tasks(
         .into_iter()
         .map(|inspection| inspection.claim.task_id)
         .collect())
-}
-
-/// Why a child pilot must not call the provider for `task`, if it must not.
-///
-/// An explicit or routine pilot already certified an assessment: a fresh one
-/// is `assessment_already_applied`, a held one names its hold. A drain-owned
-/// receipt stays on the ordinary prepare path, so a material change found at
-/// that child's own approval can still be piloted again.
-pub(crate) fn reused_assessment_exclusion(
-    runtime: &Run,
-    task: &Task,
-) -> Result<Option<&'static str>, OrbitError> {
-    Ok(
-        match classify_reuse(runtime, task, false, PromotionPolicy::Drain)? {
-            ExplicitAssessmentReuse::Promote { .. } => Some("assessment_already_applied"),
-            ExplicitAssessmentReuse::Hold { reason, .. } => {
-                // A stale assessment is not reused, but it is exactly what a
-                // drain child dispatched for a repilot must assess afresh: the
-                // drain selected the task because its meaning changed after the
-                // certified assessment. A live execution claim keeps the hold.
-                if reason == "changed_since_pilot"
-                    && !live_execution_claim_tasks(runtime.stored())?.contains(&task.id)
-                {
-                    None
-                } else {
-                    Some(reason)
-                }
-            }
-            ExplicitAssessmentReuse::NotReusable => None,
-        },
-    )
-}
-
-/// Approve one fresh explicit or routine assessment under the task lock.
-///
-/// Returns whether this call moved the task to `backlog`. A concurrent
-/// edit that makes the receipt stale, or a pilot that started since the
-/// snapshot, leaves the task proposed.
-pub(crate) fn promote_reusable_assessment(
-    runtime: &Run,
-    drain_run_id: &str,
-    task_id: &str,
-) -> Result<bool, OrbitError> {
-    let mut promoted = false;
-    with_task_locks(
-        runtime.stored(),
-        task_id,
-        &[task_id.to_string()],
-        0,
-        &mut || {
-            // The selection input is not promotion authority. Verify the live
-            // host-owned drain record again at the write boundary.
-            let Some(drain) = runtime.stored().stores().jobs().get_job_run(drain_run_id)? else {
-                return Ok(());
-            };
-            if drain.job_id != DRAIN_JOB
-                || drain.state.is_terminal()
-                || drain
-                    .input
-                    .as_ref()
-                    .and_then(|input| input.get("approve_proposed"))
-                    .and_then(Value::as_bool)
-                    != Some(true)
-            {
-                return Ok(());
-            }
-            let task = task::get_task(runtime.stored(), task_id)?;
-            if task.status != TaskStatus::Proposed {
-                return Ok(());
-            }
-            let ExplicitAssessmentReuse::Promote { operation_id } =
-                classify_explicit_assessment_reuse(runtime, &task)?
-            else {
-                return Ok(());
-            };
-            approve_as_drain(runtime, task_id, drain_run_id, Some(&operation_id))?;
-            promoted = true;
-            Ok(())
-        },
-    )?;
-    Ok(promoted)
-}
-
-/// Classify the latest task-pilot receipt for drain reuse.
-///
-/// The receipt's `pilot_run_id` is the host-owned identity. Only a run
-/// whose admission trigger is `cli`, `mcp`, `dashboard`, or `routine` can
-/// be consumed. A `child` trigger, or a run with no trigger, is not an
-/// operator or routine request.
-pub(crate) fn classify_explicit_assessment_reuse(
-    runtime: &Run,
-    task: &Task,
-) -> Result<ExplicitAssessmentReuse, OrbitError> {
-    classify_reuse(runtime, task, true, PromotionPolicy::Drain)
-}
-
-/// Classify the latest pilot for reuse, optionally without the live-pilot
-/// hold for a drain child preparing its own batch.
-pub(super) fn classify_reuse(
-    runtime: &Run,
-    task: &Task,
-    hold_live_pilot: bool,
-    promotion_policy: PromotionPolicy,
-) -> Result<ExplicitAssessmentReuse, OrbitError> {
-    if promotion_policy == PromotionPolicy::Drain
-        && task.status == TaskStatus::Proposed
-        && task::has_open_plugin_decision(runtime.stored(), task)?
-    {
-        return Ok(ExplicitAssessmentReuse::Hold {
-            reason: DECISION_PENDING,
-            detail: None,
-        });
-    }
-    let comments = match promotion_policy {
-        PromotionPolicy::Drain => {
-            crate::app::task::pilot::get_task_pilot_comments(runtime.stored(), &task.id)?
-        }
-        PromotionPolicy::ResidentHeld => task::get_task_comments(runtime.stored(), &task.id)?,
-    };
-    let Some((_, receipt)) = super::pilot_receipts(&comments).next() else {
-        return Ok(ExplicitAssessmentReuse::NotReusable);
-    };
-    if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
-        return Ok(ExplicitAssessmentReuse::NotReusable);
-    }
-    let audit = match promotion_policy {
-        PromotionPolicy::Drain => {
-            let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {
-                return Ok(ExplicitAssessmentReuse::NotReusable);
-            };
-            audit
-        }
-        PromotionPolicy::ResidentHeld => {
-            crate::app::task::pilot::task_pilot_audit(runtime.stored(), &task.id, receipt)?
-        }
-    };
-    let Some(assessment) = audit.get("assessment").filter(|value| value.is_object()) else {
-        return Ok(ExplicitAssessmentReuse::NotReusable);
-    };
-    let Some(pilot_run_id) = audit
-        .get("pilot_run_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|run_id| !run_id.is_empty())
-    else {
-        return Ok(ExplicitAssessmentReuse::NotReusable);
-    };
-    if promotion_policy == PromotionPolicy::Drain
-        && !crate::app::port::TaskJob(runtime)
-            .stored_run_state(pilot_run_id)?
-            .and_then(|state| state.trigger)
-            .is_some_and(|recorded| reusable_pilot_trigger(recorded.kind))
-    {
-        return Ok(ExplicitAssessmentReuse::NotReusable);
-    }
-    // A receipt written before the audit certified its material and
-    // complexity (#4841) cannot be checked for drift, so it is not this
-    // identity: the drain pilots the task as usual.
-    let Some(written) = audit
-        .get("applied_material")
-        .and_then(|value| serde_json::from_value::<AppliedTaskMaterial>(value.clone()).ok())
-    else {
-        return Ok(ExplicitAssessmentReuse::NotReusable);
-    };
-    if promotion_policy == PromotionPolicy::ResidentHeld
-        && (written.material.is_none() || written.status != Some(TaskStatus::Proposed))
-    {
-        return Ok(ExplicitAssessmentReuse::NotReusable);
-    }
-    let Some(complexity) = audit
-        .get("complexity_after")
-        .and_then(|value| serde_json::from_value::<TaskComplexity>(value.clone()).ok())
-    else {
-        return Ok(ExplicitAssessmentReuse::NotReusable);
-    };
-    if hold_live_pilot
-        && let Some(run_id) = crate::app::port::TaskJob(runtime).live_pilot_run(&task.id)?
-    {
-        return Ok(ExplicitAssessmentReuse::Hold {
-            reason: "pilot_running",
-            detail: Some(format!("task-pilot run {run_id} is assessing it")),
-        });
-    }
-    // Selection lists envelopes. Those omit description, acceptance criteria
-    // and plan, so a freshness or fingerprint check against the envelope is a
-    // false edit. The receipt seals the stored body.
-    let task = task::get_task(runtime.stored(), &task.id)?;
-    let task = &task;
-    let operation_id = receipt.operation_id;
-    let history = || task::get_task_history(runtime.stored(), &task.id);
-    if !super::feasibility::feasibility_rules_current(&audit) {
-        return Ok(ExplicitAssessmentReuse::Hold {
-            reason: "changed_since_pilot",
-            detail: Some("the task-pilot feasibility rules changed after the assessment".into()),
-        });
-    }
-    if super::reuse::pilot_requirements_stale(task, &audit, operation_id, &history)? {
-        return Ok(ExplicitAssessmentReuse::Hold {
-            reason: "changed_since_pilot",
-            detail: Some("description or acceptance criteria changed after the assessment".into()),
-        });
-    }
-    let policy = crate::app::port::TaskAutomation(runtime).claim_preparation_policy(None)?;
-    let validated = certified_validated_task(
-        task,
-        assessment.clone(),
-        written,
-        complexity,
-        operation_id.to_string(),
-        pilot_run_id.to_string(),
-    );
-    let snapshot = certified_snapshot(task);
-    if let Some((reason, detail)) =
-        assessed_material_drift(runtime, task, &snapshot, &validated, &policy)
-    {
-        return Ok(ExplicitAssessmentReuse::Hold {
-            reason: "changed_since_pilot",
-            detail: Some(format!("{reason}: {detail}")),
-        });
-    }
-    if promotion_policy == PromotionPolicy::ResidentHeld
-        && matches!(
-            crate::app::task::pilot::pilot_admission_hold_with_audit(
-                runtime.host(),
-                task,
-                &comments,
-                &history,
-                &|_| { Ok(audit.clone()) }
-            )?,
-            Some(
-                super::PilotAdmissionHold::OperatorValidation(_)
-                    | super::PilotAdmissionHold::HostOperational(_)
-                    | super::PilotAdmissionHold::NativeOs(_)
-            )
-        )
-    {
-        return Ok(ExplicitAssessmentReuse::Hold {
-            reason: "pilot_admission_hold",
-            detail: None,
-        });
-    }
-    // Resident `promote_held` requires a current pilot free of unresolved
-    // holds, while ordinary dispatch honors the operator's `no-pilot` skip.
-    // The projection above respects that skip, so an outstanding machine or
-    // untagged native OS requirement on a `no-pilot` proposal would otherwise
-    // promote. Keep those native holds here; a matching `os:` routing tag, a
-    // re-scope or a trusted resolution still releases them.
-    if promotion_policy == PromotionPolicy::ResidentHeld
-        && audit
-            .get("native_os_hold")
-            .is_some_and(|hold| !hold.is_null())
-        && crate::app::task::pilot::pilot_native_hold_ignoring_pilot_skip(
-            runtime.base(),
-            task,
-            &audit,
-            &history,
-        )?
-        .is_some()
-    {
-        return Ok(ExplicitAssessmentReuse::Hold {
-            reason: "pilot_admission_hold",
-            detail: None,
-        });
-    }
-    promotable_reuse(
-        runtime.stored(),
-        task,
-        &snapshot,
-        assessment,
-        operation_id,
-        promotion_policy,
-    )
-}
-
-fn reusable_pilot_trigger(kind: JobRunTriggerKind) -> bool {
-    matches!(
-        kind,
-        JobRunTriggerKind::Cli
-            | JobRunTriggerKind::Mcp
-            | JobRunTriggerKind::Dashboard
-            | JobRunTriggerKind::Routine
-    )
-}
-
-fn certified_snapshot(task: &Task) -> PreparedTaskSnapshot {
-    PreparedTaskSnapshot {
-        context_files: task.context_files.clone(),
-        status: TaskStatus::Proposed,
-        complexity: task.complexity,
-        title: task.title.clone(),
-        tags: task.tags.clone(),
-        material: None,
-        status_neutral_fingerprint: None,
-        material_components: None,
-        history_len: None,
-        validation_tool_warnings: Vec::new(),
-        context_creation_identity: None,
-        required_existing_selectors: Vec::new(),
-        pilot_mode: Default::default(),
-        comment_hygiene_batch: None,
-        agent_corpus_mapping: None,
-    }
-}
-
-fn certified_validated_task(
-    task: &Task,
-    assessment: Value,
-    written: AppliedTaskMaterial,
-    complexity: TaskComplexity,
-    operation_id: String,
-    pilot_run_id: String,
-) -> ValidatedTask {
-    // Selector authority is the sealed fingerprint inside `written`. Using
-    // the task's current selectors here keeps apply's retained grants from
-    // looking like drift; a later selector edit still fails the fingerprint.
-    ValidatedTask {
-        task_id: task.id.clone(),
-        after: task.context_files.clone(),
-        assessment,
-        admission: None,
-        promote: false,
-        history_decision: None,
-        complexity,
-        operation_id,
-        required_os: Vec::new(),
-        required_machine: None,
-        post_deploy: Vec::new(),
-        user_facing_ui: false,
-        no_diff_expected: false,
-        applied_material: Some(written),
-        pilot_run_id: Some(pilot_run_id),
-        pilot_crew: None,
-        pilot_auto_crew: None,
-    }
-}
-
-fn promotable_reuse(
-    runtime: &Stored,
-    task: &Task,
-    snapshot: &PreparedTaskSnapshot,
-    assessment: &Value,
-    operation_id: &str,
-    policy: PromotionPolicy,
-) -> Result<ExplicitAssessmentReuse, OrbitError> {
-    let graph =
-        crate::app::task::pilot::discover_pilot_dependency_graph(runtime, task, &BTreeSet::new())?;
-    let dependencies = graph.dependencies(task);
-    let findings = match promotion_findings(
-        "select_proposed_approvals",
-        &task.id,
-        assessment,
-        &dependencies,
-        &|id| task::warning_prerequisite_is_done(runtime, id),
-    ) {
-        Ok(findings) => findings,
-        Err(error) => {
-            return Ok(ExplicitAssessmentReuse::Hold {
-                reason: "pilot_output_malformed",
-                detail: Some(error.to_string()),
-            });
-        }
-    };
-    Ok(
-        match classify_promotion(
-            snapshot,
-            task,
-            assessment,
-            &findings,
-            &task.context_files,
-            task.complexity,
-            policy,
-        ) {
-            Some(hold) => ExplicitAssessmentReuse::Hold {
-                reason: hold.classification,
-                detail: hold.detail,
-            },
-            None => ExplicitAssessmentReuse::Promote {
-                operation_id: operation_id.to_string(),
-            },
-        },
-    )
-}
-
-/// A test seam just before the drain's approval takes its locks, standing in
-/// for a writer that wins the race to them.
-#[cfg(test)]
-pub(super) mod approval_hook {
-    use std::cell::RefCell;
-
-    use crate::runtime::Run;
-
-    pub(in crate::app::task::pilot) type Hook = Box<dyn FnMut(&Run, &str)>;
-
-    thread_local! {
-        static BEFORE_LOCK: RefCell<Option<Hook>> = RefCell::new(None);
-    }
-
-    pub(in crate::app::task::pilot) fn set_before_lock(hook: Option<Hook>) {
-        BEFORE_LOCK.with(|slot| *slot.borrow_mut() = hook);
-    }
-
-    pub(super) fn before_lock(runtime: &Run, task_id: &str) {
-        BEFORE_LOCK.with(|slot| {
-            if let Some(hook) = slot.borrow_mut().as_mut() {
-                hook(runtime, task_id);
-            }
-        });
-    }
 }

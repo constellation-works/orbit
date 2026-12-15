@@ -15,7 +15,7 @@ use crate::app::task::pilot::input::{bounded_usize, requested_workspace_root, st
 use crate::app::task::pilot::persist::source_superseded;
 use crate::app::task::pilot::recheck::{RECHECK, RECHECKS, RecheckRequest};
 use crate::app::task::pilot::source::{SourceSnapshot, resolve_source_snapshot};
-use crate::app::task::pilot::validation_tools::ImplementationLane;
+use crate::app::task::pilot::validation_tool::ImplementationLane;
 use crate::app::task::pilot::{
     AGENT_CORPUS_MAPPING, AGENT_CORPUS_MAPPINGS, COMMENT_HYGIENE_BATCH, COMMENT_HYGIENE_BATCHES,
     CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES, REQUIRED_EXISTING_SELECTORS,
