@@ -880,6 +880,67 @@ fn a_never_piloted_task_is_automatically_admitted_once() {
 }
 
 #[cfg(unix)]
+fn assert_pilot_warning_triage_record(
+    workspace: &Workspace,
+    task: &Task,
+    result: &Value,
+    disposition: &str,
+    outcome: &str,
+    summary: &str,
+    decision_id: Option<&str>,
+) {
+    assert_eq!(result["disposition"], disposition, "{result}");
+    assert_eq!(result["outcome"], outcome, "{result}");
+    let returned_comment = result["comment"].as_str().unwrap();
+    let comments = task::get_task_comments(workspace.runtime.stored(), &task.id).unwrap();
+    let comment = comments.last().unwrap();
+    assert_eq!(comment.message, returned_comment);
+    assert_eq!(comment.by, "system");
+
+    let lines = returned_comment.lines().collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [
+            format!("pilot_warning_triage disposition={disposition} outcome={outcome} by=codex"),
+            format!("summary: {summary}"),
+            decision_id.map_or_else(
+                || {
+                    "No pilot decision request was opened because a plugin decision \
+                     is already open on this task."
+                        .to_string()
+                },
+                |id| format!("decision: {id}"),
+            ),
+        ]
+    );
+    for removed in [
+        "assessment=",
+        "holding findings:",
+        "Option ",
+        "Consequence:",
+        "Recommended:",
+        "human_action:",
+        "Nothing else on this task was changed.",
+    ] {
+        assert!(!returned_comment.contains(removed), "{returned_comment}");
+    }
+
+    let history = task::get_task_history(workspace.runtime.stored(), &task.id).unwrap();
+    let marker = history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == "pilot_warning_triaged")
+        .unwrap();
+    let record: Value = serde_json::from_str(marker.note.as_deref().unwrap()).unwrap();
+    assert!(record["operation_id"].as_str().is_some(), "{record}");
+    assert!(record.get("pilot_run_id").is_some(), "{record}");
+    assert_eq!(record["disposition"], disposition, "{record}");
+    assert_eq!(record["outcome"], outcome, "{record}");
+    assert!(record["at"].as_str().is_some(), "{record}");
+    assert_eq!(result["operation_id"], record["operation_id"]);
+}
+
+#[cfg(unix)]
 fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     use orbit_core::app::task::{PilotWarningDecision, PilotWarningTriageRequest};
@@ -888,20 +949,58 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
     workspace.install_pilot_job();
     let task = workspace.task("held warning stays quiet");
     apply_explicit_pilot_assessment(&workspace, &task, true);
-    task::record_pilot_warning_triage(workspace.runtime.stored(), &PilotWarningTriageRequest {
-        task_id: task.id.clone(), requested_by: "codex".into(),
-        decision: PilotWarningDecision::Propose {
-            summary: "Choose whether to reassess the warning.".into(),
-            options: serde_json::from_value(json!([
-                {"summary": "Assess again", "consequence": "One explicit pilot is submitted.", "action": {"kind": "re_pilot"}},
-                {"summary": "Archive", "consequence": "Work is retired.", "action": {"kind": "archive"}}
-            ])).unwrap(), recommended: 1,
+    let triage = task::record_pilot_warning_triage(
+        workspace.runtime.stored(),
+        &PilotWarningTriageRequest {
+            task_id: task.id.clone(),
+            requested_by: "codex".into(),
+            decision: PilotWarningDecision::Propose {
+                summary: "Choose whether to reassess the warning.".into(),
+                options: serde_json::from_value(json!([
+                    {
+                        "summary": "Assess again",
+                        "consequence": "One explicit pilot is submitted.",
+                        "action": {"kind": "re_pilot"}
+                    },
+                    {
+                        "summary": "Archive",
+                        "consequence": "Work is retired.",
+                        "action": {"kind": "archive"}
+                    }
+                ]))
+                .unwrap(),
+                recommended: 1,
+            },
         },
-    }).unwrap();
+    )
+    .unwrap();
     let request = task::list_decision_requests(&workspace.runtime, None, Some(&task.id), false)
         .unwrap()
         .pop()
         .unwrap();
+    assert_pilot_warning_triage_record(
+        &workspace,
+        &task,
+        &triage,
+        "decision",
+        "proposed",
+        "Choose whether to reassess the warning.",
+        Some(&request.id),
+    );
+    assert_eq!(
+        request.summary.as_deref(),
+        Some("Choose whether to reassess the warning.")
+    );
+    assert_eq!(request.recommended.as_deref(), Some("1"));
+    assert!(request.human_action.is_none());
+    assert_eq!(request.answers.len(), 2);
+    assert_eq!(request.answers[0].label, "Assess again");
+    assert_eq!(
+        request.answers[0].consequence,
+        "One explicit pilot is submitted."
+    );
+    assert_eq!(request.answers[1].label, "Archive");
+    assert_eq!(request.answers[1].consequence, "Work is retired.");
     let mut warning_routine = pilot_routine();
     warning_routine.name = "fixture-warning".into();
     warning_routine.target =
@@ -982,6 +1081,61 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
 }
 
 #[cfg(unix)]
+fn held_warning_report_records_concise_triage_and_preserves_decision() {
+    use orbit_core::app::task::{PilotWarningDecision, PilotWarningTriageRequest};
+
+    let workspace = Workspace::new();
+    let task = workspace.task("reported held warning");
+    apply_explicit_pilot_assessment(&workspace, &task, true);
+    let triage = task::record_pilot_warning_triage(
+        workspace.runtime.stored(),
+        &PilotWarningTriageRequest {
+            task_id: task.id.clone(),
+            requested_by: "codex".into(),
+            decision: PilotWarningDecision::Report {
+                human_action: "Review the risk before approving this task.".into(),
+                summary: Some("A human review is needed before approval.".into()),
+            },
+        },
+    )
+    .unwrap();
+    let request = task::list_decision_requests(
+        &workspace.runtime,
+        Some(DecisionGate::ProposedApproval),
+        Some(&task.id),
+        false,
+    )
+    .unwrap()
+    .pop()
+    .unwrap();
+    assert_pilot_warning_triage_record(
+        &workspace,
+        &task,
+        &triage,
+        "human_only",
+        "reported",
+        "A human review is needed before approval.",
+        Some(&request.id),
+    );
+    assert_eq!(
+        request.summary.as_deref(),
+        Some("A human review is needed before approval.")
+    );
+    assert_eq!(request.recommended.as_deref(), Some("done"));
+    assert_eq!(
+        request.human_action.as_deref(),
+        Some("Review the risk before approving this task.")
+    );
+    assert_eq!(request.answers.len(), 1);
+    assert_eq!(request.answers[0].id, "done");
+    assert_eq!(request.answers[0].label, "Done — approve into backlog");
+    assert_eq!(
+        request.answers[0].consequence,
+        "Confirms the action was taken; the task is approved into the backlog."
+    );
+}
+
+#[cfg(unix)]
 fn held_warning_triage_does_not_raise_approval_alongside_plugin_decision() {
     use orbit_core::app::task::{PilotWarningDecision, PilotWarningTriageRequest};
     use orbit_types::task::DecisionRequestState;
@@ -1052,11 +1206,14 @@ fn held_warning_triage_does_not_raise_approval_alongside_plugin_decision() {
     )
     .unwrap();
     assert_eq!(triage["outcome"], "decision_pending", "{triage}");
-    assert!(
-        triage["comment"]
-            .as_str()
-            .unwrap()
-            .contains("No proposed_approval was raised")
+    assert_pilot_warning_triage_record(
+        &workspace,
+        &task,
+        &triage,
+        "decision",
+        "decision_pending",
+        "Choose whether to reassess the warning.",
+        None,
     );
     assert_eq!(
         task::list_decision_requests(
@@ -1102,7 +1259,13 @@ crate::scenario_table!(
     explicit_repilot_request_scenarios,
     decision_rewrite_repilots_before_dispatch,
     explicit_repilot_tool_and_update_submit_once_with_live_dedup,
+    a_never_piloted_task_is_automatically_admitted_once
+);
+
+#[cfg(unix)]
+crate::scenario_table!(
+    pilot_warning_triage_comment_scenarios,
     held_warning_keeps_one_decision_until_explicit_decision_repilot,
     held_warning_triage_does_not_raise_approval_alongside_plugin_decision,
-    a_never_piloted_task_is_automatically_admitted_once
+    held_warning_report_records_concise_triage_and_preserves_decision
 );
