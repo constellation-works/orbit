@@ -79,14 +79,14 @@ context_files:
   - file:crates/orbit-store/src/task/crud.rs
 external_refs: []
 created_by: codex:gpt-5.5
-created_by_model: gpt-5.5   # only when the create named a full model
+created_by_model: gpt-5.5   # when creation attribution resolves to a full model
 planned_by: null
 implemented_by: null
 created_at: 2026-05-11T00:00:00Z
 updated_at: 2026-05-11T00:00:00Z
 ```
 
-The envelope should not include prose bodies, comments, review message bodies, execution summaries, `workspace_path`, `repo_root`, `agent`, `model`, or the old `batch_id` name. Local execution bindings live in the local task registry, keyed by task ID and workspace binding. Execution fan-out membership is `job_run_id`, a foreign reference to the job-run store rather than a task relation. `crew` selects the named execution crew; `orchestrator` is separate, explicit attribution for the named crew responsible for orchestrating the task. It never selects a model/provider and is never inferred from actor attribution or `crew`. A non-empty orchestrator must name a configured crew and may be set, changed, or cleared only while the task is `proposed` or `backlog`; stored aliases remain readable if configuration later removes them. `orchestrator_model` and `orchestrator_model_source` snapshot the orchestrator's model once, at creation: an explicit create input (`explicit`), else the orchestrator crew's configured model (`crew_config`). They are never updated, so a later crew-config change or orchestrator change leaves them as recorded, and a task created without an orchestrator has neither. `created_by_model` is the creator's full model id, written once when the create's `model` input names one (`claude-opus-5-5`, while `created_by` keeps the family `claude`); it is never updated, is absent on family-only and system creates, and is never backfilled. `relations` can also carry cross-artifact provenance via `produces` and `resolves` targets (valid task IDs under any configured prefix, `FYYYY-MM-NNN`, or `ADR-` IDs); `covered_by` targets a task or GitHub PR external key (`github-pr:NUMBER` or `github-pr:https://github.com/OWNER/REPO/pull/NUMBER`) for exact-key CI operator coverage. Task-only relation types target valid task IDs under any configured prefix (for example, `ORB-00000` or `DANI-00001`). `schema_version` remains `1`: readers default a missing `orchestrator` to `null`, but older writers may drop the new field, so forward compatibility is limited to tolerant reads rather than preservation through legacy rewrites.
+The envelope should not include prose bodies, comments, review message bodies, execution summaries, `workspace_path`, `repo_root`, `agent`, `model`, or the old `batch_id` name. Local execution bindings live in the local task registry, keyed by task ID and workspace binding. Execution fan-out membership is `job_run_id`, a foreign reference to the job-run store rather than a task relation. `crew` selects the named execution crew; `orchestrator` is separate, explicit attribution for the named crew responsible for orchestrating the task. It never selects a model/provider and is never inferred from actor attribution or `crew`. A non-empty orchestrator must name a configured crew and may be set, changed, or cleared only while the task is `proposed` or `backlog`; stored aliases remain readable if configuration later removes them. `orchestrator_model` and `orchestrator_model_source` snapshot the orchestrator's model once, at creation: an explicit create input (`explicit`), else the orchestrator crew's configured model (`crew_config`). They are never updated, so a later crew-config change or orchestrator change leaves them as recorded, and a task created without an orchestrator has neither. `created_by_model` records the creator's valid full model id once at creation, while `created_by` records the family. Managed CLI and MCP calls use trusted session attribution, which takes precedence over self-reported input; MCP has no per-tool `model` field. The CLI supports an explicit `--model` override on `orbit tool run` and human task commands that accept it. Family-only and system creates have no full model; the field is never updated or backfilled. `relations` can also carry cross-artifact provenance via `produces` and `resolves` targets (valid task IDs under any configured prefix, `FYYYY-MM-NNN`, or `ADR-` IDs); `covered_by` targets a task or GitHub PR external key (`github-pr:NUMBER` or `github-pr:https://github.com/OWNER/REPO/pull/NUMBER`) for exact-key CI operator coverage. Task-only relation types target valid task IDs under any configured prefix (for example, `ORB-00000` or `DANI-00001`). `schema_version` remains `1`: readers default a missing `orchestrator` to `null`, but older writers may drop the new field, so forward compatibility is limited to tolerant reads rather than preservation through legacy rewrites.
 
 ## 3. Prose Documents
 
@@ -123,7 +123,7 @@ APIs should treat the Markdown file as the source of truth. They may offer parse
 {"schema_version":1,"comment_id":"C-0001","at":"2026-05-11T00:00:00Z","by":"daniel","body":"Start over from the schema reset."}
 ```
 
-JSONL appends use a single-line JSON record, append mode, flush, and file sync before success. Readers tolerate a final unterminated or invalid line as tail corruption: valid preceding rows remain readable, and repair may truncate only the corrupt tail. Sidecar rewrites use write-temp-in-same-directory, file sync, atomic rename, and parent-directory sync.
+JSONL appends use a single-line JSON record, append mode, flush, and file sync before success. Readers tolerate an unterminated final suffix, including split UTF-8, or a final UTF-8 row with invalid JSON syntax, even if newline-terminated. Valid preceding rows remain readable, and repair may truncate only that corrupt tail. Newline-terminated invalid UTF-8, blank rows, syntactically valid rows that fail typed parsing, and invalid JSON before the final row fail the read. Sidecar rewrites use write-temp-in-same-directory, file sync, atomic rename, and parent-directory sync.
 
 V2 does not provide cross-file transactions for later mutations. A crash can leave an appended event before the envelope status update or artifact files before the manifest update. Live full-bundle readers hold the same per-task bundle lock as writers and therefore do not observe an in-flight lifecycle mismatch [ORB-11349]. New-bundle creation is stricter: Orbit assembles and validates the entire bundle in a sibling staging directory, fsyncs it, and atomically renames the directory into its canonical path. A failed or interrupted create therefore leaves the final task path absent rather than exposing a partial bundle.
 
@@ -188,7 +188,7 @@ Two related but distinct policies live together in `orbit_types::task`:
 
 ### Size limit
 
-`MAX_TASK_ARTIFACT_CONTENT_BYTES` (1 MiB) bounds both directions: `orbit.task.artifact` action `put` refuses to read a larger source, and `orbit.task.artifact` action `get` refuses to return a larger stored payload rather than truncating it — a partial image is indistinguishable from a corrupt one. An oversize artifact remains fully reachable through the dashboard download route (`/api/tasks/<ID>/artifacts/<PATH>`), which streams without that bound.
+`MAX_TASK_ARTIFACT_CONTENT_BYTES` (1 MiB) bounds both directions: `orbit.task.artifact` action `put` refuses to read a larger source, and `orbit.task.artifact` action `get` refuses to return a larger stored payload rather than truncating it — a partial image is indistinguishable from a corrupt one. An oversize artifact remains fully reachable through the dashboard download route (`/api/tasks/<ID>/artifacts/<PATH>`), which has no such bound and buffers the complete artifact bytes before constructing the response body.
 
 ### Attachment result profiles
 
@@ -292,7 +292,7 @@ Local-first Orbit uses `~/.orbit/tasks/` as the canonical store for task artifac
 `index.sqlite` tracks:
 
 - the machine-local allocation authority and its next available numeric suffix;
-- workspace bindings, including `workspace_id`, slug, repo root, workspace path, `.orbit` path, and optional remote/path fingerprints for rebind;
+- workspace bindings, including `workspace_id`, slug, repo root, workspace path, `.orbit` path, and optional fingerprint metadata;
 - task-to-workspace bindings for resolving local operations such as `orbit task show`;
 - generated status, terminal-month, relation, and tag indexes for fast list/filter/relation surfaces;
 - task-lock reservations or pointers to the existing `task_reservations` SQLite store, keyed by workspace binding and canonical task IDs while preserving file-overlap conflict checks.
@@ -306,7 +306,7 @@ workspace_id: orbit-a3f9c2
 
 `workspace_id` is assigned once in canonical `ws_<name>` form; legacy installations may use `<slug>-<6char>`. It survives repo renames and moves because Orbit reads it from `.orbit/config.yaml`, not from the directory name, remote URL, or path hash.
 
-Task tools resolve the workspace binding through `.orbit/config.yaml` and `index.sqlite`, then read or mutate the canonical bundle directly. If `.orbit/config.yaml` is lost, Orbit prompts to rebind by matching the current path, repo root, and optional remote fingerprints against `index.sqlite`; if no confident match exists, the user chooses or creates a workspace binding.
+Task tools resolve the workspace binding through `.orbit/config.yaml` and `index.sqlite`, then read or mutate the canonical bundle directly. If `.orbit/config.yaml` is lost, Orbit reuses an existing checkout binding. Otherwise, a non-write-free open searches `index.sqlite` for candidates matching the local repo root, workspace path, or `.orbit` path: one match is reused, no match creates a binding, and multiple matches return an error asking for config restoration or explicit selection. The config is reconciled when writable. A write-free unbound read does not search or create a binding; it refuses with registration or explicit workspace/root selection guidance. No automatic prompt or remote-fingerprint matching is involved.
 
 Task delete publishes a canonical-bundle tombstone, unregisters the binding from `index.sqlite`, and removes the tombstone. Generated index rows and relation edges involving the deleted task are removed with the binding. If deletion is interrupted after unregistering, reindex detects the tombstone and finishes cleanup.
 
@@ -333,8 +333,8 @@ write fails; this ordering does not make the combined update transactional.
 
 The v2 bundle is local and file-backed, so multi-file mutations are not fully transactional. The implementation keeps the envelope canonical and makes generated data rebuildable, but the following interrupted states are expected repair cases:
 
-- Document updates may write Markdown sidecars before `task.yaml`; readers return the sidecar content and the previous envelope metadata until the next successful mutation.
-- History updates may append `events.jsonl` before `task.yaml`; readers reject bundles when the last status event does not match the envelope status.
+- A pending write may have published documents or appended history before `task.yaml`. Its read view reconstructs the committed document values and log prefixes before bundle validation; recovery can persist that rollback. An abandoned coordinated commit instead remains awaiting replay.
+- A genuine settled mismatch between the last status event and `task.yaml` is corruption and fails the read.
 - Artifact updates may write files before `manifest.yaml`; unreferenced files under `artifacts/files/` are ignored. Manifest entries with missing files, size drift, or hash drift are corruption on the canonical full-read used by get, reindex, import, publication restore, and artifact retrieval. Listing and search materialization parse the manifest but defer those payload-byte checks.
 - Generated index writes may fail after the envelope changes. A coordinated strict freshness check can wait up to 2 s for a mismatching task's writer and re-probe; incomplete snapshots and more than 256 exclusions do not wait. Coordinated list and filter fallbacks scan bundles and may attempt a gated rebuild, while observational list fallbacks scan without repairing. Strict candidate-key readers can return `None` when the index is unusable and exclude unsettled task IDs from otherwise usable results.
 
@@ -449,7 +449,7 @@ Append-only logs improve merge behavior but add more files per task. Small tasks
 
 Binary artifacts increase storage flexibility and require stronger validation. Checksums, media type inference, size limits, and redaction rules become part of the artifact contract instead of being avoided by UTF-8-only writes.
 
-`.orbit/config.yaml` is load-bearing for binding a checkout to its canonical task store. If it is lost, Orbit can try to rebind by path and repo fingerprints, but ambiguous matches require a user decision.
+`.orbit/config.yaml` is load-bearing for binding a checkout to its canonical task store. If it is lost, Orbit can reuse a binding or search local checkout paths as described above; ambiguous matches require explicit resolution.
 
 ---
 
