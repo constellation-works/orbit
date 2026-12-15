@@ -1,3 +1,5 @@
+use orbit_types::workflow::{RunCompletion, run_completion};
+
 use crate::app::run::pipeline::*;
 use crate::app::run::{JobAutoConcurrencyPort, JobDrainPort, ReviewAdmissionHook};
 use crate::app::task::TaskAutomationPort;
@@ -444,14 +446,14 @@ fn recorded_auto_drain_allowed_crews(run: &JobRun) -> Value {
 }
 
 fn recorded_auto_drain_completion(run: &JobRun) -> crate::app::run::CompletionPolicy {
-    match run
+    if run
         .input
         .as_ref()
-        .and_then(|input| input.get("completion"))
-        .and_then(Value::as_str)
+        .is_some_and(|input| run_completion(input) == Some(RunCompletion::Done))
     {
-        Some("done") => crate::app::run::CompletionPolicy::Done,
-        _ => crate::app::run::CompletionPolicy::Review,
+        crate::app::run::CompletionPolicy::Done
+    } else {
+        crate::app::run::CompletionPolicy::Review
     }
 }
 

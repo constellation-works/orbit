@@ -3,7 +3,10 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskHistoryEntry};
-use orbit_types::workflow::{self, JobRun, PipelineState, RunDeliveryObservation};
+use orbit_types::workflow::{
+    self, JobRun, PipelineState, RunCompletion, RunDeliveryObservation, is_claimed_run,
+    run_completion,
+};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
@@ -73,9 +76,7 @@ impl TaskRunReadPort for TaskPort<'_> {
         let authorized = run
             .input
             .as_ref()
-            .and_then(|input| input.get("completion"))
-            .and_then(Value::as_str)
-            == Some("done");
+            .is_some_and(|input| run_completion(input) == Some(RunCompletion::Done));
         let mut needs_passed_check = false;
         let eligible = match run.state {
             workflow::JobRunState::Pending
@@ -104,12 +105,7 @@ impl TaskRunReadPort for TaskPort<'_> {
         };
         Ok(match (authorized, eligible) {
             (true, true) => DeliveryCompletion::Authorized {
-                claimed: run
-                    .input
-                    .as_ref()
-                    .and_then(|input| input.get("claimed"))
-                    .and_then(Value::as_bool)
-                    == Some(true),
+                claimed: run.input.as_ref().is_some_and(is_claimed_run),
                 run_id: run.run_id,
                 needs_passed_check,
             },
@@ -131,9 +127,7 @@ impl TaskRunReadPort for TaskPort<'_> {
         let authorized = run
             .input
             .as_ref()
-            .and_then(|input| input.get("completion"))
-            .and_then(Value::as_str)
-            == Some("done");
+            .is_some_and(|input| run_completion(input) == Some(RunCompletion::Done));
         Ok(live || authorized)
     }
 
