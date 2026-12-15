@@ -713,6 +713,45 @@ fn invalid_and_day_windows_at_tool_boundary() {
     assert_eq!(report["window"]["days"], 7.0);
 }
 
+/// `since` strips one plural `s` only from a long unit name, so a non-plural
+/// suffix such as `5ms` is refused rather than read as `5m`, while each long
+/// plural keeps its window.
+fn since_plural_suffix_accepts_long_units_and_refuses_other_s_suffixes() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    for window in ["5ms", "2hs", "3dss"] {
+        let error =
+            orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+                &runtime,
+                "orbit.resident.metrics",
+                json!({"since": window}),
+                None,
+                None,
+                ToolEntryPoint::Mcp,
+                operator(),
+            )
+            .unwrap_err();
+        let orbit_common::OrbitError::InvalidInput(message) = &error else {
+            panic!("expected invalid input for {window}, got {error:?}");
+        };
+        assert!(message.contains(window), "{window} not named: {message}");
+    }
+    for (window, seconds) in [
+        ("7d", 7 * 86_400),
+        ("24h", 86_400),
+        ("30mins", 30 * 60),
+        ("24hours", 24 * 3_600),
+        ("7days", 7 * 86_400),
+        ("2weeks", 14 * 86_400),
+    ] {
+        let report = metrics(&runtime, json!({"since": window}));
+        let start: DateTime<Utc> =
+            serde_json::from_value(report["window"]["start"].clone()).unwrap();
+        let end: DateTime<Utc> = serde_json::from_value(report["window"]["end"].clone()).unwrap();
+        assert_eq!((end - start).num_seconds(), seconds, "{window}: {report}");
+    }
+}
+
 fn notice_checkpoint_references_are_filtered_without_hiding_bad_task_ids() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
@@ -2132,6 +2171,7 @@ fn owner_cli_claim_and_requeue_records_have_distinct_attribution() {
 crate::scenario_table!(
     resident_metrics,
     invalid_and_day_windows_at_tool_boundary,
+    since_plural_suffix_accepts_long_units_and_refuses_other_s_suffixes,
     notice_checkpoint_references_are_filtered_without_hiding_bad_task_ids,
     human_write_undoes_checkpoint_action_once,
     baseline_marks_underivable_measures_not_derivable,
