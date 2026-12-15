@@ -202,8 +202,24 @@ impl TaskRunReadPort for TaskPort<'_> {
         }
         // Detail-only: the stage reads the run and its audit trail, which
         // list rows never pay for.
-        if let Some(stage) = super::job_run_stage(self.0, row)? {
-            detail.insert("job_run_stage".to_string(), stage);
+        match super::job_run_stage(self.0, row) {
+            Ok(Some(stage)) => {
+                detail.insert("job_run_stage".to_string(), stage);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(
+                    task_id = %row.task.id, run_id = ?row.task.job_run_id, %error,
+                    "task run stage unavailable"
+                );
+                detail.insert(
+                    "job_run_stage_error".to_string(),
+                    serde_json::json!({
+                        "run_id": row.task.job_run_id,
+                        "error": "The linked run's stage is unavailable."
+                    }),
+                );
+            }
         }
         if let Some(worktree) = super::job_run_worktree(self.0.stored(), row)? {
             detail.insert("job_run_worktree".to_string(), worktree);

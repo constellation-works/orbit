@@ -1323,6 +1323,8 @@ fn delivery_attention_isolates_one_unreadable_history_on_board_and_detail() {
     contract(
         "delivery_attention_isolates_one_unreadable_history_on_board_and_detail",
         || {
+            use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+
             let fixture = Fixture::new();
             let good = seed_delivery_task(
                 &fixture.runtime,
@@ -1342,6 +1344,15 @@ fn delivery_attention_isolates_one_unreadable_history_on_board_and_detail() {
                 ("jrun-unreadable-leaf", &bad),
             ] {
                 seed_delivery_run(&fixture, run, &[&task.id], JobRunState::Failed, at);
+                orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                    .apply_task_automation_update(
+                        &task.id,
+                        TaskAutomationUpdate {
+                            job_run_id: Some(run.into()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
                 journal_connection(&fixture)
                     .execute(
                         "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, error_code, error_message) VALUES (?1, ?2, 0, 'activity', 'worktree_setup', 'failed', 'step_failed', 'boom')",
@@ -1401,11 +1412,35 @@ fn delivery_attention_isolates_one_unreadable_history_on_board_and_detail() {
                 assert_unavailable(&row(&page, &bad.id), "board row");
             }
             let detail = body_json(request(&server, &format!("/tasks/{}", bad.id)));
-            assert_eq!(detail["id"], bad.id);
+            assert_eq!(detail["id"], bad.id, "{detail}");
             assert_unavailable(&detail, "detail");
+            assert_eq!(detail["job_run_id"], "jrun-unreadable-leaf");
+            assert_eq!(
+                detail["job_run_stage_error"]["run_id"],
+                "jrun-unreadable-leaf"
+            );
+            assert!(detail.get("job_run_stage").is_none());
+            let done = detail["status_transitions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|transition| transition["status"] == "done")
+                .unwrap();
+            assert!(done.get("required_field").is_none());
+            assert!(done["required_field_error"].is_string());
+            let board = body_json(request(&server, &format!("/tasks?detail={}", bad.id)));
+            assert_eq!(board["detail"]["id"], bad.id);
+            assert_unavailable(&board["detail"], "selected detail");
+            assert_eq!(
+                board["detail"]["job_run_stage_error"],
+                detail["job_run_stage_error"]
+            );
+            assert_eq!(attention(&board, &good.id), expected);
             let good_detail = body_json(request(&server, &format!("/tasks/{}", good.id)));
             assert_eq!(good_detail["delivery_attention"], expected);
             assert!(good_detail.get("delivery_attention_error").is_none());
+            assert_eq!(good_detail["job_run_stage"]["step_id"], "worktree_setup");
+            assert!(good_detail.get("job_run_stage_error").is_none());
         },
     );
 }
