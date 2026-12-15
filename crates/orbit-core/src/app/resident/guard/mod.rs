@@ -28,7 +28,9 @@ pub use action::take_failed_resident_action_key;
 pub(crate) use action::{
     ResidentActionTicket, action_rows, clear_failed_resident_action_key, close_resident_action,
 };
-pub(super) use action::{append_resident_action_row, input_digest, refuse_scalar_field_projection};
+pub(super) use action::{
+    already_done_reply, input_digest, latest_action_rows, ledger_resident_action,
+};
 pub(crate) use grant::admit_resident_cycle_call;
 pub(super) use grant::{refused, require_right, resident_task_update_audit, subject_of};
 #[cfg(unix)]
