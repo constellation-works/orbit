@@ -4,8 +4,8 @@ use orbit_types::record::OrbitEvent;
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::activity_job::run_input_declares_trusted_host;
 use orbit_types::workflow::{
-    DeliveryRefusal, JobRun, JobRunState, JobV2, PipelineState, is_operator_stopped,
-    is_task_blocked_by_agent, task_blocked_by_agent_kind,
+    DeliveryRefusal, JobRun, JobRunState, JobV2, PipelineState, RunCompletion, is_operator_stopped,
+    is_task_blocked_by_agent, run_completion, task_blocked_by_agent_kind,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -396,7 +396,7 @@ fn plan_resume(
     // A repair resume reruns completion with auto-fix, which leaves the
     // task in review like a completion run does.
     let reaches_completion =
-        repair.is_some() || input.get("completion").and_then(Value::as_str) == Some("done");
+        repair.is_some() || run_completion(&input) == Some(RunCompletion::Done);
     let review_checkpoints = resume_state
         .as_ref()
         .filter(|state| {

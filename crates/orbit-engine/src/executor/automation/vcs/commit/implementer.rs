@@ -4,6 +4,7 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, refuses_implementer_writes};
 use orbit_types::workflow::handoff::{ALREADY_RESOLVED_FIELD, AlreadyResolved};
+use orbit_types::workflow::is_claimed_run;
 use serde_json::Value;
 
 use super::scope::{NewPathPolicy, task_candidate_paths};
@@ -27,7 +28,7 @@ pub(crate) fn require_implementer_no_diff_artifacts<
     input: &Value,
     output: &Value,
 ) -> Result<(), OrbitError> {
-    let claimed = input.get("claimed").and_then(Value::as_bool) == Some(true);
+    let claimed = is_claimed_run(input);
     let already_resolved = admit_implementer_already_resolved(output, claimed)?;
     // ORB-22407: a claimed already-resolved outcome is evidence the commit
     // step can settle through its already-resolved checkpoint — the named

@@ -13,7 +13,8 @@ use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{
     self, JobRun, JobRunState, JobV2, PR_AUTO_FIX_BUDGET, PipelineState,
     RESIDENT_SOURCE_REPAIR_PROVENANCE, ReviewAdmission, SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED,
-    SOURCE_REPAIR_RESERVED, SourceRepairAdmission, SourceRepairBinding, pr_auto_fix_attempts,
+    SOURCE_REPAIR_RESERVED, SourceRepairAdmission, SourceRepairBinding, is_claimed_run,
+    pr_auto_fix_attempts,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1216,7 +1217,7 @@ fn observe_source_repair(
             .is_some()
         || !task::resolve_task_execution_claims(rt.stored(), task_id)?.is_empty()
         || source.input.as_ref().is_none_or(|input| {
-            input.get("claimed").and_then(Value::as_bool) == Some(true)
+            is_claimed_run(input)
                 || carried_task_ids(input) != BTreeSet::from([task_id.to_string()])
         })
     {

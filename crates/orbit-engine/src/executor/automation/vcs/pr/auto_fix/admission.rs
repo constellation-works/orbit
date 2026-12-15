@@ -1,6 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
-    DeliveryRefusal, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixDecision,
+    DeliveryRefusal, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixDecision, RunCompletion,
+    run_completion,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -39,7 +40,7 @@ impl AutoFix {
             ledger_runs,
             task_ids: task_ids.to_vec(),
             allowed_crews: input.get("allowed_crews").cloned().unwrap_or(Value::Null),
-            merge_authorized: input.get("completion").and_then(Value::as_str) == Some("done"),
+            merge_authorized: run_completion(input) == Some(RunCompletion::Done),
         }))
     }
 

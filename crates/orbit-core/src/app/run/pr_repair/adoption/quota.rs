@@ -8,8 +8,9 @@ use orbit_store::contract::JobRunQuery;
 use orbit_tools::github_quota::SharedReset;
 use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    self, DeliveryRefusal, JobRun, JobRunState, current_completion_hold,
-    pr_completion_has_merge_provenance, pr_completion_mutation_attempts,
+    self, DeliveryRefusal, JobRun, JobRunState, RunCompletion, current_completion_hold,
+    is_claimed_run, pr_completion_has_merge_provenance, pr_completion_mutation_attempts,
+    run_completion,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -163,10 +164,7 @@ fn admit(
         return Err(("opted_out", "the task requires manual approval".into()));
     }
     if !rt.task_run_is_local(task)
-        || run
-            .input
-            .as_ref()
-            .is_some_and(|input| input["claimed"] == true)
+        || run.input.as_ref().is_some_and(is_claimed_run)
         || crate::app::run::is_claimed_execution(rt, &run.run_id).map_err(unreadable)?
     {
         return Err((
@@ -180,7 +178,7 @@ fn admit(
     if run
         .input
         .as_ref()
-        .is_none_or(|input| input["completion"] != "done")
+        .is_none_or(|input| run_completion(input) != Some(RunCompletion::Done))
     {
         return Err((
             "authority",

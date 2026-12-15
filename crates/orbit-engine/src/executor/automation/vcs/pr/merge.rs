@@ -3,7 +3,7 @@ use orbit_types::task::{
     GITHUB_PR_EXTERNAL_REF_SYSTEM, SECURITY_STATE_REVIEW_TAG, TaskStatus,
     requires_security_state_review,
 };
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, RunCompletion, run_completion};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -184,7 +184,7 @@ fn local_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
     batch_id: &str,
     batch_tasks: &[orbit_types::task::Task],
 ) -> Result<Option<Value>, OrbitError> {
-    if input.get("completion").and_then(Value::as_str) != Some("done") {
+    if run_completion(input) != Some(RunCompletion::Done) {
         return Ok(None);
     }
     let rules = &host.run_settings().completion_hold_rules;

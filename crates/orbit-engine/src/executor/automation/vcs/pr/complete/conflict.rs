@@ -1,7 +1,7 @@
 //! Admitting, refreshing and rebasing a pull request branch that conflicts with its base.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
+use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker, RunCompletion, run_completion};
 use serde_json::{Value, json};
 
 use super::mutation::record_completion_mutation;
@@ -60,7 +60,7 @@ pub(super) fn admit_conflict_repair<H: ReviewGate + ?Sized>(
 /// Completion, or auto-fix repair, authority over the retained delivery
 /// checkpoints a conflict repair needs.
 pub(super) fn has_completion_recovery_checkpoint(input: &Value) -> bool {
-    (input.get("completion").and_then(Value::as_str) == Some("done")
+    (run_completion(input) == Some(RunCompletion::Done)
         || input.get("auto_fix").and_then(Value::as_bool) == Some(true))
         && ["head", "published_head_sha", "base"]
             .into_iter()

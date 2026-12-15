@@ -19,7 +19,7 @@ use orbit_types::workflow::{
     ObservedEvidence, POST_HANDOFF_EVIDENCE_FIELD, PR_COMPLETION_MUTATION_STARTED_EVENT,
     PostHandoffEvidence, UNMET_CRITERIA_FIELD, UNMET_CRITERIA_HELD_EVENT,
     UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT, UnmetCriteriaReport,
-    UnmetCriterion, unmet_criteria_hold_comment, unmet_criteria_hold_note,
+    UnmetCriterion, is_claimed_run, unmet_criteria_hold_comment, unmet_criteria_hold_note,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -102,7 +102,7 @@ pub(crate) fn record_implementer_unmet_criteria<H: RunLifecycle + ?Sized>(
             ));
         }
     }
-    if input.get("claimed").and_then(Value::as_bool) == Some(true) {
+    if is_claimed_run(input) {
         return Ok((!unmet.is_empty()).then_some(unmet));
     }
     let Some(task_id) = input.get("task_id").and_then(Value::as_str) else {

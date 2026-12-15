@@ -1,6 +1,7 @@
 //! Authenticate a stopped repair's branch adoption without reusing authority.
 
 use orbit_common::SourceRepairAuthorityRefusal;
+use orbit_types::workflow::{RunCompletion, run_completion};
 
 use super::admission::refuse_authority;
 use super::*;
@@ -79,7 +80,7 @@ pub(super) fn source_repair_adopted_binding_with(
         || rt.stored().automation_machine_identity() != Some(binding.machine_id.as_str())
         || source.retry_source_run_id.as_deref() != Some(binding.source_run_id.as_str())
         || binding.source_run_id == source.run_id
-        || input["completion"] != "review"
+        || run_completion(input) != Some(RunCompletion::Review)
         || input["auto_fix"] != false
         || input[orbit_types::workflow::REVIEW_ADMISSION_KEY]
             != serde_json::to_value(&admission.review).map_err(|error| refuse(error.to_string()))?

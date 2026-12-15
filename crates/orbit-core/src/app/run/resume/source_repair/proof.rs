@@ -1,5 +1,7 @@
 //! Read-only publication proof for recovery, desktop review and settlement.
 
+use orbit_types::workflow::{RunCompletion, is_claimed_run, run_completion};
+
 use super::observation::{
     authenticated_checkpoint, auto_fix_advanced_head, republished_by_own_recovery,
 };
@@ -73,8 +75,8 @@ pub(crate) fn stopped_native_settlement_proof(
             .as_ref()
             .is_none_or(|origin| origin.machine_id != machine.machine_id)
         || source.input.as_ref().is_none_or(|input| {
-            (!backlog && input["completion"] != "done")
-                || input["claimed"] == true
+            (!backlog && run_completion(input) != Some(RunCompletion::Done))
+                || is_claimed_run(input)
                 || carried_task_ids(input) != BTreeSet::from([task.id.clone()])
         })
         || rt
@@ -113,7 +115,8 @@ pub(crate) fn stopped_native_settlement_proof(
         match crate::app::run::TaskPort(rt).newest_held_completion_retry(task, run_id)? {
             Some((retry, lineage))
                 if retry.input.as_ref().is_some_and(|input| {
-                    (backlog || input["completion"] == "done") && input["claimed"] != true
+                    (backlog || run_completion(input) == Some(RunCompletion::Done))
+                        && !is_claimed_run(input)
                 }) && rt
                     .stored()
                     .stores()
@@ -192,10 +195,7 @@ pub(crate) fn desktop_native_publication_proof(
             .executed_on
             .as_ref()
             .is_none_or(|origin| origin.machine_id != machine.machine_id)
-        || source
-            .input
-            .as_ref()
-            .is_some_and(|input| input["claimed"] == true)
+        || source.input.as_ref().is_some_and(is_claimed_run)
         || rt
             .stored()
             .stores()

@@ -1,6 +1,7 @@
 use orbit_types::workflow::{
     FaultAttribution, FinalRecoveryDecision, FinalRecoveryRepairCommit, FinalRecoveryResume,
-    RecoveryFault, SYNC_BASE_STEP_ID, WORKTREE_SETUP_STEP_ID,
+    RecoveryFault, RunCompletion, SYNC_BASE_STEP_ID, WORKTREE_SETUP_STEP_ID, is_claimed_run,
+    run_completion,
 };
 
 use super::{decision, input, settlement, types};
@@ -50,8 +51,7 @@ impl Attempt<'_, '_> {
             repair_commit: None,
             resume_context: None,
             workspace_path: self.worktree.workspace_path.clone().into(),
-            completion_done: self.ctx.input.get("completion").and_then(Value::as_str)
-                == Some("done"),
+            completion_done: run_completion(&self.ctx.input) == Some(RunCompletion::Done),
             infrastructure: None,
             completion_observation: self.completion_observation_unavailable(),
         }
@@ -71,7 +71,7 @@ impl Attempt<'_, '_> {
     }
 
     fn claimed(&self) -> bool {
-        self.ctx.input.get("claimed").and_then(Value::as_bool) == Some(true)
+        is_claimed_run(&self.ctx.input)
     }
 
     fn completion_observation_unavailable(&self) -> bool {

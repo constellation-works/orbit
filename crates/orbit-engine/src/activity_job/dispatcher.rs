@@ -3,9 +3,9 @@ use orbit_tools::{
     DeterministicStepPrograms, FsAuditLogger, FsCallEvent, FsCallEventKind, ToolCaller,
 };
 use orbit_types::tool::McpCapability;
-use orbit_types::workflow::DeterministicAction;
 use orbit_types::workflow::activity_job::V2AuditEventKind;
 use orbit_types::workflow::activity_job::{ActivityV2Spec, DeterministicSpec};
+use orbit_types::workflow::{DeterministicAction, RunCompletion, run_completion};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -307,7 +307,7 @@ fn run_deterministic(
                         .and_then(|throttle| throttle.local_core_hold.as_ref())
                 {
                     if action == orbit_types::workflow::EngineDeterministicAction::PrComplete
-                        && input["completion"] == "done"
+                        && run_completion(input) == Some(RunCompletion::Done)
                     {
                         return DispatchError::CompletionCoreQuota {
                             hold: hold.clone(),

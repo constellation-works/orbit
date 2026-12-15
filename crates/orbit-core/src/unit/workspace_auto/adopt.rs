@@ -12,6 +12,7 @@
 
 use chrono::Utc;
 use orbit_engine::DispatchError;
+use orbit_types::workflow::{RunCompletion, run_completion};
 use serde_json::{Value, json};
 
 use super::classify::templated_u64;
@@ -101,7 +102,7 @@ fn adoption_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, Di
     };
     let authority = AdoptionAuthority {
         drain_run_id,
-        completion_done: input.get("completion").and_then(Value::as_str) == Some("done"),
+        completion_done: run_completion(input) == Some(RunCompletion::Done),
         auto_fix: templated_bool(input.get("auto_fix")),
         budget: usize::try_from(ceiling)
             .unwrap_or(usize::MAX)

@@ -5,8 +5,8 @@ use orbit_common::{GithubCoreQuotaHold, OrbitError};
 use orbit_types::task::{DecisionRequest, DecisionRequestState, TaskStatus};
 use orbit_types::workflow::{
     DeliveryRefusal, JobRun, JobRunState, JobV2, PipelineState, RESIDENT_SOURCE_REPAIR_PROVENANCE,
-    SOURCE_REPAIR_KEY, TASK_PR_PIPELINE_JOB, pr_completion_has_mutation_provenance,
-    source_repair_reservations,
+    RunCompletion, SOURCE_REPAIR_KEY, TASK_PR_PIPELINE_JOB, pr_completion_has_mutation_provenance,
+    run_completion, source_repair_reservations,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -51,7 +51,7 @@ pub(crate) fn record_completion_core_quota_hold(
         || run.pid != Some(std::process::id())
         || run.finished_at.is_some()
         || run.retry_source_run_id.is_some()
-        || input["completion"] != "done"
+        || run_completion(input) != Some(RunCompletion::Done)
         || input.get(SOURCE_REPAIR_KEY).is_some()
     {
         return Ok(false);

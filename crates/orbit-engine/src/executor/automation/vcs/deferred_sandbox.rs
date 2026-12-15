@@ -24,7 +24,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     CONTRACT_REFUSAL_MARKER, DEFERRED_SANDBOX_ARTIFACT, DeferralLane, DeferredSandboxArtifact,
-    DeferredSandboxValidation, HostValidationGates, deferral_handoff,
+    DeferredSandboxValidation, HostValidationGates, deferral_handoff, is_claimed_run,
 };
 use serde_json::Value;
 use std::io::Read;
@@ -85,7 +85,7 @@ pub(crate) fn accept_implementer_deferral<
              or report the validation blocker."
         )
     })?;
-    if input.get("claimed").and_then(Value::as_bool) == Some(true) {
+    if is_claimed_run(input) {
         return Ok(record);
     }
     let Some(task_id) = input.get("task_id").and_then(Value::as_str) else {
@@ -133,7 +133,7 @@ fn derive<H: Dispatch + HostEnvironment + ?Sized>(
         )
     })?;
     let deferring = DeferralLane {
-        claimed: input.get("claimed").and_then(Value::as_bool) == Some(true),
+        claimed: is_claimed_run(input),
         os: host.run_settings().host_os,
     };
     let pending = handoff

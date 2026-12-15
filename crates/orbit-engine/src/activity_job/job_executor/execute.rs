@@ -1,7 +1,9 @@
 //! Job execution, resume seeding, and top-level checkpoints.
 
 use orbit_types::workflow::activity_job::{ScriptOutputSet, script_failure};
-use orbit_types::workflow::{JobRunState, PipelineState, SuccessfulCheckpoint};
+use orbit_types::workflow::{
+    JobRunState, PipelineState, RunCompletion, SuccessfulCheckpoint, run_completion,
+};
 use std::collections::BTreeMap;
 
 use super::*;
@@ -460,7 +462,7 @@ fn completion_quota_refusal(
     let DispatchError::CompletionCoreQuota { hold, message } = error else {
         return error;
     };
-    if ctx.input["completion"] != "done" {
+    if run_completion(&ctx.input) != Some(RunCompletion::Done) {
         return unadmitted_completion_quota(hold, message);
     }
     match ctx
