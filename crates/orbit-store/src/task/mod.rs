@@ -1,6 +1,6 @@
 //! Task bundle v2 persistence is split into focused submodules by operation surface.
 //! The `crud` module owns task creation, listing, filtering, searching, and deletion.
-//! The `updates` module owns document and history mutations.
+//! The `update` module owns document and history mutations.
 //! The `artifacts` module owns task artifact reads, manifests, and upserts.
 //! The `sidecars` module owns comments and history row reads.
 //! The `creation_grant` module carries a task's context creation grant through envelope revisions.
@@ -26,7 +26,7 @@ mod task_artifact;
 mod task_document;
 mod task_history;
 mod task_reservation;
-mod updates;
+mod update;
 mod workspace;
 
 use chrono::Utc;
@@ -67,7 +67,7 @@ pub use task_document::TaskDocumentRepository;
 pub use task_history::TaskHistoryRepository;
 pub use task_reservation::TaskReservationRepository;
 #[cfg(test)]
-pub(crate) use updates::pending_document_write_checkpoint;
+pub(crate) use update::pending_document_write_checkpoint;
 pub use workspace::{CoordinatedWorkspaceBackends, WorkspaceTaskBackends};
 
 pub struct TaskV2Store {

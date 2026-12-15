@@ -144,7 +144,7 @@ impl TaskV2Store {
         validate_os_tags(&tags)?;
         if let Some(hold) = &params.hold {
             hold.validate()?;
-            super::updates::require_hold_tag(&tags)?;
+            super::update::require_hold_tag(&tags)?;
         }
         let requires_labels = orbit_types::task::normalize_host_labels(
             params.requires_labels.clone(),
@@ -212,7 +212,7 @@ impl TaskV2Store {
             caller: None,
         }];
         if let Some(hold) = &params.hold {
-            events.push(super::updates::event_row(
+            events.push(super::update::event_row(
                 next_event_id(&events),
                 now,
                 &params.actor,
