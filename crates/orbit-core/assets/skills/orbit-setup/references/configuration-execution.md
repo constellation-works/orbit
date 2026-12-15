@@ -32,8 +32,18 @@ when it is zero. An empty table overrides nothing. A workspace table replaces
 the global one, so copy global entries you want to keep.
 
 The override resolves once per activity step: implementation continuations
-and response corrections consume the remaining budget, not a fresh one. An
-admitted review keeps its `review.minutes` bound ahead of overrides. Restart
+and response corrections consume the remaining budget, not a fresh one.
+
+An implementer that declares unfinished work gets at most two fresh sessions
+while its `remaining_work` list does not shrink. A session that leaves strictly
+fewer items than the one before it earns another, up to six in all. Each starts
+only while 15 minutes of the budget remain.
+
+The step output's `incomplete_continuation` records `rounds`, `max_rounds`,
+`max_progress_rounds` and the `refusal`: `rounds_exhausted`, `round_ceiling`,
+`wall_clock_exhausted`, `task_terminal` or `task_unavailable`.
+
+An admitted review keeps its `review.minutes` bound ahead of overrides. Restart
 long-running Orbit processes after an edit.
 
 The shipped task gate allows 13 hours for child delivery and reserves its

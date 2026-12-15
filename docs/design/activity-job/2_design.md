@@ -61,7 +61,9 @@ The common `agent_loop` fields are:
   activity whose non-completion is harmless — see §7.6a)
 - optional `incomplete_continuation` (`{max_rounds, min_remaining_seconds}`;
   bounds the fresh invocations an implementer that declares the typed
-  `implementation_incomplete` signal may get inside its own wall-clock budget —
+  `implementation_incomplete` signal may get inside its own wall-clock budget;
+  `max_rounds` bounds the rounds that make no progress, and a shrinking
+  `remaining_work` earns more up to a fixed ceiling —
   see §7.6a; only `agent_implement` declares it)
 - optional `response_correction` (`{max_rounds, min_remaining_seconds}`; bounds
   the fresh invocations a read-only activity may get to replace a reply that
@@ -1239,7 +1241,13 @@ in `task_pr_pipeline`:
   dispatch (same crew, tool grant, sandbox, worktree boundary and task
   authority), with `input.implementation_continuation` carrying the round,
   `remaining_work`, the original error and the remaining budget. It refuses,
-  in order, once `max_rounds` continuations have run, when less than
+  in order, once `max_rounds` continuations have run and the request now asking
+  did not leave strictly fewer `remaining_work` items than the one before it
+  (`rounds_exhausted`; a request that did shrink earns another round, so an
+  exhaustive audit that clears its list in steps is not cut off while its
+  budget is unspent [ORB-37267]), once six continuations have run in all, a
+  policy with a larger `max_rounds` keeping its own bound (`round_ceiling`),
+  when less than
   `min_remaining_seconds` of the activity's original wall-clock budget is
   unspent (each continuation's timeout is that remainder; build-admission
   waits never refill it), and when the live task record is terminal or
@@ -1248,7 +1256,8 @@ in `task_pr_pipeline`:
   itself completes; otherwise it returns the latest declared failure with
   `after N implementation continuation(s)`, any refusal and the original
   error appended, and the worktree keeps the candidate. The step output
-  records `incomplete_continuation: {rounds, max_rounds, refusal}`. This is
+  records `incomplete_continuation: {rounds, max_rounds, max_progress_rounds,
+  refusal}`, where `max_progress_rounds` is that ceiling. This is
   not recovery: `step_failure_recovery` still repairs only completed delivery
   candidates.
 - **A contradictory reply can be corrected inside the budget.** A reply that says

@@ -338,7 +338,9 @@ impl Default for AgentLoopSpec {
 #[serde(deny_unknown_fields)]
 pub struct IncompleteContinuationPolicy {
     /// Most continuation invocations one step dispatch may start after its
-    /// first. Zero admits none.
+    /// first while its `remaining_work` does not shrink. Zero admits none. A
+    /// round that left strictly fewer items than the one before earns another,
+    /// up to a fixed ceiling of six rounds in all (or this value, if larger).
     pub max_rounds: u32,
     /// Unspent wall-clock budget, in seconds, a continuation needs before it
     /// may start. A smaller remainder keeps the declared failure.
