@@ -168,9 +168,11 @@ A claimed delivery keeps its own candidate contract and is not refused this way:
 
 A final-recovery requeue preserves a run's own publication only when the run is this machine's exact owner-local single-task execution, the identity the next run's `candidate_resume` authenticates.
 
-Otherwise it blocks the task instead of admitting a successor that would fail before implementation: the diagnosis names the failed predicate, and a `final_recovery_unresumable_publication` history entry records it as `reason` (`source_machine`, `task_machine`, `claimed_input`, `task_set`, `local_pull`, `execution_claim`, `job_kind`, `local_identity_missing` or `pr_checkpoint_missing`).
+Otherwise it blocks the task instead of admitting a successor that would fail before implementation: the diagnosis names the failed predicate, and a `final_recovery_unresumable_publication` history entry records it as `reason` (`source_machine`, `task_machine`, `claimed_input`, `task_set`, `local_pull`, `execution_claim`, `job_kind`, `local_identity_missing`, `pr_checkpoint_missing` or `publication_binding`).
 
-For the identity refusals, discard the candidate (`orbit task update <task-id> --status backlog --discard-candidate`) so the next run implements fresh, or use explicit source repair.
+For the identity refusals other than `publication_binding`, discard the candidate (`orbit task update <task-id> --status backlog --discard-candidate`) so the next run implements fresh, or use explicit source repair.
+
+`publication_binding` means the task is not bound to the publishing run, or that run is not the task's newest delivery, so the publication is not the one the task owns. Its decision offers only `Keep blocked` (answer `dismiss`), not a discard. Keep the task blocked until every attempt has stopped and claims have cleared. Then verify the open pull request and its recorded head. If only the base needs updating, use `orbit.workflow` action `refresh` on the task to update that pull request, as the decision directs.
 
 Owner-source refusals end with the same reason code, except `local_identity_missing`, which keeps the retained `source repair refused: local identity missing` refusal.
 
