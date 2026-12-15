@@ -86,7 +86,7 @@ Where each concern lives in the codebase and the tasks that built it. The app-an
 | Concern | File | Task |
 |---|---|---|
 | What a surface may name | `crates/orbit-core/src/lib.rs` (exports `app`, `Core`, `Error` only) | [ORB-28417] closed exports; [ORB-28407] and [ORB-28415] moved CLI and dashboard onto `Core` |
-| Opaque `Core` and on-demand layers | `crates/orbit-core/src/composition/core.rs` | [ORB-28396] added `Core`; [ORB-28455] deleted `OrbitRuntime`/`RuntimeKernel` and built layers on demand |
+| Opaque `Core` and on-demand layers | `crates/orbit-core/src/composition/core/mod.rs` | [ORB-28396] added `Core`; [ORB-28455] deleted `OrbitRuntime`/`RuntimeKernel` and built layers on demand |
 | One unit per subject and declared app order | `crates/orbit-core/src/app/`, `crates/orbit-core/src/unit/` | [ORB-28396]–[ORB-28406], [ORB-28418]–[ORB-28450] moved apps and units; [ORB-28451]–[ORB-28454] narrowed flows to `&Base`/`&Stored`/`&Host`/`&Run`; [ORB-31022]–[ORB-31738] enforced acyclic app tiers |
 | The entry point, authorization and audit | `crates/orbit-core/src/app/exec/` | [ORB-28396] added `exec`; [ORB-28970] split caller, admission and audit ([ORB-36487] made raw authorization and audit private to it) |
 | What every operation has (`Base`) | `crates/orbit-runtime/src/base/` | [ORB-28387], [ORB-28388], [ORB-28390] |

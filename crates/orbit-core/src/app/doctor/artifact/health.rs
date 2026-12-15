@@ -37,7 +37,7 @@
 //!
 //! Provenance judgements are made from the per-kind managed manifest written by
 //! `crate::unit::managed_asset::reconcile_managed_assets`. Residual
-//! skill directories are the one condition discovered directly from the catalog layout because a deleted
+//! skill directories are discovered directly from the catalog layout because a deleted
 //! entry point cannot be represented by a successfully loaded skill. That
 //! matters for correctness as well as safety: precedence differs across kinds —
 //! skills merge workspace-over-global while activities keep shipped defaults
@@ -58,7 +58,7 @@ use orbit_config::DEMOTED_DEFAULT_AUTO_TASKS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::artifact_diagnostic;
+use super::diagnostic as artifact_diagnostic;
 use crate::app::auto_task::auto_tasks_dir;
 use crate::app::auto_task::{
     DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, render_default_auto_task,
@@ -112,7 +112,7 @@ impl ArtifactKind {
     }
 
     /// The `assetKind` recorded in this kind's managed manifest.
-    pub(super) fn asset_kind(self) -> &'static str {
+    pub(in crate::app::doctor) fn asset_kind(self) -> &'static str {
         match self {
             Self::Skill => "skill",
             Self::Job => "job",
@@ -122,7 +122,7 @@ impl ArtifactKind {
         }
     }
 
-    pub(super) fn layout(self) -> ManagedAssetLayout {
+    pub(in crate::app::doctor) fn layout(self) -> ManagedAssetLayout {
         match self {
             Self::Skill => ManagedAssetLayout::RelativePath,
             _ => ManagedAssetLayout::YamlStem,
@@ -183,7 +183,7 @@ impl ArtifactProvenance {
     /// the digest and deletes only a byte-exact match, preserving a copy
     /// under `.retired-managed/` for anything else — exactly as `workspace
     /// sync` does.
-    pub(super) fn is_removable(self) -> bool {
+    pub(in crate::app::doctor) fn is_removable(self) -> bool {
         matches!(self, Self::OrbitWritten)
     }
 }
@@ -233,24 +233,24 @@ pub struct ArtifactHealth {
 
 /// One kind's managed directory plus the assets this binary currently ships
 /// for it.
-pub(super) struct ManagedCatalog {
-    pub(super) kind: ArtifactKind,
-    pub(super) dir: PathBuf,
+pub(in crate::app::doctor) struct ManagedCatalog {
+    pub(in crate::app::doctor) kind: ArtifactKind,
+    pub(in crate::app::doctor) dir: PathBuf,
     /// Manifest key → rendered content, when this binary can reproduce what it
     /// would write here. `None` for routines: their rendered form pins a host
     /// identity that higher-level composition owns and that core deliberately
     /// never resolves on its own, so content drift is not decidable here (name
     /// retirement and collisions still are).
-    pub(super) embedded: Option<BTreeMap<String, String>>,
+    pub(in crate::app::doctor) embedded: Option<BTreeMap<String, String>>,
     /// Manifest keys this binary ships and the workspace seeding policy
     /// seeds, always known.
-    pub(super) shipped: BTreeSet<String>,
+    pub(in crate::app::doctor) shipped: BTreeSet<String>,
     /// Shipped defaults the workspace seeding policy leaves out. They are
     /// never missing, and a tracked copy is retired as a dropped default is.
-    pub(super) left_out: BTreeSet<String>,
+    pub(in crate::app::doctor) left_out: BTreeSet<String>,
     /// Defaults a release demoted to workspace-local: a tracked copy is kept,
     /// never deprecated, and `orbit workspace sync` drops its provenance.
-    pub(super) kept: BTreeSet<String>,
+    pub(in crate::app::doctor) kept: BTreeSet<String>,
 }
 
 impl ManagedCatalog {
@@ -286,6 +286,20 @@ impl ManagedCatalog {
         }
     }
 
+    /// Add bundled reference copies this binary can reproduce but does not
+    /// ship: a local copy is diagnosed against them, yet a missing one is not
+    /// a fault, so they stay out of `shipped`.
+    fn with_references(mut self, references: impl IntoIterator<Item = (String, String)>) -> Self {
+        if let Some(embedded) = self.embedded.as_mut() {
+            embedded.extend(references);
+        }
+        self
+    }
+
+    pub(in crate::app::doctor) fn path_of(&self, name: &str) -> PathBuf {
+        self.dir.join(self.kind.layout().relative_path(name))
+    }
+
     /// Drop the defaults a seeding policy leaves out from what this catalog
     /// counts as shipped.
     fn leaving_out(mut self, left_out: BTreeSet<String>) -> Self {
@@ -297,24 +311,10 @@ impl ManagedCatalog {
         self
     }
 
-    /// Add bundled reference copies this binary can reproduce but does not
-    /// ship: a local copy is diagnosed against them, yet a missing one is not
-    /// a fault, so they stay out of `shipped`.
-    fn with_references(mut self, references: impl IntoIterator<Item = (String, String)>) -> Self {
-        if let Some(embedded) = self.embedded.as_mut() {
-            embedded.extend(references);
-        }
-        self
-    }
-
     /// Keep tracked copies of the demoted defaults `kept` out of retirement.
     fn keeping<'a>(mut self, kept: impl IntoIterator<Item = &'a str>) -> Self {
         self.kept = kept.into_iter().map(str::to_string).collect();
         self
-    }
-
-    pub(super) fn path_of(&self, name: &str) -> PathBuf {
-        self.dir.join(self.kind.layout().relative_path(name))
     }
 }
 
@@ -403,7 +403,7 @@ pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError>
 }
 
 /// Command that refreshes the catalog containing this artifact kind.
-pub(super) fn init_command(kind: ArtifactKind) -> &'static str {
+pub(in crate::app::doctor) fn init_command(kind: ArtifactKind) -> &'static str {
     match kind {
         ArtifactKind::Skill | ArtifactKind::Job | ArtifactKind::Activity => "orbit init",
         ArtifactKind::AutoTask | ArtifactKind::Routine => "orbit workspace sync",
@@ -420,7 +420,7 @@ pub(super) fn init_command(kind: ArtifactKind) -> &'static str {
 /// the registry entry whose checkout claims this runtime's shared or
 /// local root as its orbit dir, when every such entry agrees on the
 /// branch. Anything else keeps the `[workflow] base_branch` fallback.
-pub(super) fn catalog_auto_task_base_branch(runtime: &Base) -> String {
+pub(in crate::app::doctor) fn catalog_auto_task_base_branch(runtime: &Base) -> String {
     if runtime.workspace_runtime_binding().is_some() {
         return runtime.workspace_base_branch().to_string();
     }
@@ -523,7 +523,7 @@ fn managed_catalogs(runtime: &Base) -> Vec<ManagedCatalog> {
 }
 
 /// Read one artifact file, treating an unreadable file as absent.
-pub(super) fn read_artifact(path: &Path) -> Option<String> {
+pub(in crate::app::doctor) fn read_artifact(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
@@ -533,7 +533,7 @@ pub(super) fn read_artifact(path: &Path) -> Option<String> {
 /// operator's `enabled` opt-in or a dropped `hosts:` key on a template Orbit
 /// shipped is still Orbit-written, so the two surfaces never disagree about
 /// whether a retired default is safe to delete.
-pub(super) fn provenance(
+pub(in crate::app::doctor) fn provenance(
     kind: ArtifactKind,
     name: &str,
     tracked: Option<&String>,
