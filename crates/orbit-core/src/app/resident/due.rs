@@ -799,15 +799,31 @@ pub(crate) fn checkpoints_with_times(
 ) -> Vec<(DateTime<Utc>, ResidentCheckpoint)> {
     comments
         .iter()
-        .filter_map(
-            |comment| match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(record) if record.mandate == task_id => {
-                    Some((comment.at, *record))
-                }
-                _ => None,
-            },
-        )
+        .filter_map(|comment| checkpoint_with_time(task_id, comment))
         .collect()
+}
+
+/// The last matching checkpoint in comment order, scanning from the end.
+pub(crate) fn latest_checkpoint_with_time(
+    task_id: &str,
+    comments: &[TaskComment],
+) -> Option<(DateTime<Utc>, ResidentCheckpoint)> {
+    comments
+        .iter()
+        .rev()
+        .find_map(|comment| checkpoint_with_time(task_id, comment))
+}
+
+pub(in crate::app::resident) fn checkpoint_with_time(
+    task_id: &str,
+    comment: &TaskComment,
+) -> Option<(DateTime<Utc>, ResidentCheckpoint)> {
+    match ResidentComment::parse(&comment.message).ok()? {
+        ResidentComment::Checkpoint(record) if record.mandate == task_id => {
+            Some((comment.at, *record))
+        }
+        _ => None,
+    }
 }
 
 /// The mandate's checkpoints, oldest first.
@@ -828,16 +844,9 @@ pub(crate) fn resident_stall(
     comments: &[TaskComment],
     now: DateTime<Utc>,
 ) -> Option<ResidentStall> {
-    let written: Vec<(DateTime<Utc>, String)> = comments
-        .iter()
-        .filter_map(
-            |comment| match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(record) if record.mandate == task.id.as_str() => {
-                    Some((comment.at, record.outcome))
-                }
-                _ => None,
-            },
-        )
+    let written: Vec<(DateTime<Utc>, String)> = checkpoints_with_times(task.id.as_str(), comments)
+        .into_iter()
+        .map(|(at, record)| (at, record.outcome))
         .collect();
     let last_checkpoint_at = written.last().map(|(at, _)| *at);
     let tail: Vec<&(DateTime<Utc>, String)> =
