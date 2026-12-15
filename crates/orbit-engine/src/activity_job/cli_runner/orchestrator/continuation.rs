@@ -12,6 +12,10 @@
 //! itself completes; a refused or exhausted continuation returns the latest
 //! declared failure with the original one attached, and the worktree keeps
 //! the candidate.
+//!
+//! `max_rounds` bounds rounds that make no progress. A round that left
+//! strictly fewer `remaining_work` items than the request before it earns a
+//! further round, up to [`PROGRESS_ROUND_CEILING`] rounds in all.
 
 use orbit_types::workflow::activity_job::{AgentLoopSpec, IncompleteContinuationPolicy};
 use serde_json::{Value, json};
@@ -34,10 +38,15 @@ const OUTCOME_OUTPUT_KEY: &str = "incomplete_continuation";
 /// Input key a continuation invocation receives.
 const CONTINUATION_INPUT_KEY: &str = "implementation_continuation";
 
+/// Most continuation rounds one dispatch may run in total, whatever progress
+/// the chain shows. A policy whose `max_rounds` is larger keeps its own bound.
+const PROGRESS_ROUND_CEILING: u32 = 6;
+
 /// Why a requested continuation did not start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ContinuationRefusal {
     RoundsExhausted,
+    RoundCeiling,
     WallClockExhausted,
     TaskTerminal,
     TaskUnavailable,
@@ -47,11 +56,21 @@ impl ContinuationRefusal {
     fn as_str(self) -> &'static str {
         match self {
             Self::RoundsExhausted => "rounds_exhausted",
+            Self::RoundCeiling => "round_ceiling",
             Self::WallClockExhausted => "wall_clock_exhausted",
             Self::TaskTerminal => "task_terminal",
             Self::TaskUnavailable => "task_unavailable",
         }
     }
+}
+
+/// Where a dispatch stands when it considers one more continuation.
+#[derive(Debug, Clone, Copy)]
+struct Round {
+    /// Continuations already run.
+    completed: u32,
+    /// The request now asking left strictly fewer items than the one before.
+    progressed: bool,
 }
 
 /// Run a CLI agent-loop step, continuing a typed unfinished implementation
@@ -145,14 +164,27 @@ pub(crate) fn run_cli_backend_for_step(
     let mut rounds = 0u32;
     let mut original_message: Option<String> = None;
     let mut refusal = None;
+    // How many items the request before the current one left.
+    let mut previous_items: Option<usize> = None;
     while let Some(remaining_work) = continuation_request(&outcome) {
         let remaining = budget.saturating_sub(started.elapsed());
-        if let Some(refused) =
-            refuse_continuation(host, run_id, step_id, input, policy, rounds, remaining)
-        {
+        let progressed = previous_items.is_some_and(|previous| remaining_work.len() < previous);
+        if let Some(refused) = refuse_continuation(
+            host,
+            run_id,
+            step_id,
+            input,
+            policy,
+            Round {
+                completed: rounds,
+                progressed,
+            },
+            remaining,
+        ) {
             refusal = Some(refused);
             break;
         }
+        previous_items = Some(remaining_work.len());
         rounds += 1;
         if original_message.is_none() {
             original_message = Some(
@@ -169,6 +201,7 @@ pub(crate) fn run_cli_backend_for_step(
             step_id,
             round = rounds,
             max_rounds = policy.max_rounds,
+            round_ceiling = round_ceiling(policy),
             remaining_seconds = remaining.as_secs(),
             "continuing an implementation declared incomplete"
         );
@@ -192,6 +225,7 @@ pub(crate) fn run_cli_backend_for_step(
             json!({
                 "rounds": rounds,
                 "max_rounds": policy.max_rounds,
+                "max_progress_rounds": round_ceiling(policy),
                 "refusal": refusal.map(ContinuationRefusal::as_str),
             }),
         );
@@ -230,6 +264,11 @@ fn continuation_request(outcome: &DispatchOutcome) -> Option<Vec<String>> {
         .filter(|items| !items.is_empty())
 }
 
+/// Most rounds a chain that keeps shrinking its `remaining_work` may run.
+fn round_ceiling(policy: IncompleteContinuationPolicy) -> u32 {
+    policy.max_rounds.max(PROGRESS_ROUND_CEILING)
+}
+
 /// The first bound a requested continuation would cross, if any.
 fn refuse_continuation(
     host: &(impl Dispatch + ?Sized),
@@ -237,11 +276,17 @@ fn refuse_continuation(
     step_id: &str,
     input: &Value,
     policy: IncompleteContinuationPolicy,
-    rounds: u32,
+    round: Round,
     remaining: Duration,
 ) -> Option<ContinuationRefusal> {
-    if rounds >= policy.max_rounds {
-        return Some(ContinuationRefusal::RoundsExhausted);
+    if round.completed >= policy.max_rounds {
+        // Past `max_rounds` only a chain that is making progress goes on.
+        if !round.progressed || round_ceiling(policy) <= policy.max_rounds {
+            return Some(ContinuationRefusal::RoundsExhausted);
+        }
+        if round.completed >= round_ceiling(policy) {
+            return Some(ContinuationRefusal::RoundCeiling);
+        }
     }
     if remaining < Duration::from_secs(policy.min_remaining_seconds.max(1)) {
         return Some(ContinuationRefusal::WallClockExhausted);
