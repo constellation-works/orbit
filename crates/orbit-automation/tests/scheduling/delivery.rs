@@ -578,6 +578,7 @@ fn a_lost_baseline_race_defers_instead_of_reporting_its_unwritten_state() {
         associations: Default::default(),
         lookup_retries: Default::default(),
         risk_classifications: Default::default(),
+        security_lookahead: None,
         active: None,
         stall: None,
     };
@@ -711,6 +712,7 @@ fn excluded_prefix_planner_picks_longest_prefix_and_first_closing_boundary() {
         )]
         .into(),
         risk_classifications: Default::default(),
+        security_lookahead: None,
         active: None,
         stall: None,
     };
@@ -815,6 +817,7 @@ fn excluded_prefix_validator_accepts_shorter_prefixes_and_enforces_exact_rules()
         )]
         .into(),
         risk_classifications: Default::default(),
+        security_lookahead: None,
         active: None,
         stall: None,
     };

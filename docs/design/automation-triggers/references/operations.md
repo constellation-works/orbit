@@ -124,6 +124,12 @@ or `max_wait_minutes`, and a before-PR code-review certificate never excludes a
 landing from it. The optional `security_policy` (`boundaries`, `low_risk_paths`)
 extends the built-in path rules; `recover --adopt-settings` refuses with
 `security_policy_changed` when it differs from the recorded one.
+When a long low-risk backlog fills the retained window, bounded lookahead keeps
+checking later landings without recording coverage. A qualifying or unmapped
+landing makes the retained prefixes due; each prefix advances coverage only
+after its own accepted examination, and later landings are observed again in
+order. Incomplete identity lookups remain in the bounded lookahead until they
+resolve; a full unresolved lookahead fails closed as unmapped.
 `integrated_qa_v1` is retired. Persisted batches, coverage evidence, automation
 state, and a not-yet-refreshed definition still decode it; auto-task add and a
 schedule update refuse to select it. Threshold must be

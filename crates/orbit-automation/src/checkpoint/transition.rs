@@ -23,6 +23,10 @@ pub(super) fn validate_transition(
         || previous.generation.checked_add(1) != Some(next.generation)
         || next.pending.len() > 1000
         || next.pending_commits.len() > 5000
+        || next.security_lookahead.as_ref().is_some_and(|probe| {
+            probe.pending.len() > 1000 || probe.pending_commits.len() > 5000
+                || probe.risk.is_some_and(|risk| !risk.requires_security_review())
+        })
         || next.lookup_retries.keys().any(|sha| {
             !next.pending_commits.contains(sha)
                 || !next.unresolved.contains_key(sha)

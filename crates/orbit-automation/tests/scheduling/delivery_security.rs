@@ -254,6 +254,142 @@ fn setup_security(policy: Option<SecurityRiskPolicy>) -> (Store, SecurityHost, D
     (store, host, trigger)
 }
 
+#[test]
+fn scoped_security_lookahead_advances_without_claiming_low_risk_coverage() {
+    let (store, host, trigger) = setup_security(None);
+    for page in 0..19 {
+        let start = page * 50;
+        host.set_deliveries(
+            start,
+            (start + 1..=start + 50)
+                .map(|n| (pr_delivery(n), vec![format!("docs/page-{n}.md")]))
+                .collect(),
+        );
+        eval_at(&store, &host, &trigger, page as i64);
+    }
+    for page in 19..22 {
+        let start = page * 50;
+        host.set_deliveries(
+            start,
+            (start + 1..=start + 50)
+                .map(|n| (pr_delivery(n), vec![format!("docs/page-{n}.md")]))
+                .collect(),
+        );
+        let result = eval_at(&store, &host, &trigger, page as i64);
+        assert_eq!(result.reason, "low_risk_only");
+        assert!(result.receipts.is_empty());
+        let state = result.state.unwrap();
+        assert_eq!(state.covered, revision(0));
+        assert_eq!(state.observed, revision(950));
+        assert_eq!(
+            state.security_lookahead.unwrap().through,
+            revision(start + 50)
+        );
+        assert!(state.active.is_none());
+    }
+    assert!(host.actions.lock().unwrap().is_empty());
+    // A temporarily unresolved provider identity is retained for retry, not
+    // treated as a qualifying delivery or silently skipped by the cursor.
+    let mut unresolved = empty_page(1100);
+    unresolved.through = revision(1101);
+    unresolved.commits.push(revision(1101).commit.clone());
+    unresolved
+        .unresolved
+        .insert(revision(1101).commit, "evidence_pending".into());
+    *host.page.lock().unwrap() = unresolved;
+    let waiting = eval_at(&store, &host, &trigger, 22);
+    assert_eq!(waiting.reason, "low_risk_only");
+    assert!(waiting.state.unwrap().active.is_none());
+    assert!(host.actions.lock().unwrap().is_empty());
+    host.set_deliveries(
+        1100,
+        vec![(
+            pr_delivery(1101),
+            vec!["crates/orbit-auth/src/policy.rs".into()],
+        )],
+    );
+    let mut resolved = host.page.lock().unwrap().clone();
+    resolved.from = revision(1101);
+    resolved.commits.clear();
+    *host.page.lock().unwrap() = resolved;
+    let result = eval_at(&store, &host, &trigger, 23);
+    assert_eq!(result.reason, "security_boundary_triggered");
+    assert_eq!(result.state.unwrap().covered, revision(0));
+    assert!(result.receipts.is_empty());
+}
+
+#[test]
+fn scoped_security_keeps_observing_at_low_risk_capacity() {
+    let (store, host, trigger) = setup_security(None);
+
+    // Persist the same full observation window over successive bounded pages.
+    for page in 0..19 {
+        let start = page * 50;
+        host.set_deliveries(
+            start,
+            (start + 1..=start + 50)
+                .map(|n| (pr_delivery(n), vec![format!("docs/page-{n}.md")]))
+                .collect(),
+        );
+        let low = eval_at(&store, &host, &trigger, page as i64);
+        assert_eq!(low.reason, "low_risk_only");
+        assert!(low.state.unwrap().active.is_none());
+        assert!(low.receipts.is_empty());
+    }
+    assert!(host.actions.lock().unwrap().is_empty());
+
+    host.set_deliveries(
+        950,
+        vec![(
+            pr_delivery(951),
+            vec!["crates/orbit-auth/src/policy.rs".into()],
+        )],
+    );
+    let qualifying = eval_at(&store, &host, &trigger, 19);
+    assert_eq!(qualifying.reason, "security_boundary_triggered");
+    assert!(qualifying.receipts.is_empty());
+    let state = qualifying.state.unwrap();
+    assert_eq!(state.covered, revision(0));
+    let mut attempt = state.active.unwrap();
+    assert_eq!(attempt.batch.through_inclusive, revision(20));
+
+    // Only accepted evidence advances coverage through each bounded prefix.
+    // The qualifying landing is replayed into the real window and eventually
+    // appears in a batch, rather than being claimed by the lookahead cursor.
+    let mut covered = 0;
+    loop {
+        let contains_qualifying = attempt.batch.deliveries.contains(&pr_delivery(951));
+        if contains_qualifying {
+            assert!(
+                attempt
+                    .batch
+                    .security
+                    .as_ref()
+                    .unwrap()
+                    .risk_level
+                    .requires_security_review()
+            );
+        }
+        let mut evidence =
+            valid_security_evidence(&attempt, SecurityReviewDecision::Clean, &[], &[]);
+        let paths = host.changed_paths.lock().unwrap();
+        for examination in &mut evidence.delivery_examinations {
+            examination.examined_paths = paths[&examination.delivery].clone();
+        }
+        drop(paths);
+        *host.evidence.lock().unwrap() = Some(evidence);
+        let next = eval_at(&store, &host, &trigger, 20 + covered as i64);
+        covered += attempt.batch.deliveries.len();
+        assert_eq!(next.state.as_ref().unwrap().covered, revision(covered));
+        if contains_qualifying {
+            assert_eq!(covered, 951);
+            break;
+        }
+        host.clear_page_at(951);
+        attempt = next.state.unwrap().active.unwrap();
+    }
+}
+
 fn valid_security_evidence(
     attempt: &BatchAttempt,
     decision: SecurityReviewDecision,

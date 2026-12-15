@@ -493,6 +493,7 @@ fn seed_open_delivery_batch_attempt(
         associations: Default::default(),
         lookup_retries: Default::default(),
         risk_classifications: Default::default(),
+        security_lookahead: None,
         active: None,
         stall: None,
     };
