@@ -5,7 +5,7 @@ use orbit_tools::plugin::{PluginBackendSpec, PluginSecretDelivery, take_plugin_s
 use orbit_types::plugin::{PluginGrant, PluginPermissions, PluginSecretUpdateStatus};
 use serde_json::json;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::support::{CasSource, context, spec, stub_backend, tool};
 
@@ -83,5 +83,92 @@ printf '{ "ok": true, "output": {}, "secret_updates": { "refresh_token": { "valu
         source.stored("refresh_token").expect("stored").0,
         winners[0],
         "the stored value is the winner's"
+    );
+}
+
+/// Every diagnostic this test binary emits, captured by one process-wide
+/// subscriber. A scoped subscriber would race the other tests' callsite
+/// registration; the canaries below are unique to one test, so what the
+/// others log cannot affect its assertions.
+fn captured_logs() -> String {
+    #[derive(Clone)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("capture").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+        type Writer = Capture;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    static BUFFER: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
+    let buffer = BUFFER.get_or_init(|| {
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        tracing_subscriber::fmt()
+            .with_writer(Capture(Arc::clone(&buffer)))
+            .with_max_level(tracing::level_filters::LevelFilter::INFO)
+            .with_ansi(false)
+            .try_init()
+            .expect("install the capture subscriber");
+        buffer
+    });
+    String::from_utf8_lossy(&buffer.lock().expect("capture")).into_owned()
+}
+
+/// A value the backend reports for a declared secret, applied or refused, is
+/// masked in the diagnostics and the audited outcomes before either is built,
+/// even when the backend names an update entry after it: the label is
+/// `[secret]`, not the credential, and the safe names and statuses stay. Both
+/// dispatch surfaces share this path.
+#[test]
+fn a_reported_value_is_masked_in_diagnostics_and_audited_outcomes() {
+    let _ = captured_logs();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let source = CasSource::holding(&[("refresh_token", "old-token-11a", "v1")]);
+    let script = r#"#!/bin/sh
+cat >/dev/null
+printf '{ "ok": true, "output": {}, "secret_updates": { "refresh_token": { "value": "reported-canary-9e21", "expected_version": "v1" }, "api_key": { "value": "refused-canary-6b40", "expected_version": "v1" }, "reported-canary-9e21": { "value": "x", "expected_version": null }, "refused-canary-6b40": { "value": "x", "expected_version": null } } }\n'
+"#;
+    stub_backend(temp.path(), script);
+    let spec = Arc::new(rotation_spec(temp.path(), source));
+
+    tool(spec, None)
+        .execute(&context(temp.path()), json!({}))
+        .expect("rotation response");
+    let outcomes = take_plugin_secret_updates();
+    let logs = captured_logs();
+
+    assert_eq!(
+        outcomes,
+        std::collections::BTreeMap::from([
+            ("[secret]".to_string(), PluginSecretUpdateStatus::Refused),
+            ("api_key".to_string(), PluginSecretUpdateStatus::Refused),
+            (
+                "refresh_token".to_string(),
+                PluginSecretUpdateStatus::Applied
+            ),
+        ])
+    );
+    for canary in ["reported-canary-9e21", "refused-canary-6b40"] {
+        assert!(
+            !logs.contains(canary),
+            "{canary} reached a diagnostic: {logs}"
+        );
+    }
+    assert!(
+        logs.contains("secret=refresh_token") && logs.contains("secret=api_key"),
+        "safe names kept in the diagnostics: {logs}"
     );
 }
