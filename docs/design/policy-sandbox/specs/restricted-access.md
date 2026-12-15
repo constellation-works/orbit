@@ -190,10 +190,17 @@ enough to leave on:
 
 | Platform | Candidate | Unknown |
 |---|---|---|
-| Linux | A seccomp user-notification filter on file opens and `connect` | Overhead on a build-heavy run |
-| macOS | The sandbox profile's report modifier, read from the system log | Whether an ordinary user can read every event, and whether events are dropped |
+| Linux | A seccomp user-notification filter on file opens and `connect` | Whether it works at all here, and its overhead on a build-heavy run |
+| macOS | The sandbox profile's `(with report)` modifier, read from the system log | Overhead and dropped events on a build-heavy run, and how to tie events to one run |
 
-Neither candidate has been tried. If one fails the trial, that platform records reads only in sampled
+Bubblewrap cannot supply this itself. It sets up the mounts and starts the worker; the kernel then serves
+each read, and Bubblewrap keeps no record of them. On macOS the kernel checks every read against the
+profile and can log the result.
+
+A small check on 2026-12-14 confirmed the macOS route. With `(allow file-read* (with report) …)` on one
+directory, `log show` returned all 200 files a short burst read, and a separate denied read, without root.
+The account was in the `admin` group; one that is not may be unable to read the log. The Linux candidate
+has not been tried. If either fails the trial, that platform records reads only in sampled
 runs, with a slower tracer. Enforcement does not depend on the observer. Without one, a refused read
 still reaches the agent as an error, but Orbit cannot list it.
 
