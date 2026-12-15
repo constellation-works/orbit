@@ -198,7 +198,7 @@ orbit web open
 
 To enrol a phone or another device, open **Observe › Fleet › Remote access** in an enrolled browser and choose **Add a browser**. It shows a ticket URL as text and as a code to scan, good once within five minutes. The URL uses the host's [trusted Tailscale Serve name](/how-to/dashboard/access/#open-it-over-tailscale-serve); with none set, it opens only on that host. With another host selected, the ticket comes from that host.
 
-On an `--operator` server, a write from a browser that is not enrolled is refused with `press_token_required`, naming these remedies. Reads need no enrolment. A write forwarded from another host's dashboard arrives on that host's private forward socket and needs no token.
+On an `--operator` server, a write from a browser that is not enrolled is refused with `press_token_required`, naming these remedies. Reads need no enrolment. If the server cannot read its press key, it refuses writes with `press_verification_unavailable` (HTTP 503) and the browser keeps its enrolment; once the key is readable again, the same token works. A write forwarded from another host's dashboard arrives on that host's private forward socket and needs no token.
 
 ## Troubleshooting
 
