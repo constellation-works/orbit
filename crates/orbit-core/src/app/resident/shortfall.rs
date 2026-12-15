@@ -18,9 +18,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::guard::{
-    ResidentActionTicket, canonical_workspace_ids, refused, require_right, resident_workspace_ids,
-};
+use super::guard::{ResidentActionTicket, grant_covers_workspace, refused, require_right};
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter, ResidentNoticeClient};
 use crate::app::task;
 use crate::app::task::ShortfallAcceptanceRecord;
@@ -121,12 +119,7 @@ impl ShortfallHolds<'_> {
         if grant.observe_only || !grant.rights.contains(&ResidentRight::AcceptShortfall) {
             return Ok(Vec::new());
         }
-        let covered = grant
-            .workspaces
-            .iter()
-            .flat_map(|selector| resident_workspace_ids(self.0.stored(), selector))
-            .collect::<BTreeSet<_>>();
-        if canonical_workspace_ids(self.0.base())?.is_disjoint(&covered) {
+        if !grant_covers_workspace(self.0.stored(), grant)? {
             return Ok(Vec::new());
         }
         let mut holds = Vec::new();
@@ -471,12 +464,7 @@ pub(super) fn resident_task_done_audit(
             "it carries the `{tag}` tag, which keeps its shortfall with the operator"
         )));
     }
-    let covered = grant
-        .workspaces
-        .iter()
-        .flat_map(|selector| resident_workspace_ids(rt, selector))
-        .collect::<BTreeSet<_>>();
-    if canonical_workspace_ids(rt.base())?.is_disjoint(&covered) {
+    if !grant_covers_workspace(rt, grant)? {
         return Err(refuse(format!(
             "workspace `{}` is not one the cycle's grant covers",
             rt.base().workspace_label()
