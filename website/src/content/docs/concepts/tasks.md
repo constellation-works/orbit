@@ -99,30 +99,29 @@ stay owed after delivery. The task then waits in `review`, even with
 `--complete`, until an operator records each one as met.
 
 A refused transition is an `invalid_input` error that names both statuses and
-the missing precondition. As a human you can override the table with
-`orbit task update <id> --status <status> --force`, or with the
-**force (off-table)** group in the dashboard's status menu. Both record a
-`forced` event in the task's history. The `orbit.task.update` tool refuses
-`force`, so agents stay on the table.
+the missing precondition. As a human you can override the table from the CLI
+with `orbit task update <id> --status <status> --force`; this CLI behavior is
+unchanged. The dashboard's **force (off-table)** group does not include
+`done`; choose **Done** to close a task there. The `orbit.task.update` tool
+refuses `force`, so agents stay on the table.
 
 ### Human-crew tasks
 
 A task assigned to a [human crew](/reference/config/#human-crews) is work an
-operator does outside the pipeline. An operator's move to any status skips the
-table and its plan, review, evidence and verdict gates, so `--status done` from
-`proposed` works without `--force`.
+operator does outside the pipeline. On the CLI, an operator's move to any
+status skips the table and its plan, review, evidence and verdict gates, so
+`--status done` from `proposed` works without `--force`.
 
-The dashboard's status control offers every status directly, with no off-table
-group and no forced confirmation. Moving to `blocked`, `archived`, or
-`rejected` still asks for confirmation before the change is applied. Orbit
-records the move as a `forced` history event whose note names the human-crew
-bypass.
+In the dashboard, **Done** uses the normal completion gates for human-crew
+tasks too. When the task has active runs of its own, one confirmation lists
+them and lets you cancel them; Orbit applies the closure after they settle.
+Closing a task does not merge a pull request.
 
 Two limits stay in force:
 
-- Leaving `done` or `archived` still needs `--force`, and agents and MCP
-  callers keep the transition rules on these tasks. Only an operator can set
-  `done` on one.
+- On the CLI, leaving `done` or `archived` still needs `--force`. Agents and
+  MCP callers keep the transition rules on these tasks; only an operator can
+  set `done` on one.
 - For a target other than `done`, a non-terminal local run that owns the task
   can refuse the ordinary move; an operator can retry it with `--force`. In the
   dashboard, accepting the force confirmation retries that move and records a
