@@ -218,15 +218,33 @@ else:
         workflow.write_text(workflow.read_text().replace(
             "cargo test -p orbit-types fixture_test", command))
 
-    def run_guard(self, name, *arguments, env_overrides=None):
+    def run_guard(self, name, *arguments, env_overrides=None, bash32_timeouts=False):
         for call in self.guard_calls.iterdir():
             call.unlink()
         for call in self.guard_counts.iterdir():
             call.unlink()
         shutil.copy2(SCRIPTS_ROOT / script_path(name), self.scripts / script_path(name))
+        if bash32_timeouts:
+            script = self.scripts / script_path(name)
+            source = script.read_text()
+            shim = '''
+read() {
+  local result=0
+  builtin read "$@" || result=$?
+  if [[ "${2:-}" == -t ]] && ((result > 128 || result == 1)); then
+    printf 'timeout\\n' >> "$GUARD_TEST_TIMEOUTS"
+    return 1
+  fi
+  return "$result"
+}
+'''
+            script.write_text(source.replace('set -euo pipefail\n', 'set -euo pipefail\n' + shim, 1))
         interpreter = "python3" if name.endswith(".py") else "/bin/bash"
+        overrides = dict(env_overrides or {})
+        if bash32_timeouts:
+            overrides["GUARD_TEST_TIMEOUTS"] = str(self.root / "timeouts")
         return subprocess.run([interpreter, str(self.scripts / script_path(name)), *arguments],
-                              env=dict(self.env, **(env_overrides or {})),
+                              env=dict(self.env, **overrides),
                               text=True, capture_output=True)
 
     def partition_listing(self, archive):
@@ -984,7 +1002,7 @@ os.kill(os.getpid(), signal.SIGKILL)
         self.write_event_stub(normal, events)
         env = {"CI_TEST_BASE": "missing-delivery-base", "ORBIT_GUARD_POOL_WAIT_SECONDS": "1"}
         started = time.monotonic()
-        result = self.run_guard("ci-guardrails.sh", "--fast", env_overrides=env)
+        result = self.run_guard("ci-guardrails.sh", "--fast", env_overrides=env, bash32_timeouts=True)
         self.assertLess(time.monotonic() - started, 60)
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"ci-guardrails: {killed} exited without signaling completion", result.stderr)
@@ -992,6 +1010,7 @@ os.kill(os.getpid(), signal.SIGKILL)
         self.assertNotIn(f"FAILED {normal}", result.stderr)
         self.assertIn(f"end {normal}", events.read_text().splitlines())
         self.assertNotIn("lost a completion signal", result.stderr)
+        self.assertGreaterEqual(len((self.root / "timeouts").read_text().splitlines()), 2)
 
     def test_pool_with_only_normal_guards_passes_and_waits_out_a_long_guard(self):
         self.prepare_ci()
@@ -1003,11 +1022,13 @@ os.kill(os.getpid(), signal.SIGKILL)
         self.write_event_stub(fast, events)
         result = self.run_guard("ci-guardrails.sh", "--fast",
                                 env_overrides={"CI_TEST_BASE": "missing-delivery-base",
-                                               "ORBIT_GUARD_POOL_WAIT_SECONDS": "1"})
+                                               "ORBIT_GUARD_POOL_WAIT_SECONDS": "1"},
+                                bash32_timeouts=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("exited without signaling completion", result.stderr)
         self.assertNotIn("FAILED", result.stderr)
         self.assertIn(f"end {slow}", events.read_text().splitlines())
+        self.assertGreaterEqual(len((self.root / "timeouts").read_text().splitlines()), 2)
 
     def test_failed_stdout_is_mirrored_before_guard_boundary(self):
         self.prepare_ci()

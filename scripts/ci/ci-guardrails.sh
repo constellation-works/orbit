@@ -473,17 +473,19 @@ collect_finished_guard() {
     IFS= read -r -t "$done_wait_seconds" index <&3 || read_status=$?
     if [[ "$read_status" -eq 0 ]]; then
       break
-    elif [[ "$read_status" -le 128 ]]; then
+    elif [[ "$read_status" -ne 1 && "$read_status" -le 128 ]]; then
       echo "ci-guardrails: guard pool lost a completion signal" >&2
       exit 1
     fi
-    # Timed out. A member that signaled and exited just now left its index in
+    # Bash 3.2 returns 1 on timeout; newer versions return >128. The fifo is
+    # held open read-write, so status 1 cannot be EOF here.
+    # A member that signaled and exited just now left its index in
     # the fifo, so take it before judging any dead member lost.
     read_status=0
     IFS= read -r -t 1 index <&3 || read_status=$?
     if [[ "$read_status" -eq 0 ]]; then
       break
-    elif [[ "$read_status" -le 128 ]]; then
+    elif [[ "$read_status" -ne 1 && "$read_status" -le 128 ]]; then
       echo "ci-guardrails: guard pool lost a completion signal" >&2
       exit 1
     fi
