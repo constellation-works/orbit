@@ -461,6 +461,10 @@ function providerDialog(view) {
       el('span', { class: 'pill', 'data-tone': resourcePillTone(view.pill.tone), text: view.pill.text }),
       ...(view.observed.text ? [el('span', { class: 'usage-observed', text: view.observed.text, title: view.observed.title || null })] : []),
     ]),
+    ...(view.key === 'grok' && view.chip.stale ? [el('p', {
+      class: 'usage-note',
+      text: 'This is the last saved reading. Check /usage in Grok on this host, then allow five minutes for Orbit to refresh.',
+    })] : []),
     ...(view.pressure ? [el('section', { class: 'usage-section usage-pressure' }, [
       el('div', { class: 'usage-section-head' }, [
         el('h3', { class: 'usage-section-title', text: 'Weekly pressure' }, [pressureExplainer()]),

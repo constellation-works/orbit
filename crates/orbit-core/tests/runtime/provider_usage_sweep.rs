@@ -156,7 +156,10 @@ mod unix {
         let agy_response = home.join("agy-usage.json");
         let curl_response = home.join("grok-billing.txt");
         fs::write(&agy_response, ANTIGRAVITY_USAGE_FIXTURE).unwrap();
-        fs::write(&curl_response, format!("{GROK_BILLING_FIXTURE}\n200")).unwrap();
+        let mut billing: serde_json::Value = serde_json::from_str(GROK_BILLING_FIXTURE).unwrap();
+        billing["config"]["creditUsagePercent"] = serde_json::json!(100.0);
+        billing["config"]["productUsage"][0]["usagePercent"] = serde_json::json!(100.0);
+        fs::write(&curl_response, format!("{billing}\n200")).unwrap();
         write_grok_auth(&home);
 
         write_script(
@@ -190,7 +193,7 @@ provider = "grok"
 model = "grok-code-fast-1"
 "#;
         let runtime = open_workspace(&global, &repo, both_enabled);
-        let t0 = Utc.with_ymd_and_hms(2026, 12, 10, 8, 0, 0).unwrap();
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 24, 8, 0, 0).unwrap();
 
         // First tick reads both Antigravity and Grok with no prior run.
         tick(&global, &runtime, t0);
@@ -216,7 +219,8 @@ model = "grok-code-fast-1"
             .find(|obs| obs.provider == "grok" && obs.window.as_deref() == Some("weekly"))
             .expect("grok weekly stored");
         assert_eq!(grok.source, ProviderLimitSource::Event);
-        assert_eq!(grok.used_percent, Some(2.0));
+        assert_eq!(grok.used_percent, Some(100.0));
+        assert!(grok.exhausted);
         assert_eq!(grok.observed_at, t0);
         assert_eq!(grok.run_id, None);
 
@@ -225,10 +229,20 @@ model = "grok-code-fast-1"
         assert_eq!(call_count(&agy_calls), 1);
         assert_eq!(call_count(&curl_calls), 1);
 
-        // Tick at five minutes reads both again.
+        // At five minutes a free reset supersedes exhaustion inside the same week.
+        let config = billing["config"].as_object_mut().unwrap();
+        config.remove("creditUsagePercent");
+        config.remove("productUsage");
+        fs::write(&curl_response, format!("{billing}\n200")).unwrap();
         tick(&global, &runtime, t0 + Duration::minutes(5));
         assert_eq!(call_count(&agy_calls), 2);
         assert_eq!(call_count(&curl_calls), 2);
+
+        let limits = runtime.stored().provider_limits().unwrap();
+        let refreshed = limits.iter().find(|obs| obs.provider == "grok").unwrap();
+        assert_eq!(refreshed.used_percent, Some(0.0));
+        assert!(!refreshed.exhausted);
+        assert_eq!(refreshed.resets_at, grok.resets_at);
 
         // Disabling Grok leaves only Antigravity enabled; Grok is no longer read.
         let antigravity_only = r#"[workflow]
