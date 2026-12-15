@@ -3,8 +3,9 @@
 use orbit_common::OrbitError;
 use orbit_types::task::Task;
 use orbit_types::workflow::{
-    FailureHandoffDecision, JobRun, JobRunState, SOURCE_REPAIR_RETAINED_PATCH_APPLIED,
-    SourceRepairAdmission, SourceRepairBinding, TASK_PR_PIPELINE_JOB, source_repair_authorizations,
+    FailureHandoffDecision, JobRun, JobRunState, RunCompletion,
+    SOURCE_REPAIR_RETAINED_PATCH_APPLIED, SourceRepairAdmission, SourceRepairBinding,
+    TASK_PR_PIPELINE_JOB, is_claimed_run, run_completion, source_repair_authorizations,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -42,10 +43,9 @@ pub(super) fn continue_source<H: RunLifecycle + ReviewGate + HostEnvironment + ?
     if run.retry_source_run_id.as_deref() != Some(binding.source_run_id.as_str())
         || task.id != binding.task_id
         || task.job_run_id.as_deref() != Some(run.run_id.as_str())
-        || run
-            .input
-            .as_ref()
-            .is_none_or(|input| input["completion"] != "review" || input["auto_fix"] != false)
+        || run.input.as_ref().is_none_or(|input| {
+            run_completion(input) != Some(RunCompletion::Review) || input["auto_fix"] != false
+        })
         || host.local_machine_id().as_deref() != Some(binding.machine_id.as_str())
     {
         return Err(refused("run/task/scope/authority binding changed"));
@@ -292,7 +292,7 @@ pub(super) fn continue_published_owner<H: RunLifecycle + ReviewGate + HostEnviro
         || run
             .input
             .as_ref()
-            .is_none_or(|input| input["claimed"] == true || input["task_ids"] != json!([task.id]))
+            .is_none_or(|input| is_claimed_run(input) || input["task_ids"] != json!([task.id]))
         || !matches!(task.status, orbit_types::task::TaskStatus::InProgress)
         || !matches!(run.state, orbit_types::workflow::JobRunState::Running)
     {
@@ -404,7 +404,7 @@ pub(in crate::executor::automation::vcs) fn publication_admission<
         )
         || run.retry_source_run_id.as_deref() != Some(admission.binding.source_run_id.as_str())
         || host.local_machine_id().as_deref() != Some(admission.binding.machine_id.as_str())
-        || input["completion"] != "review"
+        || run_completion(input) != Some(RunCompletion::Review)
         || input["auto_fix"] != false
     {
         return Err(OrbitError::Execution(

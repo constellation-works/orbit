@@ -1,6 +1,6 @@
 use orbit_tools::ToolContext;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
-use orbit_types::workflow::{ExperimentActivityOverlay, ExperimentOverlayRecord};
+use orbit_types::workflow::{ExperimentActivityOverlay, ExperimentOverlayRecord, is_claimed_run};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -202,7 +202,7 @@ pub(crate) fn dispatch_cli_invocation(
     // A worker binding constrains every agent step, including recovery hooks.
     // An input claim flag can also narrow the tools a step receives.
     let worker = host.worker_claim();
-    let claimed = worker.is_some() || input.get("claimed").and_then(Value::as_bool) == Some(true);
+    let claimed = worker.is_some() || is_claimed_run(input);
     let bound_claim = worker.is_some_and(|worker| worker.run_id == run_id);
     let mut grant =
         resolve_activity_tool_grant(host, spec, run_id, activity_name, claimed, &task_ids)?;

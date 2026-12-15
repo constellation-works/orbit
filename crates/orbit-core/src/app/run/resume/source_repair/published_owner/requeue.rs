@@ -2,6 +2,7 @@
 //! preservation record, published resume and owner source identity.
 
 use orbit_types::workflow;
+use orbit_types::workflow::is_claimed_run;
 
 use super::read_owner_publication_binding_with;
 use super::source_checks::{
@@ -294,7 +295,7 @@ pub(crate) fn published_resume(
     let source_id = source_id.as_str();
     if source.job_id != workflow::TASK_PR_PIPELINE_JOB
         || source.input.as_ref().is_none_or(|i| {
-            i["claimed"] == true || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
+            is_claimed_run(i) || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
         })
         || !adoptable_published_source(&source)
     {
@@ -521,7 +522,7 @@ pub(crate) fn unbound_publication_on_record_with(
                 && run
                     .input
                     .as_ref()
-                    .is_none_or(|input| input["claimed"] != true)
+                    .is_none_or(|input| !is_claimed_run(input))
         });
         // A run missing here is a follower's claimed leaf.
         if !owner_pr {
@@ -751,7 +752,7 @@ pub(crate) fn owner_source_identity_refusal_with(
         .is_none_or(|o| o.machine_id != local)
     {
         OwnerSourceIdentityRefusal::TaskMachine
-    } else if source.input.as_ref().is_some_and(|i| i["claimed"] == true) {
+    } else if source.input.as_ref().is_some_and(is_claimed_run) {
         OwnerSourceIdentityRefusal::ClaimedInput
     } else if source
         .input
@@ -803,7 +804,7 @@ fn published_owner_requeue_source(
         return Ok(None);
     };
     if source.job_id != workflow::TASK_PR_PIPELINE_JOB
-        || source.input.as_ref().is_some_and(|i| i["claimed"] == true)
+        || source.input.as_ref().is_some_and(is_claimed_run)
         || !state.published_through_pipeline()
     {
         return Ok(None);

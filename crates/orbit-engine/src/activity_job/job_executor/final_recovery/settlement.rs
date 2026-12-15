@@ -1,4 +1,7 @@
-use orbit_types::workflow::{FaultAttribution, FinalRecoveryDecision, FinalRecoveryRepairCommit};
+use orbit_types::workflow::{
+    FaultAttribution, FinalRecoveryDecision, FinalRecoveryRepairCommit, RunCompletion,
+    run_completion,
+};
 
 use super::types;
 use crate::activity_job::job_executor::*;
@@ -42,7 +45,7 @@ pub(super) fn settle_absorbed(
         repair_commit: None,
         resume_context: None,
         workspace_path: worktree.workspace_path.into(),
-        completion_done: ctx.input.get("completion").and_then(Value::as_str) == Some("done"),
+        completion_done: run_completion(&ctx.input) == Some(RunCompletion::Done),
         infrastructure: None,
         completion_observation: false,
     };

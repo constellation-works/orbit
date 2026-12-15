@@ -7,7 +7,8 @@ use orbit_engine::{
 use orbit_engine::{HostEnvironment, RuntimeHostRunSettings};
 use orbit_types::task::ArtifactWriter;
 use orbit_types::workflow::{
-    REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewTiming,
+    REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewTiming, RunCompletion,
+    run_completion,
 };
 use serde::{Deserialize, Serialize};
 
@@ -207,7 +208,8 @@ fn classify_completion(
     let unbound = task.job_run_id.as_deref() != Some(run_id)
         || task.status != TaskStatus::Review
         || source.input.as_ref().is_none_or(|input| {
-            input["completion"] != "done" || input.get(SOURCE_REPAIR_KEY).is_some()
+            run_completion(input) != Some(RunCompletion::Done)
+                || input.get(SOURCE_REPAIR_KEY).is_some()
         });
     let process_owns = source.state == JobRunState::Running
         && source.pid == Some(std::process::id())

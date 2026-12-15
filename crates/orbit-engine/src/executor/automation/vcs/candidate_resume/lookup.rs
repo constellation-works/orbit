@@ -5,7 +5,7 @@ use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, Task, TaskHistoryEntry, TaskS
 use orbit_types::workflow::{
     FailureHandoffDecision, REVIEW_EVIDENCE_FINDINGS_ARTIFACT, REVIEW_EVIDENCE_FINDINGS_EVENT,
     REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_EVIDENCE_RECEIVED_EVENT, ReviewEvidenceFindings,
-    ReviewEvidenceHold, ReviewGateHistoryNote,
+    ReviewEvidenceHold, ReviewGateHistoryNote, is_claimed_run,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -60,7 +60,7 @@ pub(in crate::executor::automation) fn candidate_resume<
             &base_sha,
         ));
     };
-    if input.get("claimed").and_then(Value::as_bool) == Some(true) {
+    if is_claimed_run(input) {
         if let Some(repair) = input
             .get("claim_repair")
             .filter(|repair| repair.is_object())

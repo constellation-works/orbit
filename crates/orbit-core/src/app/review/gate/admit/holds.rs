@@ -3,6 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_engine::review_gate::candidate_identity;
 use orbit_types::task::SKIP_REVIEW_TAG;
+use orbit_types::workflow::{RunCompletion, run_completion};
 use serde_json::Value;
 
 use crate::app::review::gate::context::GateContext;
@@ -112,7 +113,7 @@ pub(super) fn completion_rebase(
 ) -> Result<Option<CompletionRebase>, OrbitError> {
     // `--auto-fix` hands a repaired reviewed head to re-review too, without
     // completion authority.
-    let completes = input.get("completion").and_then(Value::as_str) == Some("done")
+    let completes = run_completion(input) == Some(RunCompletion::Done)
         || input.get("auto_fix").and_then(Value::as_bool) == Some(true);
     let no_diff = input
         .get("skipped_no_diff_expected")

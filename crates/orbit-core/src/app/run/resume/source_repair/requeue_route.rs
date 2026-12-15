@@ -5,7 +5,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
-use orbit_types::workflow::{self, FailureHandoffDecision, PipelineState};
+use orbit_types::workflow::{self, FailureHandoffDecision, PipelineState, is_claimed_run};
 use std::collections::BTreeSet;
 
 use super::published_owner::{failure_handoff_requeue_record_with, preservation_to_append_with};
@@ -101,7 +101,7 @@ impl RefusedRecovery<'_> {
                 .as_ref()
                 .is_some_and(|origin| origin.machine_id == local)
             && source.input.as_ref().is_some_and(|input| {
-                input.get("claimed").and_then(serde_json::Value::as_bool) != Some(true)
+                !is_claimed_run(input)
                     && carried_task_ids(input) == BTreeSet::from([task_id.to_string()])
             });
         if !owner_local_run

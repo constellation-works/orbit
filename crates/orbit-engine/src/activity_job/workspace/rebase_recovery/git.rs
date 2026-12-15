@@ -1,4 +1,7 @@
-use orbit_types::workflow::{COMPLETE_PR_STEP_ID, COMPLETE_REVIEWED_PR_STEP_ID, SYNC_BASE_STEP_ID};
+use orbit_types::workflow::{
+    COMPLETE_PR_STEP_ID, COMPLETE_REVIEWED_PR_STEP_ID, RunCompletion, SYNC_BASE_STEP_ID,
+    run_completion,
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -79,7 +82,7 @@ pub(super) fn validate_failed_step_identity<'a>(
     }
     let mut authority = CompletionAuthority::None;
     if activity_name == "pr_complete" {
-        authority = if prepared.get("completion").and_then(Value::as_str) == Some("done") {
+        authority = if run_completion(prepared) == Some(RunCompletion::Done) {
             CompletionAuthority::Done
         } else if prepared.get("auto_fix").and_then(Value::as_bool) == Some(true) {
             CompletionAuthority::AutoFixRepair

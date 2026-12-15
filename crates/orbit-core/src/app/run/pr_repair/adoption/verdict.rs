@@ -5,8 +5,8 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{
     COMPLETION_HOLD_KEY, DEFAULT_BRANCH_PREFIX, DeliveryRefusal, JobRun, JobRunState,
-    PR_AUTO_FIX_PUSHED_EVENT, PipelineState, PrAutoFixBlocker, current_completion_hold,
-    pr_auto_fix_pushes,
+    PR_AUTO_FIX_PUSHED_EVENT, PipelineState, PrAutoFixBlocker, RunCompletion,
+    current_completion_hold, is_claimed_run, pr_auto_fix_pushes, run_completion,
 };
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -174,8 +174,8 @@ fn admit_local_leaf(
     // request can go red or conflicting with no run to repair it. An
     // operator's Fix PR and an `--auto-fix` drain pass both hand it back
     // like a stopped one. A succeeded `--complete` leaf merged.
-    let ended_at_review = run.state == JobRunState::Success
-        && input.get("completion").and_then(Value::as_str) != Some("done");
+    let ended_at_review =
+        run.state == JobRunState::Success && run_completion(&input) != Some(RunCompletion::Done);
     let held = read_held_leaf(rt, run, task_id, observation)?;
     observation.hold_code = held.hold_code;
     if !ended_at_review
@@ -196,7 +196,7 @@ fn admit_local_leaf(
             ),
         ));
     }
-    if input.get("claimed").and_then(Value::as_bool) == Some(true) {
+    if is_claimed_run(&input) {
         return Err(Verdict::Ignore(
             "claimed_execution",
             "its newest delivery ran as a claimed execution on another machine".to_string(),
@@ -347,8 +347,7 @@ fn admit_local_leaf(
             ));
         }
     }
-    if input.get("completion").and_then(Value::as_str) == Some("done") && !authority.completion_done
-    {
+    if run_completion(&input) == Some(RunCompletion::Done) && !authority.completion_done {
         return Err(skip(
             "authority",
             "the run was started with --complete; this drain was not".to_string(),

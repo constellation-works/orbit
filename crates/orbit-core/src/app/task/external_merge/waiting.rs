@@ -13,8 +13,9 @@ use orbit_types::task::{
     decision_requests_from_history,
 };
 use orbit_types::workflow::{
-    DeliveryRefusal, JobRun, JobRunState, PR_COMPLETION_MUTATION_STARTED_EVENT,
-    TASK_PR_PIPELINE_JOB, current_completion_hold, pr_completion_mutation_attempts,
+    DeliveryRefusal, JobRun, JobRunState, PR_COMPLETION_MUTATION_STARTED_EVENT, RunCompletion,
+    TASK_PR_PIPELINE_JOB, current_completion_hold, is_claimed_run, pr_completion_mutation_attempts,
+    run_completion,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -133,8 +134,8 @@ pub(super) fn native_completion(rt: &Run, task: &Task) -> Result<Option<JobRun>,
                     .as_ref()
                     .is_some_and(|location| location.machine_id == machine.machine_id)
                 && run.input.as_ref().is_some_and(|input| {
-                    input["completion"] == "done"
-                        && input["claimed"] != true
+                    run_completion(input) == Some(RunCompletion::Done)
+                        && !is_claimed_run(input)
                         && carried_task_ids(input).into_iter().eq([task.id.clone()])
                 })
         });

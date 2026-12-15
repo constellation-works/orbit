@@ -1,7 +1,7 @@
 //! Authenticate the host commit, review, synchronization and publication chain.
 
 use orbit_types::plugin::is_sha1_commit_id;
-use orbit_types::workflow::{SuccessfulCheckpoint, pr_auto_fix_pushes};
+use orbit_types::workflow::{SuccessfulCheckpoint, is_claimed_run, pr_auto_fix_pushes};
 
 use super::proof::PublicationReads;
 use super::*;
@@ -264,8 +264,7 @@ pub(super) fn held_completion_retry_lineage(
                 .is_none_or(|o| o.machine_id != local)
             || rt.stores().jobs().local_pull_for_run(parent_id)?.is_some()
             || parent.input.as_ref().is_none_or(|i| {
-                i.get("claimed").and_then(Value::as_bool) == Some(true)
-                    || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
+                is_claimed_run(i) || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
             })
         {
             return Err(refuse(

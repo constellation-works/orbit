@@ -58,7 +58,9 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{AuditEventFilter, JobRunOrder, JobRunQuery};
 use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::workflow::{self, DeliveryRefusal, JobRun, JobRunState};
+use orbit_types::workflow::{
+    self, DeliveryRefusal, JobRun, JobRunState, RunCompletion, run_completion,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -410,7 +412,7 @@ fn adoption_verdict(
     if let Err(skip) = tasks_wait_on_run(rt.stored(), &task_ids) {
         return Verdict::Skip(skip);
     }
-    let wants_done = input.get("completion").and_then(Value::as_str) == Some("done");
+    let wants_done = run_completion(&input) == Some(RunCompletion::Done);
     let wants_fix = input.get("auto_fix").and_then(Value::as_bool) == Some(true);
     if (wants_done && !authority.completion_done) || (wants_fix && !authority.auto_fix) {
         return skip(Skip::deferred(

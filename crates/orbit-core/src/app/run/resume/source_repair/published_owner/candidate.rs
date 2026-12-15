@@ -2,6 +2,7 @@
 //! binding.
 
 use orbit_types::workflow;
+use orbit_types::workflow::is_claimed_run;
 
 use super::source_checks::{adoptable_published_source, parse_preserved};
 use super::{PRESERVED, PreservedPublication};
@@ -158,7 +159,7 @@ fn resolve_owner_published_candidate(
     // contracts; this path authenticates owner PR publications only.
     if current.as_ref().is_some_and(|run| {
         run.job_id != workflow::TASK_PR_PIPELINE_JOB
-            || run.input.as_ref().is_some_and(|i| i["claimed"] == true)
+            || run.input.as_ref().is_some_and(is_claimed_run)
     }) {
         return Ok(None);
     }
@@ -271,7 +272,7 @@ fn resolve_owner_published_candidate(
     if source.as_ref().is_some_and(|run| {
         run.job_id
             .starts_with(workflow::CLAIMED_DELIVERY_LEAF_PREFIX)
-            || run.input.as_ref().is_some_and(|i| i["claimed"] == true)
+            || run.input.as_ref().is_some_and(is_claimed_run)
     }) {
         return Ok(None);
     }

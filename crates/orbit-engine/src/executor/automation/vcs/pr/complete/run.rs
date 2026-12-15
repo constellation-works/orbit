@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, requires_security_state_review};
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, RunCompletion, run_completion};
 use serde_json::{Value, json};
 
 use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
@@ -52,7 +52,7 @@ where
         .collect::<Vec<_>>();
     // [ORB-23322] `completion.hold` only ever lowers a granted `done`; a
     // watch-only auto-fix run has no completion to hold.
-    let hold_rules = if input.get("completion").and_then(Value::as_str) == Some("done") {
+    let hold_rules = if run_completion(input) == Some(RunCompletion::Done) {
         host.run_settings().completion_hold_rules.clone()
     } else {
         Vec::new()

@@ -1,6 +1,6 @@
 //! A newer interrupted run is acknowledged explicitly, never silently skipped.
 
-use orbit_types::workflow::SourceRepairSuccessor;
+use orbit_types::workflow::{SourceRepairSuccessor, is_claimed_run};
 
 use super::*;
 use crate::app::task;
@@ -233,7 +233,7 @@ pub(super) fn observe_successor_member(
         || successor.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
         || successor.executed_on != source.executed_on
         || successor.input.as_ref().is_none_or(|i| {
-            i["claimed"] == true || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
+            is_claimed_run(i) || carried_task_ids(i) != BTreeSet::from([task.id.clone()])
         })
         || rt
             .stored()
