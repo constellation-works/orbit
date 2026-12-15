@@ -349,8 +349,26 @@ enough; the real namespace-and-mount probe in `probe_bwrap` must succeed.
 The supported Noble remediation is the distro `apparmor-profiles` package's
 `bwrap-userns-restrict` profile. The package provides it under
 `/usr/share/apparmor/extra-profiles/`; copy it into `/etc/apparmor.d/` and load that copy with
-`apparmor_parser -r`. Verify both that the profile is visible to AppArmor and that the basic
-namespace probe succeeds. Then check Orbit’s full mount plan with `orbit doctor providers --json`.
+`apparmor_parser -r`. The code block below installs and loads that copy, then runs a manual
+namespace smoke. Check three layers separately, because each proves something different:
+
+1. **Manual namespace admission.** The profile is visible to AppArmor and the manual smoke
+   succeeds. That smoke runs `/usr/bin/bwrap` with its own generic arguments (`--ro-bind / /`),
+   not Orbit's argv. It shows that the kernel admits the user namespace and its mounts on this
+   host, and nothing about an Orbit launch.
+2. **Conditional fresh base probe.** `orbit doctor providers --json` runs `probe_bwrap_fresh` for
+   the invoking user: Orbit's `base_namespace_args` followed by `/bin/true`. It runs only when some
+   executor definition has `sandbox: linux-bwrap`; otherwise every `sandbox_ready` is `null`.
+   Dispatch uses the memoized `probe_bwrap` instead. A passing doctor result shows only that this
+   user's base namespace and mount setup succeed. It does not compile any worker's mount plan.
+3. **Resolved worker profile.** Each provider launch compiles a Bubblewrap plan immediately before
+   spawn from that worker's resolved filesystem profile: its policy grants, materialized write
+   anchors, toolchain aliases, masks and credential masks. Passing layers 1 and 2 does not establish
+   that this plan mounts. Verify it with a real launch of the executor on the target profile, then
+   read that launch's sandbox audit (`sandbox_backend`, `sandbox_probe_outcome`,
+   `sandbox_write_enforcement` and the redacted argv). A plan that cannot be compiled fails that
+   launch. An EROFS failure that names a path gets a missing-grant or shadowing-deny diagnostic;
+   other failures keep the generic message.
 
 ```bash
 sudo apt-get update
@@ -370,8 +388,9 @@ grep -Fq 'bwrap-userns-restrict' /sys/kernel/security/apparmor/profiles
 To roll back only this host remediation, unload the packaged profile with
 `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict`, then remove only the copied
 `/etc/apparmor.d/bwrap-userns-restrict` file; leave the package-managed source under
-`/usr/share/apparmor/extra-profiles/` intact. The probe should then fail again on a host where the
-global restriction is active, and repeating the copy-and-load sequence restores the remediation.
+`/usr/share/apparmor/extra-profiles/` intact. The manual smoke and the fresh base probe should then
+fail again on a host where the global restriction is active, and repeating the copy-and-load
+sequence restores the remediation.
 Do not disable
 `kernel.apparmor_restrict_unprivileged_userns` globally or install a broad unconfined profile:
 those changes expand the user-namespace attack surface beyond Bubblewrap. Do not set
