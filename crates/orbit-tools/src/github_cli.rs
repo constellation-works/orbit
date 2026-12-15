@@ -39,7 +39,7 @@ pub use crate::builtin::github::logs::{
     LogReadBounds, LogScope, MAX_EVIDENCE_LINES, RunLogRead, RunLogRequests, SOURCE_JOB_API_LOG,
     SOURCE_RUN_LOG, log_selection_from_input, read_run_log, read_run_log_guarded,
 };
-pub use crate::builtin::github::pr_list::{
+pub use crate::builtin::github::pr::{
     build_closed_head_list_request as closed_pr_head_request,
     build_exec_request as pr_list_request, build_open_head_list_request as open_pr_head_request,
     project_pull_request,

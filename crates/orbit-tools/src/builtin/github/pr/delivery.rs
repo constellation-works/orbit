@@ -10,9 +10,10 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
+use crate::builtin::github;
 use crate::check_exec_result;
 
-super::gh_tool! {
+github::gh_tool! {
     pub struct GithubPrDeliveryTool;
     name: "github.pr.delivery";
     description: concat!(
@@ -21,10 +22,20 @@ super::gh_tool! {
         "flag, and the head branch's latest push."
     );
     parameters: [
-        super::tool_param("number", "Pull-request number", "string", true),
-        super::tool_param("hostname", "Host for the read (only github.com)", "string", false),
-        super::tool_param("deadline_ms", "Read deadline as Unix milliseconds", "integer", false),
-        super::tool_param(
+        github::tool_param("number", "Pull-request number", "string", true),
+        github::tool_param(
+            "hostname",
+            "Host for the read (only github.com)",
+            "string",
+            false,
+        ),
+        github::tool_param(
+            "deadline_ms",
+            "Read deadline as Unix milliseconds",
+            "integer",
+            false,
+        ),
+        github::tool_param(
             "repo",
             "Repository in owner/name format (uses current directory if omitted)",
             "string",
@@ -37,32 +48,32 @@ super::gh_tool! {
             &["number", "repo", "deadline_ms", "hostname"],
         )?;
         let number = pull_request_number(&input)?;
-        let (owner, name) = super::owner_and_name(&input)?;
-        let caller = super::quota_caller(ctx);
+        let (owner, name) = github::owner_and_name(&input)?;
+        let caller = github::quota_caller(ctx);
         let deadline = input.get("deadline_ms").map(|value| {
             value.as_u64().ok_or_else(|| OrbitError::InvalidInput("Invalid read deadline".into()))
         }).transpose()?;
-        let mut request = super::in_tool_workspace(
-            super::task_prs::review_delivery(number, &owner, &name),
+        let mut request = github::in_tool_workspace(
+            github::task_prs::review_delivery(number, &owner, &name),
             ctx,
         );
         bind_hostname(&mut request, &input)?;
         bound_request(&mut request, deadline)?;
         let result = crate::github_quota::run_gh_request(&ctx.env, caller, &request)?;
         check_exec_result(&result, "gh api graphql")?;
-        let answer = super::parse_gh_json(&result.stdout, "gh api graphql")?;
+        let answer = github::parse_gh_json(&result.stdout, "gh api graphql")?;
         let pull = answer["data"]["repository"]["pullRequest"].clone();
         // An unreadable push leaves the stall's age unknown, never the read
         // failed: the reader decides without it.
         let head_push = head_push_request(&pull)
-            .map(|request| super::in_tool_workspace(request, ctx))
+            .map(|request| github::in_tool_workspace(request, ctx))
             .and_then(|mut request| {
                 bind_hostname(&mut request, &input).ok()?;
                 bound_request(&mut request, deadline).ok()?;
                 crate::github_quota::run_gh_request(&ctx.env, caller, &request).ok()
             })
             .filter(|result| result.success)
-            .and_then(|result| super::parse_gh_json(&result.stdout, "gh api activity").ok())
+            .and_then(|result| github::parse_gh_json(&result.stdout, "gh api activity").ok())
             .map_or(Value::Null, |activity| activity[0].clone());
         Ok(json!({
             "number": number,
@@ -75,7 +86,7 @@ super::gh_tool! {
 
 /// The pull-request number, numeric only.
 fn pull_request_number(input: &Value) -> Result<u64, OrbitError> {
-    let number = super::require_numeric_id(input, "number")?;
+    let number = github::require_numeric_id(input, "number")?;
     number.parse::<u64>().map_err(|error| {
         OrbitError::InvalidInput(format!("invalid `number`: \"{number}\"; {error}"))
     })
@@ -89,7 +100,7 @@ fn head_push_request(pull: &Value) -> Option<orbit_exec::ExecRequest> {
     }
     let repository = pull["headRepository"]["nameWithOwner"].as_str()?;
     let branch = pull["headRefName"].as_str()?;
-    super::task_prs::review_delivery_head_activity(repository, branch).ok()
+    github::task_prs::review_delivery_head_activity(repository, branch).ok()
 }
 
 fn bound_request(

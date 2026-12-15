@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::{Value, json};
 
+use crate::builtin::github;
 use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
 
 /// The `gh pr list --json` fields this tool projects.
@@ -12,23 +13,43 @@ const DEFAULT_LIMIT: u64 = 30;
 
 const MAX_LIMIT: u64 = 100;
 
-super::gh_tool! {
+github::gh_tool! {
     pub struct GithubPrListTool;
     name: "github.pr.list";
     description: "List pull requests with their current head SHAs. Defaults to open pull requests.";
     parameters: [
-        super::tool_param("state", "Pull-request state filter: open (default), closed, merged, or all", "string", false),
-        super::tool_param("base", "Restrict to pull requests targeting one base branch", "string", false),
-        super::tool_param("limit", "Maximum pull requests to return (default 30, capped at 100)", "integer", false),
-        super::tool_param("repo", "Repository in owner/name format (uses current directory if omitted)", "string", false),
+        github::tool_param(
+            "state",
+            "Pull-request state filter: open (default), closed, merged, or all",
+            "string",
+            false,
+        ),
+        github::tool_param(
+            "base",
+            "Restrict to pull requests targeting one base branch",
+            "string",
+            false,
+        ),
+        github::tool_param(
+            "limit",
+            "Maximum pull requests to return (default 30, capped at 100)",
+            "integer",
+            false,
+        ),
+        github::tool_param(
+            "repo",
+            "Repository in owner/name format (uses current directory if omitted)",
+            "string",
+            false,
+        ),
     ];
     request: |ctx, input| {
-        build_exec_request(input).map(|request| super::in_tool_workspace(request, ctx))
+        build_exec_request(input).map(|request| github::in_tool_workspace(request, ctx))
     }
     response: |_ctx, _input, result| {
         check_exec_result(result, "gh pr list")?;
 
-        let entries = super::parse_gh_json(&result.stdout, "gh pr list")?;
+        let entries = github::parse_gh_json(&result.stdout, "gh pr list")?;
         let pull_requests: Vec<Value> = entries
             .as_array()
             .map(|entries| entries.iter().map(project_pull_request).collect())
@@ -40,15 +61,15 @@ super::gh_tool! {
 
 pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
     let mut args = vec!["pr".to_string(), "list".to_string()];
-    super::push_optional_flag(&mut args, input, "state", "--state")?;
-    super::push_optional_flag(&mut args, input, "base", "--base")?;
-    super::push_repo_flag(&mut args, input)?;
+    github::push_optional_flag(&mut args, input, "state", "--state")?;
+    github::push_optional_flag(&mut args, input, "base", "--base")?;
+    github::push_repo_flag(&mut args, input)?;
     args.push("--limit".to_string());
-    args.push(super::bounded_limit(input, "limit", DEFAULT_LIMIT, MAX_LIMIT)?.to_string());
+    args.push(github::bounded_limit(input, "limit", DEFAULT_LIMIT, MAX_LIMIT)?.to_string());
     args.push("--json".to_string());
     args.push(PR_LIST_FIELDS.to_string());
 
-    Ok(super::gh_exec_request(args, None, TIMEOUT_DEFAULT_MS))
+    Ok(github::gh_exec_request(args, None, TIMEOUT_DEFAULT_MS))
 }
 
 /// `gh pr list` for closed pull requests whose head branch has this name.
@@ -66,21 +87,21 @@ pub fn build_open_head_list_request(input: &Value) -> Result<ExecRequest, OrbitE
 }
 
 fn build_head_list_request(input: &Value, state: &str) -> Result<ExecRequest, OrbitError> {
-    super::require_str(input, "head")?;
+    github::require_str(input, "head")?;
     let mut args = vec![
         "pr".to_string(),
         "list".to_string(),
         "--state".to_string(),
         state.to_string(),
     ];
-    super::push_optional_flag(&mut args, input, "head", "--head")?;
-    super::push_repo_flag(&mut args, input)?;
+    github::push_optional_flag(&mut args, input, "head", "--head")?;
+    github::push_repo_flag(&mut args, input)?;
     args.push("--limit".to_string());
-    args.push(super::bounded_limit(input, "limit", DEFAULT_LIMIT, MAX_LIMIT)?.to_string());
+    args.push(github::bounded_limit(input, "limit", DEFAULT_LIMIT, MAX_LIMIT)?.to_string());
     args.push("--json".to_string());
     args.push(PR_LIST_FIELDS.to_string());
 
-    Ok(super::gh_exec_request(args, None, TIMEOUT_DEFAULT_MS))
+    Ok(github::gh_exec_request(args, None, TIMEOUT_DEFAULT_MS))
 }
 
 /// Reshape one `gh pr list` entry, keeping the pull request's current head SHA
