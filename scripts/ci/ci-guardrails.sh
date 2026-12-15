@@ -441,14 +441,17 @@ record_finished_guard() {
 }
 
 # Reaps the first launched, unfinished guard whose process has exited and
-# returns 0, or returns 1 when every one of them is alive. A member writes its
-# index before it exits, so the caller has already drained the fifo: a dead
-# member here never signaled (killed by a signal, or a failed write).
+# returns 0, returns 1 when every one is alive, or returns 2 when a completion
+# is pending. Check the fifo after observing death: a member can signal and
+# exit between the caller's timeout and this check.
 reap_unsignaled_guard() {
   local index status
   for ((index = 0; index < launched; index++)); do
     if [[ -n "${finished[$index]}" ]] || kill -0 "${pids[$index]}" 2>/dev/null; then
       continue
+    fi
+    if read -r -t 0 <&3; then
+      return 2
     fi
     status=0
     wait "${pids[$index]}" || status=$?
@@ -489,8 +492,13 @@ collect_finished_guard() {
       echo "ci-guardrails: guard pool lost a completion signal" >&2
       exit 1
     fi
-    if reap_unsignaled_guard; then
+    read_status=0
+    reap_unsignaled_guard || read_status=$?
+    if [[ "$read_status" -eq 0 ]]; then
       return 0
+    elif [[ "$read_status" -eq 2 ]]; then
+      IFS= read -r index <&3
+      break
     fi
   done
   if [[ ! "$index" =~ ^[0-9]+$ ]] || ((index >= launched)) || [[ -n "${finished[$index]}" ]]; then

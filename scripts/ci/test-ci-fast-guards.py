@@ -1030,6 +1030,43 @@ os.kill(os.getpid(), signal.SIGKILL)
         self.assertIn(f"end {slow}", events.read_text().splitlines())
         self.assertGreaterEqual(len((self.root / "timeouts").read_text().splitlines()), 2)
 
+    def test_completion_after_timeout_before_dead_pid_check(self):
+        self.prepare_ci()
+        release = self.root / "release-guard"
+        os.mkfifo(release)
+        guard = self.scripts / script_path("test-check-dependency-direction.py")
+        runner = self.scripts / "ci/ci-guardrails.sh"
+        original = runner.read_text()
+        marker = '    read_status=0\n    reap_unsignaled_guard || read_status=$?'
+        self.assertEqual(original.count(marker), 1)
+        # Release the first member only after both timed reads have expired,
+        # then wait for its signal and exit before checking its PID. wait keeps
+        # the child's status available to the pool's subsequent wait.
+        rendezvous = '''    if [[ -z "${finished[0]}" && ! -e "$GUARD_TEST_RELEASED" ]]; then
+      printf 'go\\n' > "$GUARD_TEST_RELEASE"
+      wait "${pids[0]}" || :
+      : > "$GUARD_TEST_RELEASED"
+    fi
+'''
+        runner.write_text(original.replace(marker, rendezvous + marker, 1))
+        for status in (0, 23):
+            with self.subTest(status=status):
+                released = self.root / f"released-{status}"
+                self.write_executable(guard, f'#!/bin/bash\nread -r token < "$GUARD_TEST_RELEASE"\nexit {status}\n')
+                result = subprocess.run(
+                    ["/bin/bash", str(runner), "--fast"],
+                    env=dict(self.env, CI_TEST_BASE="missing-delivery-base",
+                             ORBIT_GUARD_POOL_WAIT_SECONDS="1", GUARD_TEST_RELEASE=str(release),
+                             GUARD_TEST_RELEASED=str(released)),
+                    text=True, capture_output=True, timeout=60,
+                )
+                self.assertTrue(released.exists(), result.stderr)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertNotIn("exited without signaling completion", result.stderr)
+                self.assertNotIn("completion signal is invalid", result.stderr)
+                if status:
+                    self.assertIn("FAILED test-check-dependency-direction.py (exit 23)", result.stderr)
+
     def test_failed_stdout_is_mirrored_before_guard_boundary(self):
         self.prepare_ci()
         diagnostic = "STD-11 §R11 docs/example.md: paragraph is too long"
