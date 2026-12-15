@@ -315,14 +315,14 @@ impl ProviderLimitsView {
                         && observation.source == ProviderLimitSource::Event
                         && attempts
                             .get_or_insert_with(|| {
-                                super::attempts::load_last_reads(&runtime.base().global_root())
+                                super::attempt::load_last_reads(&runtime.base().global_root())
                             })
                             .get(&provider_account_label(
                                 "grok",
                                 observation.account.as_deref(),
                             ))
                             .is_some_and(|&at| {
-                                // SQLite stores microseconds, while sweep timestamps keep nanoseconds.
+                                // Compare at SQLite precision.
                                 observation.observed_at.timestamp_micros() < at.timestamp_micros()
                                     && at <= now
                             }),
