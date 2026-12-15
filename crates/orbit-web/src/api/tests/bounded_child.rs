@@ -7,6 +7,14 @@
 //! process group that is killed and reaped on every exit path, including a
 //! panic in the caller.
 
+#![cfg_attr(
+    all(test, unix),
+    expect(
+        clippy::arbitrary_source_item_ordering,
+        reason = "the test module stays last (STD-12 R20); clippy's group order would move it up"
+    )
+)]
+
 use orbit_common::process::CapturedOutput;
 #[cfg(unix)]
 use orbit_common::process::OwnedChild;
