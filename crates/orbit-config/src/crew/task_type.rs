@@ -52,7 +52,7 @@ pub fn classify_task_type<'a>(
             return &entry.name;
         }
         for selector in context_files {
-            let Some((path, is_dir)) = selector_path(selector) else {
+            let Some((path, is_dir)) = orbit_common::fs::selector::selector_path(selector) else {
                 continue;
             };
             let matched = entry.paths.iter().any(|pattern| {
@@ -66,26 +66,6 @@ pub fn classify_task_type<'a>(
         }
     }
     OTHER_TYPE
-}
-
-/// The path a context-file selector names, and whether it names a directory.
-fn selector_path(selector: &str) -> Option<(&str, bool)> {
-    if let Some(path) = selector.strip_prefix("file:") {
-        Some((path, false))
-    } else if let Some(path) = selector.strip_prefix("dir:") {
-        Some((path, true))
-    } else if let Some(remainder) = selector.strip_prefix("symbol:") {
-        let (path, _) = remainder.split_once('#')?;
-        if path.is_empty() {
-            None
-        } else {
-            Some((path, false))
-        }
-    } else if selector.starts_with("module:") || selector.starts_with("command:") {
-        None
-    } else {
-        Some((selector, false))
-    }
 }
 
 /// Admit `workflow.task_types`: ordered entries with unique

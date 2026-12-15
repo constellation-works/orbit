@@ -599,15 +599,8 @@ fn is_over_inclusion_selector(entry: &str) -> bool {
     if raw.is_empty() {
         return false;
     }
-    // Strip selector prefix if present; for symbol: take only the path portion.
-    let path_part = if let Some(p) = raw.strip_prefix("file:") {
-        p
-    } else if let Some(p) = raw.strip_prefix("dir:") {
-        p
-    } else if let Some(p) = raw.strip_prefix("symbol:") {
-        p.split('#').next().unwrap_or(p)
-    } else {
-        raw
+    let Some((path_part, _)) = orbit_common::fs::selector::selector_path(raw) else {
+        return false;
     };
     let p = path_part.trim();
 
