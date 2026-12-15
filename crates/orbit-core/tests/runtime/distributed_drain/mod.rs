@@ -32,6 +32,7 @@ mod cancel;
 mod candidate_carry;
 mod capacity_backoff;
 mod claim_recovery_target;
+mod claim_selection;
 #[cfg(unix)]
 mod claimed_held_pull_request;
 #[cfg(unix)]
@@ -571,8 +572,11 @@ impl Pair {
     }
 
     fn owner_claims(&self) -> Vec<Value> {
-        orbit_core::unit::distributed::inspect_distributed_claims(self.wire.owner.stored())
-            .expect("owner claims")
+        orbit_core::unit::distributed::inspect_distributed_claims(
+            self.wire.owner.stored(),
+            &orbit_core::unit::distributed::ClaimSelection::default(),
+        )
+        .expect("owner claims")
     }
 
     fn owner_claim(&self, claim_id: &str) -> Value {

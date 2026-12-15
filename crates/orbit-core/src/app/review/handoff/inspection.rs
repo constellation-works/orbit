@@ -20,9 +20,13 @@ use crate::runtime::Stored;
 /// Which existing rendering an owner claim read serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClaimInspectionProfile<'a> {
-    /// Every raw store record, for recovery. Served by the owner tool and the
-    /// entitled resident; unadvertised over ordinary MCP.
-    RawOwnerInspection,
+    /// The raw store records, for recovery, optionally narrowed to one task
+    /// and a lifecycle state. Served by the owner tool and the entitled
+    /// resident; unadvertised over ordinary MCP.
+    RawOwnerInspection {
+        task_id: Option<&'a str>,
+        state: DistributedClaimState,
+    },
     /// The dashboard console's bounded selection. Settled claims render as
     /// compact summaries unless `detail` is set.
     DashboardConsole {
@@ -35,15 +39,15 @@ pub(crate) enum ClaimInspectionProfile<'a> {
 impl<'a> ClaimInspectionProfile<'a> {
     fn task_id(self) -> Option<&'a str> {
         match self {
-            Self::RawOwnerInspection => None,
-            Self::DashboardConsole { task_id, .. } => task_id,
+            Self::RawOwnerInspection { task_id, .. } | Self::DashboardConsole { task_id, .. } => {
+                task_id
+            }
         }
     }
 
     fn state(self) -> DistributedClaimState {
         match self {
-            Self::RawOwnerInspection => DistributedClaimState::All,
-            Self::DashboardConsole { state, .. } => state,
+            Self::RawOwnerInspection { state, .. } | Self::DashboardConsole { state, .. } => state,
         }
     }
 }

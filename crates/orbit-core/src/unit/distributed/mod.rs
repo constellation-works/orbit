@@ -124,7 +124,9 @@ pub(crate) use probe::lookup_admission_receipt;
 pub use probe::{
     AdmissionReceiptLookup, AdmissionReceiptLookupOutcome, DrainProbeReport, DrainProbeSession,
 };
-pub use probe::{drain_probe, inspect_admission_receipt_storage, inspect_distributed_claims};
+pub use probe::{
+    ClaimSelection, drain_probe, inspect_admission_receipt_storage, inspect_distributed_claims,
+};
 pub(crate) use pull_waiting::OwnerAnswer;
 pub(crate) use review_port::ReviewPort;
 #[cfg_attr(

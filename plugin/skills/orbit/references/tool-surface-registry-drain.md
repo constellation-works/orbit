@@ -89,6 +89,19 @@ recorded outcome.
 `orbit.drain.claims` lists the workspace's execution claims for inspection and
 deliberate recovery: phase, age, reservation expiry, execution machine, bound
 run, last recorded event, unresolved merge intent, and landing invalidation.
+
+Two optional inputs select claims and leave each claim's rendering unchanged,
+and they combine:
+
+- `task_id`: only that task's claims.
+- `state`: `active` for unsettled claims, `settled`, or `all`.
+
+With no input the tool returns every claim the workspace has ever recorded,
+settled ones included. That answer grows without bound and can exceed a
+brokered caller's response limit, so a recovery read passes `state: active` or
+the `task_id` it is checking. An unknown `state` or a malformed `task_id` is
+refused as invalid input, never read as `all`.
+
 Age, an expired reservation, and an absent local run are diagnostics, not proof
 that a worker died — nothing here reclaims, rebinds, or repairs a claim.
 
