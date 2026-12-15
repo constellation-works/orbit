@@ -382,6 +382,59 @@ class SecurityReadinessRegression(unittest.TestCase):
         )
         self.assertEqual(self.run_adapter(with_misses)[0]["status"], "passed")
 
+    def test_untagged_self_revalidation_requires_verified_complete_range(self):
+        prior = {"id": "ORB-200", "status": "done", "tags": ["security-review"]}
+        coverage = {
+            "mode": "continuous",
+            "baseline": {"kind": "accepted_review", "revision": self.COMMIT_1, "task_id": "ORB-200"},
+            "head": self.COMMIT_3, "commits": [self.COMMIT_2, self.COMMIT_3],
+            "segments": [{"base": self.COMMIT_1, "head": self.COMMIT_3,
+                          "commits": [self.COMMIT_2, self.COMMIT_3], "kind": "fresh_review",
+                          "review_task_id": "current-review", "decision": "clean",
+                          "affected_boundaries": ["authority"], "evidence": ["proof.json"]}],
+        }
+        request = self.security_request(
+            latest_tag=None, survey_commits=[self.COMMIT_1, self.COMMIT_2, self.COMMIT_3],
+            security_baseline={"revision": self.COMMIT_3, "task_id": "current-review",
+                               "related": True, "commits": []},
+            referenced=[prior], coverage=coverage)
+        self.assertEqual(self.run_adapter(request)[0]["status"], "passed")
+        for name, change, code in (
+            ("unrelated", lambda c: (c["baseline"].update(revision="9" * 40),
+                                     c["segments"][0].update(base="9" * 40)), "baseline-unrelated"),
+            ("partial", lambda c: (c.update(commits=[self.COMMIT_3]),
+                                   c["segments"][0].update(commits=[self.COMMIT_3])), "coverage-incomplete"),
+            ("no-segments", lambda c: c.update(segments=[]), "coverage-incomplete"),
+        ):
+            with self.subTest(name=name):
+                candidate = copy.deepcopy(request)
+                change(candidate["evidence"]["artifacts"]["security-review-evidence.json"]["json"]["coverage"])
+                verdict = self.run_adapter(candidate)[0]
+                self.assertEqual(verdict["status"], "unavailable", verdict)
+                self.assertIn(code, [reason["code"] for reason in verdict["reasons"]])
+
+    def test_prior_segment_proof_requires_commits_and_complete_examination(self):
+        prior = {"id": "ORB-101", "status": "done", "tags": ["security-review"]}
+        request = self.security_request(referenced=[prior])
+        segment = request["evidence"]["artifacts"]["security-review-evidence.json"]["json"]["coverage"]["segments"][0]
+        segment.update(review_task_id="ORB-101", evidence=["prior.json"])
+        proof = {"base": self.TAG_REV, "head": self.COMMIT_3, "decision": "clean",
+                 "commits": [self.COMMIT_1, self.COMMIT_2, self.COMMIT_3]}
+        artifacts = request["evidence"]["artifacts"]
+        artifacts["prior.json"] = {"json": {"security": proof, "examination_complete": True}}
+        self.assertEqual(self.run_adapter(request)[0]["status"], "passed")
+        for name, body in (
+            ("missing-commits", {"security": {k: v for k, v in proof.items() if k != "commits"}}),
+            ("incomplete", {"security": proof, "examination_complete": False}),
+            ("wrong-commits", {"security": {**proof, "commits": [self.COMMIT_3]}}),
+        ):
+            with self.subTest(name=name):
+                candidate = copy.deepcopy(request)
+                candidate["evidence"]["artifacts"]["prior.json"]["json"] = body
+                verdict = self.run_adapter(candidate)[0]
+                self.assertEqual(verdict["status"], "unavailable", verdict)
+                self.assertIn("coverage-unverified", [reason["code"] for reason in verdict["reasons"]])
+
     def test_coverage_gaps_stale_heads_and_invalid_baselines_prevent_clearance(self):
         prior_scoped_task = {
             "id": "ORB-101", "status": "done", "priority": "high",

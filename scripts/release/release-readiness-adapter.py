@@ -598,6 +598,8 @@ def prior_segment_artifact_matches(request, refs, seg_base, seg_head, seg_commit
         body = entry.get("json") if isinstance(entry, dict) else None
         if not isinstance(body, dict):
             continue
+        if isinstance(body.get("security"), dict) and body.get("examination_complete") is False:
+            continue
         proof = body.get("security") if isinstance(body.get("security"), dict) else body
         if extract_commit_sha(proof.get("base")) != seg_base:
             continue
@@ -615,7 +617,7 @@ def prior_segment_artifact_matches(request, refs, seg_base, seg_head, seg_commit
                 item.get("commit") if isinstance(item, dict) else None for item in entries
             ] != seg_commits:
                 continue
-        elif "commits" in proof and proof["commits"] != seg_commits:
+        elif "commits" not in proof or proof["commits"] != seg_commits:
             continue
         return True
     return False
@@ -842,8 +844,6 @@ def judge_security_coverage(request, body, trusted_survey, trusted_baseline, ref
                     required_commits = list(trusted_survey["commits"][idx + 1:])
                 elif b_rev == pinned and not trusted_survey["commits"]:
                     required_commits = []
-                elif trusted_survey["latest_tag"] is None:
-                    required_commits = None
                 else:
                     gaps.append({"code": "baseline-unrelated",
                                  "detail": f"accepted_review baseline {b_rev} is unrelated to the pinned survey"})
