@@ -13,12 +13,20 @@ use super::plugin_fixture::PluginFixture;
 use crate::scenarios::Outcome;
 
 /// The libtest test these scenario rows run inside. A nested Seatbelt lane
-/// refuses the plugin backend's own sandbox, so both rows defer under this
+/// refuses the plugin backend's own sandbox, so all rows defer under this
 /// one name: it is the filter a host replay runs to execute the rows
 /// natively, and the test the reviewer's `host_sandbox_test` requirement
 /// names [ORB-19501].
-const SCENARIO_TABLE: &str =
+pub(crate) const SCENARIO_TABLE: &str =
     "a_config_templated_write_root_outside_scratch_needs_fs_consent_scenarios";
+
+/// Expected rows shared by the deferral and claimed-host replay checks.
+pub(crate) const SEATBELT_CONFORMANCE_ROWS: &[&str] = &[
+    "a_config_templated_write_root_outside_scratch_needs_fs_consent",
+    "goldens_supply_fixture_secrets_and_the_host_store_is_never_read",
+    "a_workspace_exact_file_grant_passes_conformance_on_a_created_file",
+    "overlapping_golden_patterns_keep_a_unique_case_selectable",
+];
 
 /// Skip a row the lane's Seatbelt sandbox cannot run, printing only the
 /// sanctioned deferral notice and recording no pass. Without this the row
@@ -482,7 +490,7 @@ crate::scenario_table!(
 );
 
 /// A nested-Seatbelt lane [ORB-19501]: with the Seatbelt apply refused, the
-/// table passes while both rows defer under the table's own name and take no
+/// table passes while all rows defer under the table's own name and take no
 /// pass credit. The sanctioned notice is what the required-validation parser
 /// and the reviewer key a `host_sandbox_test` requirement on, so the claimed
 /// leaf's host replays the table outside the sandbox instead of escalating.
@@ -519,12 +527,7 @@ fn nested_seatbelt_defers_conformance_rows_without_pass_credit() {
         .chain(stderr.lines())
         .map(str::trim_start)
         .collect();
-    for row in [
-        "a_config_templated_write_root_outside_scratch_needs_fs_consent",
-        "goldens_supply_fixture_secrets_and_the_host_store_is_never_read",
-        "a_workspace_exact_file_grant_passes_conformance_on_a_created_file",
-        "overlapping_golden_patterns_keep_a_unique_case_selectable",
-    ] {
+    for row in SEATBELT_CONFORMANCE_ROWS {
         let unavailable = format!("SKIP: {row}: ");
         assert!(
             notices.iter().any(|line| line.starts_with(&unavailable)),

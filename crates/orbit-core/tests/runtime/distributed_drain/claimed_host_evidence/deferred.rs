@@ -10,6 +10,9 @@
 use orbit_types::workflow::{FindingDisposition, ReviewEvidenceHold, ReviewFinding};
 
 use super::*;
+use crate::admission_audit::plugin_conformance::{
+    SCENARIO_TABLE as SEATBELT_CONFORMANCE_TABLE, SEATBELT_CONFORMANCE_ROWS,
+};
 
 const BROAD: &str = "cargo test -p orbit-exec --test probe fixture_children -- --nocapture";
 
@@ -18,9 +21,6 @@ const A: &str = "fixture_children::a_killed_parent_takes_its_group_with_it";
 const B: &str = "fixture_children::an_overrunning_child_is_killed";
 
 const C: &str = "fixture_children::a_third_child_is_reaped";
-
-const SEATBELT_CONFORMANCE_TABLE: &str =
-    "a_config_templated_write_root_outside_scratch_needs_fs_consent_scenarios";
 
 /// The candidate's workspace for ORB-29029: `orbit-core`'s `runtime` target
 /// declares `decision_raise`, whose `scenario_table!` runs
@@ -318,23 +318,27 @@ fn a_nested_seatbelt_conformance_deferral_settles_on_its_host_replay() {
         .filter(|line| line.starts_with(prefix))
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    assert_eq!(deferred.len(), 3, "every conformance row defers: {stderr}");
+    assert_eq!(
+        deferred.len(),
+        SEATBELT_CONFORMANCE_ROWS.len(),
+        "every conformance row defers: {stderr}"
+    );
     assert!(
         deferred
             .iter()
             .all(|line| line.starts_with(&format!("{prefix} {SEATBELT_CONFORMANCE_TABLE}:"))),
         "the deferrals name the filtered table the host replays: {deferred:?}"
     );
-    assert!(
-        !stderr.contains(
-            "qa-scenario-pass: a_config_templated_write_root_outside_scratch_needs_fs_consent"
-        ) && !stderr.contains(
-            "qa-scenario-pass: a_workspace_exact_file_grant_passes_conformance_on_a_created_file"
-        ) && !stderr.contains(
-            "qa-scenario-pass: goldens_supply_fixture_secrets_and_the_host_store_is_never_read"
-        ),
-        "a deferred row gets no pass credit: {stderr}"
-    );
+    for row in SEATBELT_CONFORMANCE_ROWS {
+        let pass = format!("qa-scenario-pass: {row}");
+        assert!(
+            !stdout
+                .lines()
+                .chain(stderr.lines())
+                .any(|line| line.trim_start() == pass),
+            "a deferred row gets no pass credit for {row}: {stdout}\n{stderr}"
+        );
+    }
 
     let command = format!("cargo test -p orbit-core --test runtime {SEATBELT_CONFORMANCE_TABLE}");
     let (leaf, attempt_id) = leaf_with_probe_target(&probe(&[]), "runtime");
