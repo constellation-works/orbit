@@ -1,0 +1,294 @@
+use super::*;
+
+pub(super) fn has_state(entry: &Value, state: &str) -> bool {
+    entry
+        .get("state")
+        .and_then(Value::as_str)
+        .is_some_and(|reported| reported.eq_ignore_ascii_case(state))
+}
+
+/// An entry missing a number, head branch or author cannot be matched safely,
+/// so it is skipped rather than guessed at.
+pub(super) fn pull_request_from_json(entry: &Value) -> Option<ForgePullRequest> {
+    Some(ForgePullRequest {
+        number: entry.get("number")?.as_u64()?,
+        head_branch: entry.get("headRefName")?.as_str()?.to_string(),
+        body: entry
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        author: entry.pointer("/author/login")?.as_str()?.to_string(),
+    })
+}
+
+/// A merged entry also needs the branch it merged into and its merge commit;
+/// without them it cannot prove where the task's work landed.
+pub(super) fn merged_pull_request_from_json(entry: &Value) -> Option<MergedPullRequest> {
+    if !has_state(entry, "merged") {
+        return None;
+    }
+    let non_empty = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let commit = |value: Option<&Value>| non_empty(value).filter(|sha| is_full_commit_id(sha));
+    Some(MergedPullRequest {
+        pull: pull_request_from_json(entry)?,
+        url: non_empty(entry.get("url"))?,
+        base_branch: non_empty(entry.get("baseRefName"))?,
+        head_sha: commit(entry.get("headRefOid"))?,
+        merge_commit: commit(entry.pointer("/mergeCommit/oid"))?,
+        merged_at: entry.get("mergedAt")?.as_str()?.parse().ok()?,
+    })
+}
+
+pub(super) fn open_pull_request_document(
+    env: &orbit_common::Env,
+    repo_root: &Path,
+    number: u64,
+) -> Result<Option<Value>, OrbitError> {
+    let pull = pull_request_document(env, repo_root, number)?;
+    Ok(has_state(&pull, "open").then_some(pull))
+}
+
+pub(super) fn pull_request_document(
+    env: &orbit_common::Env,
+    repo_root: &Path,
+    number: u64,
+) -> Result<Value, OrbitError> {
+    let stdout = task_forge_gh_request(
+        env,
+        orbit_tools::github_cli::pull_request_blockers_request(number),
+        repo_root,
+        "gh api graphql",
+    )?;
+    let answer = orbit_tools::github_cli::parse_gh_json(&stdout, "gh api graphql")?;
+    let Some(pull) = answer
+        .pointer("/data/repository/pullRequest")
+        .filter(|pull| !pull.is_null())
+        .cloned()
+    else {
+        return Err(OrbitError::Execution(format!(
+            "gh api graphql found no pull request #{number}"
+        )));
+    };
+    Ok(pull)
+}
+
+/// Blockers of open pull request `number` with known mergeability, beside
+/// the document they were read from. Unknown mergeability is its own answer:
+/// callers that merge or defer must not treat it as a conflict, a clean
+/// merge, or an unreadable rollup. Check reads use
+/// `pull_request_required_checks` instead.
+pub(super) fn known_mergeability_blockers(
+    env: &orbit_common::Env,
+    repo_root: &Path,
+    number: u64,
+) -> Result<Option<(Value, PullRequestBlockers)>, OrbitError> {
+    let Some(pull) = open_pull_request_document(env, repo_root, number)? else {
+        return Ok(None);
+    };
+    match pull.get("mergeable").and_then(Value::as_str) {
+        Some("UNKNOWN") => return Err(OrbitError::PullRequestMergeabilityUnknown { number }),
+        Some("MERGEABLE" | "CONFLICTING") => {}
+        _ => return Err(unreadable_pull_request_blockers(number)),
+    }
+    let mut blockers = pull_request_blockers_from_json(number, &pull)
+        .ok_or_else(|| unreadable_pull_request_blockers(number))?;
+    populate_requires_status_checks(env, repo_root, &pull, &mut blockers);
+    Ok(Some((pull, blockers)))
+}
+
+pub(super) fn unreadable_pull_request_blockers(number: u64) -> OrbitError {
+    OrbitError::Execution(format!(
+        "gh api graphql did not report the author, head, mergeability and complete \
+         required checks of pull request #{number}"
+    ))
+}
+
+/// Read a GraphQL pull request answer's required checks. `conflicting` is
+/// true only for `CONFLICTING`; `UNKNOWN` and any other spelling are not a
+/// conflict, and a missing mergeability field does not hide the checks. A
+/// head the rollup does not describe, or a truncated rollup, cannot be
+/// judged, so neither is reported as no blocker; nor is an empty head SHA
+/// or an omitted rollup, while an explicit `null` rollup reports no checks.
+/// A required context without a usable name or context is kept as
+/// `unnamed check`. Every context must say
+/// whether it is required: an unreadable flag cannot prove a failed or
+/// unfinished check optional.
+pub(super) fn pull_request_blockers_from_json(
+    number: u64,
+    pull: &Value,
+) -> Option<PullRequestBlockers> {
+    let rollup = rollup::head_rollup(pull)?;
+    let head_sha = rollup.head_sha.to_string();
+    let conflicting = pull.get("mergeable").and_then(Value::as_str) == Some("CONFLICTING");
+    let mut failed_required_checks = Vec::new();
+    let mut pending_required_checks = Vec::new();
+    let mut passed_required_checks = Vec::new();
+    let mut inconclusive_required_checks = Vec::new();
+    for check in rollup.required_checks()? {
+        let name = check.name.unwrap_or("unnamed check").to_string();
+        match check.state {
+            Some(CheckState::Failed) => failed_required_checks.push(name),
+            Some(CheckState::Passed) => {
+                if check.owed_state != Some(CheckState::Passed) {
+                    inconclusive_required_checks.push(name.clone());
+                }
+                passed_required_checks.push(name);
+            }
+            Some(CheckState::Pending) | None => pending_required_checks.push(name),
+        }
+    }
+    let requires_status_checks = if !failed_required_checks.is_empty()
+        || !pending_required_checks.is_empty()
+        || !passed_required_checks.is_empty()
+        || classic_branch_protection_requires_checks(pull) == Some(true)
+    {
+        Some(true)
+    } else {
+        None
+    };
+    let mut unreported_required_checks = classic_required_contexts(pull);
+    unreported_required_checks.retain(|configured| {
+        ![
+            &failed_required_checks,
+            &pending_required_checks,
+            &passed_required_checks,
+        ]
+        .into_iter()
+        .any(|observed| observed.contains(configured))
+    });
+    Some(PullRequestBlockers {
+        pull: ForgePullRequest {
+            number,
+            head_branch: pull.get("headRefName")?.as_str()?.to_string(),
+            body: pull
+                .get("body")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            author: pull.pointer("/author/login")?.as_str()?.to_string(),
+        },
+        head_sha,
+        conflicting,
+        failed_required_checks,
+        pending_required_checks,
+        passed_required_checks,
+        inconclusive_required_checks,
+        unreported_required_checks,
+        requires_status_checks,
+        policy_read_failure: None,
+    })
+}
+
+/// The check names classic branch protection requires on the base branch. An
+/// entry without a readable name is kept under a placeholder that no check
+/// reports, so it can never be taken as satisfied.
+pub(super) fn classic_required_contexts(pull: &Value) -> Vec<String> {
+    let Some(checks) = pull
+        .pointer("/baseRef/branchProtectionRule/requiredStatusChecks")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    checks
+        .iter()
+        .map(|check| {
+            check
+                .get("context")
+                .and_then(Value::as_str)
+                .unwrap_or("unnamed required check")
+                .to_string()
+        })
+        .collect()
+}
+
+pub(super) fn classic_branch_protection_requires_checks(pull: &Value) -> Option<bool> {
+    let base_ref = pull.get("baseRef").filter(|value| !value.is_null())?;
+    let rule = base_ref.get("branchProtectionRule")?;
+    if rule.is_null() {
+        return Some(false);
+    }
+    let checks = rule.get("requiredStatusChecks")?.as_array()?;
+    Some(!checks.is_empty())
+}
+
+pub(super) fn ruleset_required_contexts(rules: &Value) -> Option<Vec<String>> {
+    let rules = rules.as_array().filter(|rules| rules.len() < 100)?;
+    let mut configured = Vec::new();
+    for rule in rules {
+        if rule.get("type")?.as_str()? == "required_status_checks" {
+            let checks = rule
+                .pointer("/parameters/required_status_checks")?
+                .as_array()?;
+            for check in checks {
+                configured.push(check.get("context")?.as_str()?.to_owned());
+            }
+        }
+    }
+    Some(configured)
+}
+
+pub(super) fn populate_requires_status_checks(
+    env: &orbit_common::Env,
+    repo_root: &Path,
+    pull: &Value,
+    blockers: &mut PullRequestBlockers,
+) {
+    // Preserve observed checks, but do not claim a complete policy until both
+    // sources have been read successfully.
+    let observed_requirement = blockers.requires_status_checks.take();
+    // An unreadable classic rule cannot establish whether rulesets add checks.
+    // When classic protection is readable, rulesets still layer on top of it,
+    // so inspect them whether classic protection requires checks or not.
+    if classic_branch_protection_requires_checks(pull).is_none() {
+        return;
+    }
+    let Some(base_branch) = pull
+        .get("baseRefName")
+        .and_then(Value::as_str)
+        .filter(|base| !base.is_empty())
+    else {
+        return;
+    };
+    let rules = task_forge_gh_request(
+        env,
+        orbit_tools::github_cli::branch_protection_rules_request(base_branch),
+        repo_root,
+        "gh api rules/branches",
+    )
+    .and_then(|stdout| orbit_tools::github_cli::parse_gh_json(&stdout, "gh api rules/branches"));
+    let rules = match rules {
+        Ok(rules) => rules,
+        Err(error) => {
+            blockers.policy_read_failure = Some(error.to_string());
+            return;
+        }
+    };
+    let Some(configured) = ruleset_required_contexts(&rules) else {
+        return;
+    };
+    if configured.is_empty() {
+        blockers.requires_status_checks = Some(observed_requirement.unwrap_or(false));
+        return;
+    }
+    blockers.requires_status_checks = Some(true);
+    for name in configured {
+        let reported = [
+            &blockers.failed_required_checks,
+            &blockers.pending_required_checks,
+            &blockers.passed_required_checks,
+            &blockers.unreported_required_checks,
+        ]
+        .into_iter()
+        .any(|names| names.contains(&name));
+        if !reported {
+            blockers.unreported_required_checks.push(name);
+        }
+    }
+}
