@@ -1285,6 +1285,29 @@ fn dependency_waiters_defer_until_their_shard_log_is_collected() {
         }
         expect_open_tasks(case, &runtime, open, &filed);
     }
+    // Same-workspace transition: the chain defers while the leaf shard log is
+    // missing, then files once the same workspace collects that leaf evidence.
+    let (_root, runtime, commits) = operator_commits("", 1);
+    let deferred_fixture = waiters_beside_shard(&commits[0], true, false);
+    let deferred = file_waiter_beside_shard(&runtime, &deferred_fixture);
+    assert_fields!(
+        "chain deferred", &deferred,
+        "outcome" => "deferred", "filed_count" => 0, "pilot_candidate_count" => 0,
+        "deferred_count" => 3,
+    );
+    let operations = deferred_operations(&deferred);
+    for job in [9_301, 9_302] {
+        let reason = (json!(job), json!("dependency_log_pending"));
+        assert!(operations.contains(&reason), "chain deferred: {deferred:#}");
+    }
+    expect_open_tasks("chain deferred", &runtime, 0, &deferred);
+    let collected_fixture = waiters_beside_shard(&commits[0], true, true);
+    let collected = file_waiter_beside_shard(&runtime, &collected_fixture);
+    assert_fields!(
+        "chain deferred-to-collected", &collected,
+        "filed_count" => 1, "folded_count" => 2, "deferred_count" => 0,
+    );
+    expect_open_tasks("chain deferred-to-collected", &runtime, 1, &collected);
 }
 
 #[test]
