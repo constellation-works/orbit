@@ -181,8 +181,11 @@ impl TaskRunReadPort for TaskPort<'_> {
 
     fn task_page_run_reads(&self, rows: &[TaskRow]) -> Result<TaskPageRunReads, OrbitError> {
         Ok(TaskPageRunReads {
-            delivery_attention: super::delivery_attention_map(self.0.host(), rows.iter())?,
-            run_branches: super::local_run_branches(self.0.stored(), rows.iter()),
+            delivery_attention: crate::app::run::delivery_attention_map(
+                self.0.host(),
+                rows.iter(),
+            )?,
+            run_branches: crate::app::run::local_run_branches(self.0.stored(), rows.iter()),
         })
     }
 
@@ -191,12 +194,12 @@ impl TaskRunReadPort for TaskPort<'_> {
         row: &TaskRow,
         detail: &mut Map<String, Value>,
     ) -> Result<(), OrbitError> {
-        if let Some(triage) = super::escalation_triage_eligibility_json(self.0, row)? {
+        if let Some(triage) = crate::app::run::escalation_triage_eligibility_json(self.0, row)? {
             detail.insert("escalation_triage".to_string(), triage);
         }
         // Detail-only: the stage reads the run and its audit trail, which
         // list rows never pay for.
-        match super::job_run_stage(self.0, row) {
+        match crate::app::run::job_run_stage(self.0, row) {
             Ok(Some(stage)) => {
                 detail.insert("job_run_stage".to_string(), stage);
             }
@@ -216,7 +219,7 @@ impl TaskRunReadPort for TaskPort<'_> {
             }
             Err(error) => return Err(error),
         }
-        if let Some(worktree) = super::job_run_worktree(self.0.stored(), row)? {
+        if let Some(worktree) = crate::app::run::job_run_worktree(self.0.stored(), row)? {
             detail.insert("job_run_worktree".to_string(), worktree);
         }
         Ok(())
@@ -227,14 +230,14 @@ impl TaskRunReadPort for TaskPort<'_> {
         row: &TaskRow,
         detail: &mut Map<String, Value>,
     ) -> Result<(), OrbitError> {
-        super::why_stuck::attach_why_stuck(self.0, row, detail)
+        crate::app::run::why_stuck::attach_why_stuck(self.0, row, detail)
     }
 
     fn task_row_delivery_attention(
         &self,
         row: &TaskRow,
     ) -> Result<DeliveryAttentionRead, OrbitError> {
-        super::delivery_attention(self.0.host(), row)
+        crate::app::run::delivery_attention(self.0.host(), row)
     }
 }
 

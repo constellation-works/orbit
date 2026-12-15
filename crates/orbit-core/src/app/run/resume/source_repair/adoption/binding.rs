@@ -3,8 +3,8 @@
 use orbit_common::SourceRepairAuthorityRefusal;
 use orbit_types::workflow::{RunCompletion, run_completion};
 
-use super::admission::refuse_authority;
-use super::*;
+use crate::app::run::resume::source_repair::admission::refuse_authority;
+use crate::app::run::resume::source_repair::*;
 use crate::app::task;
 use crate::runtime::Host;
 
@@ -24,7 +24,7 @@ struct WriteBackCrew<'a> {
     after_source: &'a orbit_types::task::CrewSource,
 }
 
-pub(super) fn source_repair_adopted_binding_with(
+pub(in crate::app::run::resume::source_repair) fn source_repair_adopted_binding_with(
     rt: &Host,
     source: &JobRun,
     task: &Task,
@@ -146,7 +146,7 @@ pub(super) fn source_repair_adopted_binding_with(
 /// Compare the admitted task while accounting only for this run's durable host
 /// additions, system crew redraws, and this run's own admission crew
 /// write-back. The task and the original reservation remain immutable here.
-pub(super) fn admitted_task_matches(
+pub(in crate::app::run::resume::source_repair) fn admitted_task_matches(
     task: &Task,
     entries: &[TaskHistoryEntry],
     run_id: &str,
@@ -199,7 +199,9 @@ pub(super) fn admitted_task_matches(
 /// Admission writes that crew back onto the task when it differs from the
 /// crew the reservation digested. Callers pass it so only that write-back is
 /// reconciled; a missing selection fails closed.
-pub(super) fn admitted_repair_crew(run: &JobRun) -> Option<&str> {
+pub(in crate::app::run::resume::source_repair) fn admitted_repair_crew(
+    run: &JobRun,
+) -> Option<&str> {
     let input = run.input.as_ref()?;
     input
         .get("crew_selection")
@@ -227,7 +229,7 @@ pub(super) fn admitted_repair_crew(run: &JobRun) -> Option<&str> {
 ///
 /// An ordinary published requeue has no `source_repair_linked` entry, so
 /// this walk does not use the repair run's admission window.
-pub(super) fn task_matches_before_crew_redraws(
+pub(in crate::app::run::resume::source_repair) fn task_matches_before_crew_redraws(
     task: &Task,
     entries: &[TaskHistoryEntry],
     since: chrono::DateTime<Utc>,
