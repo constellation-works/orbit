@@ -242,6 +242,7 @@ pub(super) fn dispatch_recovery(
         }
         Err(
             error @ (DispatchError::FootprintUnavailable(_)
+            | DispatchError::GitObjectLinkEscape(_)
             | DispatchError::ClaimedPrimaryCheckoutMoved { .. }),
         ) => Err(RecoveryDispatchError::Held(error)),
         Err(error) => Err(fail("dispatch", error.to_string())),
