@@ -32,25 +32,56 @@ async function enrolPress(ticket) {
 
 const pressEnrolment = enrolPress(takePressTicket());
 
-/// Whether this browser holds a press token for this dashboard. Wait on
-/// `pressHeaders()` first to count a trade still in flight.
-export function pressEnrolled() {
+// A token is `<16 hex digits of issue time in seconds><32 hex digits>.<64 hex
+// digits>` and the server admits it for eight hours from that issue time
+// (`TOKEN_LIFETIME_SECS` in `press_binding.rs`). Reading the age here keeps an
+// expired or pre-upgrade token from passing as an enrolment; the server still
+// decides every write.
+const PRESS_TOKEN_SHAPE = /^([0-9a-f]{16})[0-9a-f]{32}\.[0-9a-f]{64}$/;
+const PRESS_TOKEN_LIFETIME_MS = 8 * 60 * 60 * 1000;
+
+function pressTokenLive(token) {
+  const issued = Number.parseInt(PRESS_TOKEN_SHAPE.exec(token || "")?.[1] ?? "", 16);
+  if (!Number.isSafeInteger(issued)) return false;
+  // A token dated after this clock is skew between machines, not expiry: let
+  // the server judge it.
+  return Date.now() - issued * 1000 < PRESS_TOKEN_LIFETIME_MS;
+}
+
+function livePressToken() {
   try {
-    return Boolean(window.localStorage.getItem(PRESS_TOKEN_KEY));
+    const token = window.localStorage.getItem(PRESS_TOKEN_KEY);
+    return pressTokenLive(token) ? token : "";
   } catch {
-    return false;
+    return "";
   }
 }
 
+/// Whether this browser holds a press token the server can still admit. Wait
+/// on `pressHeaders()` first to count a trade still in flight.
+export function pressEnrolled() {
+  return Boolean(livePressToken());
+}
+
 /// The header carrying this browser's press token, for a write. Waits for a
-/// trade in flight; empty when the browser is not enrolled.
+/// trade in flight; empty when the browser is not enrolled or the token has
+/// expired.
 export async function pressHeaders() {
   await pressEnrolment;
+  const token = livePressToken();
+  return token ? { "x-orbit-press-token": token } : {};
+}
+
+/// Drop the token a write was refused with, so this browser reads as not
+/// enrolled. A newer enrolment stands: only the token that was sent goes, and
+/// only while it is still the stored one.
+export function pressRefused(sent) {
+  const token = sent?.["x-orbit-press-token"];
+  if (!token) return;
   try {
-    const token = window.localStorage.getItem(PRESS_TOKEN_KEY);
-    return token ? { "x-orbit-press-token": token } : {};
+    if (window.localStorage.getItem(PRESS_TOKEN_KEY) === token) window.localStorage.removeItem(PRESS_TOKEN_KEY);
   } catch {
-    return {};
+    /* Storage is unavailable; the browser already reads as not enrolled. */
   }
 }
 
@@ -1601,9 +1632,13 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
     error.code = "authorization_denied";
     return Promise.reject(error);
   }
+  let press = {};
   const sent = method === "GET"
     ? fetch(target, opts)
-    : pressHeaders().then((press) => fetch(target, { ...opts, headers: { ...headers, ...press } }));
+    : pressHeaders().then((sentPress) => {
+      press = sentPress;
+      return fetch(target, { ...opts, headers: { ...headers, ...press } });
+    });
   return sent.then(async (res) => {
     // Some writes need only the status: once accepted, a broken response body
     // must not turn a committed mutation into an apparent failure.
@@ -1641,6 +1676,7 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
       // caller guessing from prose.
       error.status = res.status;
       if (body.code) error.code = body.code;
+      if (res.status === 403 && body.code === "press_token_required") pressRefused(press);
       if (body.remedy) error.remedy = body.remedy;
       // A typed refusal can name the resource it conflicts with (a 409's
       // `run_id`); callers read those fields instead of parsing the prose.
