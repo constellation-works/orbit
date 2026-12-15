@@ -1,49 +1,13 @@
-//! Cancellation, archive, delete, and run-state helpers for job runs.
-
-#[cfg(unix)]
-use chrono::DateTime;
-use chrono::Utc;
-use orbit_common::observability::audit_id::audit_execution_id;
-use orbit_common::{NotFoundKind, OrbitError};
-#[cfg(unix)]
-use orbit_store::Store;
-#[cfg(unix)]
-use orbit_store::contract::AuditEventFilter;
-use orbit_store::contract::TaskReservationReleaseReason;
-use orbit_store::contract::V2AuditEventInsertParams;
-use orbit_types::record::OrbitEvent;
-use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::workflow::activity_job::{
-    AUDIT_ENVELOPE_SCHEMA_VERSION, V2AuditEnvelope, V2AuditEvent, V2AuditEventKind,
-};
-use orbit_types::workflow::{
-    ChildCancellation, ChildCancellationPolicy, JobRun, JobRunState, PipelineState,
-    RunCancellationProvenance, TaskCancellationPolicy,
-};
-use serde_json::Value;
-use std::collections::HashMap;
-#[cfg(unix)]
-use std::collections::HashSet;
-
-#[cfg(unix)]
-use super::owner::{ProviderStop, stop_provider_process};
-use super::owner::{signal_run_owner_confirmed, signal_run_owner_process};
-use super::state_write::RunStateCreation;
-#[cfg(test)]
-use super::state_write::run_run_state_write_hook;
-use super::types::{JobRunCancelOutcome, JobRunCancelResult};
-use crate::app::run::{JobPullSettlementPort, log_best_effort};
-use crate::runtime::Run;
-use crate::runtime::Stored;
+use super::*;
 
 /// `source` recorded on a cancellation a parent propagated to its child.
-const CHILD_CASCADE_SOURCE: &str = "parent_cascade";
+pub(super) const CHILD_CASCADE_SOURCE: &str = "parent_cascade";
 
 /// The closer owns the task transition. Run cleanup only settles this attempt.
-pub(super) const TASK_CLOSE_CANCEL_SOURCE: &str = "task_close";
+pub(in crate::app::run::record) const TASK_CLOSE_CANCEL_SOURCE: &str = "task_close";
 
 /// Backstop against a cycle in persisted dispatch records.
-const MAX_CHILD_CANCEL_CASCADE_DEPTH: usize = 8;
+pub(super) const MAX_CHILD_CANCEL_CASCADE_DEPTH: usize = 8;
 
 pub(crate) const CANCELLATION_REQUEST_AUDIT: &str = "pipeline.run.cancel.requested";
 
@@ -59,10 +23,10 @@ pub(crate) const CANCELLATION_WORKER_EXIT_AUDIT: &str = "pipeline.run.cancel.wor
 /// process, then a failure handoff) and short enough that a canceller that
 /// crashed leaves the run only briefly unreconciled.
 #[cfg(unix)]
-const CANCELLATION_SETTLE_GRACE_SECONDS: i64 = 120;
+pub(super) const CANCELLATION_SETTLE_GRACE_SECONDS: i64 = 120;
 
 #[derive(Clone, Copy)]
-pub(super) struct CancellationRequest<'a> {
+pub(in crate::app::run::record) struct CancellationRequest<'a> {
     pub actor: &'a str,
     pub source: &'a str,
     pub reason: Option<&'a str>,
@@ -88,7 +52,7 @@ pub(in crate::app::run) fn cancel_job_run_for_task_close(
     let source = TASK_CLOSE_CANCEL_SOURCE;
     // Queued cancellation wins atomically against worker start. If the
     // worker won, the ordinary owner path must verify that it stops.
-    let result = match super::queued_cancel::cancel_queued_job_run(
+    let result = match crate::app::run::record::queued_cancel::cancel_queued_job_run(
         rt,
         run_id,
         actor,
@@ -168,7 +132,7 @@ pub(crate) fn cancel_job_run_with_reason_and_policy(
     )
 }
 
-pub(super) fn cancel_job_run_with_reason_and_policy_and_signal<F>(
+pub(in crate::app::run::record) fn cancel_job_run_with_reason_and_policy_and_signal<F>(
     rt: &Run,
     run_id: &str,
     actor: &str,
@@ -197,11 +161,11 @@ where
 /// The settle-only pass a cancellation owes: every pending settlement
 /// when a pull drain was cancelled, the leaf's own when a claimed leaf
 /// was. A run that is neither reads nothing from the owner.
-pub(super) fn pull_settlements_after_cancel(
+pub(in crate::app::run::record) fn pull_settlements_after_cancel(
     rt: &Run,
     run_id: &str,
 ) -> Vec<crate::app::run::PullSettlementEntry> {
-    let is_pull_drain = super::query::get_job_run_backend(rt.stored(), run_id)
+    let is_pull_drain = crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)
         .ok()
         .flatten()
         .is_some_and(|run| run.job_id == crate::app::run::PULL_DRAIN_JOB);
@@ -214,7 +178,7 @@ pub(super) fn pull_settlements_after_cancel(
         .collect()
 }
 
-pub(super) fn cancel_job_run_cascading<F>(
+pub(in crate::app::run::record) fn cancel_job_run_cascading<F>(
     rt: &Run,
     run_id: &str,
     request: CancellationRequest<'_>,
@@ -224,7 +188,7 @@ pub(super) fn cancel_job_run_cascading<F>(
 where
     F: FnOnce(&JobRun) -> Result<String, OrbitError>,
 {
-    let run = super::query::get_job_run_backend(rt.stored(), run_id)?
+    let run = crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     let request_id = audit_execution_id("cancel");
     let reason = request
@@ -350,7 +314,7 @@ where
     // being signalled. That outcome is authoritative: cancellation lost
     // the race and is an idempotent already-terminal result, not a second
     // terminalization attempt or a terminal-outcome conflict.
-    let after_signal = super::query::get_job_run_backend(rt.stored(), run_id)?
+    let after_signal = crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     if after_signal.state.is_terminal() {
         record_cancellation_completion(
@@ -376,17 +340,25 @@ where
     // [ORB-15314] With the reviewer stopped, keep its uncommitted repair
     // before finalization settles the run on what it left.
     if request.source != TASK_CLOSE_CANCEL_SOURCE {
-        super::interrupted_review::keep_interrupted_review(rt, &after_signal, true);
+        crate::app::run::record::interrupted_review::keep_interrupted_review(
+            rt,
+            &after_signal,
+            true,
+        );
     }
     if request.keep_candidate {
-        super::child_timeout::keep_timed_out_candidate(rt, &after_signal, request);
+        crate::app::run::record::child_timeout::keep_timed_out_candidate(
+            rt,
+            &after_signal,
+            request,
+        );
     }
     let now = chrono::Utc::now();
     let duration_ms = run
         .started_at
         .map(|s| now.signed_duration_since(s).num_milliseconds().max(0) as u64);
     let diagnostic = cancellation_note(request.actor, reason);
-    super::conflict::finalize_job_run_with_reservation_cleanup_and_diagnostic(
+    crate::app::run::record::conflict::finalize_job_run_with_reservation_cleanup_and_diagnostic(
         rt,
         run_id,
         JobRunState::Cancelled,
@@ -395,8 +367,9 @@ where
         TaskReservationReleaseReason::RunTerminal,
         Some(("RUN_CANCELLED", &diagnostic)),
     )?;
-    let cancelled_run = super::query::get_job_run_backend(rt.stored(), run_id)?
-        .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
+    let cancelled_run =
+        crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)?
+            .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     if cancelled_run.state != JobRunState::Cancelled {
         if cancelled_run.state.is_terminal() {
             record_cancellation_completion(
@@ -515,157 +488,8 @@ fn stop_run_provider_processes(rt: &Base, _run: &JobRun) -> Result<usize, OrbitE
     Ok(0)
 }
 
-pub(super) fn record_run_cancelled_audit(
-    rt: &Stored,
-    run: &JobRun,
-    request_id: &str,
-    actor: &str,
-    source: &str,
-    reason: Option<&str>,
-    previous_state: JobRunState,
-) -> Result<(), OrbitError> {
-    let workspace_path = Some(rt.base().paths().repo_root.display().to_string());
-    let kind = V2AuditEventKind::RunCancelled {
-        actor: actor.to_string(),
-        source: source.to_string(),
-        reason: reason.map(str::to_string),
-        previous_state: previous_state.to_string(),
-        final_state: run.state.to_string(),
-    };
-    let event = V2AuditEvent {
-        envelope: V2AuditEnvelope {
-            schema_version: AUDIT_ENVELOPE_SCHEMA_VERSION,
-            event_type: kind.event_type().to_string(),
-            event_id: format!("evt-{request_id}"),
-            ts: Utc::now(),
-            run_id: run.run_id.clone(),
-            agent_identity: actor.to_string(),
-            parent_event_id: None,
-            workspace_path: workspace_path.clone(),
-        },
-        kind,
-    };
-    rt.insert_v2_audit_event(&V2AuditEventInsertParams {
-        workspace_id: rt.base().workspace_id()?,
-        event_id: event.envelope.event_id.clone(),
-        source: "v2_envelope".to_string(),
-        schema_version: event.envelope.schema_version,
-        event_type: event.envelope.event_type.clone(),
-        ts: event.envelope.ts,
-        run_id: event.envelope.run_id.clone(),
-        agent_identity: event.envelope.agent_identity.clone(),
-        parent_event_id: None,
-        workspace_path,
-        payload_json: serde_json::to_string(&event)
-            .map_err(|error| OrbitError::Store(format!("serialize cancellation audit: {error}")))?,
-    })
-}
-
-pub(super) fn record_cancellation_request(
-    rt: &Stored,
-    run: &JobRun,
-    request_id: &str,
-    actor: &str,
-    source: &str,
-    reason: Option<&str>,
-    block_task: bool,
-) -> Result<(), OrbitError> {
-    super::audit_record::record_pipeline_audit(
-        rt,
-        CANCELLATION_REQUEST_AUDIT,
-        Some(&run.run_id),
-        Some(actor),
-        AuditEventStatus::Success,
-        serde_json::json!({
-            "request_id": request_id,
-            "run_id": run.run_id,
-            "requested_state": run.state.to_string(),
-            "owner_pid": run.pid,
-            "owner_pid_start_time": run.pid_start_time,
-            "actor": actor,
-            "source": source,
-            "reason": reason,
-            "block_task": block_task,
-            "requested_at": Utc::now().to_rfc3339(),
-        }),
-        None,
-    )
-}
-
-pub(super) fn persist_task_cancellation_policy(
-    rt: &Stored,
-    run: &JobRun,
-    policy: TaskCancellationPolicy,
-) -> Result<(), OrbitError> {
-    super::state_write::update_or_create_run_state(
-        rt,
-        &run.run_id,
-        &run.job_id,
-        run.input.as_ref(),
-        RunStateCreation::CreateIfMissing,
-        &mut |_, state| {
-            state.task_cancellation_policy = Some(policy.clone());
-            state.updated_at = Utc::now();
-            Ok(())
-        },
-    )?;
-    Ok(())
-}
-
-fn record_cancellation_signal_acknowledgement(
-    rt: &Stored,
-    run: &JobRun,
-    request_id: &str,
-    signal_outcome: &str,
-) -> Result<(), OrbitError> {
-    super::audit_record::record_pipeline_audit(
-        rt,
-        CANCELLATION_SIGNAL_AUDIT,
-        Some(&run.run_id),
-        None,
-        AuditEventStatus::Success,
-        serde_json::json!({
-            "request_id": request_id,
-            "run_id": run.run_id,
-            "signal_outcome": signal_outcome,
-            "acknowledged_at": Utc::now().to_rfc3339(),
-        }),
-        None,
-    )
-}
-
-pub(super) fn record_cancellation_completion(
-    rt: &Stored,
-    run: &JobRun,
-    request_id: &str,
-    outcome: &str,
-    signal_outcome: Option<&str>,
-    error: Option<&str>,
-) -> Result<(), OrbitError> {
-    super::audit_record::record_pipeline_audit(
-        rt,
-        CANCELLATION_COMPLETION_AUDIT,
-        Some(&run.run_id),
-        None,
-        if outcome == "failed" {
-            AuditEventStatus::Failure
-        } else {
-            AuditEventStatus::Success
-        },
-        serde_json::json!({
-            "request_id": request_id,
-            "run_id": run.run_id,
-            "outcome": outcome,
-            "observed_state": run.state.to_string(),
-            "signal_outcome": signal_outcome,
-            "completed_at": Utc::now().to_rfc3339(),
-        }),
-        error.map(str::to_string),
-    )
-}
-
 pub fn archive_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
-    let run = super::query::show_job_run(rt, run_id)?;
+    let run = crate::app::run::record::query::show_job_run(rt, run_id)?;
     if matches!(run.state, JobRunState::Pending | JobRunState::Running) {
         return Err(OrbitError::JobValidation(format!(
             "job run '{}' is active and cannot be archived",
@@ -683,10 +507,10 @@ pub fn archive_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
 }
 
 pub fn delete_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
-    if let Some(run) = super::query::get_job_run_backend(rt.stored(), run_id)? {
-        super::reconcile::reconcile_stale_job_run(rt, &run)?;
+    if let Some(run) = crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)? {
+        crate::app::run::record::reconcile::reconcile_stale_job_run(rt, &run)?;
     }
-    if let Some(run) = super::query::get_job_run_backend(rt.stored(), run_id)?
+    if let Some(run) = crate::app::run::record::query::get_job_run_backend(rt.stored(), run_id)?
         && matches!(run.state, JobRunState::Pending | JobRunState::Running)
     {
         return Err(OrbitError::JobValidation(format!(
@@ -704,247 +528,14 @@ pub fn delete_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
     )
 }
 
-pub fn read_run_state(
-    rt: &Stored,
-    run_id: &str,
-) -> Result<Option<orbit_types::workflow::PipelineState>, OrbitError> {
-    rt.stores().jobs().read_run_state(run_id)
-}
-
-/// The run's serialized pipeline state, unparsed, for a reader that
-/// needs only a projection of it (pilot attribution reads a crew draw
-/// and two fields per applied task from thousands of runs per scan).
-pub(crate) fn read_run_state_json(rt: &Stored, run_id: &str) -> Result<Option<String>, OrbitError> {
-    rt.stores().jobs().read_run_state_json(run_id)
-}
-
-/// [`read_run_state_json`] for many runs in one store call.
-pub(crate) fn read_run_state_jsons(
-    rt: &Stored,
-    run_ids: &[String],
-) -> Result<HashMap<String, Option<String>>, OrbitError> {
-    rt.stores().jobs().read_run_state_jsons(run_ids)
-}
-
-/// Pipeline state for a list page in one store round-trip, not one per run.
-pub fn read_run_states(
-    rt: &Stored,
-    run_ids: &[String],
-) -> Result<HashMap<String, Option<orbit_types::workflow::PipelineState>>, OrbitError> {
-    rt.stores().jobs().read_run_states(run_ids)
-}
-
-/// Pipeline state for a triage scan: one store call, and unreadable JSON
-/// fails the scan the way [`read_run_state`] does.
-///
-/// [`read_run_states`] turns a bad checkpoint into an absent state so
-/// a list page still renders. Using that here would bind the run from its
-/// submitted input instead of failing the scan.
-pub fn read_run_states_exact(
-    rt: &Stored,
-    run_ids: &[String],
-) -> Result<HashMap<String, Option<orbit_types::workflow::PipelineState>>, OrbitError> {
-    let _read = tracing::debug_span!(
-        target: "orbit.core.job_run_state",
-        "read_job_run_states_exact",
-        run_count = run_ids.len() as u64,
-    )
-    .entered();
-    rt.stores().jobs().read_run_states_exact(run_ids)
-}
-
-/// Persist a complete run-state snapshot. Changes that must survive another
-/// writer use the store's transactional `update_run_state` instead.
-pub fn write_run_state(rt: &Stored, run_id: &str, state: &PipelineState) -> Result<(), OrbitError> {
-    #[cfg(test)]
-    run_run_state_write_hook();
-    rt.stores().jobs().write_run_state(run_id, state)
-}
-
-/// Apply this run's child-cancellation policy and close every dispatch it
-/// still holds open [ORB-10971].
-///
-/// **The policy.** A child the parent was *blocking* on cascades: the
-/// parent's wait was that child's only consumer, so leaving it running
-/// would produce work nobody joins and no operator expects. A child
-/// dispatched *detached* does not: it was submitted precisely to outlive
-/// the parent's step (`workspace_auto_pipeline` starts its leaves that
-/// way),
-/// and its own drain re-observes it. The dispatch record carries which
-/// shape it was, so the rule is decided by how the child was dispatched
-/// rather than by whoever happens to be cancelling.
-///
-/// Either way the linkage survives and the wait step stops rendering as
-/// `running`: a cancelled parent must still name the child it left behind,
-/// which is the only handle on that work.
-///
-/// A cascaded child inherits the parent's task disposition
-/// (`request.block_task`), so a cancel that returns tasks to backlog does
-/// not block the tasks of the children it propagates to.
-///
-/// Cascading is best effort. A child that already terminalized, or that
-/// refuses cancellation, is recorded as such and never blocks the parent's
-/// own cancellation from completing.
-pub(super) fn settle_child_dispatches_on_cancel(
-    rt: &Run,
-    run: &JobRun,
-    request: CancellationRequest<'_>,
-    depth: usize,
-) -> Result<(), OrbitError> {
-    let Some(state) = read_run_state(rt.stored(), &run.run_id)? else {
-        return Ok(());
-    };
-    let open: Vec<(String, ChildCancellationPolicy)> = state
-        .open_child_dispatches()
-        .map(|dispatch| {
-            (
-                dispatch.child_run_id.clone(),
-                if request.source == TASK_CLOSE_CANCEL_SOURCE {
-                    // The task closure cancels task-only children from its
-                    // confirmed set. A shared child must keep running.
-                    ChildCancellationPolicy::Detach
-                } else {
-                    dispatch.cancellation_policy()
-                },
-            )
-        })
-        .collect();
-    if open.is_empty() {
-        return Ok(());
-    }
-
-    let settled: Vec<(String, ChildCancellation)> = open
-        .into_iter()
-        .map(|(child_run_id, policy)| {
-            let (outcome, error) = match policy {
-                ChildCancellationPolicy::Detach => ("detached".to_string(), None),
-                ChildCancellationPolicy::Cascade => {
-                    cascade_cancel_child(rt, &child_run_id, request, depth)
-                }
-            };
-            (
-                child_run_id,
-                ChildCancellation {
-                    policy,
-                    outcome,
-                    error,
-                    at: Utc::now(),
-                },
-            )
-        })
-        .collect();
-
-    // Cascading re-enters cancellation. Merge the outcomes atomically
-    // into the latest state, preserving concurrent checkpoints/dispatches.
-    super::state_write::update_or_create_run_state(
-        rt.stored(),
-        &run.run_id,
-        &run.job_id,
-        run.input.as_ref(),
-        RunStateCreation::PreserveMissing,
-        &mut |_, state| {
-            for (child_run_id, cancellation) in &settled {
-                state.terminalize_child_dispatch(child_run_id, cancellation.clone());
-            }
-            Ok(())
-        },
-    )?;
-    Ok(())
-}
-
-/// Cancel one blocking child, reporting what happened rather than failing
-/// the parent's cancellation.
-fn cascade_cancel_child(
-    rt: &Run,
-    child_run_id: &str,
-    request: CancellationRequest<'_>,
-    depth: usize,
-) -> (String, Option<String>) {
-    // A dispatch graph is a DAG in practice, so this bound is a backstop
-    // against a corrupted state file, not an expected limit.
-    if depth >= MAX_CHILD_CANCEL_CASCADE_DEPTH {
-        return (
-            "skipped".to_string(),
-            Some(format!(
-                "child cancellation cascade stopped at depth {depth}"
-            )),
-        );
-    }
-    match cancel_job_run_cascading(
-        rt,
-        child_run_id,
-        CancellationRequest {
-            actor: request.actor,
-            source: CHILD_CASCADE_SOURCE,
-            reason: request.reason.filter(|_| request.keep_candidate),
-            block_task: request.block_task,
-            keep_candidate: request.keep_candidate,
-        },
-        signal_run_owner_confirmed,
-        depth + 1,
-    ) {
-        Ok(result) if result.outcome == JobRunCancelOutcome::AlreadyTerminal => (
-            result.outcome.to_string(),
-            Some(format!(
-                "job run '{}' was already terminal ({})",
-                result.run_id, result.final_state
-            )),
-        ),
-        Ok(result) => (result.outcome.to_string(), None),
-        // A child that reached a terminal state on its own is the ordinary
-        // race, not a fault: the parent simply lost it to the finish line.
-        Err(OrbitError::JobValidation(message))
-        | Err(OrbitError::JobRunStateTransition(message)) => {
-            ("already_terminal".to_string(), Some(message))
-        }
-        Err(error) => ("failed".to_string(), Some(error.to_string())),
-    }
-}
-
-/// Cancelling a run preserves its child lineage. `clear_waiting_reasons`
-/// deliberately does not touch `child_dispatches`: dependency and lock
-/// waits are momentary and meaningless once terminal, but the child a
-/// parent dispatched outlives the parent's own record of waiting for it.
-pub(super) fn mark_cancelled_pipeline_state(rt: &Stored, run: &JobRun) -> Result<(), OrbitError> {
-    let creation = if run.input.is_some() {
-        RunStateCreation::CreateIfMissing
-    } else {
-        RunStateCreation::PreserveMissing
-    };
-    super::state_write::update_or_create_run_state(
-        rt,
-        &run.run_id,
-        &run.job_id,
-        run.input.as_ref(),
-        creation,
-        &mut |_, state| {
-            if let Some(object) = state.pipeline.as_object_mut() {
-                object.insert(
-                    "status".to_string(),
-                    Value::String(JobRunState::Cancelled.to_string()),
-                );
-                object.insert(
-                    "state".to_string(),
-                    Value::String(JobRunState::Cancelled.to_string()),
-                );
-                object.insert("cancelled".to_string(), Value::Bool(true));
-            }
-            state.clear_waiting_reasons();
-            state.updated_at = Utc::now();
-            Ok(())
-        },
-    )?;
-    Ok(())
-}
-
-pub(super) fn cancellation_note(actor: &str, reason: Option<&str>) -> String {
+pub(in crate::app::run::record) fn cancellation_note(actor: &str, reason: Option<&str>) -> String {
     match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
         Some(reason) => format!("run cancelled by {actor}: {reason}"),
         None => format!("run cancelled by {actor}"),
     }
 }
 
-pub(super) fn cancellation_result(
+pub(in crate::app::run::record) fn cancellation_result(
     run: &JobRun,
     outcome: JobRunCancelOutcome,
     final_state: JobRunState,
@@ -992,7 +583,10 @@ pub(crate) fn active_cancellation_request(
 /// [`CANCELLATION_SETTLE_GRACE_SECONDS`] so a canceller that died without
 /// reporting cannot hold the run; reconciliation then finalizes it as usual.
 #[cfg(unix)]
-pub(super) fn cancellation_is_settling(store: &Store, run_id: &str) -> Result<bool, OrbitError> {
+pub(in crate::app::run::record) fn cancellation_is_settling(
+    store: &Store,
+    run_id: &str,
+) -> Result<bool, OrbitError> {
     let settle_grace = chrono::Duration::seconds(CANCELLATION_SETTLE_GRACE_SECONDS);
     Ok(newest_active_cancellation(store, run_id)?
         .and_then(|active| active.requested_at)

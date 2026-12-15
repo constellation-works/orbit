@@ -8,11 +8,11 @@ use orbit_types::workflow::{HostValidationGates, JobRunTrigger, ShipMode};
 use serde_json::{Value, json};
 
 use super::TaskPort;
-use super::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
-use super::pilot_submit::{
+use crate::app::run::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
+use crate::app::run::pilot_submit::{
     check_decision_task_pilot, check_explicit_task_pilot, submit_explicit_task_pilot_in_mode,
 };
-use super::{DeliveryRecoveryAuthority, submit_delivery_recovery};
+use crate::app::run::{DeliveryRecoveryAuthority, submit_delivery_recovery};
 use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use crate::app::task::RetryKey;
 use crate::app::task::pilot::{PilotRequestMode, TaskPilotSubmission, TaskPilotSubmitError};
@@ -31,7 +31,7 @@ impl TaskDispatchPort for TaskPort<'_> {
         actor: &str,
         reason: &str,
     ) -> Result<bool, OrbitError> {
-        super::record::cancel_job_run_for_task_close(self.0, run_id, actor, reason)
+        crate::app::run::record::cancel_job_run_for_task_close(self.0, run_id, actor, reason)
     }
 
     type PrForge = PrForgeCheck;
@@ -40,15 +40,15 @@ impl TaskDispatchPort for TaskPort<'_> {
         &self,
         tool_name: &str,
     ) -> Result<Option<String>, OrbitError> {
-        super::granted_tool_refusal(self.0.host(), tool_name)
+        crate::app::run::granted_tool_refusal(self.0.host(), tool_name)
     }
 
     fn implementer_activity_name(&self) -> &'static str {
-        super::IMPLEMENTING_ACTIVITY
+        crate::app::run::IMPLEMENTING_ACTIVITY
     }
 
     fn required_tool_implementer_disallow_list(&self) -> Result<Option<Vec<String>>, OrbitError> {
-        super::implementing_activity_disallow_list(self.0.host())
+        crate::app::run::implementing_activity_disallow_list(self.0.host())
     }
 
     fn unliftable_implementer_requirement(
@@ -56,8 +56,8 @@ impl TaskDispatchPort for TaskPort<'_> {
         disallow_list: &[String],
         tool_name: &str,
     ) -> Option<String> {
-        super::unliftable_required_tool_error(
-            super::IMPLEMENTING_ACTIVITY,
+        crate::app::run::unliftable_required_tool_error(
+            crate::app::run::IMPLEMENTING_ACTIVITY,
             disallow_list,
             tool_name,
         )
@@ -174,7 +174,7 @@ impl TaskDispatchPort for TaskPort<'_> {
         model: Option<String>,
         reservation_owner: Option<ReservationOwnerContext>,
     ) -> Result<Value, OrbitError> {
-        super::reserve_task_locks(self.0, input, agent, model, reservation_owner)
+        crate::app::run::reserve_task_locks(self.0, input, agent, model, reservation_owner)
     }
 
     fn resume_delivery(

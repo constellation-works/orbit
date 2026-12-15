@@ -2,7 +2,6 @@
 
 mod admission;
 mod adoption;
-mod adoption_conflict;
 mod base_only_merge;
 mod certified_rebase;
 mod completion;
@@ -41,6 +40,7 @@ use admission::{
     RepairLink, digest, field, refuse, refuse_operator_decision, refuse_run_state,
     run_evidence_digest, task_digest, task_pr_association,
 };
+use adoption::conflict as adoption_conflict;
 use adoption::source_repair_adopted_binding_with;
 use certified_rebase::certified_rebase_tip;
 use completion::authenticate_quota_completion;
