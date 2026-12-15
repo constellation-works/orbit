@@ -449,6 +449,51 @@ fn the_round_ceiling_stops_a_shrinking_chain_under_its_own_name() {
 }
 
 #[test]
+fn policies_at_or_above_the_ceiling_refuse_a_shrinking_chain_as_rounds_exhausted() {
+    // The progress ceiling is max(max_rounds, 6): a policy of 6 or 7 reports
+    // even a still-shrinking chain at its own bound as `rounds_exhausted`.
+    // Only a smaller policy can reach `round_ceiling` (see the test above).
+    for (max_rounds, start_items, expected_rounds) in [(6u32, 7usize, 6u32), (7u32, 8usize, 7u32)] {
+        let replies = (1..start_items)
+            .rev()
+            .map(incomplete_with)
+            .collect::<Vec<_>>();
+        let fixture = Fixture::new(&incomplete_with(start_items), &scripted_replies(&replies));
+        let outcome = fixture.dispatch(admitted(max_rounds), false);
+
+        assert!(
+            !outcome.success,
+            "max_rounds={max_rounds}: unfinished work earns no success"
+        );
+        assert_eq!(
+            fixture.invocations(),
+            expected_rounds as usize + 1,
+            "max_rounds={max_rounds}: one initial run plus refused bound"
+        );
+        let message = outcome.message.as_deref().unwrap();
+        assert!(
+            message.contains(&format!(
+                "after {expected_rounds} implementation continuation(s) \
+                 (continuation refused: rounds_exhausted)"
+            )),
+            "max_rounds={max_rounds}: {message}"
+        );
+        assert_eq!(
+            outcome.output["incomplete_continuation"],
+            json!({
+                "rounds": expected_rounds,
+                "max_rounds": max_rounds,
+                "max_progress_rounds": max_rounds.max(6),
+                "refusal": "rounds_exhausted"
+            }),
+            "max_rounds={max_rounds}"
+        );
+        assert_eq!(fixture.feature(), "base\npartial\n");
+        assert_eq!(fixture.git_state().0, "1", "nothing was committed");
+    }
+}
+
+#[test]
 fn a_spent_wall_clock_budget_refuses_continuation() {
     let fixture = Fixture::new(INCOMPLETE, &finish_from_partial());
     // The whole 30s budget must remain: any time the first session spent

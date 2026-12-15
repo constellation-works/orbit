@@ -339,8 +339,10 @@ impl Default for AgentLoopSpec {
 pub struct IncompleteContinuationPolicy {
     /// Most continuation invocations one step dispatch may start after its
     /// first while its `remaining_work` does not shrink. Zero admits none. A
-    /// round that left strictly fewer items than the one before earns another,
-    /// up to a fixed ceiling of six rounds in all (or this value, if larger).
+    /// round that left strictly fewer items than the one before earns another
+    /// while this value is below six, up to six rounds in all; a value of six
+    /// or more is itself the ceiling, so even a shrinking chain stops there as
+    /// `rounds_exhausted` and never reports `round_ceiling`.
     pub max_rounds: u32,
     /// Unspent wall-clock budget, in seconds, a continuation needs before it
     /// may start. A smaller remainder keeps the declared failure.

@@ -15,7 +15,9 @@
 //!
 //! `max_rounds` bounds rounds that make no progress. A round that left
 //! strictly fewer `remaining_work` items than the request before it earns a
-//! further round, up to [`PROGRESS_ROUND_CEILING`] rounds in all.
+//! further round, up to [`PROGRESS_ROUND_CEILING`] rounds in all when
+//! `max_rounds` is smaller; a policy of six or more stops at its own
+//! `max_rounds` as `rounds_exhausted` even while the chain keeps shrinking.
 
 use orbit_types::workflow::activity_job::{AgentLoopSpec, IncompleteContinuationPolicy};
 use serde_json::{Value, json};
@@ -38,8 +40,9 @@ const OUTCOME_OUTPUT_KEY: &str = "incomplete_continuation";
 /// Input key a continuation invocation receives.
 const CONTINUATION_INPUT_KEY: &str = "implementation_continuation";
 
-/// Most continuation rounds one dispatch may run in total, whatever progress
-/// the chain shows. A policy whose `max_rounds` is larger keeps its own bound.
+/// Most continuation rounds one dispatch may run in total for a chain that
+/// keeps shrinking: six, or `max_rounds` when it is larger. A larger policy
+/// reports the stop at its own bound as `rounds_exhausted`, not `round_ceiling`.
 const PROGRESS_ROUND_CEILING: u32 = 6;
 
 /// Why a requested continuation did not start.
@@ -264,12 +267,19 @@ fn continuation_request(outcome: &DispatchOutcome) -> Option<Vec<String>> {
         .filter(|items| !items.is_empty())
 }
 
-/// Most rounds a chain that keeps shrinking its `remaining_work` may run.
+/// Most rounds a chain that keeps shrinking its `remaining_work` may run:
+/// six, or `max_rounds` when it is larger.
 fn round_ceiling(policy: IncompleteContinuationPolicy) -> u32 {
     policy.max_rounds.max(PROGRESS_ROUND_CEILING)
 }
 
-/// The first bound a requested continuation would cross, if any.
+/// The first bound a requested continuation would cross, if any, checked in
+/// refusal order: `rounds_exhausted` once `completed >= max_rounds` without
+/// progress (the first request has no predecessor, so it counts as no
+/// progress) or whenever `max_rounds` is at least the ceiling even with
+/// progress; then `round_ceiling` once `completed >= ceiling` for a
+/// still-shrinking chain under a smaller policy; then the wall-clock and
+/// task-record bounds.
 fn refuse_continuation(
     host: &(impl Dispatch + ?Sized),
     run_id: &str,
