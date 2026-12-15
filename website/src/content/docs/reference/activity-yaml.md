@@ -160,7 +160,12 @@ A timeout or a provider failure is not continued, and the step needs a task reco
 
 Each continuation is a fresh invocation in the same worktree with the same crew, tools, and sandbox. It receives the remaining work list and runs inside what is left of `wall_clock_timeout_seconds`. The step succeeds only when a continuation completes.
 
-If the step still fails, its message gives the continuation count, the original error, and the stop reason: `rounds_exhausted`, `round_ceiling`, `wall_clock_exhausted`, `task_terminal`, or `task_unavailable`. The worktree keeps the partial work. The shipped `agent_implement` activity also requires 900 seconds of remaining budget before starting a continuation.
+Failure details depend on whether a continuation ran:
+
+- If a continuation request is refused before the first continuation starts, the structured `incomplete_continuation` output records `rounds: 0` and the refusal code in `refusal` (`rounds_exhausted`, `round_ceiling`, `wall_clock_exhausted`, `task_terminal`, or `task_unavailable`); the continuation handler does not append a count or reason to the failure message. If no continuation request was made, there is no `incomplete_continuation` output, and the handler leaves the original failure message alone.
+- If one or more continuations ran and the step still fails, the handler appends the continuation count and original error. It adds `(continuation refused: <reason>)` only when it refused a further continuation. If the last continuation fails without another request, the message still includes the count and original error but no refusal reason; structured output records `refusal: null`.
+
+The worktree keeps the partial work. The shipped `agent_implement` activity also requires 900 seconds of remaining budget before starting a continuation.
 
 ### Response correction
 

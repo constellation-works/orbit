@@ -322,6 +322,52 @@ fn exhausted_continuation_rounds_keep_the_original_failure_and_candidate() {
     assert_eq!(fixture.git_state().0, "1", "nothing was committed");
 }
 
+#[test]
+fn a_failed_continuation_without_another_request_has_no_refusal_reason() {
+    let continuation_failure = json!({
+        "schemaVersion": 1,
+        "status": "failed",
+        "result": {},
+        "error": {
+            "code": "validation_failed",
+            "message": "The continuation did not request another attempt."
+        }
+    })
+    .to_string();
+    let fixture = Fixture::new(INCOMPLETE, &format!("echo '{continuation_failure}'"));
+    let outcome = fixture.dispatch(admitted(2), false);
+
+    assert!(!outcome.success);
+    assert_eq!(fixture.invocations(), 2, "one continuation, then stop");
+    let message = outcome.message.as_deref().unwrap();
+    assert!(
+        message.contains("after 1 implementation continuation(s)"),
+        "{message}"
+    );
+    assert!(
+        message.contains("original error before continuation:"),
+        "{message}"
+    );
+    assert!(
+        message.contains("error.code=validation_failed"),
+        "{message}"
+    );
+    assert!(
+        message.contains("error.code=implementation_incomplete"),
+        "{message}"
+    );
+    assert!(!message.contains("continuation refused"), "{message}");
+    assert_eq!(
+        outcome.output["incomplete_continuation"],
+        json!({
+            "rounds": 1,
+            "max_rounds": 2,
+            "max_progress_rounds": 6,
+            "refusal": null
+        })
+    );
+}
+
 /// An incomplete declaration naming `items` unfinished entries.
 fn incomplete_with(items: usize) -> String {
     let work = (1..=items)
