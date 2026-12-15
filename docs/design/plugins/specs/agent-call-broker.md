@@ -558,7 +558,7 @@ service side regardless.
   the claim-specific scope checks described above.
 - `orbit.task.resume_delivery`, `orbit.pipeline.invoke`, `orbit.pipeline.cancel`, `orbit.config.set`, `orbit.auto_task.add` and `orbit.auto_task.update` use the
   call's input `workspace` as their target, resolved by `resident_write_workspace`
-  (`crates/orbit-core/src/app/resident/guard.rs`). A call that names no workspace stays in
+  (`crates/orbit-core/src/app/resident/guard/scope.rs`). A call that names no workspace stays in
   the run's own workspace. The broker still verifies that `cwd` lies inside the run's worktree.
   Recovery requires `recover`, invocation and cancellation require `jobs`, a configuration write requires `config`, and auto-task definition add/update requires `auto_task`. Both auto-task operations default to `leader_approval`. Approval only records the authorization: the resident must then repeat the same call with the same input while that approval is valid (six hours, or less if the requesting shift ends), and that repeat writes the definition. Neither operation mints a task. These tools reach this routing step only when the cycle activity's tool policy admits them. A named workspace
   must resolve to one local owner workspace the grant covers on this host. One it

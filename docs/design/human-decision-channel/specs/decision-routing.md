@@ -306,7 +306,7 @@ call comes from it.
 
 **An interactive session cannot be bound to a mandate today.** The guard admits a right-gated
 call only from the broker of a live `resident_cycle_pipeline` run
-(`admit_resident_cycle_call`, `app/resident/guard.rs`). A session has no host-started sandbox
+(`admit_resident_cycle_call`, `app/resident/guard/grant.rs`). A session has no host-started sandbox
 and no run.
 
 ### 6.1 The resident shift is the default holder

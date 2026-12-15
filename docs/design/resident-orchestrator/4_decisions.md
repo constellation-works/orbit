@@ -325,7 +325,7 @@ the ability to discard a candidate through requeue.
 
 **Code anchors:** `crates/orbit-runtime/src/tool_exec.rs` `RuntimeKernel::authorize_registered_tool`;
 `crates/orbit-tools/src/builtin/orbit/workflow.rs` `WorkflowVerb::preempt`;
-`crates/orbit-core/src/app/resident/guard.rs` `resident_cycle_drain_status_allowed`;
+`crates/orbit-core/src/app/resident/guard/scope.rs` `resident_cycle_drain_status_allowed`;
 `crates/orbit-core/src/adapter/tool_host/resident_guard.rs` `resident_guard_class`
 
 ### Context
@@ -376,7 +376,7 @@ chief (2026-11-22)
 
 **Code anchors:** `crates/orbit-core/assets/activities/resident_cycle.yaml` `tool_disallow_list`;
 `crates/orbit-core/src/adapter/tool_host/resident_guard.rs` `resident_guard_class`;
-`crates/orbit-core/src/app/resident/guard.rs` `check_resident_cycle_grant_for`
+`crates/orbit-core/src/app/resident/guard/grant.rs` `check_resident_cycle_grant_for`
 
 ### Context
 
@@ -513,7 +513,7 @@ Proposals with stale or warning assessments wait for a fresh pilot or
 human approval.
 
 **Code anchors:** `crates/orbit-core/src/app/task/pilot/promotion.rs::resident_promotion_assessment`,
-`crates/orbit-core/src/app/resident/guard.rs::resident_task_update_audit`.
+`crates/orbit-core/src/app/resident/guard/grant.rs::resident_task_update_audit`.
 
 ## Residents may start review-only delivery recovery under recover
 
@@ -734,7 +734,7 @@ goes back to the operator. `merge` no longer completes a held task: that call is
 
 **Recorded:** 2026-12-10 · [ORB-34718] · approved by the operator
 
-**Code anchors:** `crates/orbit-core/src/app/resident/archive.rs::resident_task_archive_audit`, `crates/orbit-core/src/app/resident/guard.rs::ResidentCallClass::ArchiveTask`
+**Code anchors:** `crates/orbit-core/src/app/resident/archive.rs::resident_task_archive_audit`, `crates/orbit-core/src/app/resident/guard/scope.rs::ResidentCallClass::ArchiveTask`
 
 **Principles:** CP-4 over CP-1: a queued repair whose break the base branch already fixed wastes a run when a drain admits it, so a resident may retire it, and the evidence core verifies and records keeps the archive honest. CP-1: a task a person made, holds, crews or tagged for the operator, and any archive without evidence, stay with the operator.
 
