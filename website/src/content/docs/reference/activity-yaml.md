@@ -142,8 +142,12 @@ spec:
 
 | Field | Meaning |
 |---|---|
-| `max_rounds` | Required. Most continuations one step dispatch may start after its first invocation. `0` admits none. |
+| `max_rounds` | Required. Maximum continuation rounds allowed without progress. `0` admits no continuations. |
 | `min_remaining_seconds` | Required. Unspent wall-clock budget a continuation needs before it starts. |
+
+Progress means the latest incomplete request has strictly fewer `remaining_work` entries than the request before it. The shipped `agent_implement` activity sets `max_rounds: 2`. This is the no-progress limit: an initial list of three entries that shrinks to two and then one may start a third continuation under this policy.
+
+For a nonzero policy, the total limit is the larger of `max_rounds` and six. With `max_rounds: 2`, a shrinking chain can run up to six continuation rounds; a request for a seventh is refused as `round_ceiling`. A policy such as `max_rounds: 8` allows up to eight total rounds. If the chain stops shrinking at its configured limit, the refusal is `rounds_exhausted`.
 
 A continuation starts only when the invocation exits cleanly and its envelope carries:
 
@@ -156,7 +160,7 @@ A timeout or a provider failure is not continued, and the step needs a task reco
 
 Each continuation is a fresh invocation in the same worktree with the same crew, tools, and sandbox. It receives the remaining work list and runs inside what is left of `wall_clock_timeout_seconds`. The step succeeds only when a continuation completes.
 
-If the step still fails, its message gives the continuation count, the original error, and the stop reason: `rounds_exhausted`, `wall_clock_exhausted`, `task_terminal`, or `task_unavailable`. The worktree keeps the partial work. The shipped `agent_implement` activity declares two rounds and a 900-second minimum.
+If the step still fails, its message gives the continuation count, the original error, and the stop reason: `rounds_exhausted`, `round_ceiling`, `wall_clock_exhausted`, `task_terminal`, or `task_unavailable`. The worktree keeps the partial work. The shipped `agent_implement` activity also requires 900 seconds of remaining budget before starting a continuation.
 
 ### Response correction
 
@@ -177,7 +181,7 @@ spec:
     min_remaining_seconds: 30
 ```
 
-`max_rounds` and `min_remaining_seconds` work as in [Bounded continuation](#bounded-continuation).
+Both fields are required. `max_rounds` is a hard cap on correction rounds: `0` disables correction, `1` allows at most one rerun, and a larger value allows at most that many reruns. Progress does not extend this cap. `min_remaining_seconds` is the unspent wall-clock budget a correction needs before it starts.
 
 A correction starts when the rejection is the step's only failure and matches one of these cases:
 
