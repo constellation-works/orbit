@@ -411,8 +411,8 @@ An enabled definition reports `owned_elsewhere` or `ownership_unresolved` when
 it cannot admit here. This is separate from the retired top-level `hosts:` pin.
 Require `1 <= threshold <= max_items <= 50`, positive `max_wait_minutes`,
 `retries` in 0–5 and `overlap: forbid`. Defaults are 50 items and zero retries;
-the routine policy caps the trigger's retries. Select `landed_code_review_v1`
-for new definitions; `integrated_qa_v1` is retired compatibility data.
+the routine policy caps the trigger's retries. Select `landed_code_review_v1` or
+`scoped_security_review_v1` (with optional `security_policy`) for new definitions; `integrated_qa_v1` is retired compatibility data.
 `missed_run` applies to cron slots, not delivery or state eligibility.
 
 The supported ownership/migration rules are in

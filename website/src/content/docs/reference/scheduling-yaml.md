@@ -93,16 +93,17 @@ template:
 | `branch` | Yes | Branch to watch. No leading `-` and no spaces. |
 | `threshold` | Yes | Fire once this many uncovered deliveries are pending. 1 through `max_items`. |
 | `max_wait_minutes` | Yes | Also fire when the oldest pending delivery has waited this long. Greater than 0. |
-| `coverage` | Yes | `landed_code_review_v1`. |
+| `coverage` | Yes | `landed_code_review_v1` or `scoped_security_review_v1`. The security coverage fires at once on a delivery that touches a trust boundary or an unmapped path, without waiting for `threshold` or `max_wait_minutes`. A delivery that only touches low-risk paths mints no security task. |
 | `max_items` | No | Deliveries in one batch, oldest first. Default 50, at most 50. |
 | `retries` | No | Extra attempts after one that closed without accepted evidence. Default 0, at most 5. Each retry waits 5 minutes, and the budget ends 24 hours after the batch is frozen. |
+| `security_policy` | No | With `scoped_security_review_v1`, workspace extensions to the built-in path rules: `boundaries` (extra relative globs per trust boundary; `unmapped` is not configurable) and `low_risk_paths` (extra relative globs, used only when no trust boundary matched). Built-in boundaries always win. Changing it stalls the consumer until `orbit auto-task recover --adopt-settings`, which refuses a changed security policy. |
 | `owner_machine` | No | A machine id from `orbit host list`. Default: the workspace's registered owner. |
 
 `orbit auto-task add --deliveries-landed '<JSON>'` takes the same fields and writes the file disabled. Before you enable it, `orbit auto-task show <name> --preview` reports the owner, the proposed baseline and any existing debt without creating a task.
 
 - **Baseline.** The first evaluation records the current branch head and ignores older history.
 - **Source.** With an `origin` remote, Orbit observes `origin/<branch>`, and a failed fetch waits and retries. With no remote, it observes the local branch.
-- **Exclusions.** A landing with a passed before-PR review certificate does not count toward `threshold`.
+- **Exclusions.** Under `landed_code_review_v1`, a landing with a passed before-PR review certificate does not count toward `threshold`. A certificate never excludes a landing from `scoped_security_review_v1`.
 - **Owner.** Only the resolved owner files new work; other machines list the definition as `skipped`. With no resolvable owner it reports `ownership_unresolved`: register the workspace owner or set `owner_machine`.
 
 `coverage: integrated_qa_v1` is retired. Existing files still load, but `orbit auto-task add` and `update` refuse it. The shipped `delivery-code-review` definition is seeded disabled.

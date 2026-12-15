@@ -117,7 +117,13 @@ updates that ref. The same row, `orbit config show` and the drain probe report
 whether it is on and when its next batch is due. See the
 [review gate](../../review-gate/2_design.md).
 
-The coverage a new delivery trigger may select is `landed_code_review_v1`.
+The coverages a new delivery trigger may select are `landed_code_review_v1` and
+`scoped_security_review_v1`. The security coverage fires immediately on a delivery
+that touches a trust boundary or an unmapped path, without waiting for `threshold`
+or `max_wait_minutes`, and a before-PR code-review certificate never excludes a
+landing from it. The optional `security_policy` (`boundaries`, `low_risk_paths`)
+extends the built-in path rules; `recover --adopt-settings` refuses with
+`security_policy_changed` when it differs from the recorded one.
 `integrated_qa_v1` is retired. Persisted batches, coverage evidence, automation
 state, and a not-yet-refreshed definition still decode it; auto-task add and a
 schedule update refuse to select it. Threshold must be

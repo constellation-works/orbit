@@ -20,7 +20,7 @@ Options:
       --deliveries-landed <DELIVERIES_LANDED>
           Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage
           
-          Optional: owner_machine (defaults to this workspace's registered owner machine), max_items, retries
+          Optional: owner_machine (defaults to this workspace's registered owner machine), max_items, retries, security_policy (boundaries and low_risk_paths globs for scoped_security_review_v1)
 
       --title <TITLE>
           Title of each minted task

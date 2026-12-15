@@ -10,7 +10,7 @@ Options:
       --adopt-settings
           Adopt the definition's current settings, retaining every pending, unresolved and accepted fact
           
-          Refused when the repository, branch, owner or coverage class changed, or while an action is executing
+          Refused when the repository, branch, owner, coverage class or security policy changed, or while an action is executing
 
       --reissue-action
           Reissue the settled action that closed without accepted evidence, as a new task

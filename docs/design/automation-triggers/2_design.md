@@ -666,7 +666,7 @@ both `schedule` and `trigger` are rejected. Provenance fields are omitted here.
 # This candidate named coverage integrated_qa_v1. That contract is retired:
 # persisted batches, evidence and automation state still decode it, and new
 # definitions cannot select it. Hands-on QA is qa-sweep and qa-full-sweep.
-# The delivery coverage new definitions select is landed_code_review_v1.
+# New definitions select landed_code_review_v1 or scoped_security_review_v1.
 schemaVersion: 2
 name: qa-sweep
 description: Validate a captured integration range hands-on
