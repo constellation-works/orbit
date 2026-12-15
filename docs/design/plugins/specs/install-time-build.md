@@ -130,8 +130,9 @@ The readable set is:
 
 The credential-path denies apply on top of the readable set and always win.
 
-**Linux.** `bwrap` with a constructed root, not the agent sandbox's `--ro-bind / /`. Each
-readable path is a `--ro-bind`; the build directory is the only `--bind`. `--unshare-all`
+**Linux.** Bubblewrap builds a private root from the listed paths only. Agent workers
+also mount the host's top-level entries. For the build, each readable path is a
+`--ro-bind` and the build directory is the only `--bind`. `--unshare-all`
 (user, pid, ipc, uts, cgroup and network namespaces), `--new-session`, `--die-with-parent`, a
 fresh `/proc` and a minimal `/dev`. The build phase adds no `--share-net`, so it runs in an empty
 network namespace with only its own loopback. Paths outside the readable set do not exist inside

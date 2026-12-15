@@ -79,8 +79,9 @@ worker showed that this breaks every plugin call an agent makes [F2026-09-230]. 
 agent starts inherits the agent's restrictions, and neither platform lets a descendant widen
 them again:
 
-- **Linux.** The agent runs in a Bubblewrap mount namespace (`--unshare-all --share-net
-  --ro-bind / /`, `crates/orbit-exec/src/linux_sandbox/argv.rs`). A deny for a directory has to
+- **Linux.** Bubblewrap keeps a private root and mounts the host's top-level entries
+  read-only beneath it (`crates/orbit-exec/src/linux_sandbox/root.rs`). The agent shares
+  the host network via `--share-net`. A deny for a directory has to
   be a mount over it, and every descendant sees the same mount table. A nested `orbit` spawns
   the plugin backend under its own Landlock ruleset (`spawn_under_linux_landlock_boundary`), but
   Landlock can only take access away. It cannot unmask a path hidden by the surrounding mount.
@@ -446,8 +447,8 @@ processes too, so a bearer token would authenticate nothing.
   recycled PID cannot be substituted). It accepts the connection only if the UID is its own and
   `/proc/<pid>/ns/pid` is the run's recorded namespace, with the leader's start time and boot
   ID matching as `namespace_key` already checks. A process in another run's sandbox is in a
-  different PID namespace and cannot join this one. Being able to see the socket path, which
-  the read-only bind of `/` allows, is therefore not enough to use it.
+  different PID namespace and cannot join this one. A socket path visible through a read-only host
+  mount still requires a peer in the recorded namespace.
 - **macOS.** There are no PID namespaces. The broker reads the peer's audit token
   (`LOCAL_PEERTOKEN`, falling back to `LOCAL_PEERPID`) and walks its parent chain with
   `proc_pidinfo(PROC_PIDTBSDINFO)`, checking each PID's start time, until it reaches the

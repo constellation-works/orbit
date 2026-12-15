@@ -43,7 +43,14 @@ fn run_in_isolated_environment(test_name: &str, ambient: &[(&str, &str)]) -> boo
         .env("HOME", home.path())
         .env(CHILD_ENV, test_name)
         .envs(ambient.iter().copied())
-        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
+        // The live gate uses ignored tests. Only re-run the selected case.
+        .args([
+            "--include-ignored",
+            "--exact",
+            test_name,
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .stdin(Stdio::null());
     let output = orbit_common::process::run_bounded_capped(
         &mut command,
@@ -347,10 +354,15 @@ fn bwrap_child_gets_only_the_supplied_environment() {
 /// A private fixture must be able to trust its ancestors without treating
 /// overflow IDs as root. Child mounts keep their real namespace ownership.
 #[test]
+#[ignore = "requires a Linux host with working Bubblewrap user/mount namespaces"]
 fn bwrap_private_tmp_has_a_trusted_read_only_root() {
-    if !isolated_and_probed("bwrap_private_tmp_has_a_trusted_read_only_root", &[]) {
+    if run_in_isolated_environment(
+        "linux_sandbox::bwrap_private_tmp_has_a_trusted_read_only_root",
+        &[],
+    ) {
         return;
     }
+    require_live_bwrap();
     let script = r#"set -eu
         test "$(stat -c %u /)" = "$(id -u)"
         test ! -w /

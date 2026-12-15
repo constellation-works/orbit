@@ -674,9 +674,10 @@ trusted root the tree is created one component at a time, so a symlink standing
 in for `state` or `recovery-authority` is refused instead of followed, and the
 database and its sidecars are refused when any of them is a link.
 
-Confinement here is by location, not by a secret. Bubblewrap mounts the host
-filesystem `--ro-bind / /` and enforces only write boundaries, so a key file
-would be readable by every leaf and a keyed MAC would add no authority.
+The checkpoint location enforces the boundary. Bubblewrap mounts host
+entries read-only beneath a private root. A key stored alongside the
+checkpoint would still be readable by every leaf with access to that
+mount, so a keyed MAC would add no authority.
 
 Each certificate binds the run ID, step ID, recovery attempt, canonical
 workspace path, recovered `head_sha`, landed `base_sha`, and a BLAKE3 digest
