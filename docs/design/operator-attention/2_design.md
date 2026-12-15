@@ -106,7 +106,7 @@ needed, which the slice verifies before it merges.
 | `orbit doctor` workspace checks for `host_unhealthy`, the slow ones left out | `WorkspaceCatalog::attention_doctor_checks` in `orbit-cmd` calls Core's `app::doctor::attention_workspace_doctor`. The registry catalog supplies the `DoctorHost` adapter and the environment. |
 | Tool registration, MCP read-only annotation, scope | the operation spec's `mcp_scope: WorkspaceRequired` for a bound session; `crates/orbit-tools/src/mcp/annotations.rs` lists `orbit.attention` as `READ_ONLY` |
 | Authorization | a catalog entry allowing `Agent` and `Operator`; the runtime kinds check capability themselves and degrade ([attention-item](./specs/attention-item.md#kinds-and-sources-of-truth)) |
-| Cross-host fan-out and merge | `crates/orbit-mcp/src/federated/attention_aggregate.rs` (the same federated client the CLI's routed calls use; `orbit attention` reaches it from `host_route.rs` preflight) |
+| Cross-host fan-out and merge | `crates/orbit-mcp/src/federated/attention_aggregate.rs` (the same federated client the CLI's routed calls use; `orbit attention` reaches it from `host_route/preflight.rs`) |
 | `[attention]` configuration | `crates/orbit-config` |
 
 The core derivation function is a pure function of a runtime handle and a filter. The CLI,

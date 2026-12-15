@@ -388,7 +388,7 @@ The current [crates/orbit-cli/Cargo.toml](../../../crates/orbit-cli/Cargo.toml)
 Centralizing environment-variable names in `orbit_common::env_vars` did not
 move their reads out of the CLI. `crates/orbit-cli/src/audit_middleware.rs`
 still reads `HOSTNAME`, `ORBIT_TASK_ID`, `ORBIT_RUN_ID`, `ORBIT_ACTIVITY_ID`
-and `ORBIT_STEP_INDEX`; `crates/orbit-cli/src/command/host_route.rs` still
+and `ORBIT_STEP_INDEX`; `crates/orbit-cli/src/command/host_route/` still
 reads `ORBIT_ROOT`, `ORBIT_AGENT_MODEL` and `ORBIT_AGENT_NAME`. Those callers
 remain on the CLI side of the R7 boundary after ORB-28198 centralized their
 names.

@@ -1,36 +1,29 @@
-//! Human and structured output for `orbit config` (`show`, `get`, `set`,
-//! `keys`, and `path`), including terminal-width fitting for `orbit config show`.
-
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
     CONFIG_KEY_REGISTRY, ConfigKeyDescriptor, ConfigKeyTier, ConfigSection, ConfigSnapshot,
     ConfigStore, ConfigValueSourceKind, ConfigValueState, EffectiveConfigValue, ShadowReason,
-    describe_config_key,
 };
-use orbit_core::app::config::{
-    ConfigGetResult, ConfigKeyCatalog, ConfigKeysProfile, ConfigShowData, ConfigShowRoots,
-};
+use orbit_core::app::config::ConfigShowRoots;
 use serde_json::{Map, Value as JsonValue, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::output::common::payload::{Block, Payload};
+use super::crew::write_crews;
+use crate::output::common::payload::Block;
 use crate::output::common::sink::OutputMode;
-use crate::output::common::table::{Column, Table};
 use crate::output::common::wrap::{Overflow, display_width, split_at_width, wrap_hanging};
 
-/// Minimum columns a description column must leave before aligned wrapping
 /// gives way to a shallower hanging indent.
 const CONFIG_SHOW_MIN_TRAILING: usize = 24;
 
 /// Rendered in place of a value that does not exist, so an unset key is not an
 /// empty column that reads as an empty string.
-const NO_VALUE: &str = "–";
+pub(super) const NO_VALUE: &str = "–";
 
 /// Width of the leading section/label column in the banner and section
 /// headings, so the blurbs line up under each other.
-const HEADING_WIDTH: usize = 28;
+pub(super) const HEADING_WIDTH: usize = 28;
 
 /// Upper bounds on the aligned columns. A longer cell is never truncated in
 /// the text this module builds — it pushes the rest of its own line right —
@@ -85,17 +78,17 @@ impl std::fmt::Write for ConfigShow {
 /// review (the `delivery-code-review` auto-task, its next batch and health).
 /// The before-PR line marks its deprecated timing; deprecation alone is never
 /// an error.
-struct ReviewView {
-    json: JsonValue,
-    text: String,
+pub(super) struct ReviewView {
+    pub(super) json: JsonValue,
+    pub(super) text: String,
 }
 
 /// The effective `[workflow.review_skip_tags]` mappings: each tag's
 /// `paths` and optional `guard`. Empty text when none is mapped (the
 /// JSON still carries an empty object).
-struct ReviewSkipView {
-    json: JsonValue,
-    text: String,
+pub(super) struct ReviewSkipView {
+    pub(super) json: JsonValue,
+    pub(super) text: String,
 }
 
 /// One rendered setting line.
@@ -161,221 +154,12 @@ impl Layout {
     }
 }
 
-struct SectionRows {
-    section: ConfigSection,
+pub(super) struct SectionRows {
+    pub(super) section: ConfigSection,
     rows: Vec<Row>,
     /// Appended to the section heading, for the execution security warning.
     heading_suffix: String,
     hidden_advanced: usize,
-}
-
-struct CrewRow {
-    name: String,
-    /// `true` / `false`: every crew row carries its effective enabled state.
-    enabled: String,
-    layer: String,
-    provider: String,
-    model: String,
-    effort: String,
-    tags: String,
-    description: String,
-    /// `env` entries (`NAME` / `NAME=SOURCE`, names only), empty when none.
-    env: String,
-    /// Which `workflow.*` keys point at this crew.
-    annotation: String,
-}
-
-impl CrewRow {
-    fn cells(&self) -> [String; 7] {
-        [
-            self.name.clone(),
-            self.enabled.clone(),
-            self.layer.clone(),
-            self.provider.clone(),
-            self.model.clone(),
-            self.effort.clone(),
-            self.tags.clone(),
-        ]
-    }
-}
-
-/// How much of the config `orbit config show` lists.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ConfigShowDetail {
-    /// Hide default-valued advanced keys, all-unset sections and the Paths,
-    /// Crew purposes and Review summaries.
-    Summary,
-    /// List every key and every summary section.
-    Full,
-}
-
-impl ConfigShowDetail {
-    fn is_full(self) -> bool {
-        self == Self::Full
-    }
-}
-
-/// Build the payload for `orbit config show`.
-pub(crate) fn show_payload(shown: ConfigShowData, detail: ConfigShowDetail) -> Payload {
-    let all = detail.is_full();
-    match shown {
-        ConfigShowData::Effective {
-            values,
-            review,
-            crew_purposes,
-            review_skip_tags,
-            roots,
-        } => {
-            let review = review_switches(review);
-            let mut json = effective_json(&roots, &values);
-            json["review"] = review.json;
-            let review_skip = review_skip_view(&review_skip_tags);
-            json["review_skip_tags"] = review_skip.json;
-            let mut text = effective_text(&roots, &values, all);
-            if all || !review_skip.text.is_empty() {
-                text.push_str(&review_skip.text);
-            }
-            // Crew purposes and Review restate rows the sections above already
-            // print. The default view omits them; `--all` and `--json` keep them.
-            if all {
-                text.push_str(&crew_purposes_text(&crew_purposes));
-                text.push_str(&review.text);
-            }
-            json["crew_purposes"] = crew_purposes;
-            Payload::blocks(json, vec![config_show_block(text)])
-        }
-        ConfigShowData::Scoped {
-            store,
-            snapshot,
-            roots,
-        } => {
-            let settings = snapshot.all_values();
-            Payload::blocks(
-                scoped_json(&roots, &store, &snapshot, &settings),
-                vec![config_show_block(scoped_text(
-                    &roots, &store, &snapshot, &settings, all,
-                ))],
-            )
-        }
-    }
-}
-
-/// Build the payload for `orbit config get`.
-pub(crate) fn get_payload(key: &str, result: ConfigGetResult) -> Payload {
-    match result {
-        ConfigGetResult::Effective { value } => {
-            let text = format_value_for_display(&value);
-            Payload::detail(
-                json!({
-                    "key": key,
-                    "scope": "effective",
-                    "value": value,
-                }),
-                text,
-            )
-        }
-        ConfigGetResult::Scoped {
-            scope,
-            path,
-            value,
-            exists,
-        } => {
-            let path = match path {
-                Some(path) => JsonValue::String(path.to_string_lossy().into_owned()),
-                None => JsonValue::Null,
-            };
-            let text = format_value_for_display(&value);
-            Payload::detail(
-                json!({
-                    "key": key,
-                    "scope": scope,
-                    "path": path,
-                    "value": value,
-                    "exists": exists,
-                }),
-                text,
-            )
-        }
-    }
-}
-
-/// Build the payload for `orbit config set`.
-pub(crate) fn set_payload(key: &str, scope: &str, path: &Path, warnings: &[String]) -> Payload {
-    let warning = (!warnings.is_empty()).then(|| warnings.join("; "));
-    let path = path.to_string_lossy().into_owned();
-    let mut document = json!({ "key": key, "scope": scope, "path": path });
-    if let Some(warning) = &warning {
-        document["warning"] = json!(warning);
-    }
-    Payload::detail(
-        document,
-        format!(
-            "set {key} ({scope} config: {path}){}",
-            warning
-                .map(|warning| format!("\nWarning: {warning}"))
-                .unwrap_or_default()
-        ),
-    )
-}
-
-pub(crate) fn set_requested_payload(
-    key: &str,
-    scope: &str,
-    path: &Path,
-    request: &orbit_types::task::DecisionRequest,
-    deduplicated: bool,
-) -> Payload {
-    let path = path.to_string_lossy().into_owned();
-    let document = json!({
-        "key": key,
-        "scope": scope,
-        "path": path,
-        "outcome": "requested",
-        "request_id": request.id,
-        "task_id": request.task_id,
-        "deduplicated": deduplicated,
-    });
-    Payload::detail(
-        document,
-        format!(
-            "requested human authorization for {key} ({scope} config: {path}, unchanged)\n\
-             Decision request: {} (task {}) — answer with `orbit decision answer {} grant` or `reject`",
-            request.id, request.task_id, request.id
-        ),
-    )
-}
-
-/// Build the payload for `orbit config keys`.
-pub(crate) fn keys_payload(catalog: &ConfigKeyCatalog) -> Payload {
-    let document = catalog.json(ConfigKeysProfile::Cli).clone();
-    let keys = document["keys"].as_array().cloned().unwrap_or_default();
-    let mut table = Table::new(vec![
-        Column::new("KEY").fixed(),
-        Column::new("TYPE").fixed(),
-        Column::new("SECTION").fixed(),
-        Column::new("DESCRIPTION"),
-        Column::new("ALLOWED"),
-    ])
-    .empty_message("no config keys registered");
-
-    for entry in catalog.entries() {
-        let allowed = entry.allowed_summary.as_deref().unwrap_or_default();
-        table.add_row(vec![
-            entry.key,
-            entry.value_type,
-            entry.section,
-            entry.description,
-            allowed,
-        ]);
-    }
-
-    Payload::enveloped_list(document, keys, table)
-}
-
-/// Build the payload for `orbit config path`.
-pub(crate) fn path_payload(path: &Path) -> Payload {
-    let path = path.to_string_lossy().into_owned();
-    Payload::detail(json!({ "path": path }), path.clone())
 }
 
 /// Build a `config show` block that fits trailing prose columns to the terminal
@@ -494,7 +278,7 @@ fn find_blurb_start(line: &str) -> Option<usize> {
     None
 }
 
-fn review_switches(json: JsonValue) -> ReviewView {
+pub(super) fn review_switches(json: JsonValue) -> ReviewView {
     let text = match json["error"].as_str() {
         Some(error) => format!("\nReview: {error}\n"),
         None => format!(
@@ -507,7 +291,9 @@ fn review_switches(json: JsonValue) -> ReviewView {
     ReviewView { json, text }
 }
 
-fn review_skip_view(entries: &[(String, Vec<String>, Option<String>)]) -> ReviewSkipView {
+pub(super) fn review_skip_view(
+    entries: &[(String, Vec<String>, Option<String>)],
+) -> ReviewSkipView {
     let mut map = Map::new();
     let mut text = String::new();
     if !entries.is_empty() {
@@ -527,129 +313,9 @@ fn review_skip_view(entries: &[(String, Vec<String>, Option<String>)]) -> Review
     }
 }
 
-/// The `Crew purposes:` block `orbit config show` prints.
-fn crew_purposes_text(view: &JsonValue) -> String {
-    let mut text = String::from("\nCrew purposes:\n");
-    for row in view.as_array().into_iter().flatten() {
-        let field = |name: &str| row[name].as_str().unwrap_or("-");
-        let pool = row["pool"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(JsonValue::as_str)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let line = if row["configured"].as_bool() == Some(true) {
-            format!("{pool} ({}, {})", field("key"), field("source"))
-        } else if field("resolved_from") == field("key") {
-            format!("none ({} is empty or unset)", field("key"))
-        } else if row["source"].is_null() {
-            format!("unset; falls back to {}", field("resolved_from"))
-        } else if pool.is_empty() {
-            format!(
-                "unset; falls back to {} (empty, so workflow.default_crew)",
-                field("resolved_from")
-            )
-        } else {
-            format!(
-                "unset; falls back to {} [{pool}] ({})",
-                field("resolved_from"),
-                field("source")
-            )
-        };
-        text.push_str(&format!("  {}: {line}\n", field("purpose")));
-    }
-    text
-}
-
-fn effective_json(roots: &ConfigShowRoots, values: &[EffectiveConfigValue]) -> JsonValue {
-    let mut settings = Map::new();
-    let mut provenance = Map::new();
-    for entry in values {
-        settings.insert(entry.key.clone(), entry.value.clone());
-        // `provenance` is the per-key record: the pre-existing `scope`/`path`
-        // fields keep their meaning and position, and the grouping, registry
-        // description, three-way state, and shadowed layers are added
-        // alongside them rather than in a parallel map.
-        provenance.insert(entry.key.clone(), effective_provenance_json(entry));
-    }
-    let global_path = roots.global_root.join("config.toml");
-    let workspace_path = roots.shared_root.join("config.toml");
-    let global_exists = roots.global_exists;
-    let workspace_exists = roots.workspace_exists;
-    let config_path = if workspace_exists {
-        &workspace_path
-    } else {
-        &global_path
-    };
-
-    json!({
-        "source": {
-            "scope": "effective",
-            "global_path": global_path.to_string_lossy(),
-            "global_exists": global_exists,
-            "workspace_path": workspace_path.to_string_lossy(),
-            "workspace_exists": workspace_exists,
-        },
-        "shadowed_global_path": JsonValue::Null,
-        "settings": settings,
-        "provenance": provenance,
-        "workspace_binding": workspace_binding_json(roots),
-        "execution_env_inherit": false,
-        "global_root": roots.global_root.to_string_lossy(),
-        "shared_root": roots.shared_root.to_string_lossy(),
-        "local_root": roots.local_root.to_string_lossy(),
-        "config_path": config_path.to_string_lossy(),
-        "persistence": roots.persistence,
-    })
-}
-
-fn scoped_json(
-    roots: &ConfigShowRoots,
-    store: &ConfigStore,
-    snapshot: &ConfigSnapshot,
-    settings: &[(&'static str, JsonValue)],
-) -> JsonValue {
-    let mut settings_obj = Map::new();
-    let mut provenance = Map::new();
-    for (key, value) in settings {
-        settings_obj.insert((*key).to_string(), value.clone());
-        provenance.insert(
-            (*key).to_string(),
-            scoped_provenance_json(store, key, value),
-        );
-    }
-
-    // `global_root`/`shared_root`/`local_root`/`config_path`/`persistence`
-    // stay top-level (not nested under a `derived` object) because an
-    // existing contract test (`worktree_resolution.rs`) already asserts on
-    // `shared_root`/`local_root` at the top level of `config show --json`,
-    // and explicitly forbids reintroducing renamed aliases for them. The
-    // grouped `Paths` section the task asks for is rendered in the human-
-    // readable text output below; the JSON shape keeps these pre-existing
-    // field names and positions unchanged.
-    json!({
-        "source": {
-            "scope": store.scope().label(),
-            "path": store.path().to_string_lossy(),
-            "exists": roots.store_exists,
-        },
-        "shadowed_global_path": JsonValue::Null,
-        "settings": settings_obj,
-        "provenance": provenance,
-        "workspace_binding": workspace_binding_json(roots),
-        "execution_env_inherit": snapshot.execution_env_inherit,
-        "global_root": roots.global_root.to_string_lossy(),
-        "shared_root": roots.shared_root.to_string_lossy(),
-        "local_root": roots.local_root.to_string_lossy(),
-        "config_path": store.path().to_string_lossy(),
-        "persistence": roots.persistence,
-    })
-}
-
 /// The effective (layered) view: layers banner, workspace binding and grouped
 /// sections. `--all` also appends resolved paths.
-fn effective_text(
+pub(super) fn effective_text(
     roots: &ConfigShowRoots,
     values: &[EffectiveConfigValue],
     all: bool,
@@ -706,7 +372,7 @@ fn effective_text(
 /// One physical file resolved in isolation: the same grouping, without the
 /// layering banner, shadowed-value notes, or crews (a scoped snapshot admits
 /// registry keys only).
-fn scoped_text(
+pub(super) fn scoped_text(
     roots: &ConfigShowRoots,
     store: &ConfigStore,
     snapshot: &ConfigSnapshot,
@@ -737,80 +403,6 @@ fn scoped_text(
         write_paths(&mut out, &roots.path_rows);
     }
     out
-}
-
-/// Per-key metadata for `--json`: the existing `scope`/`path` provenance plus
-/// the section, description, state, and shadowed layers the text view reads.
-fn effective_provenance_json(entry: &EffectiveConfigValue) -> JsonValue {
-    let mut object = Map::new();
-    object.insert(
-        "scope".to_string(),
-        json!(entry.source.kind().label().to_string()),
-    );
-    object.insert(
-        "path".to_string(),
-        match entry.source.path() {
-            Some(path) => json!(path.to_string_lossy()),
-            None => JsonValue::Null,
-        },
-    );
-    object.insert("section".to_string(), section_token(&entry.key));
-    object.insert("tier".to_string(), tier_json(&entry.key));
-    object.insert("description".to_string(), description_json(&entry.key));
-    object.insert("allowed".to_string(), allowed_json(&entry.key));
-    object.insert("state".to_string(), json!(entry.state().label()));
-    object.insert(
-        "shadowed_by".to_string(),
-        JsonValue::Array(
-            entry
-                .shadowed_by
-                .iter()
-                .map(|shadow| {
-                    json!({
-                        "layer": shadow.layer.label(),
-                        "value": shadow.value,
-                        "reason": shadow.reason.label(),
-                    })
-                })
-                .collect(),
-        ),
-    );
-    JsonValue::Object(object)
-}
-
-/// Per-key metadata for scoped `--json`. A scoped view has one layer, so the
-/// state is `set` when the file defines the key and `default`/`unset`
-/// otherwise, and nothing can be shadowed.
-fn scoped_provenance_json(store: &ConfigStore, key: &str, value: &JsonValue) -> JsonValue {
-    let path = if store.is_key_set(key) {
-        json!(store.path().to_string_lossy())
-    } else {
-        JsonValue::Null
-    };
-    json!({
-        "scope": scoped_state(store, key, value).0,
-        "path": path,
-        "section": section_token(key),
-        "tier": tier_json(key),
-        "description": description_json(key),
-        "allowed": allowed_json(key),
-        "state": scoped_state(store, key, value).1,
-        "shadowed_by": JsonValue::Array(Vec::new()),
-    })
-}
-
-/// The registered base branch and ship mode, which delivery reads instead of
-/// `workflow.base_branch`. Null for an unregistered checkout.
-fn workspace_binding_json(roots: &ConfigShowRoots) -> JsonValue {
-    match &roots.workspace_binding {
-        Some(binding) => json!({
-            "base_branch": binding.base_branch,
-            "ship_mode": binding.ship_mode.as_input_value(),
-            "repo_root": binding.repo_root.to_string_lossy(),
-            "source": "workspace-registry",
-        }),
-        None => JsonValue::Null,
-    }
 }
 
 fn write_sections(
@@ -1039,170 +631,6 @@ fn env_inherit_row(inherit: bool) -> Row {
     }
 }
 
-fn write_crews(out: &mut ConfigShow, values: &[EffectiveConfigValue], section: &SectionRows) {
-    let crews = crew_table(values);
-    if crews.is_empty() {
-        let _ = writeln!(
-            out,
-            "{:<HEADING_WIDTH$} {} — none defined",
-            section.section.title(),
-            section.section.blurb()
-        );
-        return;
-    }
-    let layers = crews
-        .iter()
-        .map(|crew| crew.layer.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    let origin = if layers.len() == 1 {
-        layers
-            .iter()
-            .next()
-            .map(|layer| format!("all from {layer}"))
-            .unwrap_or_default()
-    } else {
-        format!(
-            "from {}",
-            layers.into_iter().collect::<Vec<_>>().join(" and ")
-        )
-    };
-    // Disabled crews stay listed; the heading says how many dispatch refuses.
-    let disabled = crews.iter().filter(|crew| crew.enabled == "false").count();
-    let disabled = if disabled == 0 {
-        String::new()
-    } else {
-        format!(" ({disabled} disabled)")
-    };
-    let _ = writeln!(
-        out,
-        "{:<HEADING_WIDTH$} {} defined{disabled}, {origin}",
-        section.section.title(),
-        crews.len()
-    );
-
-    let columns: [&str; 7] = [
-        "NAME", "ENABLED", "FROM", "PROVIDER", "MODEL", "EFFORT", "TAGS",
-    ];
-    let mut widths = columns.map(|column| column.chars().count());
-    for crew in &crews {
-        for (index, cell) in crew.cells().iter().enumerate() {
-            widths[index] = widths[index].max(cell.chars().count());
-        }
-    }
-    let write_cells = |out: &mut ConfigShow, cells: &[String; 7], trailing: &str| {
-        let mut line = String::new();
-        for (index, cell) in cells.iter().enumerate() {
-            let _ = write!(line, "  {:<width$}", cell, width = widths[index]);
-        }
-        if let Some(trailing) = trailing.strip_prefix("  ") {
-            let _ = write!(out, "{line}  ");
-            out.mark_trailing_column();
-            let _ = writeln!(out, "{trailing}");
-        } else {
-            let _ = writeln!(out, "{}", line.trim_end());
-        }
-    };
-    write_cells(out, &columns.map(str::to_string), "  DESCRIPTION");
-    for crew in &crews {
-        let mut trailing = String::new();
-        if !crew.description.is_empty() {
-            let _ = write!(trailing, "  {}", crew.description);
-        }
-        if !crew.env.is_empty() {
-            let _ = write!(trailing, "  env {}", crew.env);
-        }
-        if !crew.annotation.is_empty() {
-            let _ = write!(trailing, "  ← {}", crew.annotation);
-        }
-        write_cells(out, &crew.cells(), &trailing);
-    }
-}
-
-/// One row per crew, folded from the per-field `crews.<name>.<field>` values.
-fn crew_table(values: &[EffectiveConfigValue]) -> Vec<CrewRow> {
-    let referenced = |key: &str| {
-        values
-            .iter()
-            .find(|entry| entry.key == key)
-            .and_then(|entry| entry.value.as_str().map(str::to_string))
-    };
-    let default_crew = referenced("workflow.default_crew");
-
-    let mut fields: BTreeMap<String, BTreeMap<String, (String, ConfigValueSourceKind)>> =
-        BTreeMap::new();
-    for entry in values {
-        let Some(rest) = entry.key.strip_prefix("crews.") else {
-            continue;
-        };
-        let Some((name, field)) = rest.rsplit_once('.') else {
-            continue;
-        };
-        fields.entry(name.to_string()).or_default().insert(
-            field.to_string(),
-            (render_value(&entry.value), entry.source.kind()),
-        );
-    }
-
-    fields
-        .into_iter()
-        .map(|(name, crew)| {
-            let cell = |field: &str| {
-                crew.get(field)
-                    .map(|(value, _)| value.clone())
-                    // An empty list is nothing configured, not a value of "[]".
-                    .filter(|value| value != "[]")
-                    .unwrap_or_else(|| NO_VALUE.to_string())
-            };
-            // Every crew has built-in projections for the fields it omits, so
-            // only the layers that actually define a field are provenance.
-            let mut layers = crew
-                .values()
-                .map(|(_, kind)| kind.label())
-                .filter(|label| *label != ConfigValueSourceKind::BuiltIn.label())
-                .collect::<Vec<_>>();
-            layers.sort_unstable();
-            layers.dedup();
-            if layers.is_empty() {
-                layers.push(ConfigValueSourceKind::BuiltIn.label());
-            }
-            let mut annotation = Vec::new();
-            if default_crew.as_deref() == Some(name.as_str()) {
-                annotation.push("workflow.default_crew");
-            }
-            // A human crew has no provider or model: it names an operator.
-            let human = crew
-                .get("kind")
-                .is_some_and(|(kind, _)| kind == orbit_types::identity::HUMAN_CREW_KIND);
-            if human {
-                annotation.push("human crew: operator work, never dispatched");
-            }
-            CrewRow {
-                name,
-                enabled: cell("enabled"),
-                layer: layers.join("+"),
-                provider: if human {
-                    orbit_types::identity::HUMAN_CREW_KIND.to_string()
-                } else {
-                    cell("provider")
-                },
-                model: cell("model"),
-                effort: cell("effort"),
-                tags: cell("tags"),
-                description: crew
-                    .get("description")
-                    .map(|(value, _)| value.clone())
-                    .filter(|value| value != NO_VALUE)
-                    .unwrap_or_default(),
-                env: crew
-                    .get("env")
-                    .map(|(value, _)| value.clone())
-                    .unwrap_or_default(),
-                annotation: annotation.join(", "),
-            }
-        })
-        .collect()
-}
-
 /// The resolved roots and store locations, replacing the old `derived:` block
 /// and its single-line `persistence` JSON blob. The rows themselves come from
 /// `orbit_core::app::config`, so this view and the dashboard's Paths grid name
@@ -1220,15 +648,6 @@ fn write_paths(out: &mut ConfigShow, rows: &[(String, String)]) {
         out.mark_trailing_column();
         let _ = writeln!(out, "{value}");
     }
-}
-
-/// Display metadata for registered keys and dynamic crew fields.
-fn tier_json(key: &str) -> JsonValue {
-    json!(
-        describe_config_key(key)
-            .map_or(ConfigKeyTier::Standard, |entry| entry.tier)
-            .token()
-    )
 }
 
 /// Registry rows for one section, most relevant first.
@@ -1252,28 +671,6 @@ fn label_for(section: ConfigSection, key: &str) -> String {
     }
 }
 
-fn section_token(key: &str) -> JsonValue {
-    if key.starts_with("crews.") {
-        return json!(ConfigSection::Crews.token());
-    }
-    match describe_config_key(key) {
-        Some(descriptor) => json!(descriptor.section.token()),
-        None => JsonValue::Null,
-    }
-}
-
-fn description_json(key: &str) -> JsonValue {
-    match describe_config_key(key) {
-        Some(descriptor) => json!(descriptor.description),
-        None => JsonValue::Null,
-    }
-}
-
-/// The key's accepted values, in the shape `orbit config keys --json` uses.
-fn allowed_json(key: &str) -> JsonValue {
-    describe_config_key(key).map_or(JsonValue::Null, |descriptor| descriptor.allowed.to_json())
-}
-
 /// A row's description with its accepted values appended in brackets, so the
 /// text view shows them beside the setting [ORB-22809].
 fn described(descriptor: &ConfigKeyDescriptor) -> String {
@@ -1293,7 +690,11 @@ fn effective_state(entry: &EffectiveConfigValue) -> String {
 
 /// `(scope, state)` for a scoped view: the file's own scope when it defines
 /// the key, else the same three-way state as the effective view.
-fn scoped_state(store: &ConfigStore, key: &str, value: &JsonValue) -> (&'static str, &'static str) {
+pub(super) fn scoped_state(
+    store: &ConfigStore,
+    key: &str,
+    value: &JsonValue,
+) -> (&'static str, &'static str) {
     if store.is_key_set(key) {
         return (store.scope().label(), ConfigValueState::Set.label());
     }
@@ -1313,7 +714,7 @@ fn shadow_note(entry: &EffectiveConfigValue) -> Option<String> {
     })
 }
 
-fn render_value(value: &JsonValue) -> String {
+pub(super) fn render_value(value: &JsonValue) -> String {
     match value {
         JsonValue::Null => NO_VALUE.to_string(),
         JsonValue::String(text) if text.is_empty() => "\"\"".to_string(),
@@ -1368,7 +769,7 @@ fn workspace_binding_line(roots: &ConfigShowRoots) -> Option<String> {
     ))
 }
 
-fn format_value_for_display(value: &JsonValue) -> String {
+pub(super) fn format_value_for_display(value: &JsonValue) -> String {
     match value {
         JsonValue::String(text) => text.clone(),
         JsonValue::Null => "null".to_string(),

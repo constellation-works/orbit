@@ -5758,7 +5758,7 @@ fn assert_runtime_opens(log: &Path, expected: usize, why: &str) {
 }
 
 /// How many workspace runtimes the server reported opening, from the tracing
-/// target `crates/orbit-cli/src/command/mcp/server/host.rs` emits once per open.
+/// target `crates/orbit-cli/src/command/mcp/server/host/workspace.rs` emits once per open.
 fn runtime_opens(log_path: &Path) -> usize {
     let log = std::fs::read_to_string(log_path).expect("read the server log");
     log.lines()

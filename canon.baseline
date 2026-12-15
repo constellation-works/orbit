@@ -25,7 +25,6 @@ STD-12 §R13	1	crates/orbit-cli/src/command/codebase.rs
 STD-12 §R13	5	crates/orbit-cli/src/command/doctor/command.rs
 STD-12 §R13	1	crates/orbit-cli/src/command/gc/command.rs
 STD-12 §R13	1	crates/orbit-cli/src/command/host/add.rs
-STD-12 §R13	1	crates/orbit-cli/src/command/host_route.rs
 STD-12 §R13	1	crates/orbit-cli/src/command/init/prompt_stdin.rs
 STD-12 §R13	1	crates/orbit-cli/src/command/job/list.rs
 STD-12 §R13	3	crates/orbit-cli/src/command/mcp/setup/args.rs
@@ -897,7 +896,6 @@ STD-12 §R22	4	crates/orbit-automation/src/condition/typing.rs
 STD-12 §R22	2	crates/orbit-cli/src/command/clock/tick.rs
 STD-12 §R22	2	crates/orbit-cli/src/command/log/tests/tail.rs
 STD-12 §R22	1	crates/orbit-cli/src/command/mcp/listen.rs
-STD-12 §R22	6	crates/orbit-cli/src/command/mcp/server/host.rs
 STD-12 §R22	1	crates/orbit-cli/src/command/operation/spec.rs
 STD-12 §R22	1	crates/orbit-cli/src/command/run/format.rs
 STD-12 §R22	1	crates/orbit-cli/src/command/tool/run.rs

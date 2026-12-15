@@ -198,7 +198,7 @@ The trace below is from code at base `1d5d716ea`. It was not run on a live host.
 binary. Its tool deny list names Orbit tools such as `orbit.pipeline.invoke`, but not the
 `orbit run` command, and its program deny list names no `orbit` binary
 (`crates/orbit-core/assets/activities/agent_implement.yaml:690-712`). A worker-bound CLI call
-stays local (`crates/orbit-cli/src/command/host_route.rs:116-126`). The submission then runs
+stays local (`crates/orbit-cli/src/command/host_route/preflight.rs:89-99`). The submission then runs
 as follows:
 
 1. `PilotRequest::submit` refuses any explicit task that is not `proposed` or `backlog`
