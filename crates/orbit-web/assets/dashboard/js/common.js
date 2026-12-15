@@ -3,6 +3,9 @@
 // for a token. The token lives in localStorage, which is separated by port
 // (a loopback cookie is not), and goes out in a header with each write.
 const PRESS_TOKEN_KEY = "orbit.dashboard.pressToken";
+// The signature identifies a refused token without retaining the full credential.
+const PRESS_REFUSED_PREFIX = "orbit.dashboard.pressRefused.";
+const refusedPressTokens = new Set();
 const PRESS_TICKET_PREFIX = "#press-ticket=";
 
 // Runs before anything reads the hash, so the ticket is out of the address
@@ -82,7 +85,12 @@ function storedPressToken() {
 
 function livePressToken() {
   const token = storedPressToken();
-  return pressTokenLive(token) ? token : "";
+  if (!pressTokenLive(token) || refusedPressTokens.has(token)) return "";
+  try {
+    return window.localStorage.getItem(PRESS_REFUSED_PREFIX + token.slice(-64)) ? "" : token;
+  } catch {
+    return "";
+  }
 }
 
 /// Whether this browser holds a press token the server can still admit. Wait
@@ -102,18 +110,17 @@ export async function pressHeaders() {
   return token ? { "x-orbit-press-token": token } : {};
 }
 
-/// Drop the token a write was refused with, so this browser reads as not
-/// enrolled. A newer enrolment stands: only the token that was sent goes, and
-/// only while it is still the stored one. Only a `press_token_required` refusal
-/// calls this; `press_verification_unavailable` (the server cannot read its key)
-/// leaves the enrolment alone.
+/// Mark only the sent token as refused on a `press_token_required` response.
+/// Leave the shared current token in place so a new enrolment in another tab
+/// survives. A `press_verification_unavailable` response leaves enrolment intact.
 export function pressRefused(sent) {
   const token = sent?.["x-orbit-press-token"];
   if (!token) return;
+  refusedPressTokens.add(token);
   try {
-    if (window.localStorage.getItem(PRESS_TOKEN_KEY) === token) window.localStorage.removeItem(PRESS_TOKEN_KEY);
+    window.localStorage.setItem(PRESS_REFUSED_PREFIX + token.slice(-64), "1");
   } catch {
-    /* Storage is unavailable; the browser already reads as not enrolled. */
+    /* Keep the refusal in this tab if storage cannot record it. */
   }
 }
 
