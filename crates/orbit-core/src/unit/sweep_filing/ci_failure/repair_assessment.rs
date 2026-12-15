@@ -19,7 +19,7 @@ use crate::app::automation::source::Source;
 use crate::app::task;
 use crate::runtime::Run;
 use crate::runtime::Stored;
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 use crate::unit::sweep_filing::full_revision;
 
 const MAX_OWNERS: usize = 8;

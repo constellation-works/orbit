@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::LeafSettlement;
+use super::settlement::LeafSettlement;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::runtime::Stored;
 
@@ -142,7 +142,7 @@ pub fn hydrate_leaf_run_evidence(
     // which may since hold evidence and so leave the non-recheck
     // selection: resolve it against the filtered settlements before
     // that evidence filter, then apply the filter to what follows it.
-    let mut selected = super::leaf_settlements::leaf_settlements(rt, request.since, false)?
+    let mut selected = super::settlement::leaf_settlements(rt, request.since, false)?
         .into_iter()
         .filter(|settlement| selects_filters(request, settlement))
         .collect::<Vec<_>>();

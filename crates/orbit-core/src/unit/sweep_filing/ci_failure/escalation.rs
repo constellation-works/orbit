@@ -26,7 +26,7 @@ use super::filing::{
 };
 use crate::app::task::TaskAddParams;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 use crate::unit::sweep_filing::{bounded_error, digest, is_open_ci_owner_status};
 
 /// Tag marking a task filed without a diagnosis.

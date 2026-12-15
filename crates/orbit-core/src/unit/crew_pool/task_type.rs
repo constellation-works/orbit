@@ -13,7 +13,7 @@ use orbit_config::{OTHER_TYPE, canonical_crew_pool, type_complexity_crews_key};
 use orbit_types::task::{CrewSource, Task, TaskComplexity};
 
 use super::candidate::pool_member_candidates;
-use super::candidate_assignment::task_crew_source;
+use super::candidate::task_crew_source;
 use super::pool::PoolHost;
 use crate::app::task::CrewCandidate;
 use crate::runtime::Host;

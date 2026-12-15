@@ -23,7 +23,7 @@ use super::filing::{
     CODE_KEY_PREFIX, DEPENDABOT_KEY_PREFIX, SECRET_KEY_PREFIX, alert_number, field, line_suffix,
 };
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
-use crate::unit::sweep_filing::duplicate_tasks::{
+use crate::unit::sweep_filing::duplicate_task::{
     ColocatedAlert, CoverageAnchor, CoverageFingerprint, DuplicateCandidate, DuplicateTaskLookup,
 };
 use crate::unit::sweep_filing::{bounded_error, full_revision};

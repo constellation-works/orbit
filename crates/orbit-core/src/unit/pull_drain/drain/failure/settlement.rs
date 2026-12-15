@@ -1,10 +1,6 @@
-//! The settlement a terminal leaf implies, and the release evidence the owner
-//! carries back to its task.
-
 use orbit_common::text::floor_char_boundary;
 use orbit_store::contract::{
-    ClaimAttribution, ClaimCandidateRef, ClaimEvidence, ClaimFailure, ClaimFinalRecovery,
-    ClaimMutation, ClaimPullRequest, ClaimedReviewCarry, LeafRootCause, LeafRunReport,
+    ClaimEvidence, ClaimFailure, ClaimFinalRecovery, ClaimMutation, ClaimPullRequest,
     LocalPullAdmission, LocalPullPhase, ProviderUnavailable,
 };
 use orbit_types::task::HostOs;
@@ -20,15 +16,13 @@ use orbit_types::workflow::{
 };
 use std::path::Path;
 
+use super::attribution::terminal_failure_summary_with;
+use super::release::{release_evidence, release_reason, release_settlement};
 use crate::app::task::EngineHostPort;
 use crate::runtime::Run;
 use crate::unit::pull_drain::candidate::{
     SYNC_BASE_STEP, candidate_note, first_incomplete_step, preserved_candidate_with_carry,
 };
-
-/// Largest failure excerpt a settlement carries. The whole diagnostic stays in
-/// the executor's run record; the owner's reader needs enough to decide.
-const MAX_FAILURE_EXCERPT_BYTES: usize = 8 * 1024;
 
 /// Largest reason a typed failure carries.
 const MAX_FAILURE_REASON_BYTES: usize = 1024;
@@ -49,161 +43,6 @@ const FAILURE_MARKERS: [&str; 10] = [
     OWNER_BUSY_MARKER,
     UPGRADE_PENDING_MARKER,
 ];
-
-/// The settlement a terminal leaf implies, by how far its admission got: a
-/// leaf that never launched was cancelled while queued, so nothing ran and
-/// its claim is released back to the owner's backlog. A launched leaf ended
-/// without the typed handoff success records, and its settlement carries why
-/// as a typed [`ClaimFailure`] [ORB-14257]: a class that
-/// [blocks](ClaimFailureClass::blocks) — the candidate's, or the task's own —
-/// fails the claim, as does an operator's cancel that asked to block the task
-/// [ORB-14274]; any other (an operator's cancel, a provider this host
-/// could not use [ORB-13941] or whose content policy refused the task
-/// [ORB-15573], a missing validation tool, an unreachable owner, a red base,
-/// an inconclusive or interrupted run) releases it, and the drain excludes
-/// the leaf's crew for its window when the failure
-/// [says so](crate::unit::distributed::claim_failure_excludes_crew). External-prerequisite releases
-/// retain that evidence, but the owner holds their tasks for an operator.
-///
-/// Every follower process that settles a terminal leaf computes it here, so
-/// the leaf's own worker, a cancel and a drain pass agree on the value.
-/// `diagnostic` is the `(code, message)` the terminalizing caller knows before
-/// its diagnostic step is durable; `state` is the leaf's pipeline state.
-///
-/// [ORB-15956] A red base holds the task only while it is still red:
-/// `base_no_longer_red` says why a leaf's recorded red base is not, and the
-/// release then keeps the candidate without the hold, so the task's next
-/// claim resumes it on the current base instead of waiting.
-///
-/// [ORB-13907] The leaf's recorded final recovery decision rides on a failure
-/// settlement for the owner to apply — a follower never writes its owner's
-/// task — unless it was `resume`, whose rerun then failed on its own.
-///
-/// A `held` leaf whose review settled into an evidence hold did not fail; it
-/// is released with the typed hold ([`evidence_hold_release`]). One held
-/// because the forge kept refusing its push past the push's retry window is
-/// a `transient` release that carries the forge hold
-/// ([`forge_hold_release`]), which excludes neither the crew nor the host.
-/// Copy `carry` onto a failure or release that does not already name one.
-/// Other mutations, and a carry with no ledgers, are unchanged. The first
-/// recorded settlement is the one the owner receives, so both writers stamp
-/// before that write.
-pub(crate) fn attach_claimed_review(
-    mut settlement: ClaimMutation,
-    carry: Option<ClaimedReviewCarry>,
-) -> ClaimMutation {
-    let Some(carry) = carry.filter(|carry| !carry.ledgers.is_empty()) else {
-        return settlement;
-    };
-    match &mut settlement {
-        ClaimMutation::Fail(evidence) | ClaimMutation::Release(evidence)
-            if evidence.claimed_review.is_none() =>
-        {
-            evidence.claimed_review = Some(carry);
-        }
-        _ => {}
-    }
-    settlement
-}
-
-/// The crew and model `run` resolved, as its settlement reports them.
-pub(crate) fn leaf_attribution(run: &orbit_types::workflow::JobRun) -> ClaimAttribution {
-    let named = |value: &Option<String>| value.clone().filter(|value| !value.trim().is_empty());
-    ClaimAttribution {
-        crew: named(&run.resolved_crew),
-        crew_model: named(&run.crew_model),
-        ..ClaimAttribution::default()
-    }
-}
-
-/// The job, build and failing step `run`'s own record holds [ORB-20906]: its
-/// recorded fields only, never the executing process's current build or text
-/// read out of a diagnostic. A build or step the record never held is absent.
-///
-/// `diagnostic` is the terminalizing caller's typed `(code, message)`. That
-/// caller settles inside its terminal write and records the matching job-level
-/// step only afterwards, and only when the run holds no error yet. So it stands
-/// in for that step here on the same condition: a recorded error always wins.
-pub(crate) fn leaf_run_report(
-    run: &orbit_types::workflow::JobRun,
-    diagnostic: Option<(&str, &str)>,
-) -> LeafRunReport {
-    let has_cause = |cause: &LeafRootCause| cause.code.is_some() || cause.message.is_some();
-    let git_hold = diagnostic.filter(|(code, _)| {
-        run.state == JobRunState::Held && *code == GIT_OBJECT_LINK_ESCAPE_ERROR_CODE
-    });
-    let root_cause = git_hold
-        .map(|(code, message)| {
-            LeafRootCause {
-                step: Some(run.job_id.to_string()),
-                code: Some(code.to_string()),
-                message: Some(message.to_string()),
-            }
-            .bounded()
-        })
-        .or_else(|| {
-            crate::app::run::run_error_step(run)
-                .map(|step| LeafRootCause {
-                    step: Some(step.target_id.to_string()),
-                    code: step
-                        .error_code
-                        .clone()
-                        .or_else(|| step.failure_code.as_ref().map(ToString::to_string)),
-                    message: step.error_message.clone(),
-                })
-                .map(LeafRootCause::bounded)
-                .filter(has_cause)
-        })
-        .or_else(|| {
-            diagnostic.map(|(code, message)| {
-                LeafRootCause {
-                    step: Some(run.job_id.to_string()),
-                    code: Some(code.to_string()),
-                    message: Some(message.to_string()),
-                }
-                .bounded()
-            })
-        });
-    LeafRunReport {
-        run_id: run.run_id.to_string(),
-        job_id: run.job_id.to_string(),
-        build: run.build.clone(),
-        root_cause,
-    }
-}
-
-/// Copy the leaf `run`'s crew and model, and its run record's job, build and
-/// failing step, onto a failure or release that does not already carry them.
-/// Attribution and evidence only: the owner keeps them on the claim's
-/// settlement record and in its separate evidence row. A typed handoff
-/// carries no evidence, so its delivery reports crew and model beside it
-/// instead. Like [`attach_claimed_review`], every writer stamps before the
-/// first recorded settlement, which is the one the owner receives; that is
-/// also what keeps the evidence the leaf's own, taken before any later
-/// executable can resend it.
-pub(crate) fn attach_leaf_attribution(
-    mut settlement: ClaimMutation,
-    run: Option<&orbit_types::workflow::JobRun>,
-    diagnostic: Option<(&str, &str)>,
-) -> ClaimMutation {
-    let Some(run) = run else {
-        return settlement;
-    };
-    let attribution = leaf_attribution(run);
-    match &mut settlement {
-        ClaimMutation::Fail(evidence) | ClaimMutation::Release(evidence) => {
-            if evidence.crew.is_none() && evidence.crew_model.is_none() {
-                evidence.crew = attribution.crew;
-                evidence.crew_model = attribution.crew_model;
-            }
-            if evidence.leaf_run.is_none() {
-                evidence.leaf_run = Some(leaf_run_report(run, diagnostic));
-            }
-        }
-        _ => {}
-    }
-    settlement
-}
 
 pub(crate) fn leaf_failure_settlement(
     record: &LocalPullAdmission,
@@ -812,195 +651,11 @@ fn forge_hold_release(
 
 /// Whether `run` (or its terminalizing `diagnostic`) recorded a retained
 /// stale-branch setup refusal.
-fn is_stale_branch_hold(
+pub(super) fn is_stale_branch_hold(
     run: &orbit_types::workflow::JobRun,
     diagnostic: Option<(&str, &str)>,
 ) -> bool {
     let code = DeliveryRefusal::StaleBranch.error_code();
     crate::app::run::run_error_step(run).and_then(|step| step.error_code.as_deref()) == Some(code)
         || diagnostic.is_some_and(|(diag_code, _)| diag_code == code)
-}
-
-/// The release comment's reason for a typed failure.
-fn release_reason(
-    run: &orbit_types::workflow::JobRun,
-    diagnostic: Option<(&str, &str)>,
-    failure: &ClaimFailure,
-) -> String {
-    if is_stale_branch_hold(run, diagnostic) {
-        return format!(
-            "leaf {} held on a stale branch or owner base for operator inspection ({}){}",
-            run.run_id,
-            failure.reason,
-            candidate_note(failure)
-        );
-    }
-    let crew = failure.crew.as_deref().unwrap_or("its crew");
-    if let Some(os) = failure.required_os() {
-        return format!(
-            "leaf {} stopped because a required check needs a {os} host, and this host runs {} \
-             ({}); the owner decides whether the task can be limited to `{}` and requeued{}",
-            run.run_id,
-            HostOs::current().map_or("another OS", HostOs::as_str),
-            failure.reason,
-            os.tag(),
-            candidate_note(failure)
-        );
-    }
-    let mut why = match failure.class {
-        ClaimFailureClass::Provider if failure.provider_limit => format!(
-            "leaf {} ended on a `provider` failure: the provider of crew `{crew}` reported its \
-             account's usage limit on this host ({}); the work was not attempted and the \
-             release does not count against the task's release budget",
-            run.run_id, failure.reason
-        ),
-        ClaimFailureClass::Provider if failure.provider_refusal => format!(
-            "leaf {} ended on a `provider` failure: the provider of crew `{crew}` refused the \
-             task's content ({}); the work was not judged, and the owner holds the task back \
-             from that provider's crews",
-            run.run_id, failure.reason
-        ),
-        ClaimFailureClass::Provider => format!(
-            "leaf {} ended on a `provider` failure: it could not use the provider of crew \
-             `{crew}` on this host ({}); the work was not attempted",
-            run.run_id, failure.reason
-        ),
-        ClaimFailureClass::OperatorCancel => {
-            format!("its leaf {} was cancelled ({})", run.run_id, failure.reason)
-        }
-        ClaimFailureClass::Transient if failure.owner_busy => format!(
-            "leaf {} ended on a `transient` failure: the owner's store stayed locked past its \
-             lock-wait deadline ({}); the work was not judged, the release does not count \
-             against the task's release budget, and this drain backs its claims off briefly",
-            run.run_id, failure.reason
-        ),
-        ClaimFailureClass::BaseConflict => format!(
-            "leaf {} ended on a `base_conflict` failure: its committed candidate could not be \
-             synchronized onto a base that moved under it ({})",
-            run.run_id, failure.reason
-        ),
-        class => format!(
-            "leaf {} ended on a `{}` failure that is not the candidate's ({})",
-            run.run_id,
-            class.as_str(),
-            failure.reason
-        ),
-    };
-    if crate::unit::distributed::claim_failure_suppresses_host(failure) {
-        why.push_str(", and this drain claims no more work on this host in its window");
-    } else if failure.provider_limit {
-        why.push_str(", and this drain runs no more tasks on that provider's crews in its window");
-    } else if crate::unit::distributed::claim_failure_excludes_crew(failure) {
-        why.push_str(&format!(
-            ", and this drain runs no more `{crew}` tasks in its window"
-        ));
-    }
-    why.push_str(&candidate_note(failure));
-    why
-}
-
-/// Hand an unfinished claim back to the owner: the task returns to the
-/// backlog, and the comment names the drain that held it and why it gave it
-/// back. Nothing is recorded as a failure — the work either never ran or was
-/// stopped on purpose.
-pub(crate) fn release_settlement(record: &LocalPullAdmission, why: &str) -> ClaimMutation {
-    ClaimMutation::Release(release_evidence(record, why, false))
-}
-
-/// [`release_settlement`] for a launched leaf an operator stopped: typed
-/// [`ClaimFailureClass::OperatorCancel`], so the owner returns the task to
-/// backlog with the cancel reason and counts the release against its budget.
-/// [ORB-15314] It keeps the leaf's committed `candidate`, as the leaf's own
-/// cancel settlement would, so the task's next claim continues it.
-pub(crate) fn operator_cancel_release(
-    record: &LocalPullAdmission,
-    why: &str,
-    candidate: Option<ClaimCandidateRef>,
-) -> ClaimMutation {
-    let failure = ClaimFailure {
-        class: ClaimFailureClass::OperatorCancel,
-        review_decision_pending: false,
-        reason: why.to_string(),
-        crew: record
-            .receipt
-            .as_ref()
-            .and_then(|receipt| receipt.task.as_ref())
-            .and_then(|task| task.crew.clone()),
-        candidate,
-        provider_limit: false,
-        provider_refusal: false,
-        owner_busy: false,
-        delivery_hold: false,
-        os_requirement: None,
-        upgrade_pending: false,
-    };
-    let mut evidence =
-        release_evidence(record, &format!("{why}{}", candidate_note(&failure)), false);
-    evidence.failure = Some(failure);
-    ClaimMutation::Release(evidence)
-}
-
-pub(super) fn release_evidence(
-    record: &LocalPullAdmission,
-    why: &str,
-    operator_hold: bool,
-) -> ClaimEvidence {
-    let disposition = if operator_hold {
-        "The owner holds this task for an operator decision before another attempt."
-    } else {
-        "The task is back in the backlog and can be pulled again."
-    };
-    let drain = &record.request.run_context.run_id;
-    let machine = &record.destination.execution_machine_id;
-    ClaimEvidence {
-        summary: Some(format!("released by follower drain {drain}: {why}")),
-        comment: Some(format!(
-            "Follower drain {drain} on {machine} released this claim: {why}. {disposition}"
-        )),
-        ..Default::default()
-    }
-}
-
-fn terminal_failure_summary_with(
-    run: &orbit_types::workflow::JobRun,
-    diagnostic: Option<(&str, &str)>,
-) -> String {
-    let mut summary = format!(
-        "Outcome: failed\nClaimed leaf {} terminated as {} without an acknowledged typed handoff.",
-        run.run_id, run.state
-    );
-    let failed_step = run
-        .steps
-        .iter()
-        .rev()
-        .find(|step| step.error_code.is_some() || step.error_message.is_some());
-    if let Some(step) = failed_step {
-        summary.push_str(&format!("\nFailed step: {}", step.target_id));
-        if let Some(code) = step.error_code.as_deref() {
-            summary.push_str(&format!(" ({code})"));
-        }
-        if let Some(message) = step
-            .error_message
-            .as_deref()
-            .map(str::trim)
-            .filter(|message| !message.is_empty())
-        {
-            let cut = floor_char_boundary(message, MAX_FAILURE_EXCERPT_BYTES);
-            summary.push_str("\nError: ");
-            summary.push_str(&message[..cut]);
-            if cut < message.len() {
-                summary.push_str(&format!(" [truncated to {cut} of {} bytes]", message.len()));
-            }
-        }
-    } else if let Some((code, message)) = diagnostic {
-        summary.push_str(&format!(
-            "\nTerminal diagnostic ({code}): {}",
-            message.trim()
-        ));
-    }
-    summary.push_str(&format!(
-        "\nInspect the run on its execution host: `orbit run show {}`.",
-        run.run_id
-    ));
-    summary
 }

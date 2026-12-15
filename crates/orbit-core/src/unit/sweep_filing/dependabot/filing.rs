@@ -29,7 +29,7 @@ use crate::app::task;
 use crate::app::task::{SourceGit, TaskAddParams, TaskAutomationPort};
 use crate::runtime::Run;
 use crate::unit::crew_pool::DEPENDABOT_TAG;
-use crate::unit::sweep_filing::duplicate_tasks::{
+use crate::unit::sweep_filing::duplicate_task::{
     DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
     find_covering_task,
 };

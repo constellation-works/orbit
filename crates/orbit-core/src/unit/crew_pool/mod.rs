@@ -26,7 +26,6 @@ mod auto_effort;
 #[cfg(feature = "test-support")]
 mod auto_effort_exploration;
 mod candidate;
-mod candidate_assignment;
 mod claim;
 mod draw;
 #[cfg(feature = "test-support")]
@@ -57,11 +56,9 @@ pub(crate) use auto_effort::{reresolve_auto_candidates, resolve_auto_effort};
 pub use candidate::workspace_complexity_crew_pools;
 pub(crate) use candidate::{
     auto_crew_pools_for_input, auto_task_crew_candidates, complexity_pool_candidates,
-    dispatch_crew_pools, inspection_capable_default_crew, inspection_capable_pool,
-    pool_health_crew_pools, unheld_claimed_leaf_crew_candidates, unheld_task_crew_candidates,
-};
-pub(crate) use candidate_assignment::{
-    creation_crew_assignment, rerate_task_crew, task_crew_source,
+    creation_crew_assignment, dispatch_crew_pools, inspection_capable_default_crew,
+    inspection_capable_pool, pool_health_crew_pools, rerate_task_crew, task_crew_source,
+    unheld_claimed_leaf_crew_candidates, unheld_task_crew_candidates,
 };
 pub(crate) use claim::{fresh_claim_crew_task, redraw_unrunnable_pool_crew};
 pub use claim::{record_run_crew_for_job, resolve_crew_for_run_input};

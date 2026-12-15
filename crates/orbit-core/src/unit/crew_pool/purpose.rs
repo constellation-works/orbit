@@ -13,7 +13,7 @@ use orbit_types::task::{Task, TaskComplexity};
 use orbit_types::workflow::{CREW_PURPOSE_TAG_PREFIX, CrewPurpose};
 
 use super::auto_effort::pool_entry_candidate;
-use super::candidate_assignment::task_crew_source;
+use super::candidate::task_crew_source;
 use super::draw::partition_inspecting;
 use super::pool::PoolHost;
 use crate::app::task;

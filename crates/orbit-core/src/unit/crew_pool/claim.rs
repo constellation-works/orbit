@@ -13,11 +13,11 @@ use std::path::Path;
 
 use super::CrewPoolExperimentPort;
 use super::auto_effort::reresolve_auto_candidates;
+use super::candidate::task_crew_source;
 use super::candidate::{
     auto_crew_pools_for_input, auto_task_crew_candidates_before_model_access,
     claimed_leaf_redrawn_crew, complexity_pool_candidates, unheld_task_crew_candidates,
 };
-use super::candidate_assignment::task_crew_source;
 use super::draw::weighted_draw;
 use super::pool::PoolHost;
 use super::purpose::purpose_pool_candidates_on;

@@ -17,7 +17,7 @@ use crate::unit::sweep_filing::ci_failure::identity::CiTaskIdentities;
 use crate::unit::sweep_filing::ci_failure::landed_repair::LandedRepairs;
 use crate::unit::sweep_filing::ci_failure::operator_cover::{OperatorAssessment, OperatorCovers};
 use crate::unit::sweep_filing::ci_failure::repair_assessment;
-use crate::unit::sweep_filing::duplicate_tasks::{
+use crate::unit::sweep_filing::duplicate_task::{
     DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
 };
 
