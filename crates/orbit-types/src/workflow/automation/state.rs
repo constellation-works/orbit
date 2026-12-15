@@ -49,12 +49,35 @@ pub struct AutomationState {
     /// keyed by delivery key. Cleared as deliveries retire with accepted receipts.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub risk_classifications: BTreeMap<String, DeliveryRiskClassification>,
+    /// Bounded lookahead beyond a full scoped-security debt window. This is
+    /// observation only; it never advances the covered or observed cursors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_lookahead: Option<SecurityLookahead>,
     pub active: Option<BatchAttempt>,
     /// Why this consumer stopped making progress. A recorded stall suspends
     /// evaluation until an audited recovery or reset clears it, so the reason
     /// is reported once as a durable fact instead of every tick as an error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stall: Option<recovery::AutomationStall>,
+}
+
+/// A probe cursor and, when found, the risk that makes the retained debt due.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityLookahead {
+    pub through: SourceRevision,
+    pub risk: Option<super::SecurityRiskLevel>,
+    #[serde(default)]
+    pub pending_commits: Vec<String>,
+    #[serde(default)]
+    pub pending: Vec<Delivery>,
+    #[serde(default)]
+    pub unresolved: BTreeMap<String, String>,
+    #[serde(default)]
+    pub associations: BTreeMap<String, Option<DeliveryAssociation>>,
+    #[serde(default)]
+    pub lookup_retries: BTreeMap<String, AssociationLookupRetry>,
+    #[serde(default)]
+    pub risk_classifications: BTreeMap<String, DeliveryRiskClassification>,
 }
 
 /// Persisted retry progress for an unresolved provider lookup.

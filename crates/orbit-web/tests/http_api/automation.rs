@@ -60,6 +60,7 @@ fn state(fixture: &Fixture, kind: &str, name: &str) -> AutomationState {
         associations: BTreeMap::new(),
         lookup_retries: Default::default(),
         risk_classifications: Default::default(),
+        security_lookahead: None,
     }
 }
 

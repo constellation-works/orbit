@@ -18,10 +18,6 @@ fn reading(body: &[u8], now: DateTime<Utc>) -> Option<ProviderLimitObservation> 
         return None;
     }
     let config = response.get("config")?;
-    let used = config.get("creditUsagePercent")?.as_f64()?;
-    if !used.is_finite() || used < 0.0 {
-        return None;
-    }
     let period = config.get("currentPeriod")?;
     let start = DateTime::parse_from_rfc3339(period.get("start")?.as_str()?).ok()?;
     let end = DateTime::parse_from_rfc3339(period.get("end")?.as_str()?).ok()?;
@@ -34,6 +30,22 @@ fn reading(body: &[u8], now: DateTime<Utc>) -> Option<ProviderLimitObservation> 
         "USAGE_PERIOD_TYPE_WEEKLY" => "weekly",
         // Unknown period types are advisory and must not gate an account.
         _ => return None,
+    };
+    // Grok omits both usage fields after a free reset. Only recognize that
+    // shape for a complete current unified week, never for a partial report.
+    let used = match config.get("creditUsagePercent") {
+        Some(value) => value.as_f64().filter(|n| n.is_finite() && *n >= 0.0)?,
+        None if config.get("productUsage").is_none()
+            && config.get("isUnifiedBillingUser")?.as_bool()?
+            && config.get("billingPeriodStart")? == period.get("start")?
+            && config.get("billingPeriodEnd")? == period.get("end")?
+            && end - start == chrono::Duration::weeks(1)
+            && start <= now
+            && now < end =>
+        {
+            0.0
+        }
+        None => return None,
     };
     Some(ProviderLimitObservation {
         provider: "grok".to_string(),

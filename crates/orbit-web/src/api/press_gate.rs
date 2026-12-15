@@ -44,8 +44,9 @@ enum Unpressed {
     NoToken,
     /// The token was not minted under this host's press key.
     BadToken,
-    /// This server has no readable press key, so no token can be valid.
-    NoKey,
+    /// This server cannot read its press key, so it cannot tell whether the
+    /// token is valid. The write is refused, but the token stands.
+    Unverifiable,
 }
 
 impl Unpressed {
@@ -53,7 +54,7 @@ impl Unpressed {
         match self {
             Self::NoToken => "no_token",
             Self::BadToken => "bad_token",
-            Self::NoKey => "no_key",
+            Self::Unverifiable => "unverifiable",
         }
     }
 }
@@ -82,7 +83,10 @@ pub(super) async fn require_press_token(
         reason = unpressed.as_str(),
         "press gate refused a write"
     );
-    press_token_required()
+    match unpressed {
+        Unpressed::Unverifiable => press_verification_unavailable(),
+        Unpressed::NoToken | Unpressed::BadToken => press_token_required(),
+    }
 }
 
 /// `POST /api/session`: trade a ticket for a press token. Behind the origin
@@ -225,7 +229,8 @@ fn qr_path(text: &str) -> Result<(i32, String), orbit_common::OrbitError> {
 
 /// Why `headers` carry no valid press token, or `None` when they do. The key
 /// is read for each check, so replacing it ends its tokens on a running
-/// server.
+/// server. A key that cannot be read, or a check that fails to run, is
+/// `Unverifiable`, not `BadToken`: the token was not found wanting.
 async fn unpressed(state: &DashboardState, headers: &HeaderMap) -> Option<Unpressed> {
     let mut tokens = headers.get_all(PRESS_TOKEN_HEADER).iter();
     let (Some(token), None) = (tokens.next(), tokens.next()) else {
@@ -235,7 +240,7 @@ async fn unpressed(state: &DashboardState, headers: &HeaderMap) -> Option<Unpres
         return Some(Unpressed::BadToken);
     };
     let Some(dir) = state.press_dir().map(PathBuf::from) else {
-        return Some(Unpressed::NoKey);
+        return Some(Unpressed::Unverifiable);
     };
     let checked = blocking_join("press token check", move || {
         PressKey::load(&dir).map(|key| key.map(|key| key.admits_token(&token)))
@@ -244,12 +249,12 @@ async fn unpressed(state: &DashboardState, headers: &HeaderMap) -> Option<Unpres
     match checked {
         Ok(Ok(Some(true))) => None,
         Ok(Ok(Some(false))) => Some(Unpressed::BadToken),
-        Ok(Ok(None)) => Some(Unpressed::NoKey),
+        Ok(Ok(None)) => Some(Unpressed::Unverifiable),
         Ok(Err(error)) => {
             tracing::warn!(%error, "the press key is unreadable; no press token can be checked");
-            Some(Unpressed::NoKey)
+            Some(Unpressed::Unverifiable)
         }
-        Err(_) => Some(Unpressed::NoKey),
+        Err(_) => Some(Unpressed::Unverifiable),
     }
 }
 
@@ -280,6 +285,23 @@ fn press_token_required() -> Response {
                       dashboard's host, or use Add a browser from an enrolled one",
             "code": "press_token_required",
             "remedy": REMEDY,
+        })),
+    )
+        .into_response()
+}
+
+/// The write is refused because this server cannot check the token, not
+/// because the token is wrong. A distinct code and status keep the browser
+/// from dropping an enrolment that works again once the key is readable.
+fn press_verification_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "error": "this dashboard cannot check press tokens right now: its press key is \
+                      unreadable. Your enrolment is kept; try the write again shortly",
+            "code": "press_verification_unavailable",
+            "remedy": "Check the press key under .orbit/run on the dashboard's host, or run \
+                       `orbit web open --reset` there and enrol again.",
         })),
     )
         .into_response()

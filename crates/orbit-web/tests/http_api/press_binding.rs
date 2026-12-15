@@ -301,6 +301,54 @@ fn enforcing_gate_takes_a_write_only_with_a_token_from_a_traded_ticket() {
 }
 
 #[test]
+fn enforcing_gate_keeps_an_enrolment_while_it_cannot_read_the_press_key() {
+    isolated(
+        "press_binding::enforcing_gate_keeps_an_enrolment_while_it_cannot_read_the_press_key",
+        || {
+            let fixture = Fixture::new();
+            let mut server = fixture.server(true);
+            let ticket = open_ticket(&fixture, false);
+            let token = enrol(&server, &ticket);
+            json_ok(write(&server, Some(&token)));
+
+            let key = fixture.path(".orbit/run/press.key");
+            let kept = fixture.path(".orbit/run/press.key.kept");
+            let unavailable = |response: Response| {
+                let body = error_code(response, 503, "press_verification_unavailable");
+                assert!(
+                    body["error"]
+                        .as_str()
+                        .is_some_and(|error| error.contains("enrolment is kept")),
+                    "the refusal must say the enrolment stands: {body}"
+                );
+            };
+
+            // A key that cannot be read refuses every write, closed, and does
+            // not say the token is wrong.
+            fs::rename(&key, &kept).unwrap();
+            unavailable(write(&server, Some(&token)));
+            unavailable(write(&server, Some("not-a-token")));
+            fs::write(&key, "not a press key\n").unwrap();
+            fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+            unavailable(write(&server, Some(&token)));
+            // With no token the write is still plainly unenrolled.
+            refused(write(&server, None));
+
+            // The same key readable again admits the same token, with no new
+            // enrolment.
+            fs::rename(&kept, &key).unwrap();
+            json_ok(write(&server, Some(&token)));
+            // A readable key still names a wrong token as refused.
+            refused(write(
+                &server,
+                Some(&format!("{}.{}", "0".repeat(32), "0".repeat(64))),
+            ));
+            server.terminate();
+        },
+    );
+}
+
+#[test]
 fn operator_server_refuses_an_unenrolled_write_and_hands_its_browser_a_ticket_in_a_private_file() {
     isolated(
         "press_binding::operator_server_refuses_an_unenrolled_write_and_hands_its_browser_a_ticket_in_a_private_file",

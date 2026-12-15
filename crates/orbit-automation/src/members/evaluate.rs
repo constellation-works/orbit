@@ -110,6 +110,7 @@ pub fn evaluate(
                 associations: BTreeMap::new(),
                 lookup_retries: Default::default(),
                 risk_classifications: Default::default(),
+                security_lookahead: None,
                 active: None,
                 stall: None,
             };

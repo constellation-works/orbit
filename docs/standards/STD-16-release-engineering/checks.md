@@ -15,3 +15,4 @@ The gate that enforces each rule in [STD-16](STD-16.md), or `review-only`. Ship 
 | R9 | review-only |
 | R10 | review-only |
 | R11 | Verify the reviewed range and candidate identity. Reject a missing range, stale verdict or unresolved blocker. Accept a complete review with zero findings. |
+| R12 | Exercise each supported verification path with a matching signed release and with validly signed metadata for a different tag or target. Reject missing or duplicate identities and altered bytes. Verify that refusal leaves the previous installation intact and runs no candidate code. |

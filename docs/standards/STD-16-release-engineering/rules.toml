@@ -62,6 +62,14 @@ origin = "direction"
 refs = ["ORB-35874"]
 check = "review"
 
+[R12]
+state = "live"
+cluster = "Publication"
+added = { version = 3, date = "2026-12-15" }
+origin = "direction"
+refs = ["ORB-37478"]
+check = "local"
+
 [R8]
 state = "live"
 cluster = "Promotion"

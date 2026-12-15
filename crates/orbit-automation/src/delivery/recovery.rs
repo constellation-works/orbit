@@ -532,6 +532,7 @@ fn replay_plan(
     canonical_seed.associations.clear();
     canonical_seed.lookup_retries.clear();
     canonical_seed.risk_classifications.clear();
+    canonical_seed.security_lookahead = None;
     canonical_seed.active = None;
     let canonical = super::observe::apply_with_commit_limit(
         &canonical_seed,
@@ -691,6 +692,9 @@ fn replay_plan(
     next.risk_classifications
         .retain(|key, _| next.pending.iter().any(|delivery| &delivery.key == key));
     next.observed = input.record.new_observed.clone();
+    // A rewritten history invalidates observation-only lookahead; replay it
+    // from the new cursor instead of carrying a cursor from the old branch.
+    next.security_lookahead = None;
 
     let mut record = input.record.clone();
     record.added_obligations = added;

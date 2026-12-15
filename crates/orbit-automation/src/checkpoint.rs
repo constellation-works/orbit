@@ -75,6 +75,7 @@ pub fn initialize(tx: &orbit_store::Tx<'_>, state: &AutomationState) -> Result<b
         || state.baseline != state.covered
         || state.active.is_some()
         || state.stall.is_some()
+        || state.security_lookahead.is_some()
         || !state.pending.is_empty()
         || !state.waived.is_empty()
         || !state.pending_commits.is_empty()

@@ -417,7 +417,7 @@ fn with_dashboard_extras_from(
     }
     object.insert(
         "status_transitions".to_string(),
-        dashboard_status_transitions(runtime, task)?,
+        dashboard_status_transitions(runtime, task),
     );
     // ORB-12516: whether `#runs?run_id=` can resolve this task's run *here*.
     // A run recorded against another machine lives in that host's job store, so
@@ -650,16 +650,24 @@ fn governed_status_targets(task: &Task) -> impl Iterator<Item = TaskStatus> {
     })
 }
 
-fn dashboard_status_transitions(runtime: &Run, task: &Task) -> Result<Value, OrbitError> {
-    governed_status_targets(task)
-        .map(|target| {
-            Ok(json!({
-                "status": target.to_string(),
-                "required_field": task_status_transition_required_field(runtime, task, target)?,
-            }))
-        })
-        .collect::<Result<Vec<_>, OrbitError>>()
-        .map(Value::Array)
+fn dashboard_status_transitions(runtime: &Run, task: &Task) -> Value {
+    let transitions = governed_status_targets(task)
+        .map(
+            |target| match task_status_transition_required_field(runtime, task, target) {
+                Ok(field) => json!({ "status": target.to_string(), "required_field": field }),
+                Err(error) => {
+                    tracing::warn!(
+                        task_id = %task.id, %error, "task transition requirements unavailable"
+                    );
+                    json!({
+                        "status": target.to_string(),
+                        "required_field_error": "Transition requirements are unavailable."
+                    })
+                }
+            },
+        )
+        .collect();
+    Value::Array(transitions)
 }
 
 /// The governed targets alone, for a summary row. `required_field` is deliberately absent rather

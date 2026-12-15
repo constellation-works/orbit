@@ -110,8 +110,9 @@ export async function pressHeaders() {
   return token ? { "x-orbit-press-token": token } : {};
 }
 
-/// Mark the sent token refused without modifying the shared current token.
-/// Another tab can replace that token at any point during this operation.
+/// Mark only the sent token as refused on a `press_token_required` response.
+/// Leave the shared current token in place so a new enrolment in another tab
+/// survives. A `press_verification_unavailable` response leaves enrolment intact.
 export function pressRefused(sent) {
   const token = sent?.["x-orbit-press-token"];
   if (!token) return;

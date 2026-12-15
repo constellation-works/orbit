@@ -18,3 +18,4 @@ Version history of [STD-05](STD-05.md). Adopting repos pin the `version:` in its
   - Keep untrusted values out of shell syntax (ORB-37210)
   - Authenticate updates before execution (ORB-37209)
   - Feed missed defects back into review and testing (ORB-37206)
+- **v3 (2026-12-15):** Require regression coverage for every confirmed security defect and standards review for moderate or higher severity, recurring or cross-project issues.
