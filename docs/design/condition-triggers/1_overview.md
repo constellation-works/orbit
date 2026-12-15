@@ -59,7 +59,7 @@ about missing predicates or edge state describe the motivation, not current gaps
   in `crates/orbit-automation/src/routines/sweep/core.rs`).
 - **Fenced checkpoints.** Consumer state is committed with a generation
   compare-and-swap. A losing writer defers with `ConcurrentEvaluation`
-  (`crates/orbit-automation/src/checkpoint.rs`).
+  (`crates/orbit-automation/src/checkpoint/operation.rs`).
 - **Keyed actions.** Members claim attempts with an `action_key`. Before a job is
   submitted, the job store resolves that key to any existing run
   (`automation_job_for_key`,
