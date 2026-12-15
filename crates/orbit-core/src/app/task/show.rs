@@ -65,7 +65,8 @@ pub(super) fn show(runtime: &Run, input: &OperationInput) -> Result<Value, Orbit
 /// listed row, and only when that row reports an unavailable pilot
 /// assessment. A worker's rows are the owner's projections: the task access
 /// assembles the row from them, and a corrupt bundle asks the owner for
-/// `listed_task`.
+/// `listed_task`. An owner that does not serve that projection leaves the
+/// original read error.
 fn show_task_row(runtime: &Stored, id: &str) -> Result<TaskRow, OrbitError> {
     runtime.task().row_or(id, |error| {
         if is_show_not_found(&error) {
@@ -73,40 +74,9 @@ fn show_task_row(runtime: &Stored, id: &str) -> Result<TaskRow, OrbitError> {
         }
         match task::listed_task_row(runtime, id)? {
             ListedRow::Row(row) if pilot_assessment_unavailable(runtime, &row) => Ok(*row),
-            ListedRow::Unserved(projected) if unknown_worker_read_projection(&projected) => {
-                legacy_listed_show_row(runtime, id, error)
-            }
             ListedRow::Row(_) | ListedRow::Absent | ListedRow::Unserved(_) => Err(error),
         }
     })
-}
-
-/// Owners that predate the `listed_task` projection still serve the readout
-/// through the workspace list. A current owner never takes this path.
-// compat-until: 2026-12-14 (50d3058e6175, ORB-24400)
-fn legacy_listed_show_row(
-    runtime: &Stored,
-    id: &str,
-    error: OrbitError,
-) -> Result<TaskRow, OrbitError> {
-    let Some(task) = task::list_tasks(runtime)?
-        .into_iter()
-        .find(|task| task.id == id)
-    else {
-        return Err(error);
-    };
-    let comments = task::get_task_comments(runtime, id)?;
-    let row = TaskRow {
-        task,
-        comments,
-        history: task::get_task_history(runtime, id)?,
-        artifacts: task::get_task_artifact_manifest(runtime, id)?,
-    };
-    if pilot_assessment_unavailable(runtime, &row) {
-        Ok(row)
-    } else {
-        Err(error)
-    }
 }
 
 fn pilot_assessment_unavailable(runtime: &Stored, row: &TaskRow) -> bool {
@@ -128,8 +98,4 @@ fn is_show_not_found(error: &OrbitError) -> bool {
             ..
         }
     )
-}
-
-fn unknown_worker_read_projection(error: &OrbitError) -> bool {
-    error.to_string().contains("unknown worker read projection")
 }
