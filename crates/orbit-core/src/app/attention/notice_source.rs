@@ -333,7 +333,7 @@ pub(super) fn resident_stalled_items(
         );
         items.push(finalize_attention_item(item, detail, None, &subject, false));
     }
-    if let Some(unfilled) = resident::ResidentSeats(runtime).unfilled_seat_stall(now)? {
+    if let Some(unfilled) = resident::ResidentSeats(runtime).unfilled_seat_stall()? {
         let ws = workspace.id.replace('\'', "'\\''");
         let seat_escaped = unfilled.seat.replace('\'', "'\\''");
         let age = (now - unfilled.since).num_seconds().max(0) as u64;

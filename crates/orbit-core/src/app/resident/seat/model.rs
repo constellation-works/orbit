@@ -15,7 +15,6 @@ use crate::runtime::Run;
 pub(crate) struct ConfiguredSeat {
     pub(crate) seat: String,
     pub(crate) crew: String,
-    pub(crate) index: usize,
     pub(crate) start_hm: (u8, u8),
 }
 
@@ -90,6 +89,39 @@ pub(crate) struct SeatControlRecord {
     pub(crate) control_decision_id: Option<String>,
 }
 
+impl SeatControlRecord {
+    /// Record a pause by `by` at `at`, clearing any fill failure.
+    pub(super) fn apply_pause(
+        &mut self,
+        at: DateTime<Utc>,
+        by: &str,
+        by_session: Option<&str>,
+        reason: &str,
+    ) {
+        self.paused = true;
+        self.paused_at = Some(at);
+        self.paused_by = Some(by.to_string());
+        self.paused_by_session = by_session.map(str::to_string);
+        self.paused_reason = Some(reason.to_string());
+        self.last_fill_error = None;
+    }
+
+    /// Record a resume by `by` at `at`.
+    pub(super) fn apply_resume(
+        &mut self,
+        at: DateTime<Utc>,
+        by: &str,
+        by_session: Option<&str>,
+        reason: &str,
+    ) {
+        self.paused = false;
+        self.resumed_at = Some(at);
+        self.resumed_by = Some(by.to_string());
+        self.resumed_by_session = by_session.map(str::to_string);
+        self.resumed_reason = Some(reason.to_string());
+    }
+}
+
 /// Outcome of a finished default-rights step, kept until the opening audit
 /// lands so a retry reports the original rights and authority revision.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -156,6 +188,32 @@ pub(crate) struct SeatStatus {
     pub(crate) next_start: Option<DateTime<Utc>>,
     pub(crate) stalled: bool,
     pub(crate) stalled_reason: Option<String>,
+}
+
+impl SeatStatus {
+    /// A status carrying the seat's identity and no mandate, pause or stall.
+    pub(super) fn new(
+        seat: &ConfiguredSeat,
+        keeper_enabled: bool,
+        status: SeatStatusKind,
+        last_mandate_id: Option<String>,
+    ) -> Self {
+        Self {
+            seat: seat.seat.clone(),
+            crew: seat.crew.clone(),
+            shift_start: seat.start_label(),
+            keeper_enabled,
+            status,
+            paused: false,
+            reason: None,
+            task_id: None,
+            mandate_state: None,
+            last_mandate_id,
+            next_start: None,
+            stalled: false,
+            stalled_reason: None,
+        }
+    }
 }
 
 /// Attention payload for a seat the keeper could not fill.

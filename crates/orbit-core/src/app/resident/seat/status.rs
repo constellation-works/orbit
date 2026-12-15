@@ -58,7 +58,7 @@ impl ResidentSeats<'_> {
                 return Ok(owned);
             }
         }
-        if self.matches_current_workspace(seat)? {
+        if self.matches_current_workspace(seat) {
             return Ok(!self.0.base().role().is_replica());
         }
         if let Some(catalog) = self.0.stored().workspace_catalog()
@@ -81,14 +81,13 @@ impl ResidentSeats<'_> {
             return Ok(None);
         }
         let (base_hour, base_minute) = parse_resident_shift_start(&settings.shift_start)?;
-        let aliases = self.current_workspace_aliases()?;
+        let aliases = self.current_workspace_aliases();
         for (index, (seat, crew)) in settings.seats.iter().enumerate() {
             if aliases.contains(seat.as_str()) {
                 let hour = ((usize::from(base_hour) + index) % 24) as u8;
                 return Ok(Some(ConfiguredSeat {
                     seat: seat.clone(),
                     crew: crew.clone(),
-                    index,
                     start_hm: (hour, base_minute),
                 }));
             }
@@ -171,7 +170,7 @@ impl ResidentSeats<'_> {
     /// and task store can judge its one live mandate.
     pub(crate) fn ensure_seat_is_this_workspace(&self, seat: &str) -> Result<(), String> {
         let seat = seat.trim();
-        if self.matches_current_workspace(seat).unwrap_or(false) {
+        if self.matches_current_workspace(seat) {
             return Ok(());
         }
         Err(format!(
@@ -250,6 +249,13 @@ impl ResidentSeats<'_> {
         let record = self.read_record(&seat.seat)?;
         let (today_start, tomorrow_start) = seat.shift_window(tz, now);
 
+        let base = SeatStatus::new(
+            seat,
+            keeper_enabled,
+            SeatStatusKind::BetweenShifts,
+            scan.latest.as_ref().map(|entry| entry.task_id.clone()),
+        );
+
         if let Some(live) = scan.live.as_ref() {
             if !record.paused && self.opening_unfinished_for_read(live, &record)? {
                 let failure_reason = match &record.last_fill_error {
@@ -262,44 +268,26 @@ impl ResidentSeats<'_> {
                     failure_reason
                 };
                 return Ok(SeatStatus {
-                    seat: seat.seat.clone(),
-                    crew: seat.crew.clone(),
-                    shift_start: seat.start_label(),
-                    keeper_enabled,
                     status: SeatStatusKind::FillFailed,
-                    paused: false,
                     reason: Some(reason.clone()),
                     task_id: Some(live.task_id.clone()),
                     mandate_state: Some(live.state),
-                    last_mandate_id: scan.latest.as_ref().map(|entry| entry.task_id.clone()),
-                    next_start: None,
                     stalled: true,
                     stalled_reason: Some(reason),
+                    ..base
                 });
             }
             return Ok(SeatStatus {
-                seat: seat.seat.clone(),
-                crew: seat.crew.clone(),
-                shift_start: seat.start_label(),
-                keeper_enabled,
                 status: SeatStatusKind::Filled,
                 paused: record.paused,
-                reason: record.paused.then(|| {
-                    format_seat_pause_reason(
-                        record.paused_by.as_deref(),
-                        record.paused_reason.as_deref(),
-                    )
-                }),
+                reason: record.paused.then(|| format_seat_pause_reason(&record)),
                 task_id: Some(live.task_id.clone()),
                 mandate_state: Some(live.state),
-                last_mandate_id: scan.latest.as_ref().map(|entry| entry.task_id.clone()),
                 next_start: live.mandate.deadline,
-                stalled: false,
-                stalled_reason: None,
+                ..base
             });
         }
 
-        let last_mandate_id = scan.latest.as_ref().map(|entry| entry.task_id.clone());
         // An ended shift whose assignment has not settled keeps the keeper from
         // opening the seat, so a due seat is waiting on it, not on a tick.
         let handoff_pending = scan
@@ -309,80 +297,21 @@ impl ResidentSeats<'_> {
             .map(|entry| entry.task_id.clone());
         if record.paused {
             return Ok(SeatStatus {
-                seat: seat.seat.clone(),
-                crew: seat.crew.clone(),
-                shift_start: seat.start_label(),
-                keeper_enabled,
                 status: SeatStatusKind::Paused,
                 paused: true,
-                reason: Some(format_seat_pause_reason(
-                    record.paused_by.as_deref(),
-                    record.paused_reason.as_deref(),
-                )),
-                task_id: None,
-                mandate_state: None,
-                last_mandate_id,
-                next_start: None,
-                stalled: false,
-                stalled_reason: None,
+                reason: Some(format_seat_pause_reason(&record)),
+                ..base
             });
         }
 
         if let Some((latest, entry, _stopped_at)) = active_human_stop(&scan.latest, &record) {
             return Ok(SeatStatus {
-                seat: seat.seat.clone(),
-                crew: seat.crew.clone(),
-                shift_start: seat.start_label(),
-                keeper_enabled,
                 status: SeatStatusKind::Stopped,
-                paused: false,
                 reason: Some(format!(
                     "stopped by {} on {}: {}",
                     entry.by, latest.task_id, entry.reason
                 )),
-                task_id: None,
-                mandate_state: None,
-                last_mandate_id,
-                next_start: None,
-                stalled: false,
-                stalled_reason: None,
-            });
-        }
-
-        if keeper_enabled && let Some(fill_error) = &record.last_fill_error {
-            let failure_reason = keeper_fill_failure_reason(&seat.seat, &fill_error.reason);
-            let next_start = next_between_shifts_start(
-                &scan.latest,
-                &record,
-                today_start,
-                tomorrow_start,
-                now,
-                keeper_enabled,
-            );
-            let reason = if next_start.is_none() {
-                match &handoff_pending {
-                    Some(previous) => {
-                        format!("{failure_reason}; {}", waiting_for_handoff(previous))
-                    }
-                    None => format!("{failure_reason}; retry pending next keeper tick"),
-                }
-            } else {
-                failure_reason
-            };
-            return Ok(SeatStatus {
-                seat: seat.seat.clone(),
-                crew: seat.crew.clone(),
-                shift_start: seat.start_label(),
-                keeper_enabled,
-                status: SeatStatusKind::FillFailed,
-                paused: false,
-                reason: Some(reason.clone()),
-                task_id: None,
-                mandate_state: None,
-                last_mandate_id,
-                next_start,
-                stalled: true,
-                stalled_reason: Some(reason),
+                ..base
             });
         }
 
@@ -394,6 +323,28 @@ impl ResidentSeats<'_> {
             now,
             keeper_enabled,
         );
+        if keeper_enabled && let Some(fill_error) = &record.last_fill_error {
+            let failure_reason = keeper_fill_failure_reason(&seat.seat, &fill_error.reason);
+            let reason = if next_start.is_none() {
+                match &handoff_pending {
+                    Some(previous) => {
+                        format!("{failure_reason}; {}", waiting_for_handoff(previous))
+                    }
+                    None => format!("{failure_reason}; retry pending next keeper tick"),
+                }
+            } else {
+                failure_reason
+            };
+            return Ok(SeatStatus {
+                status: SeatStatusKind::FillFailed,
+                reason: Some(reason.clone()),
+                next_start,
+                stalled: true,
+                stalled_reason: Some(reason),
+                ..base
+            });
+        }
+
         let reason = if !keeper_enabled {
             "between shifts (resident.keeper.enabled is off)".to_string()
         } else if let Some(next) = next_start {
@@ -407,28 +358,15 @@ impl ResidentSeats<'_> {
             "between shifts (waiting for next keeper tick)".to_string()
         };
         Ok(SeatStatus {
-            seat: seat.seat.clone(),
-            crew: seat.crew.clone(),
-            shift_start: seat.start_label(),
-            keeper_enabled,
-            status: SeatStatusKind::BetweenShifts,
-            paused: false,
             reason: Some(reason),
-            task_id: None,
-            mandate_state: None,
-            last_mandate_id,
             next_start,
-            stalled: false,
-            stalled_reason: None,
+            ..base
         })
     }
 
     /// `resident_stalled` attention reading for this workspace's seat when the
     /// keeper could not fill it, including an opening awaiting its grant or audit.
-    pub(crate) fn unfilled_seat_stall(
-        &self,
-        now: DateTime<Utc>,
-    ) -> Result<Option<SeatUnfilledStall>, OrbitError> {
+    pub(crate) fn unfilled_seat_stall(&self) -> Result<Option<SeatUnfilledStall>, OrbitError> {
         if self.0.base().role().is_replica() {
             return Ok(None);
         }
@@ -457,7 +395,6 @@ impl ResidentSeats<'_> {
                     last_attempt_at: fill_error.last_attempt_at,
                 }));
             }
-            let _ = now;
             let reason = attached_opening_pending_reason(&seat.seat);
             return Ok(Some(SeatUnfilledStall {
                 seat: seat.seat,
@@ -470,7 +407,6 @@ impl ResidentSeats<'_> {
         let Some(fill_error) = record.last_fill_error else {
             return Ok(None);
         };
-        let _ = now;
         Ok(Some(SeatUnfilledStall {
             seat: seat.seat,
             crew: seat.crew,
@@ -668,8 +604,8 @@ fn next_between_shifts_start(
     }
 }
 
-fn format_seat_pause_reason(by: Option<&str>, reason: Option<&str>) -> String {
-    match (by, reason) {
+fn format_seat_pause_reason(record: &SeatControlRecord) -> String {
+    match (record.paused_by.as_deref(), record.paused_reason.as_deref()) {
         (Some(by), Some(reason)) => format!("paused by {by}: {reason}"),
         (Some(by), None) => format!("paused by {by}"),
         (None, Some(reason)) => format!("paused: {reason}"),
