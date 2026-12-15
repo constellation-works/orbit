@@ -46,8 +46,17 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   private. Files a durable Orbit task per non-duplicate finding and attaches
   `security-review-evidence.json`, distinguishing a `clean` zero-finding pass
   from `incomplete` coverage. Live adoption is recorded separately from source
-  delivery; `orbit workspace sync` upgrades unmanaged copies and preserves local
-  body forks.
+  delivery. `orbit workspace sync`:
+
+  - refreshes a managed copy whose body is unedited to the current shipped body;
+  - upgrades a settings-only copy of a recognized shipped body, moving its
+    settings into the settings table before restoring the bundled body;
+  - preserves every other copy byte for byte: a body fork (an edited body), and
+    an unmanaged definition that matches neither the current shipped body nor a
+    recognized settings-only copy of it.
+
+  A preserved copy keeps its own checklist and does not gain the evidence
+  contract.
 - **`code-review`** (`hard`) — every six hours. Reviews the two least recently
   reviewed bounded, disjoint modules, read in full at one pinned integration
   commit. Each confirmed high or critical finding is its own task; a module's
