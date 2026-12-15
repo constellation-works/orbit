@@ -15,7 +15,7 @@ use crate::executor::automation::vcs::pr::{
     BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, owed_hosted_checks,
     resolve_permitted_merge,
 };
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     ReviewDecision, read_pr_status, read_required_checks_observed,
 };
 use crate::executor::automation::vcs::pr_answers::{

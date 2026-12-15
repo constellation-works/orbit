@@ -9,7 +9,7 @@ use super::auto_fix::{
 };
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 use crate::executor::automation::vcs::remote_probe::fixed_wait;
 
 pub(in crate::executor::automation::vcs) enum ReviewCiRetryStep {

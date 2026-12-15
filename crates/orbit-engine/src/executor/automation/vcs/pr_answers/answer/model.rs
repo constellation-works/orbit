@@ -1,18 +1,15 @@
-//! The provider's pull-request answers, parsed once where each private PR
-//! operation's response is read.
-//!
-//! `operations/pr/` produces these responses from `gh` and the private
-//! transport carries them as JSON. This module is the one reader of that
-//! JSON: every decision takes the typed value, so the provider's field names
-//! appear here and in the producer only. Unknown fields are ignored.
+//! The typed pull-request answers and the check-state classifiers.
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
-use std::path::Path;
 
-use crate::context::HostEnvironment;
+use super::read::{
+    base_failures, check_status_token, configured_required_checks, failed_check_history,
+    number_selector, poll_token, reported, status_check_rollup,
+};
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr_answers::diagnostics;
 
 /// One pull request as `pr.status` (or, with fewer fields, `pr.view`)
 /// reports it.
@@ -132,7 +129,7 @@ impl PullRequestStatus {
     }
 
     /// The provider's answer exactly as received, for diagnostic projection only.
-    pub(super) fn provider_state(&self) -> &Value {
+    pub(in crate::executor::automation::vcs::pr_answers) fn provider_state(&self) -> &Value {
         &self.raw
     }
 }
@@ -215,7 +212,7 @@ pub(crate) struct StatusCheck {
 }
 
 impl StatusCheck {
-    pub(super) fn parse(check: &Value) -> Self {
+    pub(in crate::executor::automation::vcs::pr_answers) fn parse(check: &Value) -> Self {
         let state = Self::classify(check);
         Self {
             name: reported(check.get("name").or_else(|| check.get("context"))),
@@ -660,11 +657,11 @@ impl RequiredChecks {
             Ok(answer) => answer,
             Err(error) => {
                 *observation = json!({"state":"read_failed", "outcome":"read_error",
-                    "error":super::diagnostics::text(&error.to_string())});
+                    "error":diagnostics::text(&error.to_string())});
                 return Err(error);
             }
         };
-        *observation = super::diagnostics::required_response(&answer);
+        *observation = diagnostics::required_response(&answer);
         let parsed = Self::from_response(&answer);
         observation["outcome"] = json!(if parsed.is_ok() {
             "parsed"
@@ -672,7 +669,7 @@ impl RequiredChecks {
             "parse_error"
         });
         if let Err(error) = &parsed {
-            observation["error"] = super::diagnostics::text(&error.to_string());
+            observation["error"] = diagnostics::text(&error.to_string());
         }
         parsed
     }
@@ -694,13 +691,13 @@ impl RequiredChecks {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct CheckIdentity {
+pub(super) struct CheckIdentity {
     workflow: Option<u64>,
     app_id: u64,
 }
 
 impl CheckIdentity {
-    fn parse(suite: &Value) -> Option<Self> {
+    pub(super) fn parse(suite: &Value) -> Option<Self> {
         let workflow = match suite.get("workflowRun")? {
             Value::Null => None,
             run => Some(run.pointer("/workflow/databaseId")?.as_u64()?),
@@ -757,7 +754,7 @@ pub fn classify_owed_rollup_context(check: &Value) -> Option<CheckState> {
 /// carries `status` and, once completed, `conclusion`. A value outside the
 /// allowlists is `None`: unknown is never read as pending or running
 /// (`STD-02 §R29`).
-pub(super) fn classify_check_fields(
+pub(in crate::executor::automation::vcs::pr_answers) fn classify_check_fields(
     state: Option<&str>,
     status: Option<&str>,
     conclusion: Option<&str>,
@@ -781,307 +778,4 @@ pub(super) fn classify_check_fields(
         },
         _ => None,
     }
-}
-
-/// Read pull request `pr_number`'s merge-relevant state.
-pub(in crate::executor::automation::vcs) fn read_pr_status<H: HostEnvironment + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-) -> Result<PullRequestStatus, OrbitError> {
-    read_pr_status_with_deadline(host, workspace_path, pr_number, None, false)
-}
-
-/// The same status observation within an existing completion/landing budget.
-pub(in crate::executor::automation::vcs) fn read_pr_status_before<H: HostEnvironment + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-    deadline_ms: u64,
-) -> Result<PullRequestStatus, OrbitError> {
-    read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms), false)
-}
-
-/// The check-wait fast path needs current PR identity and state even while
-/// commit check runs stay pending. It already has check-run evidence, so
-/// this read skips the separate full rollup request.
-pub(in crate::executor::automation::vcs) fn read_pr_wait_identity<H: HostEnvironment + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-    deadline_ms: u64,
-) -> Result<PullRequestStatus, OrbitError> {
-    let response = host.run_private_vcs_operation(
-        operations::PR_STATUS,
-        json!({
-            "pr": pr_number,
-            "workspace_path": workspace_path.to_string_lossy(),
-            "deadline_ms": deadline_ms,
-            "identity_only": true,
-        }),
-    )?;
-    Ok(PullRequestStatus::from_status_response(&response))
-}
-
-/// [`read_pr_status`] for the read that confirms an accepted merge with no
-/// wait budget. This is marked as the final pass; `gh pr view` uses GraphQL,
-/// which has no delivery reserve to spend, and the caller class applies only
-/// to any Core-resource reads in the operation
-/// ([`operations::FINAL_PASS_FIELD`]).
-pub(in crate::executor::automation::vcs) fn read_pr_status_final<H: HostEnvironment + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-) -> Result<PullRequestStatus, OrbitError> {
-    read_pr_status_with_deadline(host, workspace_path, pr_number, None, true)
-}
-
-/// [`read_pr_status_before`] for completion's final pass. `gh pr view` uses
-/// GraphQL, which has no delivery reserve to spend; the caller class applies
-/// only to any Core-resource reads in the operation
-/// ([`operations::FINAL_PASS_FIELD`]).
-pub(in crate::executor::automation::vcs) fn read_pr_status_final_before<
-    H: HostEnvironment + ?Sized,
->(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-    deadline_ms: u64,
-) -> Result<PullRequestStatus, OrbitError> {
-    read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms), true)
-}
-
-fn read_pr_status_with_deadline<H: HostEnvironment + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-    deadline_ms: Option<u64>,
-    final_pass: bool,
-) -> Result<PullRequestStatus, OrbitError> {
-    let mut input = json!({"pr":pr_number,"workspace_path":workspace_path.to_string_lossy()});
-    if let Some(deadline) = deadline_ms {
-        input["deadline_ms"] = json!(deadline);
-    }
-    if final_pass {
-        input[operations::FINAL_PASS_FIELD] = json!(true);
-    }
-    let response = host.run_private_vcs_operation(operations::PR_STATUS, input)?;
-    Ok(PullRequestStatus::from_status_response(&response))
-}
-
-/// Read which checks branch protection requires on pull request
-/// `pr_number`'s head.
-pub(in crate::executor::automation::vcs) fn read_required_checks<H: HostEnvironment + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-) -> Result<RequiredChecks, OrbitError> {
-    read_required_checks_observed(host, workspace_path, pr_number, &mut Value::Null)
-}
-
-pub(in crate::executor::automation::vcs) fn read_required_checks_observed<
-    H: HostEnvironment + ?Sized,
->(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-    observation: &mut Value,
-) -> Result<RequiredChecks, OrbitError> {
-    let response = host.run_private_vcs_operation(
-        operations::PR_REQUIRED_CHECKS,
-        json!({
-            "pr": pr_number,
-            "workspace_path": workspace_path.to_string_lossy(),
-        }),
-    );
-    RequiredChecks::observe_response(response, observation)
-}
-
-/// Read which checks branch protection requires on pull request
-/// `pr_number`'s head alongside the base branch's configured required-check
-/// policy (classic branch protection and active rulesets), spending the quota
-/// class `quota` names.
-pub(in crate::executor::automation::vcs) fn read_required_checks_with_policy<
-    H: HostEnvironment + ?Sized,
->(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-    quota: RequiredChecksQuota,
-    deadline_ms: Option<u64>,
-) -> Result<RequiredChecks, OrbitError> {
-    let mut input = json!({
-        "pr": pr_number,
-        "workspace_path": workspace_path.to_string_lossy(),
-        "include_policy": true,
-    });
-    if let Some(deadline) = deadline_ms {
-        input["deadline_ms"] = json!(deadline);
-    }
-    match quota {
-        RequiredChecksQuota::Ordinary => {}
-        RequiredChecksQuota::FinalPass => {
-            input[operations::FINAL_PASS_FIELD] = json!(true);
-        }
-    }
-    let response = host.run_private_vcs_operation(operations::PR_REQUIRED_CHECKS, input)?;
-    RequiredChecks::from_response(&response)
-}
-
-/// Read candidate and current base in one provider observation so the two
-/// cannot describe different pull requests or a cached previous base.
-pub(in crate::executor::automation::vcs) fn read_required_checks_with_base<
-    H: HostEnvironment + ?Sized,
->(
-    host: &H,
-    workspace_path: &Path,
-    pr: &str,
-) -> Result<RequiredChecks, OrbitError> {
-    let response = host.run_private_vcs_operation(
-        operations::PR_REQUIRED_CHECKS,
-        json!({"pr": pr, "workspace_path": workspace_path, "include_base": true}),
-    )?;
-    RequiredChecks::from_response(&response)
-}
-
-fn configured_required_checks(response: &Value, pull_request: &Value) -> Option<Vec<RequiredGate>> {
-    let base_ref = pull_request
-        .get("baseRef")
-        .filter(|value| value.is_object())?;
-    let classic_rule = base_ref.get("branchProtectionRule")?;
-    let mut configured = Vec::new();
-    let mut push = |gate: RequiredGate| {
-        if !configured.contains(&gate) {
-            configured.push(gate);
-        }
-    };
-    if !classic_rule.is_null() {
-        let checks = classic_rule
-            .get("requiredStatusChecks")
-            .and_then(Value::as_array)?;
-        for check in checks {
-            let context = reported(check.get("context"))?;
-            let app = check.get("app")?;
-            let app_id = if app.is_null() {
-                None
-            } else {
-                Some(app.get("databaseId").and_then(Value::as_u64)?)
-            };
-            push(RequiredGate { context, app_id });
-        }
-    }
-    let rules = response
-        .get("effective_rules")
-        .and_then(Value::as_array)
-        .filter(|rules| rules.len() < 100)?;
-    for rule in rules {
-        let kind = rule.get("type").and_then(Value::as_str)?;
-        if kind != "required_status_checks" {
-            continue;
-        }
-        let checks = rule
-            .pointer("/parameters/required_status_checks")
-            .and_then(Value::as_array)?;
-        for check in checks {
-            let context = reported(check.get("context"))?;
-            let app_id = match check.get("integration_id") {
-                None => None,
-                Some(integration) if integration.is_null() || integration.as_i64() == Some(-1) => {
-                    None
-                }
-                Some(integration) => Some(integration.as_u64().filter(|id| *id > 0)?),
-            };
-            push(RequiredGate { context, app_id });
-        }
-    }
-    Some(configured)
-}
-
-fn base_failures(pull: &Value) -> Option<Vec<StatusCheck>> {
-    let rollup = pull.pointer("/baseRef/target/statusCheckRollup")?;
-    if rollup.is_null() {
-        return Some(Vec::new());
-    }
-    let contexts = rollup.get("contexts")?;
-    if contexts.pointer("/pageInfo/hasNextPage") != Some(&Value::Bool(false)) {
-        return None;
-    }
-    let mut failures = Vec::new();
-    for node in contexts.get("nodes")?.as_array()? {
-        let mut check = StatusCheck::parse(node);
-        check.name.as_ref()?;
-        if check.state? == CheckState::Failed {
-            check.workflow_name = reported(node.pointer("/checkSuite/workflowRun/workflow/name"));
-            failures.push(check);
-        }
-    }
-    Some(failures)
-}
-
-/// Every failed check run and its suite identity on the head commit, including
-/// superseded runs. Missing or truncated pages and unnamed entries leave the
-/// history unknown; an unresolved identity cannot rule out a matching failure.
-fn failed_check_history(commit: &Value) -> Option<Vec<(String, Option<CheckIdentity>)>> {
-    let complete =
-        |page: &Value| page.pointer("/pageInfo/hasNextPage") == Some(&Value::Bool(false));
-    let suites = commit
-        .get("checkSuites")
-        .filter(|suites| complete(suites))?;
-    let mut failed = Vec::new();
-    for suite in suites.get("nodes")?.as_array()? {
-        let runs = suite.get("checkRuns").filter(|runs| complete(runs))?;
-        for run in runs.get("nodes")?.as_array()? {
-            failed.push((reported(run.get("name"))?, CheckIdentity::parse(suite)));
-        }
-    }
-    Some(failed)
-}
-
-/// The rollup's checks. GitHub reports `null` for a head with no check run or
-/// status yet, a new pull request's normal state, so `null` reads as no
-/// reported checks, the same as an empty list [ORB-30362]. An absent or
-/// non-list value is unreadable.
-fn status_check_rollup(rollup: Option<&Value>) -> Option<Vec<StatusCheck>> {
-    match rollup? {
-        Value::Null => Some(Vec::new()),
-        Value::Array(checks) => Some(checks.iter().map(StatusCheck::parse).collect()),
-        _ => None,
-    }
-}
-
-/// Trimmed, lowercased provider token. Empty when the field is absent or blank.
-pub(super) fn poll_token(value: Option<&str>) -> String {
-    value
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-        .map(|token| token.to_ascii_lowercase())
-        .unwrap_or_default()
-}
-
-/// A CheckRun reports `status`. A StatusContext reports `state` and no status.
-fn check_status_token(check: &Value) -> String {
-    let status = poll_token(check.get("status").and_then(Value::as_str));
-    if status.is_empty() {
-        poll_token(check.get("state").and_then(Value::as_str))
-    } else {
-        status
-    }
-}
-
-fn reported(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-}
-
-/// Preserve the engine's accepted PR selector representations without changing
-/// the desktop's stricter unsigned-number identity check.
-fn number_selector(value: &Value) -> Option<String> {
-    value
-        .as_i64()
-        .map(|number| number.to_string())
-        .or_else(|| value.as_u64().map(|number| number.to_string()))
-        .or_else(|| value.as_str().map(ToOwned::to_owned))
 }

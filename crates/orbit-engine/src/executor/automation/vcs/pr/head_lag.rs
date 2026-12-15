@@ -15,7 +15,7 @@ use std::path::Path;
 
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 use crate::executor::automation::vcs::remote_probe::{exact_remote_ref_sha, remote_ref_output};
 
 const MAX_STALE_HEAD_REREADS: u32 = 3;

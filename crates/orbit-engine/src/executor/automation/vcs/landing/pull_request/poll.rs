@@ -27,7 +27,7 @@ use crate::executor::automation::vcs::landing::run::{
 use crate::executor::automation::vcs::pr::{
     OwedHostedChecks, UnreportedChecks, owed_hosted_checks,
 };
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     PullRequestStatus, read_pr_status, read_pr_status_before, read_pr_status_final,
     read_pr_status_final_before,
 };

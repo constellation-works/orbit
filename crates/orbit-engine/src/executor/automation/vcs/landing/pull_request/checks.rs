@@ -19,7 +19,7 @@ use crate::executor::automation::vcs::landing::observe::landing_tip;
 use crate::executor::automation::vcs::landing::record::{behind_base, describe, refuse_pr};
 use crate::executor::automation::vcs::landing::run::transport_failure;
 use crate::executor::automation::vcs::pr::{BlockedCheckWait, OwedHostedChecks, checked_pr_state};
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     CheckState, PullRequestStatus, ReviewDecision,
 };
 use crate::executor::automation::vcs::pr_answers::current_gate::read_current_gates;

@@ -21,7 +21,7 @@ use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, git_command_success, git_output,
 };
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     MergeCapabilities, ReviewedMergeOutcome, read_pr_status,
 };
 use crate::executor::automation::vcs::pr_answers::{DeliveryPin, PrMergeState, classify_pr_state};

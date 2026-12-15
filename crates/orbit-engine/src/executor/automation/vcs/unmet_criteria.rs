@@ -27,7 +27,7 @@ use std::path::Path;
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::vcs::pr_answers::DeliveryEvidence;
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     RequiredChecksQuota, read_required_checks_with_policy,
 };
 

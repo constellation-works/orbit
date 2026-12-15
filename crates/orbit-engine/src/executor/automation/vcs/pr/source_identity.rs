@@ -18,7 +18,7 @@ use crate::executor::automation::vcs::candidate_resume::source_repair::publicati
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::handoff::HandoffContext;
 use crate::executor::automation::vcs::operations;
-use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
+use crate::executor::automation::vcs::pr_answers::answer::read_pr_status;
 use crate::executor::automation::vcs::pr_answers::identity;
 use crate::executor::automation::vcs::pr_answers::identity::mismatches;
 use crate::executor::automation::vcs::remote_probe::{

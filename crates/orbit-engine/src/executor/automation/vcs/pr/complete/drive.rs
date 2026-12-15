@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::CompletionHold;
 use serde_json::Value;
 
-use super::poll_state::{
+use super::poll::state::{
     CandidateHold, CheckRecovery, DriveScope, MergeState, PollDriver, RefreshState, WaitBudget,
 };
 use super::reviewed::reviewed_head_sha;

@@ -5,28 +5,28 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::PrAutoFixBaseRed;
 use std::time::Duration;
 
-use super::mutation::observation_failure;
-use super::poll_state::{DriveScope, MergeState, RedBaseStep, WaitBudget};
+use super::state::{DriveScope, MergeState, RedBaseStep, WaitBudget};
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::DeferredLogRead;
 use crate::executor::automation::vcs::pr::auto_fix::{
     self, AutoFix, defer_throttled_read, red_base_wait, stopped,
 };
-use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr::complete::mutation::observation_failure;
+use crate::executor::automation::vcs::pr_answers::answer::PullRequestStatus;
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
 /// The drive scope and budget of one poll, with whether its reads follow a
 /// merge request or any mutation by this completion.
-pub(super) struct PollContext<'r, 'a, H: ?Sized> {
-    pub(super) scope: &'r DriveScope<'a, H>,
-    pub(super) budget: &'r WaitBudget,
+pub(in crate::executor::automation::vcs::pr::complete) struct PollContext<'r, 'a, H: ?Sized> {
+    pub(in crate::executor::automation::vcs::pr::complete) scope: &'r DriveScope<'a, H>,
+    pub(in crate::executor::automation::vcs::pr::complete) budget: &'r WaitBudget,
     merge_requested: bool,
     mutated: bool,
 }
 
 impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
-    pub(super) fn new(
+    pub(in crate::executor::automation::vcs::pr::complete) fn new(
         scope: &'r DriveScope<'a, H>,
         budget: &'r WaitBudget,
         merge: &MergeState,
@@ -41,7 +41,10 @@ impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
     }
 
     /// A provider read failure under this poll's observation semantics.
-    pub(super) fn observation_error(&self, error: OrbitError) -> OrbitError
+    pub(in crate::executor::automation::vcs::pr::complete) fn observation_error(
+        &self,
+        error: OrbitError,
+    ) -> OrbitError
     where
         H: RunLifecycle,
     {
@@ -56,7 +59,7 @@ impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
 
     /// Defer a throttled read and sleep for its wait; the caller repolls
     /// with its own flow enum.
-    pub(super) fn repoll_after_throttled_read(
+    pub(in crate::executor::automation::vcs::pr::complete) fn repoll_after_throttled_read(
         &self,
         auto_fix: &AutoFix,
         deferred: &DeferredLogRead,
@@ -78,7 +81,7 @@ impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
 
     /// The shared red-base step: classify `failed` against the base,
     /// record an inherited hold, and defer a throttled read for a repoll.
-    pub(super) fn red_base_step(
+    pub(in crate::executor::automation::vcs::pr::complete) fn red_base_step(
         &self,
         auto_fix: &AutoFix,
         status: &PullRequestStatus,

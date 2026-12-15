@@ -18,7 +18,7 @@ use crate::executor::automation::vcs::landing::record::{behind_base, complete, r
 use crate::executor::automation::vcs::landing::run::hold_forge_unavailable;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::{draft_recovery, resolve_permitted_merge};
-use crate::executor::automation::vcs::pr_answers::answers::{
+use crate::executor::automation::vcs::pr_answers::answer::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final,
 };
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
