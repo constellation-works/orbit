@@ -7,17 +7,14 @@
 //! mapping to [`LoadedSkill`]. Skills are read-only to Orbit: bootstrap
 //! installs them, so this repository has no writing methods.
 
-mod markdown;
-mod metadata;
-
 use orbit_common::security::release::sha256_hex;
 use orbit_common::{NotFoundKind, OrbitError};
 use std::fs;
 use std::marker::PhantomData;
 use std::path::Path;
 
-use self::markdown::parse_skill_markdown;
-use self::metadata::{ParsedMetaJson, parse_meta_json};
+use super::markdown::parse_skill_markdown;
+use super::metadata::{ParsedMetaJson, parse_meta_json};
 use crate::contract::{LoadedSkill, SkillCatalogDoctorRow, SkillCatalogDoctorStatus};
 use crate::driver::file::skill_store::SkillDirs;
 use crate::file_store::{FileSnapshot, FileTx};

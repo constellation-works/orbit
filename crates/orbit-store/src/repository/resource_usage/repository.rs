@@ -10,8 +10,6 @@
 //! batches is the calling operation's; this repository owns SQL and row
 //! mapping only.
 
-mod delivery_run_load;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
@@ -226,7 +224,7 @@ impl<Access> ResourceUsageRepository<'_, Access> {
         &self,
         since: DateTime<Utc>,
     ) -> Result<Vec<DeliveryRunResources>, OrbitError> {
-        delivery_run_load::load_delivery_runs(self.conn, since)
+        super::delivery_run_load::load_delivery_runs(self.conn, since)
     }
 
     /// Every sampled run since the epoch, as [`Self::delivery_runs`] would
@@ -237,7 +235,7 @@ impl<Access> ResourceUsageRepository<'_, Access> {
         &self,
         previous: Option<DeliveryRunsLoad>,
     ) -> Result<DeliveryRunsLoad, OrbitError> {
-        delivery_run_load::reload_delivery_runs(self.conn, previous)
+        super::delivery_run_load::reload_delivery_runs(self.conn, previous)
     }
 
     /// The finished sampled runs on the host, as a cache freshness probe.
