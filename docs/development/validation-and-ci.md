@@ -170,7 +170,7 @@ A reviewer with a pinned delivery base must run `CI_TEST_BASE=<base.commit> make
 
 Cargo cannot see a test reading files outside its crate. Declare the path prefix and the reading crates in `FILE_READERS` in `scripts/ci/ci-test-affected.py`. A declared crate missing from metadata fails the gate.
 
-The affected-test self-test checks common literal Markdown paths in Cargo test and source files. Dynamically constructed paths and other read forms still need a manual declaration.
+The static repository guard checks common literal Markdown paths in Cargo test and source files on every pull request and in `make ci-guards`. Dynamically constructed paths and other read forms still need a manual declaration.
 
 ### The gate fails on a stale macOS test name
 

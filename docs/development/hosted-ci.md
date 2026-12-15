@@ -136,7 +136,7 @@ Because `CI guardrails` builds no workspace target, it carries the `sccache` and
 
 On a pull request (`CI_SELF_TESTS=changed`), hosted guardrails run the `scripts/*/test-*` self-tests only when their inputs changed against the PR base. A push runs every self-test.
 
-`CI guardrails` then selects per self-test. Each suite declares the repository paths it reads in `SELF_TEST_INPUTS` (`scripts/ci/self_test_inventory.py`). A changed input runs only the suites whose declarations match it, and the job log prints `ci-guardrails: SKIPPED <suite> (declared inputs unchanged)` for each other suite. Repository guards always run.
+`CI guardrails` then selects per self-test. Each suite declares the repository paths it reads in `SELF_TEST_INPUTS` (`scripts/ci/self_test_inventory.py`). A changed input runs only the suites whose declarations match it, and the job log prints `ci-guardrails: SKIPPED <suite> (declared inputs unchanged)` for each other suite. Repository guards always run. The Markdown reader declaration check scans Rust source and test files against `FILE_READERS` on every pull request: `CI guardrails` runs it for code changes and `Docs guards` runs it for docs-only changes. Local `make ci-guards` runs the same check.
 
 Every self-test still runs in these cases:
 

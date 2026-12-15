@@ -129,43 +129,28 @@ def assert_phase_sums(testcase, summary):
             testcase.assertTrue(all(part is None for part in parts))
 
 
-def undeclared_markdown_reads(repo, readers):
-    """Find literal Markdown paths in common Cargo test read and path operations."""
-    expression = re.compile(r'(?:include_str!|include_bytes!|\.join|(?:read_to_string|read|open))\s*\(\s*"([^"\n]+\.md)"')
-    issues = []
-    sources = [*(repo / "crates").glob("*/tests/**/*.rs"),
-               *(repo / "crates").glob("*/src/**/*.rs")]
-    for source in sources:
-        crate = source.relative_to(repo).parts[1]
-        for literal in expression.findall(source.read_text(encoding="utf-8")):
-            if "/" not in literal:
-                continue  # A fixture-local filename has no repository path.
-            for base in (source.parent, repo / "crates" / crate, repo):
-                target = (base / literal).resolve()
-                if not target.is_relative_to(repo) or not target.is_file():
-                    continue
-                path = target.relative_to(repo)
-                if path.parts[0] == "crates":
-                    break
-                if not any(path.is_relative_to(prefix) and crate in names
-                           for prefix, names in readers):
-                    issues.append((source.relative_to(repo), path, crate))
-                break
-    return issues
-
-
 class MarkdownReaderDeclarationTests(unittest.TestCase):
     def test_literal_cargo_markdown_reads_are_declared(self):
         repo = SCRIPTS.parents[1]
         spec = importlib.util.spec_from_file_location("ci_test_affected", SCRIPTS / "ci-test-affected.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        self.assertEqual(undeclared_markdown_reads(repo, module.FILE_READERS), [])
-        # The check must catch an omitted reader for current external Markdown reads.
-        for path in ("docs/config/01-environment.md", "docs/development/qa.md"):
-            with self.subTest(path=path):
-                readers = [(prefix, names) for prefix, names in module.FILE_READERS if prefix != Path(path)]
-                self.assertTrue(any(str(target) == path for _, target, _ in undeclared_markdown_reads(repo, readers)))
+        self.assertEqual(module.undeclared_markdown_reads(repo, module.FILE_READERS), [])
+
+        scratch = repo / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+            fixture = Path(temporary)
+            source = fixture / "crates/example/tests/reader.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text('const DOC: &str = include_str!("../../../docs/example.md");\n')
+            document = fixture / "docs/example.md"
+            document.parent.mkdir()
+            document.write_text("example\n")
+            readers = [(Path("docs/example.md"), ("example",))]
+            self.assertEqual(module.undeclared_markdown_reads(fixture, readers), [])
+            self.assertEqual(module.undeclared_markdown_reads(fixture, []),
+                             [(source.relative_to(fixture), document.relative_to(fixture), "example")])
 
 
 class AffectedTestGateTests(unittest.TestCase):
