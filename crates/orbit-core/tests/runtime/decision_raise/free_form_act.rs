@@ -868,6 +868,69 @@ fn a_line_that_fails_or_cannot_start_records_why() {
     assert!(record.capabilities.is_empty(), "{record:?}");
     assert!(!execution_description(&fx, &run_id).contains("; ran with host"));
     assert_eq!(lines(&ran).len(), 2, "nothing ran");
+
+    // A pre-approved line whose program is missing fails to start with a
+    // host-program diagnostic (never a build-sandbox error) and keeps command
+    // arguments/secrets out of the launch detail.
+    let missing_secret = "missing-program-secret-7c3d9f10";
+    std::fs::write(
+        fx.global.join("config.toml"),
+        format!(
+            "[[acts.allow]]\nline = \"/orbit/nonexistent/host-program *\"\ncwd = {:?}\nby = \"any\"\n",
+            cwd.display().to_string()
+        ),
+    )
+    .unwrap();
+    let holder = fx.task("Run a missing pre-approved program", "dk");
+    let raised = raise(
+        &fx,
+        &holder,
+        json!([line_act(
+            &format!("/orbit/nonexistent/host-program {missing_secret}"),
+            &cwd
+        )]),
+    )
+    .unwrap();
+    assert_eq!(raised["state"], "answered", "{raised}");
+    let run_id = raised["resolution"]["act_apply"]["rows"][0]["run_id"]
+        .as_str()
+        .expect("pre-approved missing program started its act run")
+        .to_string();
+    let row = only_row(&settled(&fx, &holder, &run_id));
+    assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
+    assert_eq!(
+        row.code.as_deref(),
+        Some(script_refusal::LINE_START_FAILED),
+        "{row:?}"
+    );
+    let message = row.message.as_deref().unwrap_or("");
+    assert!(
+        message.contains("the line's program could not be started or supervised"),
+        "{row:?}"
+    );
+    assert!(
+        message.contains("failed to start the host program"),
+        "{row:?}"
+    );
+    assert!(
+        !message.contains("build sandbox"),
+        "a host line launch failure must not blame a build sandbox: {row:?}"
+    );
+    assert!(
+        message.contains("No such file or directory") || message.contains("os error 2"),
+        "a host line launch failure must keep its OS cause: {row:?}"
+    );
+    assert!(
+        !message.contains(missing_secret),
+        "a host line launch failure must not echo command secrets: {row:?}"
+    );
+    let record = execution(&fx, &run_id);
+    assert_eq!(
+        record.refusal_code.as_deref(),
+        Some(script_refusal::LINE_START_FAILED),
+        "{record:?}"
+    );
+    assert!(record.capabilities.is_empty(), "{record:?}");
 }
 
 fn a_council_never_approves_a_line_naming_an_orbit_variable() {

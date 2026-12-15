@@ -69,10 +69,15 @@ pub enum MacosNetworkAccess {
 /// `sandbox-exec -p`.
 ///
 /// `provider` is the canonical provider name of the CLI this profile will
-/// confine (`claude`, `codex`, ...). It only selects the credential-store
-/// carve-out described in [`macos_login_keychain_access`]; every other
-/// clause is provider-independent. An unknown name compiles with the full
-/// default credential denylist, so a typo fails closed.
+/// confine (`claude`, `codex`, ...). It selects the provider-gated state
+/// directory write grants (Copilot's state and package-extraction directories
+/// and Muse's config, data, and Application Support directories) and the
+/// login-keychain read carve-out described in
+/// [`macos_login_keychain_access`]; the baseline per-provider state
+/// directories (`codex`, `claude`, `gemini`/`antigravity`, `grok`) and other
+/// clauses are emitted unconditionally. An unknown name receives neither the
+/// provider-gated state grants nor any credential carve-out, so a typo fails
+/// closed.
 ///
 /// The emitted profile:
 /// - denies everything by default;
@@ -266,12 +271,13 @@ fn compile_macos_sandbox_profile_with_env(
     {
         emit_cargo_download_cache_write_allows(&cargo_home, &mut out);
     }
-    // Per-provider state directories. Each `backend: cli` agent CLI writes
-    // setup state (sessions, settings, history, etc.) before it reads
-    // Orbit's envelope. Active provider is not threaded through SBPL
-    // compilation, and per-provider allowances do not widen attack surface,
-    // so emit narrow allows for every supported provider's state dir
-    // unconditionally.
+    // Baseline per-provider state directories (`codex`, `claude`,
+    // `gemini`/`antigravity`, and `grok`). Each `backend: cli` agent CLI
+    // writes setup state (sessions, settings, history, etc.) before it reads
+    // Orbit's envelope, so these per-tool configuration directories are
+    // emitted unconditionally. Providers with broader extraction or
+    // credential-bearing state roots (Copilot, Muse) are gated on the active
+    // `provider` below.
     for state_dir in
         super::provider_dirs::provider_state_dirs(home, codex_home, claude_config_dir, grok_home)
     {
@@ -281,9 +287,8 @@ fn compile_macos_sandbox_profile_with_env(
         ));
     }
     // [ORB-10946] Copilot's directories are granted only when Copilot is the
-    // provider actually being confined. The comment above explains why the
-    // four original providers are emitted unconditionally: their entries are
-    // per-tool configuration directories. Copilot's second entry is a
+    // provider actually being confined. Unlike the baseline per-tool
+    // configuration directories above, Copilot's second entry is a
     // package-*extraction* directory — the launcher unpacks and executes code
     // from it — so it is not something an unrelated provider should be handed
     // just because both run under the same profile compiler.
@@ -410,14 +415,14 @@ pub fn macos_login_keychain_access(
 /// Re-allow the confined provider's own credential store after
 /// [`emit_default_credential_read_denies`], so last-match-wins grants it.
 ///
-/// Without this, a sandboxed Claude, Copilot, or Antigravity CLI cannot
+/// Without this, a sandboxed Claude, Copilot, Antigravity, or Muse CLI cannot
 /// see its Keychain item and reports a fake login failure (Claude: OAuth
 /// expiry; Copilot: no authentication information; Antigravity:
-/// authentication required) —
+/// authentication required; Muse: missing meta credentials) —
 /// an authentication failure no re-login can clear, because the credential is
 /// present and simply unreadable. The carve-out is deliberately narrow:
-/// - it applies only to those providers, so a Codex or Grok agent still cannot
-///   read any keychain;
+/// - it applies only to those providers, so a Codex, Gemini, or Grok agent
+///   still cannot read any keychain;
 /// - it covers only the *user* keychain directory; `/Library/Keychains` and
 ///   `/System/Library/Keychains` stay denied for every provider;
 /// - it grants reads only. Nothing here makes the login keychain writable, so a

@@ -76,13 +76,13 @@ pub fn run_host_line(request: HostLineRequest<'_>) -> Result<HostLineRun, OrbitE
     }
     #[cfg(unix)]
     {
-        let command = match request.line {
+        let (command, launch_subject) = match request.line {
             HostLine::Shell(line) => {
                 let mut command = std::process::Command::new(
                     orbit_types::workflow::activity_job::FREE_FORM_SHELL,
                 );
                 command.arg("-c").arg(line);
-                command
+                (command, "the host shell")
             }
             HostLine::Words(words) => {
                 let Some((program, args)) = words.split_first() else {
@@ -92,10 +92,11 @@ pub fn run_host_line(request: HostLineRequest<'_>) -> Result<HostLineRun, OrbitE
                 };
                 let mut command = std::process::Command::new(program);
                 command.args(args);
-                command
+                (command, "the host program")
             }
         };
         let phase = super::supervise::Phase {
+            launch_subject,
             env: request.env,
             cwd: request.cwd,
             timeout: request.timeout,

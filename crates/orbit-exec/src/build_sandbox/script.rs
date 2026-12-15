@@ -697,6 +697,7 @@ fn supervise_script<G>(
     wrapper_env: &[(String, String)],
 ) -> Result<ScriptSandboxRun, OrbitError> {
     let phase = super::supervise::Phase {
+        launch_subject: "the script sandbox",
         env: wrapper_env,
         cwd: request.sandbox.cwd,
         timeout: request.timeout,

@@ -704,3 +704,129 @@ fn nonregular_read_roots_are_refused_promptly_without_blocking() {
         "{refused}"
     );
 }
+
+/// A missing host program (`HostLine::Words`) and a failed script launch must
+/// report phase-specific launch diagnostics with the OS cause, never a build
+/// sandbox error and never echoing command arguments/secrets.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn missing_host_program_and_failed_script_launch_report_accurate_diagnostics() {
+    use orbit_common::OrbitError;
+    use orbit_exec::{HostLine, HostLineRequest, run_host_line};
+
+    let dir = tempfile::tempdir().expect("fixture");
+    let root = dir.path().canonicalize().expect("physical fixture");
+    let cwd = root.join("work");
+    std::fs::create_dir_all(&cwd).expect("cwd");
+
+    let secret = "launch-secret-4f8e2c1a";
+    let words = vec![
+        "/orbit/nonexistent/host-program".to_string(),
+        format!("--token={secret}"),
+    ];
+    let host_error = run_host_line(HostLineRequest {
+        line: HostLine::Words(&words),
+        cwd: &cwd,
+        env: &[],
+        timeout: Duration::from_secs(10),
+    })
+    .expect_err("a missing host program must fail to start");
+    let host_message = match &host_error {
+        OrbitError::Execution(message) => message.as_str(),
+        other => panic!("expected Execution error for missing host program, got {other:?}"),
+    };
+    assert!(
+        host_message.contains("failed to start the host program"),
+        "missing host program must report a host-program launch failure: {host_message}"
+    );
+    assert!(
+        !host_message.contains("build sandbox"),
+        "missing host program must not mention a build sandbox: {host_message}"
+    );
+    assert!(
+        host_message.contains("No such file or directory") || host_message.contains("os error 2"),
+        "missing host program must preserve OS cause: {host_message}"
+    );
+    assert!(
+        !host_message.contains(secret),
+        "launch failure must not echo command secrets: {host_message}"
+    );
+
+    let scratch = scratch_in(&root);
+    let argv = vec![
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        format!("echo {secret}"),
+    ];
+    #[cfg(target_os = "linux")]
+    let (script_cwd, launcher) = {
+        if orbit_exec::bwrap_path().is_none() {
+            orbit_exec::report_bwrap_deferral(
+                "missing_host_program_and_failed_script_launch_report_accurate_diagnostics",
+                &format!(
+                    "trusted Bubblewrap not available at {}",
+                    orbit_exec::bwrap_program_for_audit()
+                ),
+            );
+            return;
+        }
+        (
+            cwd.clone(),
+            vec!["/orbit/nonexistent/script-launcher".to_string()],
+        )
+    };
+    #[cfg(target_os = "macos")]
+    let (script_cwd, launcher) = {
+        if !script_sandbox_available(
+            "missing_host_program_and_failed_script_launch_report_accurate_diagnostics",
+        ) {
+            return;
+        }
+        (root.join("missing-script-cwd"), Vec::<String>::new())
+    };
+    let script_error = run_script_sandboxed(
+        &orbit_common::Env::capture(),
+        ScriptSandboxRequest {
+            sandbox: ScriptSandboxSpec {
+                cwd: &script_cwd,
+                cwd_writable: true,
+                scratch: &scratch,
+                readable: &[],
+                writable: &[],
+                masked: &[],
+                home: None,
+                inputs: &[],
+                network: ScriptSandboxNetwork::None,
+            },
+            argv: &argv,
+            env: &[],
+            launcher: &launcher,
+            launcher_env: &[],
+            stdin: Vec::new(),
+            timeout: Duration::from_secs(10),
+            scratch_cap_bytes: u64::MAX,
+        },
+    )
+    .expect_err("a script with an unstartable launcher/cwd must fail to start");
+    let script_message = match &script_error {
+        OrbitError::Execution(message) => message.as_str(),
+        other => panic!("expected Execution error for failed script launch, got {other:?}"),
+    };
+    assert!(
+        script_message.contains("failed to start the script sandbox"),
+        "failed script launch must report a script-sandbox launch failure: {script_message}"
+    );
+    assert!(
+        !script_message.contains("build sandbox"),
+        "failed script launch must not mention a build sandbox: {script_message}"
+    );
+    assert!(
+        script_message.contains("No such file or directory")
+            || script_message.contains("os error 2"),
+        "failed script launch must preserve OS cause: {script_message}"
+    );
+    assert!(
+        !script_message.contains(secret),
+        "failed script launch must not echo script secrets: {script_message}"
+    );
+}
