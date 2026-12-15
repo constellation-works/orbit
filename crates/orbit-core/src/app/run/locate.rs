@@ -1,7 +1,7 @@
 //! Resolve a run against one pinned set of host workspaces before reading or changing it.
 
 use orbit_common::governance::authorization::{DASHBOARD_AUTO_DRAIN_COMPLETE, DASHBOARD_JOB_RUN};
-use orbit_types::workflow::JobRunTrigger;
+use orbit_types::workflow::{JobRunTrigger, RunCompletion, run_completion};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -207,9 +207,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, LookupError>> {
                 let completion = source
                     .input
                     .as_ref()
-                    .and_then(|input| input.get("completion"))
-                    .and_then(Value::as_str)
-                    == Some("done");
+                    .is_some_and(|input| run_completion(input) == Some(RunCompletion::Done));
                 Ok(super::exec(
                     core,
                     Command::new(
