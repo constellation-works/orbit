@@ -997,3 +997,31 @@ fn long_home_refuses_private_forwarding_with_actionable_error() {
         },
     );
 }
+
+/// The page measures a token's age on the serving host's clock, read from the
+/// `Date` header of `/healthz`, so a browser whose own clock is off still
+/// offers the actions the host admits.
+#[test]
+fn healthz_dates_its_reply_from_the_serving_hosts_clock() {
+    isolated(
+        "press_binding::healthz_dates_its_reply_from_the_serving_hosts_clock",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(true);
+            let response = server.get("/healthz");
+            assert!(response.status().is_success());
+            let date = response
+                .headers()
+                .get("date")
+                .and_then(|value| value.to_str().ok())
+                .expect("a Date header")
+                .to_string();
+            let served = chrono::DateTime::parse_from_rfc2822(&date).expect("an HTTP date");
+            let skew = (chrono::Utc::now() - served.with_timezone(&chrono::Utc)).num_seconds();
+            assert!(
+                skew.abs() <= 5,
+                "the Date header must carry this host's clock: {date}"
+            );
+        },
+    );
+}

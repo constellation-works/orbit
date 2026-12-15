@@ -119,7 +119,8 @@ The server picks the origin the URL opens:
 For another host the page mints through the forward (`/api/on/<host>/session/ticket`), so the
 URL is that host's, signed with that host's key. The ticket is shown once with its expiry and
 works once; "New ticket" mints another. A browser that is not enrolled sees why it cannot add
-one, and the remedy. The page reads the token's issue time, so a token past its eight hours or from
+one, and the remedy. The page reads the token's issue time against the serving host's clock (the `Date` header of
+`/healthz`), not the browser's, so a token past its eight hours or from
 before the upgrade counts as not enrolled on a revisit, and a refused write drops only the token it
 sent, never a newer enrolment.
 
