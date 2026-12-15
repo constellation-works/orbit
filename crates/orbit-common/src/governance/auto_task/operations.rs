@@ -60,7 +60,7 @@ const TOGGLE_STATE_VALUES: &[EnumValue] = &[
 const DELIVERIES_LANDED_HELP: &str = concat!(
     "Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage\n\n",
     "Optional: owner_machine (defaults to this workspace's registered owner machine), ",
-    "max_items, retries"
+    "max_items, retries, security_policy (boundaries and low_risk_paths globs for scoped_security_review_v1)"
 );
 
 /// `--granted-tools`: repeatable or comma-separated, as `orbit task` spells it.
@@ -114,7 +114,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
         required(mcp_only(
             "schedule",
             ParamType::Object,
-            "One of {cron}, {every_minutes}, {deliveries_landed: {branch, threshold, max_wait_minutes, coverage, owner_machine?, max_items?, retries?}}, or {condition}; optional `when` guards cron, every_minutes and deliveries_landed, and a condition takes no guard; `guard_miss` (`wait`|`skip`) requires `when` and applies to cron and every_minutes only.",
+            "One of {cron}, {every_minutes}, {deliveries_landed: {branch, threshold, max_wait_minutes, coverage, owner_machine?, max_items?, retries?, security_policy?}}, or {condition}; optional `when` guards cron, every_minutes and deliveries_landed, and a condition takes no guard; `guard_miss` (`wait`|`skip`) requires `when` and applies to cron and every_minutes only.",
         )),
         cli_only(
             "cron",
@@ -658,7 +658,7 @@ const RECOVER: AutoTaskOperation = AutoTaskOperation {
             ParamType::Switch,
             "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact.",
             CliArgKind::flag("adopt-settings"),
-            "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact\n\nRefused when the repository, branch, owner or coverage class changed, or while an action is executing",
+            "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact\n\nRefused when the repository, branch, owner, coverage class or security policy changed, or while an action is executing",
         ),
         both(
             "reissue_action",
