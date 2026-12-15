@@ -4,8 +4,6 @@
 //! `in_doubt` retries.
 
 use chrono::Utc;
-use orbit_common::governance::operation::OperationVerb;
-use orbit_common::governance::task::TaskVerb;
 use orbit_common::protocol::tool_input::{TOOL_INPUT_CONSENSUS_KEY, optional_string_list_alias};
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_config::{ConfigRoots, load_effective_config};
@@ -16,16 +14,14 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{
     ConsensusCallBindings, ConsensusCallRequest, ConsensusCallState, ConsensusList,
-    ConsensusSettingBinding, RESIDENT_ACTION_EVENT, RESIDENT_TAG, ResidentActionConsensus,
-    ResidentActionPhase, ResidentActionRow, ResidentAuthority, ResidentCycleGrant,
-    resident_control_ended,
+    ConsensusSettingBinding, RESIDENT_TAG, ResidentActionConsensus, ResidentActionRow,
+    ResidentAuthority, ResidentCycleGrant, resident_control_ended,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 
 use super::guard::{
-    ResidentActionTicket, ResidentCall, ResidentCallAdmission, action_rows,
-    append_resident_action_row, input_digest, refuse_scalar_field_projection, refused, subject_of,
+    ResidentCall, ResidentCallAdmission, already_done_reply, input_digest, latest_action_rows,
+    ledger_resident_action, refused,
 };
 use super::resident_mandate_ended;
 use crate::app::task;
@@ -63,11 +59,8 @@ impl ConsensusHold<'_> {
         consensus: ResidentActionConsensus,
     ) -> Result<ResidentCallAdmission, OrbitError> {
         let rt = self.0;
-        let ResidentCall {
-            tool,
-            input,
-            consensus_input,
-        } = call;
+        let (tool, input, consensus_input) = (call.tool, call.input, call.consensus_input);
+        let resident_call = &call;
         let digest = input_digest(tool, input);
         let mut outcome: Option<ResidentCallAdmission> = None;
         rt.stored().stores().tasks().with_task_write_lock(task_id, &mut || {
@@ -109,47 +102,23 @@ impl ConsensusHold<'_> {
                                     request.id
                                 ))
                             })?;
-                        outcome = Some(ResidentCallAdmission::AlreadyDone(json!({
-                            "resident_action": "already_done",
-                            "key": done.key,
-                            "ref": done.reference,
-                            "subject": done.subject,
-                            "request_id": request.id,
-                        })));
+                        let mut reply = already_done_reply(&done);
+                        reply["request_id"] = json!(request.id);
+                        outcome = Some(ResidentCallAdmission::AlreadyDone(reply));
                         return Ok(());
                     }
                     ConsensusCallState::Approved => {
-                        refuse_scalar_field_projection(tool, input)?;
-                        let rows = action_rows(&history, &grant.cycle);
-                        if tool == TaskVerb::ResumeDelivery.tool_name()
-                            && rows.iter().any(|row| row.tool == tool)
-                        {
-                            return Err(refused(
-                                "resident_recovery_limit",
-                                "this cycle already attempted delivery recovery",
-                            ));
-                        }
-                        let next = rows.len() + 1;
                         let mut authorized = consensus.clone();
                         authorized.request_id = Some(request.id.clone());
-                        let row = ResidentActionRow {
-                            key: format!("resident:{task_id}:{}:{next}", grant.cycle),
-                            cycle: grant.cycle.clone(),
-                            tool: tool.to_string(),
-                            input_digest: digest.clone(),
-                            subject: subject_of(input),
-                            phase: ResidentActionPhase::Started,
-                            reference: None,
-                            consensus: Some(authorized),
-                        };
-                        append_resident_action_row(rt.stored(), task_id, &row)?;
-                        outcome = Some(ResidentCallAdmission::Ledgered(ResidentActionTicket::new(
-                            cross_workspace.then(|| Box::new(rt.clone())),
-                            task_id.to_string(),
-                            row,
-                            (tool == TaskVerb::Update.tool_name())
-                                .then(|| Box::new(grant.clone())),
-                        )));
+                        outcome = Some(ResidentCallAdmission::Ledgered(ledger_resident_action(
+                            rt,
+                            task_id,
+                            grant,
+                            resident_call,
+                            &history,
+                            cross_workspace,
+                            Some(authorized),
+                        )?));
                         return Ok(());
                     }
                     ConsensusCallState::Open | ConsensusCallState::ToOperator => {
@@ -678,15 +647,7 @@ fn latest_action_for_request(
     history: &[TaskHistoryEntry],
     request_id: &str,
 ) -> Option<ResidentActionRow> {
-    let mut by_key: BTreeMap<String, ResidentActionRow> = BTreeMap::new();
-    for row in history
-        .iter()
-        .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
-        .filter_map(|entry| serde_json::from_str::<ResidentActionRow>(entry.note.as_deref()?).ok())
-    {
-        by_key.insert(row.key.clone(), row);
-    }
-    by_key.into_values().find(|row| {
+    latest_action_rows(history).into_iter().find(|row| {
         row.consensus
             .as_ref()
             .and_then(|consensus| consensus.request_id.as_deref())

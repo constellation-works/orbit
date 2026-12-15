@@ -11,6 +11,7 @@ use orbit_types::workflow::{
     ResidentCycleGrant,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 use super::RESIDENT_CHECKPOINT_TOOL;
 use super::grant::{refused, subject_of};
@@ -45,7 +46,7 @@ pub(crate) struct ResidentActionTicket {
 }
 
 impl ResidentActionTicket {
-    pub(in crate::app::resident) fn new(
+    fn new(
         ledger_runtime: Option<Box<Run>>,
         task_id: String,
         row: ResidentActionRow,
@@ -106,7 +107,7 @@ pub(super) fn open_resident_action(
     cross_workspace: bool,
     consensus: Option<ResidentActionConsensus>,
 ) -> Result<ResidentCallAdmission, OrbitError> {
-    let ResidentCall { tool, input, .. } = call;
+    let (tool, input) = (call.tool, call.input);
     let digest = input_digest(tool, input);
     if let Some(dead) = grant.recovery_of.as_deref() {
         let legacy_digest = legacy_input_digest(tool, input);
@@ -121,12 +122,7 @@ pub(super) fn open_resident_action(
                     ResidentActionPhase::Ok | ResidentActionPhase::AlreadyDone
                 )
         }) {
-            return Ok(ResidentCallAdmission::AlreadyDone(json!({
-                "resident_action": "already_done",
-                "key": done.key,
-                "ref": done.reference,
-                "subject": done.subject,
-            })));
+            return Ok(ResidentCallAdmission::AlreadyDone(already_done_reply(done)));
         }
         if let Some(doubt) = prior
             .iter()
@@ -167,44 +163,83 @@ pub(super) fn open_resident_action(
     if tool == RESIDENT_CHECKPOINT_TOOL {
         return Ok(ResidentCallAdmission::Proceed);
     }
+    // Number under the assignment lock so concurrent calls get distinct keys.
+    let mut ticket = None;
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(task_id, &mut || {
+            let history = task::get_task_history(rt.stored(), task_id)?;
+            ticket = Some(ledger_resident_action(
+                rt,
+                task_id,
+                grant,
+                &call,
+                &history,
+                cross_workspace,
+                consensus.clone(),
+            )?);
+            Ok(())
+        })?;
+    ticket.map(ResidentCallAdmission::Ledgered).ok_or_else(|| {
+        OrbitError::Execution(format!(
+            "resident call `{tool}` on {task_id} did not open a ledger row"
+        ))
+    })
+}
+
+/// The reply that answers a call from a row its dead cycle already finished.
+pub(in crate::app::resident) fn already_done_reply(done: &ResidentActionRow) -> Value {
+    json!({
+        "resident_action": "already_done",
+        "key": done.key,
+        "ref": done.reference,
+        "subject": done.subject,
+    })
+}
+
+/// Number, record and ticket one admitted call. The caller holds the mandate
+/// task's write lock and passes the history it read under it, so concurrent
+/// calls get distinct keys.
+pub(in crate::app::resident) fn ledger_resident_action(
+    rt: &Run,
+    task_id: &str,
+    grant: &ResidentCycleGrant,
+    call: &ResidentCall<'_>,
+    history: &[TaskHistoryEntry],
+    cross_workspace: bool,
+    consensus: Option<ResidentActionConsensus>,
+) -> Result<ResidentActionTicket, OrbitError> {
+    let (tool, input) = (call.tool, call.input);
     refuse_scalar_field_projection(tool, input)?;
-    let mut row = ResidentActionRow {
-        key: String::new(),
+    let rows = action_rows(history, &grant.cycle);
+    if tool == TaskVerb::ResumeDelivery.tool_name() && rows.iter().any(|row| row.tool == tool) {
+        return Err(refused(
+            "resident_recovery_limit",
+            "this cycle already attempted delivery recovery",
+        ));
+    }
+    let next = rows.len() + 1;
+    let row = ResidentActionRow {
+        key: format!("resident:{task_id}:{}:{next}", grant.cycle),
         cycle: grant.cycle.clone(),
         tool: tool.to_string(),
-        input_digest: digest,
+        input_digest: input_digest(tool, input),
         subject: subject_of(input),
         phase: ResidentActionPhase::Started,
         reference: None,
         consensus,
     };
-    // Number under the assignment lock so concurrent calls get distinct keys.
-    rt.stored()
-        .stores()
-        .tasks()
-        .with_task_write_lock(task_id, &mut || {
-            let rows = action_rows(&task::get_task_history(rt.stored(), task_id)?, &grant.cycle);
-            if tool == TaskVerb::ResumeDelivery.tool_name()
-                && rows.iter().any(|row| row.tool == tool)
-            {
-                return Err(refused(
-                    "resident_recovery_limit",
-                    "this cycle already attempted delivery recovery",
-                ));
-            }
-            let next = rows.len() + 1;
-            row.key = format!("resident:{task_id}:{}:{next}", grant.cycle);
-            append_resident_action_row(rt.stored(), task_id, &row)
-        })?;
-    Ok(ResidentCallAdmission::Ledgered(ResidentActionTicket {
-        ledger_runtime: cross_workspace.then(|| Box::new(rt.clone())),
-        task_id: task_id.to_string(),
+    append_resident_action_row(rt.stored(), task_id, &row)?;
+    Ok(ResidentActionTicket::new(
+        cross_workspace.then(|| Box::new(rt.clone())),
+        task_id.to_string(),
         row,
-        update_grant: (tool == TaskVerb::Update.tool_name()).then(|| Box::new(grant.clone())),
-    }))
+        (tool == TaskVerb::Update.tool_name()).then(|| Box::new(grant.clone())),
+    ))
 }
 
-pub(in crate::app::resident) fn append_resident_action_row(
+fn append_resident_action_row(
     rt: &Stored,
     task_id: &str,
     row: &ResidentActionRow,
@@ -326,16 +361,29 @@ fn record_failed_resident_action_key(key: &str) {
 
 /// Every action row recorded under `cycle`, latest state per key, in key order.
 pub(crate) fn action_rows(history: &[TaskHistoryEntry], cycle: &str) -> Vec<ResidentActionRow> {
+    let mut rows = latest_action_rows(history);
+    rows.retain(|row| row.cycle == cycle);
+    rows
+}
+
+/// Every action row in `history`, the latest row per key winning, in the order
+/// each key first appeared.
+pub(in crate::app::resident) fn latest_action_rows(
+    history: &[TaskHistoryEntry],
+) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
+    let mut slots: HashMap<String, usize> = HashMap::new();
     for row in history
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
         .filter_map(|entry| serde_json::from_str::<ResidentActionRow>(entry.note.as_deref()?).ok())
-        .filter(|row| row.cycle == cycle)
     {
-        match rows.iter_mut().find(|existing| existing.key == row.key) {
-            Some(existing) => *existing = row,
-            None => rows.push(row),
+        match slots.get(&row.key) {
+            Some(&slot) => rows[slot] = row,
+            None => {
+                slots.insert(row.key.clone(), rows.len());
+                rows.push(row);
+            }
         }
     }
     rows
@@ -367,10 +415,7 @@ fn is_legacy_digest(digest: &str) -> bool {
 /// has no object to carry the `resident_action_key` a cycle cites. Refuse it
 /// before the ledger opens, so the write never runs unrecorded. A `fields`
 /// list, or a `field` naming several fields, answers an object and keeps it.
-pub(in crate::app::resident) fn refuse_scalar_field_projection(
-    tool: &str,
-    input: &Value,
-) -> Result<(), OrbitError> {
+fn refuse_scalar_field_projection(tool: &str, input: &Value) -> Result<(), OrbitError> {
     if input.get("fields").is_some() {
         return Ok(());
     }
