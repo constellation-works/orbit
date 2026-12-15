@@ -6,7 +6,6 @@ use orbit_types::task::{
     DecisionAction, DecisionAnswer, DecisionBinding, DecisionGate, DecisionOption, DecisionRequest,
     Task, TaskComment, TaskHistoryEntry, TaskStatus, decision_option_answers,
 };
-use orbit_types::workflow::DrainHoldFinding;
 use serde_json::{Value, json};
 
 use super::candidacy::pilot_warning_candidacy_of;
@@ -68,15 +67,15 @@ pub fn pilot_warning_candidates_json(rt: &Stored) -> Result<Value, OrbitError> {
 }
 
 /// Record the lane's decision on `request.task_id`'s held assessment,
-/// under the task write lock: one comment, one decision request and one
-/// `PILOT_WARNING_TRIAGED_EVENT` marker, nothing else. Refused unless
+/// under the task write lock: one comment, at most one decision request and
+/// one `PILOT_WARNING_TRIAGED_EVENT` marker, nothing else. Refused unless
 /// the held assessment awaits triage: no marker names it and no operator
 /// has decided it.
 pub fn record_pilot_warning_triage(
     rt: &Stored,
     request: &PilotWarningTriageRequest,
 ) -> Result<Value, OrbitError> {
-    let (disposition, outcome, body, summary, answers, recommended, human_action) =
+    let (disposition, outcome, summary, answers, recommended, human_action) =
         match &request.decision {
             PilotWarningDecision::Propose {
                 summary,
@@ -86,22 +85,9 @@ pub fn record_pilot_warning_triage(
                 let summary = triage_text(summary, "summary")?;
                 let answers = decision_option_answers(options, *recommended)
                     .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-                let listing = answers
-                    .iter()
-                    .map(|answer| {
-                        format!(
-                            "\n\nOption {}: {}\nConsequence: {}",
-                            answer.id, answer.label, answer.consequence
-                        )
-                    })
-                    .collect::<String>();
                 (
                     "decision",
                     "proposed",
-                    format!(
-                        "\nsummary: {summary}{listing}\n\nRecommended: option {recommended}\n\
-                         Nothing else on this task was changed."
-                    ),
                     summary,
                     answers,
                     Some(recommended.to_string()),
@@ -120,10 +106,6 @@ pub fn record_pilot_warning_triage(
                 (
                     "human_only",
                     "reported",
-                    format!(
-                        "\nsummary: {summary}\nhuman_action: {human_action}\nNothing else on \
-                         this task was changed."
-                    ),
                     summary,
                     vec![DecisionAnswer {
                         risk_tier: Default::default(),
@@ -164,32 +146,35 @@ pub fn record_pilot_warning_triage(
         } else {
             outcome
         };
-        let triage_note = if plugin_request_open {
-            "\nNo proposed_approval was raised because a plugin decision request is already open on this task."
-        } else if disposition == "decision" {
-            "\nAnswer the decision request to apply an option in one step."
+        let decision = if plugin_request_open {
+            None
         } else {
-            ""
+            let mut decision = DecisionRequest::new(
+                task.id.clone(),
+                DecisionGate::ProposedApproval,
+                answers.clone(),
+                DecisionBinding::for_task(&task, None),
+                "pilot_warning_triage".to_string(),
+                Utc::now(),
+            )
+            .with_summary(summary.clone(), recommended.clone())
+            .with_category(&rt.base().workspace_id()?);
+            if let Some(action) = &human_action {
+                decision = decision.with_human_action(action.clone());
+            }
+            Some(decision)
         };
-        let comment = format!(
-            "pilot_warning_triage disposition={disposition} outcome={outcome} assessment={} \
-             by={}\nholding findings:\n{}{body}",
-            held.operation_id,
-            request.requested_by,
-            quoted_findings(&held.findings)
-        ) + triage_note;
-        let mut decision = DecisionRequest::new(
-            task.id.clone(),
-            DecisionGate::ProposedApproval,
-            answers.clone(),
-            DecisionBinding::for_task(&task, None),
-            "pilot_warning_triage".to_string(),
-            Utc::now(),
-        )
-        .with_summary(summary.clone(), recommended.clone())
-        .with_category(&rt.base().workspace_id()?);
-        if let Some(action) = &human_action {
-            decision = decision.with_human_action(action.clone());
+        let mut comment = format!(
+            "pilot_warning_triage disposition={disposition} outcome={outcome} by={}\n\
+             summary: {summary}",
+            request.requested_by
+        );
+        if let Some(decision) = &decision {
+            comment.push_str(&format!("\ndecision: {}", decision.id));
+        } else {
+            comment.push_str(
+                "\nNo pilot decision request was opened because a plugin decision is already open on this task.",
+            );
         }
         write_pilot_warning_triage(
             rt,
@@ -198,7 +183,7 @@ pub fn record_pilot_warning_triage(
             disposition,
             outcome,
             &comment,
-            (!plugin_request_open).then_some(decision),
+            decision,
         )?;
         answer = Some(json!({
             "task_id": id,
@@ -269,21 +254,4 @@ fn triage_text(value: &str, field: &str) -> Result<String, OrbitError> {
     } else {
         Ok(value)
     }
-}
-
-/// `text` as a Markdown quote, line by line.
-fn quote(text: &str) -> String {
-    text.lines()
-        .map(|line| format!("> {line}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Each holding finding as a quote naming its kind.
-fn quoted_findings(findings: &[DrainHoldFinding]) -> String {
-    findings
-        .iter()
-        .map(|finding| quote(&format!("[{}] {}", finding.kind, finding.text)))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
