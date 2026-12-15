@@ -144,7 +144,7 @@ still waits on. The raiser learns at once that the ask cannot run as written.
 ### 3.3 What binds the approval
 
 Each act stores a digest, `sha256:v2:` over its canonical form, computed as a held call's is
-today (`crates/orbit-core/src/app/resident/guard.rs`). It also stores bindings: for each task
+today (`crates/orbit-core/src/app/resident/guard/action.rs`). It also stores bindings: for each task
 target, the revision and status at the raise (`DecisionBinding::TaskRevision`,
 `crates/orbit-types/src/task/decision/request/binding.rs`); for a setting, the old value, as
 `consensus_call` binds it.
