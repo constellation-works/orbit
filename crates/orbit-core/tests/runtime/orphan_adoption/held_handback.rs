@@ -321,6 +321,57 @@ fn a_check_runs_absent_hold_is_handed_back_once_the_head_reports_a_check() {
     assert!(fx.retries(&unrecorded.run).is_empty(), "{missing_pass}");
 }
 
+fn base_chase_exhausted_stop_is_never_handed_back() {
+    let fx = fixture();
+    let leaf = fx.delivered_leaf(10679, "done", Shelf::Review, LeafEnd::HeldBaseChaseStop);
+    let drain = fx.drain();
+    fx.step(&drain, 0, "adopt_orphans", JobRunState::Success, None);
+    for state in ["red", "pending", "green"] {
+        match state {
+            "red" => fx.blocked(
+                &leaf,
+                "published-head",
+                "orbit-bot",
+                false,
+                &["Test shard 13"],
+            ),
+            "pending" => fx.report_required_checks(
+                &leaf,
+                "published-head",
+                "orbit-bot",
+                &["Check"],
+                &["Test shard 13"],
+            ),
+            _ => fx.report_required_checks(
+                &leaf,
+                "published-head",
+                "orbit-bot",
+                &["Check", "Test shard 13"],
+                &[],
+            ),
+        }
+        let pass = fx.pass(&drain, "done", true);
+        assert_eq!(
+            repair_skip(&pass, &leaf.task).as_deref(),
+            Some("base_chase_exhausted"),
+            "{pass}"
+        );
+        assert!(started(&pass, &leaf.task).is_none(), "{pass}");
+        assert!(fx.retries(&leaf.run).is_empty(), "{pass}");
+        match orbit_core::app::run::start_task_pr_auto_fix(
+            &fx.runtime,
+            &leaf.task,
+            true,
+            Some("dashboard"),
+        ) {
+            Err(orbit_core::app::run::TaskAutoFixError::Refused(refusal)) => {
+                assert_eq!(refusal.reason(), "base_chase_exhausted")
+            }
+            other => panic!("expected base-chase refusal, got {other:?}"),
+        }
+    }
+}
+
 fn auto_fix_stop_waits_for_green_on_published_head_then_resumes_completion() {
     let fx = fixture();
     // The step a real stop stores: the typed refusal `hold_auto_fix_stop`
@@ -572,6 +623,7 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
 
 crate::scenario_table!(
     held_handback_scenarios,
+    base_chase_exhausted_stop_is_never_handed_back,
     a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red,
     auto_fix_stop_waits_for_green_on_published_head_then_resumes_completion,
     held_delivery_leaves_are_handed_back_to_completion,
