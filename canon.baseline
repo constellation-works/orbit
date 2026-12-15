@@ -140,7 +140,6 @@ STD-12 §R13	2	crates/orbit-cmd/src/workspace_rebind.rs
 STD-12 §R13	5	crates/orbit-common/src/env_vars.rs
 STD-12 §R13	1	crates/orbit-common/src/error/classification.rs
 STD-12 §R13	1	crates/orbit-common/src/error/mod.rs
-STD-12 §R13	4	crates/orbit-common/src/error/orbit_error.rs
 STD-12 §R13	1	crates/orbit-common/src/fs/cwd.rs
 STD-12 §R13	1	crates/orbit-common/src/fs/directory_lock.rs
 STD-12 §R13	1	crates/orbit-common/src/fs/generation/identity.rs
