@@ -256,7 +256,7 @@ function addBrowserSection(hostName, enrol) {
   const help = `A ticket enrols one more browser to press on ${hostName}. Open the URL in it, or scan the code with a phone, within five minutes. It works once.`;
   const card = el('div', { class: 'card fleet-remote-card' });
   if (!enrol.enrolled) {
-    card.append(el('p', { class: 'muted', text: 'This browser is not enrolled, so it cannot write here or add another. Run orbit web open on the host that serves this dashboard.' }));
+    card.append(el('p', { class: 'muted', text: 'This browser is not enrolled, or its enrolment has expired (it lasts eight hours), so it cannot write here or add another. Run orbit web open on the host that serves this dashboard.' }));
     return fleetSection('Add a browser', card, { help });
   }
   const ticket = enrol.ticket;
