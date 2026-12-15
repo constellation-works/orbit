@@ -87,3 +87,5 @@ Browsers omit `Origin` on same-origin `GET`, so only a `Host` check stops a read
 **R29.** A check after installation cannot prevent earlier code execution (ORB-37209).
 
 **R30.** A fix alone leaves the next reviewer with the same blind spot (ORB-37206).
+
+One defect can recur across tools and entry points. Mapping each finding to an enforceable rule and a demonstrated regression check preserves the lesson even when review originally found the issue.
