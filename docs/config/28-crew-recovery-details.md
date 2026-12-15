@@ -160,8 +160,16 @@ It uses the existing first-party CLI login in `$GROK_HOME/auth.json`, else
   `start`, `end`).
 - The recognized weekly period yields an account-wide `weekly` reading, with its duration
   in minutes and its end as the reset.
-- Headless `usage` and `grok usage` contain invocation and session token and cost totals,
-  not quota windows.
+- After a free reset, Grok can omit both the percentage and product usage. Orbit
+  reads this as zero only for unified billing with matching billing dates and an
+  active seven-day period. A null percentage or conflicting data leaves the prior
+  reading intact.
+- When a sweep attempt is newer than the last weekly reading for that account,
+  the dashboard shows a refresh warning. The gate still follows the saved reading.
+  A successful reading clears the warning, even before the weekly reset.
+- If a gate looks stale, open Grok on the affected host and check `/usage` for
+  the same account. Opening the CLI can refresh an expired login. Allow the next
+  five-minute sweep to read the plan. Session token totals cannot confirm a reset.
 
 The read needs `curl` on the child's `PATH`. It adds no secret to the agent environment,
 follows no redirects, and has a three-second request timeout.
