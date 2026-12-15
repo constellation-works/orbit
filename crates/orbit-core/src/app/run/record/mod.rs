@@ -63,7 +63,7 @@ mod types;
 mod window_extension;
 mod worker_exit;
 mod worker_limit;
-mod worker_scope;
+pub(super) mod worker_scope;
 
 pub(in crate::app::run) use action::cancel_job_run_for_task_close;
 #[cfg(unix)]

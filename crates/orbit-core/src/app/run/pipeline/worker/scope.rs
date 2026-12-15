@@ -418,17 +418,7 @@ fn warn_uncontained(reason: &str, warned: &Once) {
 /// A unit name unique to this launch. The nonce keeps a duplicate delivery of
 /// the same run from colliding with the incumbent's scope.
 pub(crate) fn scope_unit_name(run_id: &str) -> String {
-    let run = run_id
-        .chars()
-        .take(128)
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
+    let run = crate::app::run::record::worker_scope::scope_run_component(run_id);
     let nonce = getrandom::u32().unwrap_or_else(|_| std::process::id());
     format!("{SCOPE_UNIT_PREFIX}{run}-{nonce:08x}{SCOPE_UNIT_SUFFIX}")
 }

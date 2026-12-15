@@ -194,7 +194,7 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
         assert!(pair.admission(&leaf).settlement.is_none());
         mark_old(&pair, &leaf, pid, false);
         if scope {
-            let unit = format!("orbit-worker-{leaf}-fixture.scope");
+            let unit = format!("orbit-worker-{leaf}-abcdef12.scope");
             orbit_core::app::audit::record_audit_event(
                 pair.follower.stored(),
                 &orbit_store::contract::AuditEventInsertParams {
@@ -254,7 +254,9 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
         );
         if scope {
             assert!(
-                reason.contains(&format!("worker scope 'orbit-worker-{leaf}-fixture.scope'")),
+                reason.contains(&format!(
+                    "worker scope 'orbit-worker-{leaf}-abcdef12.scope'"
+                )),
                 "{reason}"
             );
         } else {

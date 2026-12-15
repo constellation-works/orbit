@@ -813,3 +813,89 @@ fn reconciliation_recovers_a_reaped_status_when_the_exit_audit_is_missing() {
         Some("worker_terminated")
     );
 }
+
+/// The supervisor must wait until the child enters its own scope before
+/// persisting scope evidence, even when its parent is another worker.
+#[cfg(target_os = "linux")]
+#[test]
+fn worker_claim_records_only_its_own_scope_after_scope_changes() {
+    if !isolated(
+        "worker_exit_diagnostic::worker_claim_records_only_its_own_scope_after_scope_changes",
+    ) {
+        return;
+    }
+    use orbit_core::test_support::install_worker_scope_hook;
+    use orbit_store::contract::AuditEventFilter;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let fixture = Fixture::new();
+    let (entered, started) = mpsc::sync_channel(1);
+    let (resume, proceed) = mpsc::sync_channel(1);
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    install_worker_scope_hook(move |run_id| {
+        let call = calls.fetch_add(1, Ordering::SeqCst);
+        if call == 0 {
+            entered.send(()).unwrap();
+            proceed.recv_timeout(DEADLINE).unwrap();
+        }
+        let unit = match call {
+            0 => "orbit-worker-sibling-abcdef12.scope".to_string(),
+            1 => format!("orbit-script-{run_id}-abcdef12.scope"),
+            2 => "other.service".to_string(),
+            _ => format!("orbit-worker-{run_id}-abcdef12.scope"),
+        };
+        format!("0::/user.slice/{unit}\n")
+    });
+    install_substitute_pipeline_worker([
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        format!(
+            "echo $$ > '{}'; exec sleep 60",
+            fixture
+                .pid_file(orbit_core::test_support::RUN_ID_PLACEHOLDER)
+                .display()
+        ),
+    ]);
+    let run_id = orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), None)
+        .unwrap()
+        .run_id;
+    let pid = wait_for("worker pid", || {
+        std::fs::read_to_string(fixture.pid_file(&run_id))
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+    });
+    fixture
+        .jobs
+        .mark_job_run_running(&run_id, Utc::now(), pid)
+        .unwrap();
+    started.recv_timeout(DEADLINE).unwrap();
+    resume.send(()).unwrap();
+    let unit = format!("orbit-worker-{run_id}-abcdef12.scope");
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    wait_for("own worker scope audit", || {
+        let rows = store
+            .read()
+            .unwrap()
+            .audit_event()
+            .list(&AuditEventFilter {
+                tool_name: Some("pipeline.worker.claimed".into()),
+                job_run_id: Some(run_id.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        rows.iter()
+            .any(|row| {
+                row.arguments_json
+                    .as_deref()
+                    .is_some_and(|args| args.contains(&unit))
+            })
+            .then_some(())
+    });
+    assert!(count.load(Ordering::SeqCst) >= 4);
+    kill(pid);
+    let workspace = &fixture.runtime.base().paths().repo_root;
+    wait_for("worker observer", || {
+        pipeline_worker_observer_completed(workspace, &run_id, pid).then_some(())
+    });
+}
