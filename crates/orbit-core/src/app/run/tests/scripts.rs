@@ -276,3 +276,107 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
             .is_empty()
     );
 }
+
+// Unit admission (test_strategy criteria 3 and 4, a safety invariant): a
+// council-approved line's mask holds the `.orbit/` of every checkout the host
+// registers and of every directory enclosing its cwd, and a ceiling write
+// root inside any of them runs nothing. A crate-root replay would need a real
+// sandboxed run, which the nested kernel sandbox refuses in agent lanes.
+#[test]
+#[cfg(unix)]
+fn a_council_line_masks_and_refuses_every_registered_workspaces_state() {
+    use crate::app::run::script_step::{ceiling_write_roots_or_message, council_masked_trees};
+    use orbit_config::CouncilCeiling;
+    use orbit_types::workspace::{
+        Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus,
+    };
+
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &a_council_line_masks_and_refuses_every_registered_workspaces_state,
+    )) {
+        return;
+    }
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let repo = root_path.join("repo");
+    let other = root_path.join("other");
+    let global = root_path.join("home/.orbit");
+    for dir in [
+        repo.join(".orbit"),
+        other.join(".orbit"),
+        other.join("src"),
+        global.clone(),
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let runtime = crate::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
+    let base = runtime.base();
+
+    let registry_path = orbit_registry::workspace_registry::registry_path_for(&base.global_root());
+    let mut registry = WorkspaceRegistry::default();
+    let now = chrono::Utc::now();
+    registry.workspaces.push(Workspace {
+        id: "ws_other".to_string(),
+        name: "other".to_string(),
+        retired_names: Vec::new(),
+        owner_machine_id: None,
+        git_remote: None,
+        ship_mode: None,
+        base_branch: "main".to_string(),
+        status: WorkspaceStatus::Active,
+        created_at: now,
+        updated_at: now,
+    });
+    registry.checkouts.push(WorkspaceCheckout::owner(
+        "ws_other".to_string(),
+        other.clone(),
+        other.join(".orbit"),
+    ));
+    orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path).unwrap();
+
+    // Held in `repo`, a line at the other checkout's `src/`, and one at `repo`.
+    let other_state = other.join(".orbit");
+    for cwd in [other.join("src"), repo.clone()] {
+        let masked = council_masked_trees(base, &cwd);
+        assert!(
+            masked.contains(&other_state),
+            "another registered workspace's state is unmasked at {}: {masked:?}",
+            cwd.display()
+        );
+        assert!(
+            masked.contains(&repo.join(".orbit")),
+            "the holding workspace's state is unmasked at {}: {masked:?}",
+            cwd.display()
+        );
+    }
+    let masked = council_masked_trees(base, &other.join("src"));
+
+    // A write root inside any registered workspace's state is refused; the
+    // checkout around it is not.
+    let ceiling = |roots: Vec<PathBuf>| CouncilCeiling {
+        write_roots: roots,
+        ..CouncilCeiling::default()
+    };
+    for inside in [other_state.clone(), repo.join(".orbit")] {
+        let refused = ceiling_write_roots_or_message(
+            base.env(),
+            &ceiling(vec![inside.clone()]),
+            &masked,
+            base.env().home(),
+        )
+        .unwrap_err();
+        assert!(
+            refused.contains("inside Orbit's own state"),
+            "{} was not refused: {refused:?}",
+            inside.display()
+        );
+    }
+    let roots = ceiling_write_roots_or_message(
+        base.env(),
+        &ceiling(vec![other.clone()]),
+        &masked,
+        base.env().home(),
+    )
+    .unwrap();
+    assert_eq!(roots, [other]);
+}

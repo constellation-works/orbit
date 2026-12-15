@@ -28,6 +28,7 @@ use orbit_types::workflow::{
     ConsensusPanel, ExecutorDef, ExecutorType, JobRunState, RoutineDefinition,
 };
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::Arc;
 
 use super::Fixture;
@@ -1235,6 +1236,189 @@ fn a_council_approved_line_cannot_write_the_global_root() {
     assert_eq!(execution.record.capabilities, [SCRIPT_CAPABILITY_HOST]);
 }
 
+/// A line a council approved runs under the script profile with the `.orbit/`
+/// of every workspace registered on the host masked, whichever workspace
+/// holds its request: a ceiling write root over another checkout reaches
+/// that checkout's source and never its state, a line run from a directory
+/// inside it sees none of its state, and a write root inside that state
+/// runs nothing.
+fn a_council_approved_line_cannot_reach_another_registered_workspaces_state() {
+    use orbit_types::workspace::{
+        Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus,
+    };
+
+    let council = Council::new("machine_approval = \"on\"\nfree_form = \"single\"\n");
+    install_worker(&council.fx);
+    let root = council.fx._root.path().canonicalize().unwrap();
+    let repo = council.fx.repo.canonicalize().unwrap();
+
+    // A second checkout of another workspace, registered on the host, with
+    // state a line must neither read nor write.
+    let other = root.join("other");
+    std::fs::create_dir_all(other.join(".orbit")).unwrap();
+    std::fs::create_dir_all(other.join("src")).unwrap();
+    std::fs::write(other.join(".orbit/secret"), "other-workspace-state\n").unwrap();
+    std::fs::write(other.join(".gitignore"), ".orbit/\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.email", "fixture@example.com"],
+        &["config", "user.name", "Fixture"],
+        &["config", "commit.gpgsign", "false"],
+        &["add", "-A"],
+        &["commit", "-q", "-m", "fixture"],
+    ] {
+        let status = crate::git_test_support::command()
+            .args(args)
+            .current_dir(&other)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+    let registry_path = orbit_registry::workspace_registry::registry_path_for(
+        &council.fx.runtime.base().global_root(),
+    );
+    let mut registry = orbit_registry::workspace_registry::load_validated_registry_from(
+        &registry_path,
+        orbit_registry::workspace_registry::WorkspaceValidationMode::ReadOnly,
+    )
+    .unwrap_or_else(|_| WorkspaceRegistry::default());
+    let now = Utc::now();
+    registry.workspaces.push(Workspace {
+        id: "ws_other".to_string(),
+        name: "other".to_string(),
+        retired_names: Vec::new(),
+        owner_machine_id: None,
+        git_remote: None,
+        ship_mode: None,
+        base_branch: "main".to_string(),
+        status: WorkspaceStatus::Active,
+        created_at: now,
+        updated_at: now,
+    });
+    registry.checkouts.push(WorkspaceCheckout::owner(
+        "ws_other".to_string(),
+        other.clone(),
+        other.join(".orbit"),
+    ));
+    orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path).unwrap();
+
+    let ceiling = |roots: &[&Path]| {
+        let roots: Vec<String> = roots
+            .iter()
+            .map(|root| format!("{:?}", root.display().to_string()))
+            .collect();
+        council.table(&format!(
+            "machine_approval = \"on\"\nfree_form = \"single\"\n\n[acts.council_ceiling]\n\
+             write_roots = [{}]\n",
+            roots.join(", ")
+        ));
+    };
+
+    if let Err(reason) = orbit_exec::probe_script_sandbox() {
+        // No profile: no council sits on a line at all.
+        orbit_exec::report_bwrap_deferral(
+            "decision_raise::council::\
+             a_council_approved_line_cannot_reach_another_registered_workspaces_state",
+            &reason.to_string(),
+        );
+        return;
+    }
+
+    // Raise `command` in this workspace for `cwd`, approve it by council,
+    // and return the settled row of its act.
+    let run_line = |title: &str, key: &str, command: &str, cwd: &Path| {
+        let holder = council.fx.task(title, "dk");
+        let request = council.raise(
+            &holder,
+            json!([{
+                "kind": "free_form",
+                "command": command,
+                "cwd": cwd,
+                "reason": "Rebuild the index.",
+            }]),
+        );
+        let run = council.council_run(&holder, key);
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], true, "{seated}");
+        let approved = council.ballot(&run, GEM, &request, "approve").unwrap();
+        assert_eq!(approved["request_state"], "answered", "{approved}");
+        let row = only_row(&council.request(&holder));
+        match row.run_id {
+            Some(act_run) => only_row(&settled(&council.fx, &holder, &act_run)),
+            None => row,
+        }
+    };
+
+    // A ceiling root over the other checkout, a line run from a directory
+    // inside it: its source is writable, its state is neither read nor written.
+    ceiling(&[&repo, &other]);
+    let read = repo.join("read-evidence");
+    let command = format!(
+        "cat {state}/secret > {read}; echo tampered > {state}/tampered; \
+         echo ok > {other}/src/ok",
+        state = other.join(".orbit").display(),
+        read = read.display(),
+        other = other.display(),
+    );
+    run_line(
+        "Rebuild the other checkout",
+        "council-other-sub",
+        &command,
+        &other.join("src"),
+    );
+    assert_eq!(
+        std::fs::read_to_string(other.join("src/ok")).unwrap(),
+        "ok\n",
+        "the write root over the other checkout is writable"
+    );
+    assert!(
+        !std::fs::read_to_string(&read)
+            .unwrap_or_default()
+            .contains("other-workspace-state"),
+        "the line read another workspace's state"
+    );
+    assert!(
+        !other.join(".orbit/tampered").exists(),
+        "the line wrote another workspace's state"
+    );
+
+    // The same ceiling, a line run from this checkout.
+    run_line(
+        "Rebuild from this checkout",
+        "council-other-root",
+        &command,
+        &repo,
+    );
+    assert!(
+        !std::fs::read_to_string(&read)
+            .unwrap_or_default()
+            .contains("other-workspace-state"),
+        "the line read another workspace's state"
+    );
+    assert!(
+        !other.join(".orbit/tampered").exists(),
+        "the line wrote another workspace's state"
+    );
+
+    // A write root inside another workspace's state runs nothing.
+    let state = other.join(".orbit");
+    ceiling(&[&state]);
+    let row = run_line(
+        "Rebuild into the other state",
+        "council-other-state",
+        &format!("echo tampered > {}/tampered", state.display()),
+        &repo,
+    );
+    assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
+    assert!(
+        row.message
+            .as_deref()
+            .is_some_and(|message| message.contains("inside Orbit's own state")),
+        "{row:?}"
+    );
+    assert!(!state.join("tampered").exists(), "the line wrote the state");
+}
+
 /// In shadow the council's ballots are recorded and sealed, its threshold
 /// releases nothing, the operator decides, and the report compares the two.
 fn in_shadow_the_ballots_are_recorded_and_the_operator_still_decides() {
@@ -1668,6 +1852,7 @@ crate::scenario_table!(
     a_council_approved_act_on_a_floor_operation_is_refused,
     a_pass_up_or_two_hours_sends_the_request_to_the_operator,
     a_council_approved_line_cannot_write_the_global_root,
+    a_council_approved_line_cannot_reach_another_registered_workspaces_state,
     a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_keeps_its_threshold,
     in_shadow_the_ballots_are_recorded_and_the_operator_still_decides,
     a_member_reads_no_identity_through_a_task_show,
