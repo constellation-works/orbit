@@ -795,6 +795,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/architecture/check-dependency-direction.sh"
   run_guard "$repo_root/scripts/architecture/check-dependency-guard-fixture.py"
   run_guard "$repo_root/scripts/ci/check-self-test-registration.py"
+  run_guard "$repo_root/scripts/ci/ci-test-affected.py" --check-markdown-readers
   run_guard "$repo_root/scripts/architecture/check-architecture-ratchet.py"
   run_guard "$repo_root/scripts/rust-style/check-rust-module-order.py"
   run_guard "$repo_root/scripts/architecture/check-too-many-arguments.py"

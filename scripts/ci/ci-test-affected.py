@@ -173,6 +173,32 @@ FILE_READERS = (
     (Path("scripts/ux-rules/tests"), ()),
 )
 
+
+def undeclared_markdown_reads(repo, readers):
+    """Find literal Markdown paths in common Cargo test read and path operations."""
+    expression = re.compile(r'(?:include_str!|include_bytes!|\.join|(?:read_to_string|read|open))\s*\(\s*"([^"\n]+\.md)"')
+    issues = []
+    sources = [*(repo / "crates").glob("*/tests/**/*.rs"),
+               *(repo / "crates").glob("*/src/**/*.rs")]
+    for source in sources:
+        crate = source.relative_to(repo).parts[1]
+        for literal in expression.findall(source.read_text(encoding="utf-8")):
+            if "/" not in literal:
+                continue  # A fixture-local filename has no repository path.
+            for base in (source.parent, repo / "crates" / crate, repo):
+                target = (base / literal).resolve()
+                if not target.is_relative_to(repo) or not target.is_file():
+                    continue
+                path = target.relative_to(repo)
+                if path.parts[0] == "crates":
+                    break
+                if not any(path.is_relative_to(prefix) and crate in names
+                           for prefix, names in readers):
+                    issues.append((source.relative_to(repo), path, crate))
+                break
+    return issues
+
+
 # Security and recovery invariants every pull request runs, whatever it
 # changed: the sandbox and Bubblewrap boundary (orbit-exec, whose presence also
 # admits shard 1's Linux sandbox gate), authorization (orbit-policy,
@@ -1108,7 +1134,15 @@ def main():
     scope.add_argument("--test-build-packages", metavar="CRATES",
                        help="print the packages a CI test build of the comma-separated CRATES "
                             "compiles (or `workspace`) and the reason")
+    parser.add_argument("--check-markdown-readers", action="store_true",
+                        help="check literal Markdown readers against FILE_READERS without Cargo")
     arguments = parser.parse_args()
+    if arguments.check_markdown_readers:
+        issues = undeclared_markdown_reads(ROOT, FILE_READERS)
+        for source, path, crate in issues:
+            print(f"ci-test-affected: {source} reads {path}; declare crate {crate} in FILE_READERS",
+                  file=sys.stderr)
+        return int(bool(issues))
     cargo = shlex.split(os.environ.get("CARGO", "cargo"))
     metadata_command = [*cargo, "metadata", "--format-version", "1", "--no-deps",
                         "--manifest-path", str(ROOT / "Cargo.toml")]
