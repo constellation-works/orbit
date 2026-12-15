@@ -1692,3 +1692,433 @@ fn step_recovery_footprint_unavailable_bypasses_final_recovery_and_failure_hando
     assert_eq!(final_recovery_calls, 1);
     assert_eq!(deterministic_calls, ["setup", "work", "final_recovery"]);
 }
+
+#[test]
+fn pr_conflict_recovery_git_object_link_escape_holds_without_retry_or_final_recovery() {
+    use orbit_common::RecoverableVcsConflict;
+    use orbit_engine::activity_job::load_job_asset;
+    use orbit_engine::{
+        FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, execute_job_with_resume,
+        resolve_job_catalog_refs_for_execution,
+    };
+    use orbit_types::workflow::activity_job::{AgentLoopSpec, DeterministicSpec, Provider};
+    use orbit_types::workflow::{ActivityV2, PR_CONFLICT_RECOVERY_ACTIVITY};
+
+    fn conflict() -> RecoverableVcsConflict {
+        RecoverableVcsConflict {
+            operation: "git_rebase".to_string(),
+            original_base_sha: "orig".to_string(),
+            target_base_sha: "target".to_string(),
+            conflicting_paths: vec!["feature.txt".to_string()],
+            conflicting_files: Vec::new(),
+            diagnostic: "rebase stopped on an unmerged path".to_string(),
+        }
+    }
+
+    fn git_link_message() -> String {
+        "Git protection refuses symlink, special-file or hard-linked metadata entry \
+         <primary>/.git/objects/ab/cdef"
+            .to_string()
+    }
+
+    enum HoldMode {
+        GitLink,
+        RunStopped,
+    }
+
+    struct HoldHost {
+        mode: HoldMode,
+        workspace_path: std::path::PathBuf,
+        deterministic_calls: Mutex<Vec<String>>,
+        final_recovery_calls: Mutex<usize>,
+    }
+
+    impl_test_host! {
+        impl Dispatch for HoldHost {
+            fn acquire_deferred_footprint(
+                &self,
+                _run_id: &str,
+                activity_name: &str,
+            ) -> Result<(), DispatchError> {
+                if activity_name == PR_CONFLICT_RECOVERY_ACTIVITY {
+                    return match &self.mode {
+                        HoldMode::GitLink => {
+                            Err(DispatchError::GitObjectLinkEscape(git_link_message()))
+                        }
+                        HoldMode::RunStopped => Err(DispatchError::CliInvocationPermanent(
+                            "run stopped while `pr_conflict_recovery` waited".to_string(),
+                        )),
+                    };
+                }
+                Ok(())
+            }
+
+            fn run_deterministic(
+                &self,
+                action: &str,
+                _config: &Value,
+                _input: &Value,
+                _tool_context: orbit_tools::ToolContext,
+            ) -> Result<Value, DispatchError> {
+                self.deterministic_calls
+                    .lock()
+                    .unwrap()
+                    .push(action.to_string());
+                if action == "setup" {
+                    return Ok(json!({
+                        "workspace_path": self.workspace_path,
+                        "base_ref": "main",
+                    }));
+                }
+                Err(DispatchError::RecoverableVcsConflict(Box::new(conflict())))
+            }
+        }
+    }
+
+    default_host_parts!(HoldHost: HostEnvironment, RuntimeHostRunSettings, RunLifecycle);
+
+    impl_test_host! {
+        impl Recovery for HoldHost {
+            fn admit_final_recovery(
+                &self,
+                _run_id: &str,
+                _request: &FinalRecoveryAdmissionRequest,
+            ) -> Result<FinalRecoveryAdmission, OrbitError> {
+                *self.final_recovery_calls.lock().unwrap() += 1;
+                Ok(FinalRecoveryAdmission::Admitted)
+            }
+
+            fn final_recovery_log_tail(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
+                Ok(None)
+            }
+        }
+    }
+
+    default_host_parts!(HoldHost: ReviewGate);
+
+    let deterministic_activity = |action: &str| ActivityV2 {
+        description: String::new(),
+        input_schema_json: Value::Null,
+        output_schema_json: Value::Null,
+        fs_profile: None,
+        spec: ActivityV2Spec::Deterministic(DeterministicSpec {
+            action: action.to_string(),
+            config: json!({}),
+        }),
+    };
+
+    let build_hold_job = |workspace_path: &std::path::Path| {
+        let mut job = load_job_asset(
+            &json!({
+                "schemaVersion": 2,
+                "kind": "Job",
+                "metadata": { "name": "recovery_git_hold_fixture" },
+                "spec": {
+                    "state": "enabled",
+                    "kind": "workflow",
+                    "failure_activity": "pr_failure_handoff",
+                    "final_recovery_activity": "final_recovery",
+                    "steps": [
+                        {
+                            "id": "setup",
+                            "spec": { "type": "deterministic", "action": "setup", "config": {} },
+                        },
+                        {
+                            "id": "sync_base",
+                            "recovery_activity": PR_CONFLICT_RECOVERY_ACTIVITY,
+                            "spec": { "type": "deterministic", "action": "work", "config": {} },
+                            "default_input": {
+                                "task_id": "ORB-1",
+                                "workspace_path": workspace_path,
+                                "repo_root": workspace_path,
+                            },
+                        },
+                    ],
+                },
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .spec;
+
+        let mut catalog = V2ActivityCatalog::new();
+        catalog.insert(
+            PR_CONFLICT_RECOVERY_ACTIVITY.to_string(),
+            ActivityV2 {
+                description: String::new(),
+                input_schema_json: Value::Null,
+                output_schema_json: Value::Null,
+                fs_profile: None,
+                spec: ActivityV2Spec::AgentLoop(AgentLoopSpec::for_provider(
+                    "recover".to_string(),
+                    Provider::Codex,
+                    10,
+                )),
+            },
+        );
+        catalog.insert(
+            "pr_failure_handoff".to_string(),
+            deterministic_activity("pr_failure_handoff"),
+        );
+        catalog.insert(
+            "final_recovery".to_string(),
+            deterministic_activity("final_recovery"),
+        );
+        resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
+        job
+    };
+
+    let run_hold_with = |mode: HoldMode| {
+        let dir = tempfile::tempdir().unwrap();
+        let (audit, _, _) = build_writer_and_sinks(dir.path(), "run-git-hold");
+        let host = HoldHost {
+            mode,
+            workspace_path: dir.path().to_path_buf(),
+            deterministic_calls: Mutex::new(Vec::new()),
+            final_recovery_calls: Mutex::new(0),
+        };
+        let result = execute_job_with_resume(
+            &build_hold_job(dir.path()),
+            json!({ "task_ids": ["ORB-1"] }),
+            "run-git-hold",
+            audit.clone(),
+            &host,
+            None,
+        );
+        let events = audit.events_snapshot().unwrap();
+        let final_recovery_calls = *host.final_recovery_calls.lock().unwrap();
+        let deterministic_calls = host.deterministic_calls.lock().unwrap().clone();
+        (result, events, final_recovery_calls, deterministic_calls)
+    };
+
+    let (result, events, final_recovery_calls, deterministic_calls) =
+        run_hold_with(HoldMode::GitLink);
+    let err = result.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            DispatchError::GitObjectLinkEscape(ref msg)
+                if msg.contains("Git protection")
+        ),
+        "conflict recovery Git refusal must stay a typed hold, got {err:?}"
+    );
+    assert!(
+        err.to_string().contains("policy denied"),
+        "typed hold keeps the host refusal wording, got {err:?}"
+    );
+    assert!(
+        has_event(&events, |kind| matches!(
+            kind,
+            V2AuditEventKind::StepRecoveryAttempted {
+                recovery_activity,
+                recovery_succeeded: false,
+                failure_phase: Some(phase),
+                error_message: Some(message),
+                ..
+            } if recovery_activity == PR_CONFLICT_RECOVERY_ACTIVITY
+                && phase == "dispatch"
+                && message.contains("Git protection")
+        )),
+        "expected StepRecoveryAttempted dispatch hold in {events:?}"
+    );
+    assert!(
+        !has_event(&events, |kind| matches!(
+            kind,
+            V2AuditEventKind::StepPostRecoveryAttempt { .. }
+        )),
+        "held recovery must not retry the stopped rebase in {events:?}"
+    );
+    assert!(
+        has_event(&events, |kind| matches!(
+            kind,
+            V2AuditEventKind::StepFinished { step_id, outcome, .. }
+            if step_id == "sync_base" && outcome == "held"
+        )),
+        "held recovery finalizes the step as held in {events:?}"
+    );
+    assert_eq!(
+        final_recovery_calls, 0,
+        "held recovery must bypass final recovery"
+    );
+    assert_eq!(
+        deterministic_calls,
+        ["setup", "work"],
+        "held recovery must not retry or hand off"
+    );
+
+    let (result, _, final_recovery_calls, deterministic_calls) =
+        run_hold_with(HoldMode::RunStopped);
+    let err = result.unwrap_err();
+    assert!(
+        matches!(err, DispatchError::RecoverableVcsConflict(_)),
+        "ordinary recovery dispatch failure must keep the original conflict, got {err:?}"
+    );
+    assert_eq!(
+        final_recovery_calls, 1,
+        "final_recovery still runs for non-hold recovery failures"
+    );
+    assert_eq!(
+        deterministic_calls,
+        ["setup", "work", "final_recovery"],
+        "final_recovery still runs for non-hold recovery failures"
+    );
+
+    struct SuccessHost {
+        workspace_path: std::path::PathBuf,
+        work_attempts: Mutex<usize>,
+        deterministic_calls: Mutex<Vec<String>>,
+        final_recovery_calls: Mutex<usize>,
+    }
+
+    impl_test_host! {
+        impl Dispatch for SuccessHost {
+            fn run_deterministic(
+                &self,
+                action: &str,
+                _config: &Value,
+                _input: &Value,
+                _tool_context: orbit_tools::ToolContext,
+            ) -> Result<Value, DispatchError> {
+                self.deterministic_calls
+                    .lock()
+                    .unwrap()
+                    .push(action.to_string());
+                if action == "setup" {
+                    return Ok(json!({
+                        "workspace_path": self.workspace_path,
+                        "base_ref": "main",
+                    }));
+                }
+                if action == PR_CONFLICT_RECOVERY_ACTIVITY {
+                    return Ok(json!({}));
+                }
+                if action == "work" {
+                    let mut attempts = self.work_attempts.lock().unwrap();
+                    *attempts += 1;
+                    if *attempts == 1 {
+                        return Err(DispatchError::RecoverableVcsConflict(Box::new(conflict())));
+                    }
+                    return Ok(json!({"recovered": true}));
+                }
+                Ok(json!({}))
+            }
+        }
+    }
+
+    default_host_parts!(SuccessHost: HostEnvironment, RuntimeHostRunSettings, RunLifecycle);
+
+    impl_test_host! {
+        impl Recovery for SuccessHost {
+            fn admit_final_recovery(
+                &self,
+                _run_id: &str,
+                _request: &FinalRecoveryAdmissionRequest,
+            ) -> Result<FinalRecoveryAdmission, OrbitError> {
+                *self.final_recovery_calls.lock().unwrap() += 1;
+                Ok(FinalRecoveryAdmission::Admitted)
+            }
+
+            fn final_recovery_log_tail(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
+                Ok(None)
+            }
+        }
+    }
+
+    default_host_parts!(SuccessHost: ReviewGate);
+
+    let dir = tempfile::tempdir().unwrap();
+    let (audit, _, _) = build_writer_and_sinks(dir.path(), "run-git-hold-success");
+    let host = SuccessHost {
+        workspace_path: dir.path().to_path_buf(),
+        work_attempts: Mutex::new(0),
+        deterministic_calls: Mutex::new(Vec::new()),
+        final_recovery_calls: Mutex::new(0),
+    };
+    let mut job = load_job_asset(
+        &json!({
+            "schemaVersion": 2,
+            "kind": "Job",
+            "metadata": { "name": "recovery_git_hold_success_fixture" },
+            "spec": {
+                "state": "enabled",
+                "kind": "workflow",
+                "failure_activity": "pr_failure_handoff",
+                "final_recovery_activity": "final_recovery",
+                "steps": [
+                    {
+                        "id": "setup",
+                        "spec": { "type": "deterministic", "action": "setup", "config": {} },
+                    },
+                    {
+                        "id": "sync_base",
+                        "recovery_activity": PR_CONFLICT_RECOVERY_ACTIVITY,
+                        "spec": { "type": "deterministic", "action": "work", "config": {} },
+                        "default_input": {
+                            "task_id": "ORB-1",
+                            "workspace_path": dir.path(),
+                            "repo_root": dir.path(),
+                        },
+                    },
+                ],
+            },
+        })
+        .to_string(),
+    )
+    .unwrap()
+    .spec;
+    let mut catalog = V2ActivityCatalog::new();
+    catalog.insert(
+        PR_CONFLICT_RECOVERY_ACTIVITY.to_string(),
+        deterministic_activity(PR_CONFLICT_RECOVERY_ACTIVITY),
+    );
+    catalog.insert(
+        "pr_failure_handoff".to_string(),
+        deterministic_activity("pr_failure_handoff"),
+    );
+    catalog.insert(
+        "final_recovery".to_string(),
+        deterministic_activity("final_recovery"),
+    );
+    resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
+    let result = execute_job_with_resume(
+        &job,
+        json!({ "task_ids": ["ORB-1"] }),
+        "run-git-hold-success",
+        audit.clone(),
+        &host,
+        None,
+    );
+    let events = audit.events_snapshot().unwrap();
+    let outcome = result.unwrap_or_else(|err| {
+        panic!("successful conflict recovery must retry and succeed, got {err:?}")
+    });
+    assert!(outcome.success, "successful conflict recovery must succeed");
+    assert!(
+        has_event(&events, |kind| matches!(
+            kind,
+            V2AuditEventKind::StepRecoveryAttempted {
+                recovery_succeeded: true,
+                ..
+            }
+        )),
+        "successful recovery records a successful attempt in {events:?}"
+    );
+    assert!(
+        has_event(&events, |kind| matches!(
+            kind,
+            V2AuditEventKind::StepPostRecoveryAttempt { outcome, .. }
+            if outcome == "success"
+        )),
+        "successful recovery retries the step in {events:?}"
+    );
+    assert_eq!(
+        *host.final_recovery_calls.lock().unwrap(),
+        0,
+        "successful recovery needs no final recovery"
+    );
+    assert_eq!(
+        host.deterministic_calls.lock().unwrap().clone(),
+        ["setup", "work", PR_CONFLICT_RECOVERY_ACTIVITY, "work"],
+        "successful recovery runs once then retries the step"
+    );
+}
