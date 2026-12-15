@@ -295,12 +295,10 @@ STD-12 §R13	1	crates/orbit-core/src/app/task/pilot/comment_hygiene/prepare.rs
 STD-12 §R13	4	crates/orbit-core/src/app/task/pilot/recheck.rs
 STD-12 §R13	1	crates/orbit-core/src/app/task/pilot/tests/drain_promotion.rs
 STD-12 §R13	1	crates/orbit-core/src/app/task/pilot/tests/persist.rs
-STD-12 §R13	1	crates/orbit-core/src/app/task/pilot/validation_tools.rs
 STD-12 §R13	1	crates/orbit-core/src/app/task/record_json.rs
 STD-12 §R13	1	crates/orbit-core/src/app/task/records.rs
 STD-12 §R13	1	crates/orbit-core/src/app/task/surface.rs
 STD-12 §R13	1	crates/orbit-core/src/app/task/update/artifacts.rs
-STD-12 §R13	1	crates/orbit-core/src/app/task/write_response.rs
 STD-12 §R13	2	crates/orbit-core/src/unit/admission/recovery_context.rs
 STD-12 §R13	2	crates/orbit-core/src/unit/backlog_forecast/correction.rs
 STD-12 §R13	1	crates/orbit-core/src/unit/backlog_forecast/persistence.rs
@@ -990,7 +988,6 @@ STD-12 §R22	1	crates/orbit-core/src/app/task/pilot/admission/holds.rs
 STD-12 §R22	2	crates/orbit-core/src/app/task/pilot/apply/report.rs
 STD-12 §R22	3	crates/orbit-core/src/app/task/pilot/no_diff.rs
 STD-12 §R22	1	crates/orbit-core/src/app/task/pilot/source/snapshot.rs
-STD-12 §R22	2	crates/orbit-core/src/app/task/pilot/validation_tools.rs
 STD-12 §R22	1	crates/orbit-core/src/app/task/provider_limit/view.rs
 STD-12 §R22	1	crates/orbit-core/src/app/task/records.rs
 STD-12 §R22	2	crates/orbit-core/src/app/workspace/preset.rs

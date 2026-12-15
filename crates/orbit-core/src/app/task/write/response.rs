@@ -39,9 +39,9 @@ use serde_json::{Map, Value, json};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::screened::ScreenedTaskWrite;
 use crate::app::task;
 use crate::app::task::DeliveryAttentionRead;
+use crate::app::task::screened::ScreenedTaskWrite;
 use crate::app::task::{
     PullRequestLinks, TaskAutomationPort, TaskOsReadout, TaskRow, TaskRunReadPort,
     task_record_json, task_show_field_json_with_row,
@@ -387,16 +387,16 @@ pub(crate) fn task_reference_status_index(
     runtime: &Stored,
     task: &Task,
 ) -> Result<BTreeMap<String, TaskStatus>, OrbitError> {
-    let referenced_ids = super::query::task_reference_targets([task]);
+    let referenced_ids = crate::app::task::query::task_reference_targets([task]);
     let mut status_by_id = task::task_status_index_for(runtime, &referenced_ids)?;
     task::satisfy_completed_archived_dependencies(runtime, &mut status_by_id, [task]);
     Ok(status_by_id)
 }
 
 /// Linked pull requests, lifecycle transitions, run navigability and
-/// `readiness.preparing` and active triage/recovery bindings. These are dashboard controls, not part of
-/// the shared task record; the dashboard detail and its write
-/// responses add them, no other profile does.
+/// `readiness.preparing` and active triage/recovery bindings. These are
+/// dashboard controls, not part of the shared task record; the dashboard
+/// detail and its write responses add them, no other profile does.
 pub fn with_dashboard_extras(
     runtime: &Run,
     task: &Task,
@@ -734,7 +734,7 @@ pub fn task_detail_with_dashboard_extras(
 
 /// Add a task's delivery attention, or `delivery_attention_error` when its
 /// stored delivery history could not be read, to a projected row or detail.
-pub(super) fn insert_delivery_attention(
+pub(in crate::app::task) fn insert_delivery_attention(
     object: &mut Map<String, Value>,
     task_id: &str,
     read: Option<&DeliveryAttentionRead>,

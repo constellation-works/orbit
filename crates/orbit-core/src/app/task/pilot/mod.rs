@@ -70,7 +70,7 @@ mod reuse;
 mod skip;
 mod source;
 mod ui_qa;
-mod validation_tools;
+mod validation_tool;
 
 use chrono::{DateTime, Utc};
 use orbit_types::task::{CommentReceipt, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};

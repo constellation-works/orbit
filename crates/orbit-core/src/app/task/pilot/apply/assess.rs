@@ -13,7 +13,7 @@ use crate::app::task::pilot::attachment_budget::{
 };
 use crate::app::task::pilot::no_diff::VerifiedNoDiff;
 use crate::app::task::pilot::persist::stale_task;
-use crate::app::task::pilot::validation_tools::{self, ImplementationLane};
+use crate::app::task::pilot::validation_tool::{self, ImplementationLane};
 use crate::app::task::pilot::{
     CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, CONTEXT_REAUTHORIZATION_REQUIRED,
     PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts, named_step,
@@ -160,7 +160,7 @@ pub(super) fn assess_with(
     // only that claim once the host knows the implement lane can attach;
     // promotion and the stored audit then agree.
     let lane = ImplementationLane::resolve(context.runtime);
-    validation_tools::drop_false_artifact_warnings(&mut assessment, &lane, &current.required_tools);
+    validation_tool::drop_false_artifact_warnings(&mut assessment, &lane, &current.required_tools);
     crate::app::task::pilot::ui_qa::drop_false_manual_ui_qa_warnings(&mut assessment, &current);
     crate::app::task::pilot::ui_qa::drop_post_deploy_multi_host_qa_warnings(
         &mut assessment,
@@ -177,7 +177,7 @@ pub(super) fn assess_with(
     );
     // An operator-only tool the pilot classified as the change's subject is
     // no validation the lane must run, so its reserved-operation finding goes.
-    validation_tools::drop_subject_operator_warnings(&mut assessment, &lane, &current);
+    validation_tool::drop_subject_operator_warnings(&mut assessment, &lane, &current);
     Ok(Assessed {
         assessment,
         after: scope.after,

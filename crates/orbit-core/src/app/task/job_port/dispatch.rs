@@ -16,9 +16,9 @@ use orbit_types::task::{DecisionRequest, FreeFormAct, ScriptAct};
 use orbit_types::workflow::{HostValidationGates, JobRunTrigger, ShipMode};
 use serde_json::Value;
 
-use super::ToolCaller;
-use super::pilot::{PilotRequestMode, TaskPilotSubmission, TaskPilotSubmitError};
 use crate::app::task::RetryKey;
+use crate::app::task::ToolCaller;
+use crate::app::task::pilot::{PilotRequestMode, TaskPilotSubmission, TaskPilotSubmitError};
 
 /// Why an approved act did not apply: the refusing code and its message,
 /// as the act's row records them.
