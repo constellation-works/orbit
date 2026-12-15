@@ -33,13 +33,9 @@ pub fn sorted_keys_json_value(value: &Value) -> Value {
 /// object keys sorted recursively and array order preserved. Two calls share
 /// a digest exactly when they name the same tool with the same input.
 pub fn canonical_call_digest(tool: &str, input: &Value) -> String {
-    use sha2::{Digest, Sha256};
     let canonical = serde_json::to_vec(&serde_json::json!([tool, sorted_keys_json_value(input)]))
         .unwrap_or_default();
-    format!(
-        "sha256:v2:{}",
-        orbit_types::identity::lower_hex(Sha256::digest(canonical))
-    )
+    format!("sha256:v2:{}", orbit_types::identity::sha256_hex(canonical))
 }
 
 /// Compact JSON rendering of [`sorted_keys_json_value`].

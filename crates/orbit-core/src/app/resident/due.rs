@@ -36,7 +36,6 @@ use orbit_types::workflow::{
     resident_authority_revision,
 };
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 use super::ResidentEffectiveAuthority;
@@ -872,10 +871,7 @@ pub(crate) fn resident_stall(
 
 fn digest_of(value: &serde_json::Value) -> String {
     let bytes = serde_json::to_vec(value).unwrap_or_default();
-    format!(
-        "sha256:{}",
-        orbit_types::identity::lower_hex(Sha256::digest(bytes))
-    )
+    format!("sha256:{}", orbit_types::identity::sha256_hex(bytes))
 }
 
 /// Comments a cycle reacts to: everything but the resident's own
@@ -899,7 +895,7 @@ fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde
             json!([
                 comment.at,
                 comment.by,
-                orbit_types::identity::lower_hex(Sha256::digest(comment.message.as_bytes()))
+                orbit_types::identity::sha256_hex(comment.message.as_bytes())
             ])
         })
         .collect()

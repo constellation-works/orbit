@@ -11,8 +11,6 @@ use orbit_types::workflow::{
     ResidentCycleGrant,
 };
 use serde_json::{Value, json};
-use sha2::Digest;
-use sha2::Sha256;
 
 use super::RESIDENT_CHECKPOINT_TOOL;
 use super::grant::{refused, subject_of};
@@ -344,7 +342,7 @@ pub(crate) fn action_rows(history: &[TaskHistoryEntry], cycle: &str) -> Vec<Resi
 }
 
 fn digest_of(bytes: &[u8]) -> String {
-    orbit_types::identity::lower_hex(Sha256::digest(bytes))
+    orbit_types::identity::sha256_hex(bytes)
 }
 
 /// `sha256:v2:` over the call's canonical input (object keys sorted

@@ -9,7 +9,6 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::{AttentionItem, AttentionKind};
 use orbit_types::workflow::ResidentRight;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 use super::ResidentEffectiveAuthority;
@@ -464,9 +463,7 @@ pub(super) fn apply_condition_wakes(
 pub(crate) fn attention_digest(fingerprints: &BTreeSet<String>) -> String {
     format!(
         "sha256:{}",
-        orbit_types::identity::lower_hex(Sha256::digest(
-            serde_json::to_vec(fingerprints).unwrap_or_default()
-        ))
+        orbit_types::identity::sha256_hex(serde_json::to_vec(fingerprints).unwrap_or_default())
     )
 }
 
