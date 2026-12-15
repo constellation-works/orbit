@@ -123,6 +123,7 @@ export function describeProviderReading(reading, now = Date.now()) {
     name: scope || sub, sub: scope ? sub : '', label: scope ? `${scope} · ${sub}` : sub,
     order: WINDOW_ORDER[reading.window] ?? 2, used, value,
     fill: used != null ? Math.max(0, Math.min(100, used)) : exhausted ? 100 : 0,
+    grokRefreshMissed: reading.provider === 'grok' && reading.refresh_missed === true,
     severity, stale: age.stale, ageLabel: age.label, gatingOff, noGate: gatingOff || reading.gating === false,
     gate, limit, gated, crews: Array.isArray(reading.crews) ? reading.crews : [],
     until: reading.until || null, observedAt: reading.observed_at || null,
@@ -291,6 +292,7 @@ function groupModel(group, now) {
   const value = worst?.value ?? '-';
   return {
     key: group.provider, title: group.provider, label: `${group.provider} usage`, pill,
+    refreshMissed: group.items.some(item => item.grokRefreshMissed),
     observed: observedText(group, now), pressure, held, rows: group.items.map(item => rowModel(item, now)),
     chip: {
       name: group.provider, value, fill: worst?.fill ?? 0, severity: group.severity, stale: group.stale,
@@ -320,6 +322,7 @@ function usageSignature(models, everyone) {
       key: model.key,
       title: model.title,
       label: model.label,
+      refreshMissed: model.refreshMissed,
       pillTone: model.pill.tone,
       pillText: model.chip.stale ? model.pill.text.replace(/(?: · |^stale · )\d+[mhd] old$/, '') : model.pill.text,
       observedAt: model.observed.title,
@@ -461,9 +464,9 @@ function providerDialog(view) {
       el('span', { class: 'pill', 'data-tone': resourcePillTone(view.pill.tone), text: view.pill.text }),
       ...(view.observed.text ? [el('span', { class: 'usage-observed', text: view.observed.text, title: view.observed.title || null })] : []),
     ]),
-    ...(view.key === 'grok' && view.chip.stale ? [el('p', {
+    ...(view.refreshMissed ? [el('p', {
       class: 'usage-note',
-      text: 'This is the last saved reading. Check /usage in Grok on this host, then allow five minutes for Orbit to refresh.',
+      text: 'The last refresh returned no new reading. Check /usage in Grok on this host, then allow five minutes for Orbit to refresh.',
     })] : []),
     ...(view.pressure ? [el('section', { class: 'usage-section usage-pressure' }, [
       el('div', { class: 'usage-section-head' }, [

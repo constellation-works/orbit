@@ -3,6 +3,7 @@
 //! model every surface shows, and whether a backlog task waits on a limit on
 //! any executor.
 
+pub(crate) mod attempts;
 mod gate;
 mod ledger;
 mod pressure;

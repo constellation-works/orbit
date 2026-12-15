@@ -10,6 +10,7 @@ mod unix {
     use orbit_core::app::routine::{
         DiscoveredWorkspaces, RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions,
     };
+    use orbit_core::app::task::provider_limits_view;
     use orbit_core::runtime::Run;
     use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
     use orbit_types::workspace::{Workspace, WorkspaceStatus};
@@ -229,19 +230,52 @@ model = "grok-code-fast-1"
         assert_eq!(call_count(&agy_calls), 1);
         assert_eq!(call_count(&curl_calls), 1);
 
-        // At five minutes a free reset supersedes exhaustion inside the same week.
+        // A failed read and another account's valid reading cannot free this login.
+        fs::write(&curl_response, "unavailable\n401").unwrap();
+        let failed_at = t0 + Duration::minutes(5);
+        tick(&global, &runtime, failed_at);
+        let other = ProviderLimitObservation {
+            account: Some("other".into()),
+            used_percent: Some(0.0),
+            exhausted: false,
+            observed_at: failed_at,
+            ..grok.clone()
+        };
+        orbit_core::runtime::record_provider_limit(runtime.stored(), &other).unwrap();
+        let view = provider_limits_view(runtime.host(), failed_at);
+        let readings = view
+            .readings
+            .iter()
+            .filter(|r| r.provider == "grok")
+            .collect::<Vec<_>>();
+        assert_eq!(readings.len(), 2);
+        assert!(
+            readings
+                .iter()
+                .any(|r| r.account.is_none() && r.gated && r.refresh_missed && !r.stale)
+        );
+        assert!(
+            readings
+                .iter()
+                .any(|r| r.account.is_some() && !r.gated && !r.refresh_missed)
+        );
+
+        // A free reset supersedes exhaustion inside the same week.
         let config = billing["config"].as_object_mut().unwrap();
         config.remove("creditUsagePercent");
         config.remove("productUsage");
         fs::write(&curl_response, format!("{billing}\n200")).unwrap();
-        tick(&global, &runtime, t0 + Duration::minutes(5));
-        assert_eq!(call_count(&agy_calls), 2);
-        assert_eq!(call_count(&curl_calls), 2);
+        tick(&global, &runtime, t0 + Duration::minutes(10));
+        assert_eq!(call_count(&agy_calls), 3);
+        assert_eq!(call_count(&curl_calls), 3);
 
-        let limits = runtime.stored().provider_limits().unwrap();
-        let refreshed = limits.iter().find(|obs| obs.provider == "grok").unwrap();
+        let limits = provider_limits_view(runtime.host(), t0 + Duration::minutes(10)).readings;
+        let refreshed = limits
+            .iter()
+            .find(|obs| obs.provider == "grok" && obs.account.is_none())
+            .unwrap();
         assert_eq!(refreshed.used_percent, Some(0.0));
-        assert!(!refreshed.exhausted);
+        assert!(!refreshed.exhausted && !refreshed.gated && !refreshed.refresh_missed);
         assert_eq!(refreshed.resets_at, grok.resets_at);
 
         // Disabling Grok leaves only Antigravity enabled; Grok is no longer read.
@@ -258,9 +292,9 @@ model = "grok-code-fast-1"
 enabled = false
 "#;
         let runtime = open_workspace(&global, &repo, antigravity_only);
-        tick(&global, &runtime, t0 + Duration::minutes(10));
-        assert_eq!(call_count(&agy_calls), 3);
-        assert_eq!(call_count(&curl_calls), 2);
+        tick(&global, &runtime, t0 + Duration::minutes(15));
+        assert_eq!(call_count(&agy_calls), 4);
+        assert_eq!(call_count(&curl_calls), 3);
 
         // With neither Antigravity nor Grok enabled, neither is read.
         let claude_only = r#"[workflow]
@@ -276,9 +310,9 @@ model = "gemini-3.8-flash-high"
 enabled = false
 "#;
         let runtime = open_workspace(&global, &repo, claude_only);
-        tick(&global, &runtime, t0 + Duration::minutes(15));
-        assert_eq!(call_count(&agy_calls), 3);
-        assert_eq!(call_count(&curl_calls), 2);
+        tick(&global, &runtime, t0 + Duration::minutes(20));
+        assert_eq!(call_count(&agy_calls), 4);
+        assert_eq!(call_count(&curl_calls), 3);
     }
 
     #[test]

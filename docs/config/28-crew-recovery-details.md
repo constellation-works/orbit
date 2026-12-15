@@ -164,6 +164,9 @@ It uses the existing first-party CLI login in `$GROK_HOME/auth.json`, else
   reads this as zero only for unified billing with matching billing dates and an
   active seven-day period. A null percentage or conflicting data leaves the prior
   reading intact.
+- When a sweep attempt is newer than the last weekly reading for that account,
+  the dashboard shows a refresh warning. The gate still follows the saved reading.
+  A successful reading clears the warning, even before the weekly reset.
 - If a gate looks stale, open Grok on the affected host and check `/usage` for
   the same account. Opening the CLI can refresh an expired login. Allow the next
   five-minute sweep to read the plan. Session token totals cannot confirm a reset.
