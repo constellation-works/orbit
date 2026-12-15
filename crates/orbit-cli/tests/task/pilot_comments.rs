@@ -1,6 +1,8 @@
-//! Pilot receipt presentation through the built CLI with an isolated child store.
+//! Pilot receipt and resident record presentation through the built CLI with an
+//! isolated child store.
 
 use serde_json::json;
+use std::path::{Path, PathBuf};
 
 use crate::isolated_cli_fixture::Fixture;
 
@@ -213,6 +215,275 @@ fn task_show_prints_pilot_notes_under_the_pilot_summary() {
     );
 }
 
+fn task_show_summarizes_resident_comments_without_changing_json_or_fallback() {
+    let fixture = Fixture::new();
+    let id = fixture.json(&["task", "list", "--json"])[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let digest = format!("sha256:{}", "ab".repeat(32));
+    let checkpoint = json!({
+        "kind": "resident.checkpoint",
+        "schema": 1,
+        "mandate": id,
+        "cycle": "rcy-1",
+        "run_id": "jrun-1",
+        "crew": "sol",
+        "recovery_of": null,
+        "wake": {"reasons": ["floor"], "digest": digest},
+        "authority": {"rights": [], "observe_only": true, "narrowed_by": null},
+        "actions": [
+            {"key": format!("resident:{id}:rcy-1:1"),
+             "kind": "observe", "subject": "watcher", "result": "ok", "ref": null}
+        ],
+        "decisions": [],
+        "requests": [],
+        "notes": "Rotated the logs and queued the next scan.",
+        "next_wake": {"reason": "floor", "not_before": "2026-12-15T09:00:00Z"},
+        "continuity": "resumed",
+        "outcome": "progress",
+        "probe": false,
+        "error": null,
+        "conversation_ref": null,
+    })
+    .to_string();
+    let checkpoint_long = json!({
+        "kind": "resident.checkpoint",
+        "schema": 1,
+        "mandate": id,
+        "cycle": "rcy-2",
+        "run_id": "jrun-2",
+        "crew": "sol",
+        "recovery_of": null,
+        "wake": {"reasons": ["floor"], "digest": format!("sha256:{}", "ab".repeat(32))},
+        "authority": {"rights": [], "observe_only": true, "narrowed_by": null},
+        "actions": [],
+        "decisions": [],
+        "requests": [],
+        "notes": format!("Cycle delta notes. {}", "évidence ".repeat(100)),
+        "next_wake": {"reason": "floor", "not_before": "2026-12-15T09:00:00Z"},
+        "continuity": "resumed",
+        "outcome": "idle",
+        "probe": false,
+        "error": null,
+        "conversation_ref": null,
+    })
+    .to_string();
+    let request = json!({
+        "kind": "resident.request",
+        "schema": 1,
+        "mandate": id,
+        "cycle": "rcy-1",
+        "id": "req-1",
+        "decision_request": "DR-7",
+        "task": id,
+        "class": "security",
+        "question": "May the cycle rotate the signing key?",
+        "recommended": "Rotate at the next floor wake.",
+        "blocking": true,
+        "blocks": [],
+    })
+    .to_string();
+    let answer = json!({
+        "kind": "resident.answer",
+        "schema": 1,
+        "mandate": id,
+        "request_id": "req-1",
+        "reverses": null,
+        "quote": "Rotate at the next floor wake.",
+        "source": {
+            "human": "Daniel",
+            "via": "dashboard",
+            "session": null,
+            "said_at": "2026-12-15T08:00:00Z",
+        },
+        "relayed_by": null,
+    })
+    .to_string();
+    // `task update --comment` refuses resident records without a live mandate,
+    // so the fixtures are appended to the task's comment log directly. The
+    // read and render path under test stays the real CLI.
+    append_stored_comments(
+        &fixture,
+        &id,
+        &[
+            ("2026-12-15T08:50:00Z", "resident-test", checkpoint.as_str()),
+            (
+                "2026-12-15T08:51:00Z",
+                "resident-test",
+                checkpoint_long.as_str(),
+            ),
+            ("2026-12-15T08:52:00Z", "resident-test", request.as_str()),
+            ("2026-12-15T08:53:00Z", "resident-test", answer.as_str()),
+        ],
+    );
+    let plain = "Plain operator note.";
+    let malformed = "{\"kind\":\"resident.checkpoint\",broken";
+    for message in [plain, malformed] {
+        fixture
+            .command(&["task", "update", &id, "--comment", message, "--json"])
+            .assert()
+            .success();
+    }
+    let before = fixture.json(&["task", "show", &id, "--json"]);
+    let stored: Vec<&str> = before["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|comment| comment["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            checkpoint.as_str(),
+            checkpoint_long.as_str(),
+            request.as_str(),
+            answer.as_str(),
+            plain,
+            malformed
+        ]
+    );
+    let output = fixture
+        .command(&["task", "show", &id])
+        .env("NO_COLOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let comments = String::from_utf8(output)
+        .unwrap()
+        .split_once("Comments:\n")
+        .unwrap()
+        .1
+        .to_owned();
+    let line = |marker: &str| {
+        comments
+            .lines()
+            .find(|line| line.contains(marker))
+            .unwrap_or_else(|| panic!("no comment line with {marker}: {comments}"))
+            .to_owned()
+    };
+    let checkpoint_line = line("rcy-1 · progress · next wake ");
+    assert!(checkpoint_line.contains("1 action"), "{checkpoint_line}");
+    for absent in ["decision", "request"] {
+        assert!(
+            !checkpoint_line.contains(absent),
+            "zero counts print ({absent}): {checkpoint_line}"
+        );
+    }
+    assert!(
+        checkpoint_line.ends_with("notes: Rotated the logs and queued the next scan."),
+        "{checkpoint_line}"
+    );
+    let long_line = line("rcy-2 · idle · next wake ");
+    assert!(
+        long_line.ends_with('…'),
+        "long notes are bounded: {long_line}"
+    );
+    for absent in ["action", "decision", "request"] {
+        assert!(
+            !long_line.contains(absent),
+            "zero counts print ({absent}): {long_line}"
+        );
+    }
+    let request_line = line("request: ");
+    assert!(
+        request_line.ends_with(&format!(
+            "request: May the cycle rotate the signing key? · recommended: Rotate at \
+             the next floor wake. · DR-7 · {id}"
+        )),
+        "{request_line}"
+    );
+    let answer_line = line("answer: ");
+    assert!(
+        answer_line.ends_with("answer: Rotate at the next floor wake."),
+        "{answer_line}"
+    );
+    for raw in [&checkpoint, &checkpoint_long, &request, &answer] {
+        assert!(
+            !comments.contains(raw.as_str()),
+            "raw JSON leaks: {comments}"
+        );
+    }
+    for forbidden in ["\"schema\"", "\"run_id\"", "sha256:"] {
+        assert!(
+            !comments.contains(forbidden),
+            "bookkeeping leaks ({forbidden}): {comments}"
+        );
+    }
+    assert!(comments.contains(plain), "plain comment keeps its text");
+    assert!(
+        comments.contains(malformed),
+        "malformed JSON keeps its raw text"
+    );
+    assert_eq!(fixture.json(&["task", "show", &id, "--json"]), before);
+    let projected = fixture
+        .command(&["task", "show", &id, "--fields", "comments"])
+        .env("NO_COLOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let projected = String::from_utf8(projected).unwrap();
+    assert!(
+        projected.contains("answer: Rotate at the next floor wake."),
+        "{projected}"
+    );
+    assert!(!projected.contains(checkpoint.as_str()), "{projected}");
+    assert_eq!(
+        fixture.json(&["task", "show", &id, "--fields", "comments", "--json"]),
+        before["comments"]
+    );
+}
+
+/// Append raw comment rows to a task's comment log, below the admission that
+/// refuses synthetic resident records without a live mandate.
+fn append_stored_comments(fixture: &Fixture, task_id: &str, rows: &[(&str, &str, &str)]) {
+    let path = find_comments_log(&fixture.root, task_id);
+    let existing = std::fs::read_to_string(&path).unwrap();
+    let start: usize = existing
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count()
+        + 1;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    for (next, (at, by, body)) in (start..).zip(rows.iter()) {
+        let row = json!({
+            "actor": null,
+            "schema_version": 1,
+            "comment_id": format!("C-{next:04}"),
+            "at": at,
+            "by": by,
+            "body": body,
+            "operation_id": null,
+        });
+        use std::io::Write;
+        writeln!(file, "{row}").unwrap();
+    }
+}
+
+fn find_comments_log(root: &Path, task_id: &str) -> PathBuf {
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.file_name().unwrap() == "comments.jsonl"
+                && path.parent().unwrap().file_name().unwrap() == task_id
+            {
+                return path;
+            }
+        }
+    }
+    panic!("no comments.jsonl for {task_id} under {}", root.display());
+}
+
 #[test]
 fn pilot_comment_rendering() {
     for (name, check) in [
@@ -227,6 +498,10 @@ fn pilot_comment_rendering() {
         (
             "task_show_prints_pilot_notes_under_the_pilot_summary",
             task_show_prints_pilot_notes_under_the_pilot_summary as fn(),
+        ),
+        (
+            "task_show_summarizes_resident_comments_without_changing_json_or_fallback",
+            task_show_summarizes_resident_comments_without_changing_json_or_fallback as fn(),
         ),
     ] {
         tracing::info!(case = name, "CLI contract row");
