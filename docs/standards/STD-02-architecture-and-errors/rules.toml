@@ -223,6 +223,15 @@ origin = "incident"
 refs = ["ORB-11735", "ORB-11731", "ORB-12640"]
 check = "local"
 
+[R56]
+state = "live"
+cluster = "Logging, contracts, and size"
+added = { version = 16, date = "2026-12-13" }
+origin = "unrecorded"
+refs = ["ORB-28599"]
+check = "review"
+moved_from = ["STD-08 §R11"]
+
 [R1]
 state = "live"
 cluster = "Layering and structure"

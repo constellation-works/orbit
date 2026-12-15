@@ -1,6 +1,6 @@
 [adopt]
 canon = "https://github.com/constellation-works/constellation-hub.git"
-standards = ["STD-01", "STD-02", "STD-03", "STD-04", "STD-05", "STD-06", "STD-07", "STD-08", "STD-11", "STD-12", "STD-16", "STD-09"]
+standards = ["STD-01", "STD-02", "STD-03", "STD-04", "STD-05", "STD-06", "STD-07", "STD-11", "STD-12", "STD-16", "STD-09"]
 
 format = 2
 profile = ["cli", "rust", "service", "stateful", "ui"]
@@ -126,16 +126,16 @@ kind = "waiver"
 scope = "existing plural names under the differential source-style gate"
 
 [[adopt.deviation]]
-rule = "STD-12@4 §R13"
+rule = "STD-12@12 §R13"
 decision = "docs/design/architecture-restructure/4_decisions.md"
 kind = "waiver"
-scope = "existing declaration order violations under the differential gate"
+scope = "existing Rust line width findings in canon.baseline only"
 
 [[adopt.deviation]]
-rule = "STD-12@4 §R22"
+rule = "STD-12@12 §R22"
 decision = "docs/design/architecture-restructure/4_decisions.md"
 kind = "waiver"
-scope = "existing member order violations under the differential gate"
+scope = "existing Rust member ordering findings in canon.baseline only"
 
 [[adopt.deviation]]
 rule = "STD-12@7 §R1"
@@ -185,3 +185,9 @@ decision = "docs/design/doc-layout/4_decisions.md"
 kind = "debt"
 scope = "Backfill created_date and replace legacy date keys in existing documentation"
 until = "ORB-34414"
+
+[[adopt.deviation]]
+rule = "STD-12@12 §R27"
+decision = "docs/design/architecture-restructure/4_decisions.md"
+kind = "waiver"
+scope = "existing Rust import grouping findings in canon.baseline only"

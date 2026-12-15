@@ -9,6 +9,7 @@
 - R1 · review · For a normal release, the release guide MUST require a preparation pull request into `agent-main` and successful requir…
 - R2 · review · The release job MUST build the commit identified by the pushed version tag and verify that the packaged version matches…
 - R3 · review · Only an authorized version tag push MAY create a public release.
+- R11 · local · Before tagging, the release owner MUST verify security review coverage through the exact candidate commit.
 
 ### Publication
 

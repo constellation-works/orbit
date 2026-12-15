@@ -3,11 +3,11 @@ id: STD-02-architecture-and-errors
 title: Architecture and errors — layering, boundaries, typed errors, failure semantics, idiom and naming, logging, and test layout, as a common core with language subgroups
 summary: Normative structure and failure rules for constellation code projects — one definition per rule, deterministic obligations, acyclic layered units, pure operations over ports, persistence boundaries, documented unit maps, quarantined legacy code, subject-sliced applications, no in-process agent invocation, no boolean mode parameters, typed failure classification, verified error causes, exhaustive domain matches, load-time config validation, explicit unknown states, fail-closed vs fail-open, batch isolation, recovery and preconditions, lossless persisted shapes — plus a Rust subgroup for crate layout, visibility, thiserror/surface translation, panics, API naming, tracing, test layout and lint/supply-chain gates.
 tags: [standard, errors, naming]
-version: 15
+version: 16
 status: active
 concern: "Is the code layered, are its boundaries and errors typed, and does it fail in a way a caller can act on?"
 created_date: 2026-09-26
-updated_date: 2026-12-12
+updated_date: 2026-12-13
 last_validated: 2026-09-26
 related: [STD-01-cli-surface, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification, STD-05-security-boundaries]
 binds:
@@ -18,7 +18,7 @@ binds:
 
 How a constellation code project is layered, what it exposes, how it fails, and where its tests live. Orbit (`codebases/orbit`) is the worked example; the rules are written for a repo that is not Orbit, including a small one.
 
-The standard is a **common core** and one or more **language subgroups**. The common core (this file) states the 23 language-neutral principles about structure, failure semantics, error contracts and boundaries that bind any code repository. A language subgroup (`<key>/rules.md`) spells out language-specific layering, error types, naming, logging, test layout and gates; Rust ([`rust/rules.md`](rust/rules.md)) is the first subgroup. A repository applies the common core and only the subgroups of the languages in its profile. Like any new rule, a subgroup's rules take the next free numbers in this standard's single sequence, so a part is found by its directory and cluster heading, not by a number range.
+The standard is a **common core** and one or more **language subgroups**. The common core (this file) states the language-neutral principles about structure, failure semantics, error contracts, logging and boundaries that bind any code repository. A language subgroup (`<key>/rules.md`) spells out language-specific layering, error types, naming, logging, test layout and gates; Rust ([`rust/rules.md`](rust/rules.md)) is the first subgroup. A repository applies the common core and only the subgroups of the languages in its profile. Like any new rule, a subgroup's rules take the next free numbers in this standard's single sequence, so a part is found by its directory and cluster heading, not by a number range.
 
 Neighbouring standards own the rest, and their rules are not repeated here:
 - Concurrency, async, locking, channels, durable writes and subprocesses: STD-03 (`STD-03-concurrency-and-process-safety`).
@@ -73,14 +73,15 @@ These rules bind new and changed code. An existing signature or name is brought 
 ### Logging, contracts, and size
 
 - **R16.** *Persisted and wire shapes are contracts.* A serde shape that is written to disk, a database, or another process MUST change only compatibly — new fields defaulted, a separate `*Document` wire type when the domain shape diverges, and a removed field or key warned about and ignored (or migrated) rather than silently rejected. Round trips MUST be lossless: a value that was written reads back as the same value, and neither a writer nor a deserializer fabricates a value it does not know. A missing timestamp stays absent (`Option`, never `#[serde(default = "Utc::now")]`), and an ambiguous record keeps its ambiguity instead of a guessed default.
+- **R56.** *Complete stored errors, logs and audit records.* Errors, logs and audit records MUST be complete when stored. Each keeps its full structured diagnostic, and each logged event or audited action records who acted, what was done, when, its inputs (or a digest of them) and its outcome, as structured fields rather than prose. Nothing is trimmed from a stored record to save space; only a declared retention policy removes records. Economy applies to how a record is shown and reread (STD-01 §R39, STD-01 §R40), never to what is recorded. Where STD-05 forbids storing a value in clear (a secret, free text that has not passed the redactor, a label the caller supplied), the record keeps its digest, its redacted form or a placeholder that says a value was withheld. That is a security boundary, not trimming.
 
 ## Applies to
 
 - `rust`: every rule in this file and in the [`rust/`](rust/rules.md) subgroup, in every constellation Rust project, whether a multi-crate workspace or a single-crate CLI; all gates in [Machine checks](checks.md) and [Rust machine checks](rust/checks.md).
-- `universal`: the common rules in this file — R24–R26, R29–R34, R36 and R39–R47, the classification clause of R10 and the lossless clause of R16 are language-neutral and bind any project; R27 and R28 wherever the language offers exhaustiveness checking and checked conversions.
+- `universal`: the common rules in this file — R24–R26, R29–R34, R36, R39–R47 and R54–R56, the classification clause of R10 and the lossless clause of R16 are language-neutral and bind any project; R27 and R28 wherever the language offers exhaustiveness checking and checked conversions.
 - `cli`: R7's two-crate default, R11 and R12's downstream-surface form, and R15's stream guard.
 - `service`: R29 (health checks), R31 and R32 bind hardest on long-running services.
-- `stateful`: R16, R33 and R34 for anything that persists state across runs; R40, R44 and R7's persistence crate for anything that persists it through a storage driver.
+- `stateful`: R16, R33, R34 and R56 for anything that persists state or logs and audit records across runs; R40, R44 and R7's persistence crate for anything that persists it through a storage driver.
 
 **Adopting v5.** R39–R44 and the v5 forms of R1, R2, R6, R7 and R18 bind a new project and any restructuring of an existing one. A repo that adopted an earlier version records where it stands against them as a deviation (below) until it restructures; it is not required to restructure in order to re-pin.
 

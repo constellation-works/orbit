@@ -30,3 +30,4 @@ Version history of [STD-09](STD-09.md). Adopting repos pin the `version:` in its
   - R16 changed: the index is a catalogue, and the start page is the way in (ORB-34975).
   - R24 changed: at most two sentences before the command, and a runbook directory may have a README, since R32 asks for one (ORB-34975).
 - **v8 (2026-12-10):** R36 and R39 are checked by `checks/project-docs.py`, which is vendored with the standard and only warns. It also warns about part of R31 to R35. R42 is checked in review, because no script reads what a change touched. No rule's words change (ORB-35058).
+- **Editorial (2026-12-13, version unchanged):** Replaced cross-links to retired `STD-08` with `CP-4` and `STD-11` (`related:`, intro neighbour bullet, and *Applies to*). No rule changed (ORB-33298).

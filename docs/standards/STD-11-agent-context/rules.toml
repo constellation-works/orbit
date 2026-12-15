@@ -134,6 +134,15 @@ origin = "direction"
 refs = ["standard-37", "ORB-30413", "ORB-30414", "ORB-30415", "orbit#12152", "standard-38"]
 check = "review"
 
+[R30]
+state = "live"
+cluster = "Writing"
+added = { version = 7, date = "2026-12-13" }
+origin = "incident"
+refs = ["ORB-19506", "ORB-22868"]
+check = "review"
+moved_from = ["STD-08 §R4"]
+
 [R16]
 state = "live"
 cluster = "Size"
@@ -143,6 +152,15 @@ origin = "direction"
 refs = ["standard-8"]
 check = "portable"
 script = "checks/agent-context.sh"
+
+[R29]
+state = "live"
+cluster = "Size"
+added = { version = 7, date = "2026-12-13" }
+origin = "incident"
+refs = ["ORB-25099"]
+check = "local"
+moved_from = ["STD-08 §R3"]
 
 [R17]
 state = "live"

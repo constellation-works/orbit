@@ -5,13 +5,25 @@ tool = "canon 0.1.0"
 [canon]
 url = "https://github.com/constellation-works/constellation-hub.git"
 name = "constellation"
-commit = "99e9bcaf1ad46cc3b8ae7a1620766b1ebfc5c7cc"
+commit = "05527a6362cc14ee33a43d0337571d10544e2a58"
 
 [principles]
 version = 1
 tree = "cd44563cad5958737c677846ecf7e5ee894b8e5c"
 
 [forward]
+"STD-08 §R1" = { successors = ["STD-06 §R17"], relocated = [] }
+"STD-08 §R10" = { successors = ["STD-01 §R40"], relocated = [] }
+"STD-08 §R11" = { successors = ["STD-02 §R56"], relocated = [] }
+"STD-08 §R12" = { successors = ["CP-8"], relocated = [] }
+"STD-08 §R2" = { successors = ["CP-4"], relocated = [] }
+"STD-08 §R3" = { successors = ["STD-11 §R29"], relocated = [] }
+"STD-08 §R4" = { successors = ["STD-11 §R30"], relocated = [] }
+"STD-08 §R5" = { successors = ["STD-01 §R39"], relocated = [] }
+"STD-08 §R6" = { successors = [], relocated = ["codebases/orbit/docs/principles/08-orbit-design-rules.md#records-agents-read-and-write — delta-only cycle and run records"] }
+"STD-08 §R7" = { successors = [], relocated = ["codebases/orbit/docs/principles/08-orbit-design-rules.md#records-agents-read-and-write — machine bookkeeping stays out of a record's readable body"] }
+"STD-08 §R8" = { successors = [], relocated = ["docs/domain/DM-01-formation-house/DM-01.md#request-routing and codebases/orbit/docs/principles/08-orbit-design-rules.md#records-agents-read-and-write — an ask for a person goes through its channel once"] }
+"STD-08 §R9" = { successors = ["CP-4"], relocated = [] }
 "STD-10 §R1" = { successors = ["STD-11 §R20"], relocated = [] }
 "STD-10 §R10" = { successors = ["STD-11 §R16", "STD-11 §R25"], relocated = [] }
 "STD-10 §R11" = { successors = ["STD-11 §R18"], relocated = [] }
@@ -39,13 +51,13 @@ tree = "cd44563cad5958737c677846ecf7e5ee894b8e5c"
 
 [[standard]]
 id = "STD-01"
-version = 6
-tree = "023829897f01bb2f882b1d8be1b06bab299bc3c1"
+version = 7
+tree = "c7e563d5b8f7f587c77269a9430a3fc1ee383c57"
 
 [[standard]]
 id = "STD-02"
-version = 15
-tree = "adc6765944be82ee1242b52ebf25cfb3f5119ab4"
+version = 16
+tree = "e23c4e2a66f5678be8c16abbd11bb171004bd284"
 
 [[standard]]
 id = "STD-03"
@@ -54,18 +66,18 @@ tree = "0a7122b48d3a532d56279d6f5486e7a2c274ccb8"
 
 [[standard]]
 id = "STD-04"
-version = 3
-tree = "3cff0ea7129dd1d589b56be245e88d59ba2575fd"
+version = 5
+tree = "31308a630b78157ec9a36a9357c456e25eb654bd"
 
 [[standard]]
 id = "STD-05"
-version = 1
-tree = "bb06809ac39cceccb4c81f9ea556b7c5dfdc7933"
+version = 2
+tree = "2b30cf1aa14228bba28077b605d9fc4759dc48a9"
 
 [[standard]]
 id = "STD-06"
-version = 6
-tree = "8b1d71c02e2fe7d01e631869fdb7bb7915ab2784"
+version = 7
+tree = "f03b28b1085785254653badb4c16447af7caa52d"
 
 [[standard]]
 id = "STD-07"
@@ -73,26 +85,21 @@ version = 20
 tree = "810412569cf761b7cb662d29c2fdecc1b3a3c330"
 
 [[standard]]
-id = "STD-08"
-version = 4
-tree = "c169f71eb3fcbed253e057777dbc6f0ab5f2f2ef"
-
-[[standard]]
 id = "STD-09"
 version = 8
-tree = "31004d4c44977016b16da0b26b63bee85cc265a9"
+tree = "b9ab72c31436619e9c6698ae89c749ffdfe15cbc"
 
 [[standard]]
 id = "STD-11"
-version = 6
-tree = "b93a8e343f2c07bad79421e1499e0361c327bf48"
+version = 7
+tree = "266b38a536e134a57e3307513a3e558e6f328b1b"
 
 [[standard]]
 id = "STD-12"
-version = 11
-tree = "9b1c4544d0c0e4769cad4678dbab45e47026c112"
+version = 12
+tree = "2c89eb441052fed1f447dc829e85d76dae564fe9"
 
 [[standard]]
 id = "STD-16"
-version = 1
-tree = "4fef8901899989fe284b374fbaea3b37e9111938"
+version = 2
+tree = "7849dfc3e8da272d31a6627264a4855d9bc2f2fb"

@@ -688,3 +688,12 @@ No command, tool or HTTP output, grant, audit row shape or audit-row count is in
 - [ORB-30772] — recorded the temporary STD-12@6 R27 group 1 ordering deviation before the v7 re-pin.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
+
+## Adopt the portable Rust layout checks
+
+The approved transition to STD-12 v12 records existing R13 line width, R22 member
+order and R27 import findings at d8f37633bc in `canon.baseline`. The portable
+checker identified 2,966, 1,037 and 65 findings respectively. Keep the local
+checks. The vendored checker also rejects a new path or a higher count for any
+rule and path. Lower counts as files are fixed and remove each deviation at zero.
+This decision covers only these layout findings. All security checks remain in force.

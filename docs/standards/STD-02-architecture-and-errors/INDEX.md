@@ -43,6 +43,7 @@
 ### Logging, contracts, and size
 
 - R16 · local · Persisted and wire shapes are contracts. A serde shape that is written to disk, a database, or another process MUST cha…
+- R56 · review · Complete stored errors, logs and audit records. Errors, logs and audit records MUST be complete when stored.
 
 ## rust
 
