@@ -104,7 +104,9 @@ export async function pressHeaders() {
 
 /// Drop the token a write was refused with, so this browser reads as not
 /// enrolled. A newer enrolment stands: only the token that was sent goes, and
-/// only while it is still the stored one.
+/// only while it is still the stored one. Only a `press_token_required` refusal
+/// calls this; `press_verification_unavailable` (the server cannot read its key)
+/// leaves the enrolment alone.
 export function pressRefused(sent) {
   const token = sent?.["x-orbit-press-token"];
   if (!token) return;
