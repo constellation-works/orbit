@@ -56,11 +56,15 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
     recognized settings-only copy of it.
 
   A preserved copy keeps its own checklist and does not gain the evidence
-  contract. Preservation keeps the checklist, not the bytes: before it classifies
-  copies, sync rewrites each legacy `required_tools` name in the workspace's
-  `auto_tasks/` definitions, unmanaged copies included (`orbit.task.artifact.put`
-  becomes `orbit.task.artifact:put`). A preserved copy therefore changes only in
-  those list items. A layout the rewrite cannot reproduce exactly is left as it is.
+  contract. Before it classifies copies, sync rewrites each legacy
+  `required_tools` name in an unmanaged definition, one with no recorded digest
+  (`orbit.task.artifact.put` becomes `orbit.task.artifact:put`), changing only
+  those list items.
+
+  A tracked body fork, a copy Orbit wrote whose bytes now differ from its
+  recorded digest, is skipped whole, so its old names wait for the next mint,
+  scheduler tick or dispatch. A layout the rewrite cannot reproduce exactly is
+  left as it is, unmanaged copies included.
 - **`code-review`** (`hard`) — every six hours. Reviews the two least recently
   reviewed bounded, disjoint modules, read in full at one pinned integration
   commit. Each confirmed high or critical finding is its own task; a module's
@@ -132,8 +136,9 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   `skip_if_unchanged` cursor.
 
   A workspace's own `qa-full-sweep.yaml` stays its active definition: sync
-  preserves its body, apart from the legacy `required_tools` rewrite above, and
-  warns that it occupies the bundled default's name.
+  preserves its body, with the legacy `required_tools` rewrite above applying
+  only when the copy is unmanaged, and warns that it occupies the bundled
+  default's name.
 - **`delivery-code-review`** (`hard`) — reviews each frozen delivery batch and
   records typed coverage evidence: per delivery, the changed paths examined (or
   skipped, with a reason) matching the frozen diff, a verdict and a rationale. A
