@@ -1,15 +1,10 @@
-//! One generation-fenced checkpoint and receipt projection for all consumers.
-
-mod members;
-mod recovery;
-mod transition;
-
 use orbit_common::OrbitError;
 use orbit_store::Store;
 use orbit_types::workflow::automation::recovery::RecoveryRecord;
 use orbit_types::workflow::automation::*;
 use orbit_types::workflow::automation::{BatchState, BatchWaiver};
 
+use super::{recovery, transition};
 use crate::{AutomationError, DeferredReason};
 
 /// The generation a successor of `state` carries, or the deferral that stops
