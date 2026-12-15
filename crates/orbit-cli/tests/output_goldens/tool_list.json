@@ -1379,12 +1379,30 @@
   },
   {
     "name": "orbit.drain.claims",
-    "description": "List this workspace's execution claims read-only for inspection and recovery diagnostics. Fields and recovery rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
+    "description": "List this workspace's execution claims read-only for inspection and recovery diagnostics; `task_id` and `state` select. Fields and recovery rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
     "builtin": true,
-    "parameters": [],
+    "parameters": [
+      {
+        "name": "task_id",
+        "description": "Optional. Only this task's claims.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "state",
+        "description": "Optional. `active` for unsettled claims, `settled` for settled ones, `all` (the default) for both. Recovery reads should pass `active` or a `task_id`.",
+        "param_type": "string",
+        "required": false,
+        "enum": [
+          "active",
+          "settled",
+          "all"
+        ]
+      }
+    ],
     "mcp_toolset": "local"
   },
   {

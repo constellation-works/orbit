@@ -6,6 +6,7 @@ use orbit_store::contract::{
     ADMISSION_RECEIPT_LOOKUP_SCHEMA, AdmissionLookup, AdmissionShipContract,
     DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
 };
+use orbit_types::task::is_valid_orb_task_id;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde::Serialize;
 
@@ -13,8 +14,8 @@ use super::contract::{
     DeclaredCallerContract, is_remote, owner_binary_version, session_machine_id, trusted_identity,
 };
 use crate::app::review::{
-    ClaimInspectionProfile, OwnerClaimRead, ReviewSwitches, inspect_owner_claims, raw_claim_json,
-    review_switches,
+    ClaimInspectionProfile, DistributedClaimState, OwnerClaimRead, ReviewSwitches,
+    inspect_owner_claims, raw_claim_json, review_switches,
 };
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -130,6 +131,52 @@ pub struct AdmissionReceiptLookup {
     /// under a new ID.
     pub permits_replacement_request: bool,
     pub guidance: String,
+}
+
+/// Which owner claims `orbit.drain.claims` lists: an optional task and a
+/// lifecycle state. The default selects every claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimSelection {
+    task_id: Option<String>,
+    state: DistributedClaimState,
+}
+
+impl ClaimSelection {
+    /// Parse the tool's optional `task_id` and `state` inputs. A malformed
+    /// task id or an unknown state is invalid input; neither widens the
+    /// selection to every claim.
+    pub fn parse(task_id: Option<&str>, state: Option<&str>) -> Result<Self, OrbitError> {
+        let task_id = match task_id {
+            None => None,
+            Some(id) if is_valid_orb_task_id(id) => Some(id.to_owned()),
+            Some(_) => {
+                return Err(OrbitError::InvalidInput(
+                    "`task_id` must be a task id: an uppercase-letter prefix, `-`, then digits"
+                        .into(),
+                ));
+            }
+        };
+        let state = match state {
+            None | Some("all") => DistributedClaimState::All,
+            Some("active") => DistributedClaimState::Active,
+            Some("settled") => DistributedClaimState::Settled,
+            Some(_) => {
+                return Err(OrbitError::InvalidInput(
+                    "`state` must be one of `active`, `settled` or `all`".into(),
+                ));
+            }
+        };
+        Ok(Self { task_id, state })
+    }
+}
+
+impl Default for ClaimSelection {
+    fn default() -> Self {
+        Self {
+            task_id: None,
+            state: DistributedClaimState::All,
+        }
+    }
 }
 
 /// Inspect owner admission receipt storage without compacting or recovering
@@ -293,12 +340,20 @@ pub fn lookup_admission_receipt(
 }
 
 /// Owner-side claim listing for inspection and deliberate recovery: the raw
-/// owner-inspection profile of the shared owner claim read.
+/// owner-inspection profile of the shared owner claim read, narrowed by
+/// `selection`. Each claim keeps its raw rendering.
 ///
 /// Age, reservation expiry, and an absent local run are diagnostics, not
 /// proof of death: nothing here reclaims, rebinds, or repairs.
-pub fn inspect_distributed_claims(rt: &Stored) -> Result<Vec<serde_json::Value>, OrbitError> {
-    match inspect_owner_claims(rt, ClaimInspectionProfile::RawOwnerInspection)? {
+pub fn inspect_distributed_claims(
+    rt: &Stored,
+    selection: &ClaimSelection,
+) -> Result<Vec<serde_json::Value>, OrbitError> {
+    let profile = ClaimInspectionProfile::RawOwnerInspection {
+        task_id: selection.task_id.as_deref(),
+        state: selection.state,
+    };
+    match inspect_owner_claims(rt, profile)? {
         OwnerClaimRead::Owner(claims) => claims.iter().map(raw_claim_json).collect(),
         OwnerClaimRead::Replica(error) => {
             Err(super::contract::distributed_owner_workspace_refusal(

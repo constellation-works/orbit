@@ -20,7 +20,7 @@ use crate::app::run::Command;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
-use crate::unit::distributed::DeclaredCallerContract;
+use crate::unit::distributed::{ClaimSelection, DeclaredCallerContract};
 
 /// The run command for one drain operation of the owner surface.
 pub(crate) fn tool<'a>(
@@ -49,7 +49,7 @@ fn dispatch(
         DrainVerb::Pull => pull(runtime, session, &input),
         DrainVerb::ClaimBind => claim_bind(runtime.host(), session, &input),
         DrainVerb::ClaimSettle => claim_settle(runtime, session, &input),
-        DrainVerb::Claims => claims(runtime.stored()),
+        DrainVerb::Claims => claims(runtime.stored(), &input),
         DrainVerb::ClaimEffort => claim_effort(runtime.stored(), session, &input),
     }
 }
@@ -240,9 +240,14 @@ fn parse_fields<T: serde::de::DeserializeOwned>(
         .map_err(|error| OrbitError::InvalidInput(error.to_string()))
 }
 
-fn claims(runtime: &Stored) -> Result<Value, OrbitError> {
+/// `orbit.drain.claims`: every claim, or the ones `task_id` and `state` select.
+fn claims(runtime: &Stored, input: &OperationInput) -> Result<Value, OrbitError> {
+    let selection = ClaimSelection::parse(
+        input.optional_string("task_id")?.as_deref(),
+        input.optional_string("state")?.as_deref(),
+    )?;
     Ok(Value::Array(
-        crate::unit::distributed::inspect_distributed_claims(runtime)?,
+        crate::unit::distributed::inspect_distributed_claims(runtime, &selection)?,
     ))
 }
 
