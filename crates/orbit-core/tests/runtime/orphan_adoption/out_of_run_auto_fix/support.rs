@@ -59,6 +59,8 @@ pub(in crate::orphan_adoption) enum LeafEnd {
     HeldAt(&'static str, chrono::DateTime<Utc>),
     /// Its completion step stopped auto-fix on a head that moved.
     HeldAutoFixStop,
+    /// A base refresh stopped after its base advanced.
+    HeldBaseChaseStop,
     /// An auto-fix stop on a required-checks answer naming an older commit.
     HeldStaleCheckAnswer,
     /// An admitted check repair ran, published nothing, and held the run.
@@ -257,6 +259,15 @@ impl Fixture {
                      request #{number} cannot be repaired automatically (required checks \
                      name another head); no repair agent runs, the pull request stays open \
                      and the task stays in review"
+                ),
+            ),
+            LeafEnd::HeldBaseChaseStop => stop(
+                DeliveryRefusal::BaseChaseExhausted,
+                format!(
+                    "deterministic action `complete_pr` refused: auto_fix_stopped: pull request \
+                     #{number} cannot be repaired automatically (the base advanced after the \
+                     diagnosed green checks; retry on its current head); no repair agent runs, \
+                     the pull request stays open and the task stays in review"
                 ),
             ),
             LeafEnd::HeldStaleCheckAnswer => stop(

@@ -417,6 +417,12 @@ fn read_held_leaf(
     let refusal = (!operator_stopped).then(|| held_refusal(&full)).flatten();
     let hold_code = match refusal {
         _ if operator_stopped => None,
+        Some(DeliveryRefusal::BaseChaseExhausted) => {
+            return Err(skip(
+                "base_chase_exhausted",
+                "the base advanced during delivery; resume the held run instead".to_string(),
+            ));
+        }
         Some(refusal) if handed_back_hold(refusal) => Some(refusal.error_code()),
         _ if auto_fix_hold => Some("auto_fix_stopped"),
         _ if unrepaired_repair_hold => Some(DeliveryRefusal::RepairDispatched.error_code()),

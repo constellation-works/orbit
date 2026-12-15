@@ -145,12 +145,14 @@ pub(super) fn held_handbacks(
 /// `auto_fix_stopped: ...` diagnostic inside the step's message, so a stored
 /// hold is that typed code (never `auto_fix_stopped` itself) with the text in
 /// `error_message`. A stop whose typed refusal [`handed_back_hold`] already
-/// covers is handed back under that code instead.
+/// covers is handed back under that code instead. Base-chase exhaustion keeps
+/// its own recovery path even when its diagnostic carries the stop prefix.
 pub(crate) fn auto_fix_stopped(run: &JobRun) -> bool {
     let Some(refusal) = held_refusal(run) else {
         return false;
     };
-    !handed_back_hold(refusal)
+    refusal != DeliveryRefusal::BaseChaseExhausted
+        && !handed_back_hold(refusal)
         && run
             .steps
             .last()
