@@ -3,11 +3,11 @@ id: STD-05-security-boundaries
 title: Security boundaries — authority, filesystem containment, child environments, redaction, local network surfaces, supply chain and consent
 summary: Normative trust-boundary rules for constellation CLIs and small local services — authority from host-owned state, symlink-safe path containment, private local state, allowlisted child environments, value-based redaction at the durability boundary, loopback surfaces that check Host and Origin, no phoning home, digest-bound consent, pinned and verified supply chain, CSPRNG tokens; follow it in any tool that runs untrusted children, persists state, or listens on a socket.
 tags: [standard]
-version: 2
+version: 3
 status: active
 concern: "Does this keep authority, files, secrets and the network inside their boundaries?"
 created_date: 2026-09-26
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 last_validated: 2026-09-26
 related: [STD-01-cli-surface, STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification]
 binds:
@@ -39,7 +39,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R5.** A guard that the subject can bypass (for example, one enforced against a process running as the same OS user) MUST be documented as an accident guard, not a security boundary. No other control may be relaxed because that guard exists.
 - **R26.** A change that affects a trust boundary MUST trigger a review of each affected security guarantee, including changes in shipped scripts and procedures. Record the revision, reviewer, expected behavior, supporting evidence and unresolved gaps.
 - **R27.** Stored or generated content from an untrusted source MUST remain data when read back, including across sessions. It MUST NOT acquire the authority of instructions or approvals through storage, summarization or replay.
-- **R30.** For each confirmed security defect that escaped review, the owner MUST record the missed guarantee, update the review checklist and link a verified regression test for that guarantee. Reuse an existing test when it covers the failure.
+- **R30.** For every confirmed security defect, the owner MUST record the failure class and verify a regression test for the affected guarantee across relevant entry points. Reuse existing coverage when possible and automate it in CI when feasible. For moderate or higher severity, recurring defects, or defects affecting multiple projects, the owner MUST also update the review checklist, cite a sufficient rule or propose a new or amended rule, and assign any cross-project follow-up before closure. Keep undisclosed details private.
 
 ### Filesystem boundaries
 

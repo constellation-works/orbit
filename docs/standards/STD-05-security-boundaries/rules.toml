@@ -54,6 +54,7 @@ check = "local"
 state = "live"
 cluster = "Authority and identity"
 added = { version = 2, date = "2026-12-14" }
+changed = { version = 3, date = "2026-12-15" }
 origin = "direction"
 refs = ["ORB-37206"]
 check = "local"
