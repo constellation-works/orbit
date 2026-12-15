@@ -25,7 +25,6 @@ use orbit_store::contract::{
 use orbit_types::task::ExecutionLocation;
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Component, Path};
 use std::sync::Arc;
 
 /// One workspace partition of the host store's job runs.
@@ -153,7 +152,7 @@ impl JobRuns {
     }
 
     pub fn list_job_runs(&self, job_id: &str) -> Result<Vec<JobRun>, OrbitError> {
-        validate_job_id(job_id)?;
+        orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         self.list_job_runs_filtered(&JobRunQuery {
             job_id: Some(job_id.to_string()),
             ..Default::default()
@@ -251,7 +250,7 @@ impl JobRuns {
         &self,
         job_id: &str,
     ) -> Result<Vec<JobRun>, OrbitError> {
-        validate_job_id(job_id)?;
+        orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         self.list_job_runs_filtered(&JobRunQuery {
             job_id: Some(job_id.to_string()),
             active_only: true,
@@ -357,18 +356,4 @@ impl JobRuns {
         self.store
             .write(|tx| tx.drain_intent().put(&self.workspace_id, record))
     }
-}
-
-/// A job id names a definition file, so it must be one path component.
-fn validate_job_id(job_id: &str) -> Result<(), OrbitError> {
-    let mut components = Path::new(job_id).components();
-    if matches!(
-        (components.next(), components.next()),
-        (Some(Component::Normal(part)), None) if part.to_str() == Some(job_id)
-    ) {
-        return Ok(());
-    }
-    Err(OrbitError::InvalidInput(format!(
-        "job id must be a single path component without separators or traversal: {job_id}"
-    )))
 }

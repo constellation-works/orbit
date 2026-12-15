@@ -80,6 +80,31 @@ pub fn ensure_orbit_scratch_dir(workspace_root: impl AsRef<Path>) -> Result<Path
     })
 }
 
+/// Whether `value` is a single normal path component with no separators,
+/// traversal, or trailing separator: exactly one `Component::Normal`
+/// component whose text is `value` itself.
+///
+/// A trailing separator such as `"foo/"` is not a bare file name, so it is
+/// rejected even though `Path::components` strips it.
+pub fn is_single_path_component(value: &str) -> bool {
+    let mut components = Path::new(value).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(part)), None) if part.to_str() == Some(value)
+    )
+}
+
+/// Validate that `value` is a single normal path component, for `{kind}` ids
+/// that name a definition file.
+pub fn validate_single_path_component(value: &str, kind: &str) -> Result<(), OrbitError> {
+    if is_single_path_component(value) {
+        return Ok(());
+    }
+    Err(OrbitError::InvalidInput(format!(
+        "{kind} id must be a single path component without separators or traversal: {value}"
+    )))
+}
+
 /// Return the machine-global Orbit directory at `~/.orbit`.
 pub fn global_orbit_dir(env: &crate::Env) -> Result<PathBuf, OrbitError> {
     Ok(home_dir(env)?.join(".orbit"))

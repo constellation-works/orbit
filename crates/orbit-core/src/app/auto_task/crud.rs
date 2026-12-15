@@ -33,7 +33,7 @@ use orbit_types::workflow::{
     AUTO_TASK_SCHEMA_VERSION, AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy,
     is_valid_auto_task_name,
 };
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use super::loader::{AutoTaskCollection, auto_tasks_dir, collect_auto_tasks, definition_path};
 use super::schedule::validate_schedule;
@@ -757,18 +757,7 @@ fn write_actor(runtime: &Base) -> Result<String, OrbitError> {
 /// A lookup may name only one definition stem. Absolute paths, `..`, and
 /// extra components are rejected before they can be joined onto `auto_tasks`.
 fn in_scope_lookup_name(name: &str) -> bool {
-    if !is_valid_auto_task_name(name) {
-        return false;
-    }
-    let path = Path::new(name);
-    if path.is_absolute() {
-        return false;
-    }
-    let mut components = path.components();
-    match (components.next(), components.next()) {
-        (Some(Component::Normal(stem)), None) => stem.to_str() == Some(name),
-        _ => false,
-    }
+    is_valid_auto_task_name(name) && orbit_common::fs::path::is_single_path_component(name)
 }
 
 /// The fail-closed rule for one discovery pass: an error only when nothing

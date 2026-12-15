@@ -1,5 +1,5 @@
 use orbit_common::OrbitError;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::context::VcsEnvironment;
 
@@ -127,14 +127,9 @@ fn worktree_directory(
 }
 
 fn is_single_worktree_component(dir_name: &str) -> bool {
-    let mut components = Path::new(dir_name).components();
-    match (components.next(), components.next()) {
-        (Some(Component::Normal(name)), None) => {
-            let name = name.to_string_lossy();
-            !name.is_empty() && !name.starts_with('-') && !name.starts_with('.')
-        }
-        _ => false,
-    }
+    orbit_common::fs::path::is_single_path_component(dir_name)
+        && !dir_name.starts_with('-')
+        && !dir_name.starts_with('.')
 }
 
 fn worktree_root(process_env: &dyn VcsEnvironment) -> Option<PathBuf> {
