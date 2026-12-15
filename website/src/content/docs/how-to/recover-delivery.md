@@ -89,6 +89,185 @@ refusal is about the task's content — editing the content and letting admissio
 retry. Sending the same content to the same provider before the hold lapses is
 refused again.
 
+## If a provider failed the run
+
+A run that fails because its provider was at capacity, the login failed, or the
+account hit a usage limit did not judge the work, so it is held the same way as
+a refusal: the task returns to `backlog` under a `provider_failure_hold` note,
+the failing crews are kept out of the draw for a while, and another crew may
+take the task. Most of these clear by themselves.
+
+Identify the kind from the held run's diagnostic code or the `[…]` marker in its
+step error:
+
+| Marker | What happened | Crews kept out | First backoff |
+| --- | --- | --- | --- |
+| `[provider_capacity]` | The selected model was at capacity. | The run's crew and its `<crew>@<effort>` references. When the failing step used another provider or account, that account's crews instead. | 15 minutes |
+| `[provider_unavailable]` | The provider is unusable on this host, such as after a failed login. | The same crews as capacity, on this host only. | 30 minutes |
+| `[provider_limit]` | The account hit a usage limit. | The failing account's crews on that provider, narrowed to the crews running the named model when the limit names one. | Until the reported reset |
+| `[provider_refusal]` | The provider's content policy refused the task. | Every crew of the provider, as above. | 24 hours |
+
+A crew that sets `env` is an account of its own; every other crew of a provider
+shares its default login. The marker names it as `account=<crew>` when it is the
+failing one.
+
+How long the hold lasts:
+
+- **Capacity, unavailable, refusal.** The first backoff doubles for each other
+  hold the task got in the last 24 hours, up to 24 hours.
+- **Usage limit with a reset time.** Until that reset, never less than 5 minutes
+  or more than 7 days after the failure. A newer usage reading below 100% for
+  the same account on this host can release the crews sooner.
+- **Usage limit with no reset time.** Starts at 30 minutes and doubles for each
+  earlier usage-limit hold on that account in the last 24 hours, up to 6 hours.
+
+Read the hold on the task (`orbit task show "$TASK_ID"`): the `provider_failure_hold`
+note names the class, provider, excluded crews, `not_before`, and the run. The
+held run reads `held`, not failed. Orbit commits the candidate on the run's
+branch, opens no `[BLOCKED]` pull request, and pushes the candidate to
+`refs/orbit/candidates/<task>/<run>` on `origin` so a claim on another host can
+continue it. The next run resumes it. Do not unblock the task or resume the
+held run.
+
+Until `not_before`, admission draws the task's crew from the crews the hold
+does not exclude. When none is left, `orbit run readiness --json` reports
+`reason: "provider_backoff"` with the release time.
+
+To run the task sooner:
+
+- Start it with an explicit `crew` on the run input, which ignores the hold, or
+  set the task's `crew` to one the hold does not exclude, such as a crew on
+  another provider.
+- Move the task to another status; any later status change ends the hold.
+- For a usage limit on a crew you named for the task, the
+  `workflow.provider_limit_explicit_crews` setting decides whether the task
+  waits or draws again from its complexity pool; see the
+  [configuration reference](/reference/config/).
+
+### When a login fails on this host
+
+A `[provider_unavailable]` hold belongs to the host. It excludes its crews only
+on that machine, so a follower with a working login may still pull the task.
+The host also records an outage for every crew that shares the failed account.
+Until the hold's backoff ends, its local drain draws no task onto those crews,
+and moving the held task through another status does not lift that outage.
+Sign the provider in again on the host; tasks draw those crews once the outage
+lapses, 30 minutes after the first failure or longer when the task was held
+before. Other hosts are not affected.
+
+### On a pull drain
+
+A follower that pulls tasks from the owner reports the same failures when its
+claimed leaf ends:
+
+| Failure | What the follower does |
+| --- | --- |
+| Authentication | Releases the claim and excludes every crew of that provider account for the drain window. A declared `auth_probe` can re-admit them in the same window. |
+| Capacity | Excludes only the leaf's crew and its `@<effort>` references, for 10 minutes, doubling up to an hour. |
+| Usage limit | Releases the claim as a `provider` failure. The release does not count against the task's release budget, and the follower's own limit record keeps the provider's crews out until the reading lapses. |
+| Refusal | Releases the claim as a `provider` failure. The owner records the hold. |
+
+For the full rules, including the task-pilot routine and the usage-limit
+messages Orbit recognizes, see
+[provider failure holds and recovery](https://github.com/constellation-works/orbit/blob/main/docs/config/07-crew-recovery.md#provider-failure-holds)
+and the
+[operator runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-30-environment-and-provider-holds.md#a-task-held-after-a-provider-failure).
+
+## If validation or landing held the run
+
+Validation and delivery failures that say nothing about the candidate hold the
+run instead of spending rework budget. Open the run with `orbit run show` or
+read the task note, find the code or marker below, and follow its next step.
+`orbit run readiness` also shows the latest held delivery with its run,
+refusal, and suggested next step.
+
+### Validation holds
+
+- **A missing tool (`validation_environment`).** A command failed because a
+  tool is not on `PATH` (exit status 127, `command not found`, a missing cargo
+  subcommand). The step error carries `[validation_environment]` and names the
+  tool and the searched `PATH`. The task is blocked under
+  `validation_environment_blocked` with the candidate kept in its worktree, and
+  no review, rework, or recovery budget is spent. Fix the environment, check
+  `orbit doctor`, then `orbit job resume <run>`. A validation run that the
+  process supervisor stopped (output capture, a signal, a child killed without
+  an exit code) is the same kind: the candidate was not judged.
+- **A network flake.** Network-inconclusive output (HTTP status `000`, a curl
+  connect, resolve, timeout, or TLS error, a DNS failure) reruns the command up
+  to twice, after 2 and 6 seconds. If the candidate still shows it and the base
+  passes, the failure is transient because the candidate was not judged. Nothing
+  is for you to do; retry once the network is healthy.
+- **A red base (`baseline_red`).** A command that still fails is rerun on the
+  base. When it fails there the same way, the run ends `held` with
+  `[baseline_red]` and the task returns to `backlog` under `baseline_red_hold`,
+  not `blocked`; the candidate is kept and carried to
+  `refs/orbit/candidates/<task>/<run>`. When every failure is a test that also
+  fails on the base, the candidate proceeds as known red instead. Do not resume
+  the run. `orbit run readiness --json` reports `reason: "baseline_red_hold"`
+  with the failing tests, and the owner files a `baseline-red-repair` task
+  (`orbit task list --tag baseline-red-repair`). Land that repair; the hold lifts
+  after a refresh run passes the command on the new base tip.
+
+### Holds that need a person
+
+- **An agent-declared blocker (`task_blocked_by_agent`).** The implementer
+  could not proceed and returned a blocker with a kind and the reason. The run
+  ends `held` and the task is `blocked`, with the worktree left as the
+  implementer left it. `orbit job resume` refuses the run. Resolve the cause,
+  save any uncommitted work from the worktree, and once the run has stopped
+  return the task with `orbit task requeue`; the next run starts fresh. A blocker
+  that names an Orbit upgrade refusal is the host's state, not the task's, and
+  returns the task to `backlog` instead.
+- **Owner sign-off (`owner_signoff_required`).** The implementer needs approval
+  it cannot record, such as a stable-tier breaking change with none on the task.
+  The run ends `held` and the task is blocked under `workflow run held:`. The
+  candidate is committed and pushed to its candidate ref, and no pull request is
+  opened. `orbit job resume` refuses the run. Record the approval on the task,
+  move it back to `backlog`, and start a new delivery run; it resumes the held
+  candidate.
+
+### Delivery refusals
+
+A fail-closed delivery decision ends the run `held` with a typed code, and the
+task keeps the status the refusing action left, usually `review`. Retry, step
+recovery, and final recovery do not run, and the held run is counted as held,
+not failed.
+
+| Code | What it means |
+| --- | --- |
+| `delivery_head_changed` | The pull request's head differs from the one this run published. |
+| `delivery_evidence_stale` | The pinned delivery identity is missing or unconfirmed, or the merge evidence contradicts itself. |
+| `delivery_pr_draft` | The pull request is still a draft. |
+| `delivery_pr_closed` | The pull request closed without merging. |
+| `delivery_task_not_promotable` | The task's current status refuses promotion. |
+| `delivery_landing_conflict` | Landing needs a conflict repair with fresh validation and a new handoff. |
+| `delivery_completion_conflict` | The branch conflicts and no repair is admitted. Repair the conflict or rebase, then start a new delivery attempt. |
+| `delivery_requirements_unsatisfied` | Required reviews or checks are unsatisfied, with none failed. |
+| `delivery_base_checks_pending` | Failed checks are inherited from the base; wait for the base's own result. |
+| `delivery_repair_dispatched` | A repair is already admitted for this head. Let it finish; a new head would be refused as `delivery_head_changed`. |
+| `delivery_check_runs_absent` | The head reported no workflow run for five minutes, after one automatic re-request of checks. Confirm the forge runs workflows, then start the checks by hand or push a new head. |
+| `delivery_completion_budget_expired` | The completion deadline passed with the pull request unmerged. Check the forge, since auto-merge may have merged it. |
+| `delivery_merge_in_progress` | GitHub already has a merge in flight. Check the pull request and do not send another merge. |
+| `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge before it was sent. |
+| `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` | Check or pull request status could not be read conclusively. |
+| `base_chase_exhausted` | The base branch advanced again after the per-run limit of base follows. |
+| `delivery_landing_repair_requeue` | A required check failed because of the candidate. The task returns to `backlog` with the candidate kept, or is blocked once the landing repair budget is spent. |
+| `delivery_origin_unavailable`, `delivery_dependency_not_delivered`, `delivery_stale_branch` | Worktree setup could not start: origin was unreachable, a `done` dependency is not in the base yet, or a retained branch does not match the base. Backlog tasks stay there and a later admission retries. |
+| `delivery_source_repair_decision`, `review_budget_exhausted` | A published candidate needs an operator decision: inspect source repair or discard the candidate, or reset the spent review budget. |
+
+Resolve the named refusal before you start a new delivery attempt. Generic
+`orbit job resume <run>` works only for `delivery_forge_observation_unavailable`,
+`delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`,
+`base_chase_exhausted`, and a local `review_budget_exhausted` after a
+review reset; the other holds do not enable it. An `--auto-fix` drain pass or
+the dashboard's **Fix PR** hands several of these back to completion on its own
+once a fresh read clears them. For a stopped owner landing, the owner sweep
+retries automatically up to three times, and **Retry landing** or
+`orbit task retry-handoff` retries sooner.
+
+For the full detail and the codes not listed here, see
+[validation holds and failure handling](https://github.com/constellation-works/orbit/blob/main/docs/config/30-validation-holds.md).
+
 ## If the blocked task offers Approve and land
 
 A blocked task whose failed run handed off a pull request can offer **Approve
