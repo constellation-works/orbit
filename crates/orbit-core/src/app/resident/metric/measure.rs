@@ -58,8 +58,6 @@ pub(super) struct MeasureInputs {
     pub(super) unreachable_references: Vec<Value>,
 }
 
-type TimedCheckpoint = (DateTime<Utc>, ResidentCheckpoint);
-
 /// `orbit.resident.metrics`: per-mandate measures, workspace totals and
 /// an optional interactive baseline. Read-only.
 pub fn resident_metrics(
@@ -246,7 +244,7 @@ fn measure_task(
     let task = task::get_task(rt.stored(), task_id)?;
     let history = task::get_task_history(rt.stored(), task_id)?;
     let comments = task::get_task_comments(rt.stored(), task_id)?;
-    let timed_checkpoints = timed_checkpoints(task_id, &comments);
+    let timed_checkpoints = due::checkpoints_with_times(task_id, &comments);
     let watched = metrics_watched_tasks(rt, task_id, &task, &history, &timed_checkpoints)?;
     let mut references = metrics_references(rt.stored(), task_id, &watched)?;
     let interventions =
@@ -437,7 +435,7 @@ fn measure_escalations(
     task_id: &str,
     watched: &BTreeSet<String>,
     references: &mut BTreeMap<String, MetricsReference>,
-    records: (&[TaskComment], &[TimedCheckpoint]),
+    records: (&[TaskComment], &[(DateTime<Utc>, ResidentCheckpoint)]),
     span: (DateTime<Utc>, DateTime<Utc>),
     now: DateTime<Utc>,
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
@@ -594,24 +592,10 @@ fn measure_reversals(
     (reversed, reversal_total, reversed_subjects)
 }
 
-fn timed_checkpoints(task_id: &str, comments: &[TaskComment]) -> Vec<TimedCheckpoint> {
-    comments
-        .iter()
-        .filter_map(
-            |comment| match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(record) if record.mandate == task_id => {
-                    Some((comment.at, *record))
-                }
-                _ => None,
-            },
-        )
-        .collect()
-}
-
 fn measure_recovery(
     task_id: &str,
     history: &[TaskHistoryEntry],
-    timed_checkpoints: &[TimedCheckpoint],
+    timed_checkpoints: &[(DateTime<Utc>, ResidentCheckpoint)],
     interventions: &Interventions,
     span_start: DateTime<Utc>,
     span_end: DateTime<Utc>,

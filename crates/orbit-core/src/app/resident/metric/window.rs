@@ -2,14 +2,13 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{DECISION_ANSWERED_EVENT, Task, TaskComment, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    RESIDENT_AUTHORITY_CHANGED_EVENT, RESIDENT_CYCLE_GRANTED_EVENT, ResidentComment,
-    ResidentMandate,
+    RESIDENT_AUTHORITY_CHANGED_EVENT, RESIDENT_CYCLE_GRANTED_EVENT, ResidentMandate,
 };
 
 use crate::app::resident::control::{
     RESIDENT_CONTROL_EVENT, ResidentControlAction, ResidentControlEntry, ResidentControlState,
 };
-use crate::app::resident::due::started_cycles;
+use crate::app::resident::due::{checkpoints_with_times, started_cycles};
 use crate::app::resident::resident_mandate_ended;
 use crate::unit::statistics;
 
@@ -152,16 +151,9 @@ pub(super) fn mandate_activated_at(
         .map(|entry| entry.at)
         .chain(started_cycles(history).into_iter().map(|cycle| cycle.at))
         .min();
-    let first_checkpoint_at = comments
-        .iter()
-        .filter(|comment| {
-            matches!(
-                ResidentComment::parse(&comment.message),
-                Ok(ResidentComment::Checkpoint(record)) if record.mandate == task.id.as_str()
-            )
-        })
-        .map(|comment| comment.at)
-        .min();
+    let first_checkpoint_at = checkpoints_with_times(task.id.as_str(), comments)
+        .first()
+        .map(|(at, _)| *at);
     let first_authority_at = history
         .iter()
         .filter(|entry| entry.event == RESIDENT_AUTHORITY_CHANGED_EVENT)

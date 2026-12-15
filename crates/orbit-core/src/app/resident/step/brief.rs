@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 
 use super::begin::crew_supports_continuity;
 use crate::app::resident::ResidentEffectiveAuthority;
-use crate::app::resident::due::{checkpoints, resident_wake_baseline, started_cycles};
+use crate::app::resident::due::{
+    checkpoint_with_time, checkpoints, resident_wake_baseline, started_cycles,
+};
 use crate::app::resident::guard::action_rows;
 use crate::app::resident::wake::ResidentWakeObservation;
 use crate::app::resident::would_wake::ConditionWakeBrief;
@@ -47,21 +49,13 @@ pub(in crate::app::resident) fn synthesized_cycles(
     comments
         .iter()
         .filter(|comment| comment.by == "system")
-        .filter_map(
-            |comment| match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(record)
-                    if record.mandate == task_id
-                        && record.outcome == "incomplete"
-                        && record.next_wake.reason == "recovery"
-                        && record.next_wake.not_before == comment.at =>
-                {
-                    Some(record.cycle)
-                }
-                ResidentComment::Checkpoint(_) => None,
-                ResidentComment::Request(_) => None,
-                ResidentComment::Answer(_) => None,
-            },
-        )
+        .filter_map(|comment| {
+            let (at, record) = checkpoint_with_time(task_id, comment)?;
+            (record.outcome == "incomplete"
+                && record.next_wake.reason == "recovery"
+                && record.next_wake.not_before == at)
+                .then_some(record.cycle)
+        })
         .collect()
 }
 

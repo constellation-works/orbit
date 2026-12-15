@@ -19,9 +19,9 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskComment, TaskHistoryEntry, TaskStatus};
-use orbit_types::workflow::{ResidentCheckpoint, ResidentComment};
+use orbit_types::workflow::ResidentCheckpoint;
 
-use super::{ResidentMandateState, resident_mandate_ended};
+use super::{ResidentMandateState, due, resident_mandate_ended};
 use crate::app::task;
 use crate::app::task::task_status_transition_required_field;
 use crate::app::task::{DisabledCycleRoutine, ResidentMandateAttachment, TaskUpdateParams};
@@ -238,15 +238,7 @@ fn unsettled_resident_handoff(
     comments: &[TaskComment],
     history: &[TaskHistoryEntry],
 ) -> Option<ResidentCheckpoint> {
-    let (at, checkpoint) =
-        comments.iter().rev().find_map(|comment| {
-            match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(checkpoint) if checkpoint.mandate == task_id => {
-                    Some((comment.at, *checkpoint))
-                }
-                _ => None,
-            }
-        })?;
+    let (at, checkpoint) = due::latest_checkpoint_with_time(task_id, comments)?;
     let settled = history
         .iter()
         .any(|entry| entry.to_status == Some(TaskStatus::Review) && entry.at >= at);

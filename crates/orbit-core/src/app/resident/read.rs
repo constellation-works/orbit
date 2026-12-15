@@ -153,14 +153,8 @@ pub(crate) fn resident_stall_in(
     if stall.is_none()
         && let Some(routine_name) = cycle_routine_disabled
     {
-        let last_checkpoint_at = comments.iter().rev().find_map(|comment| {
-            match ResidentComment::parse(&comment.message).ok()? {
-                ResidentComment::Checkpoint(record) if record.mandate == view.task.id.as_str() => {
-                    Some(comment.at)
-                }
-                _ => None,
-            }
-        });
+        let last_checkpoint_at =
+            due::latest_checkpoint_with_time(view.task.id.as_str(), comments).map(|(at, _)| at);
         stall = Some(due::ResidentStall {
             reason: resident_cycle_routine_disabled_reason(routine_name),
             since: last_checkpoint_at.unwrap_or(view.task.created_at),
@@ -558,19 +552,10 @@ fn resident_show_json(
     status_line: Value,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Value, OrbitError> {
-    let latest_checkpoint_pair = comments.iter().rev().find_map(|comment| {
-        match ResidentComment::parse(&comment.message).ok()? {
-            ResidentComment::Checkpoint(record) if record.mandate == view.task.id.as_str() => {
-                Some((
-                    view::to_json(&ResidentComment::Checkpoint(record)),
-                    comment.at,
-                ))
-            }
-            _ => None,
-        }
-    });
-    let latest_checkpoint_at = latest_checkpoint_pair.as_ref().map(|(_, at)| at.to_owned());
-    let latest_checkpoint = latest_checkpoint_pair.map(|(checkpoint, _)| checkpoint);
+    let latest_checkpoint_pair = due::latest_checkpoint_with_time(view.task.id.as_str(), comments);
+    let latest_checkpoint_at = latest_checkpoint_pair.as_ref().map(|(at, _)| *at);
+    let latest_checkpoint = latest_checkpoint_pair
+        .map(|(_, checkpoint)| view::to_json(&ResidentComment::Checkpoint(Box::new(checkpoint))));
     let live_cycle = cycle::live_cycle_from_history(history)?.filter(|live| live.expires_at > now);
     let (state, reason) = view.state();
     let mut value = json!({
