@@ -45,4 +45,4 @@ pub use security::{
     DeliveryRiskClassification, PublicSecurityStatus, SecurityBoundary, SecurityCoverageReport,
     SecurityGap, SecurityReviewDecision, SecurityRiskLevel, SecurityRiskPolicy,
 };
-pub use state::{AssociationLookupRetry, AutomationDiagnostic, AutomationState};
+pub use state::{AssociationLookupRetry, AutomationDiagnostic, AutomationState, SecurityLookahead};

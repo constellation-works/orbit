@@ -156,6 +156,7 @@ impl<'a> Source<'a> {
         probe.associations.clear();
         probe.lookup_retries.clear();
         probe.risk_classifications.clear();
+        probe.security_lookahead = None;
         for mapping in &mappings {
             if let Some(Some(association)) = state.associations.get(&mapping.orphan.commit) {
                 // A delivery can span several commits, all retaining the same

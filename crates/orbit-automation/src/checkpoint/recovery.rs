@@ -101,6 +101,7 @@ pub(super) fn validate(
         || previous.unresolved != next.unresolved
         || previous.associations != next.associations
         || previous.lookup_retries != next.lookup_retries
+        || previous.security_lookahead != next.security_lookahead
     {
         return Err(invalid());
     }

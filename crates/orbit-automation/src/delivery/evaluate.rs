@@ -89,6 +89,7 @@ fn evaluate_pass(
                 associations: Default::default(),
                 lookup_retries: Default::default(),
                 risk_classifications: Default::default(),
+                security_lookahead: None,
                 active: None,
                 stall: None,
             };
@@ -219,19 +220,132 @@ fn evaluate_pass(
     // Backpressure pauses observation, never admission of already retained debt.
     if state.pending.len() < 950 && state.pending_commits.len() <= 4800 {
         let page = host.observe(&trigger.branch, &state)?;
-        let next = observe::apply(
+        let mut next = observe::apply(
             &state,
             page,
             trigger.coverage,
             trigger.security_policy.as_ref(),
             now,
         )?;
+        if next.security_lookahead.as_ref().is_some_and(|probe| {
+            (next.observed == probe.through || next.pending_commits.contains(&probe.through.commit))
+                && (probe.risk.is_none()
+                    || (next.unresolved.is_empty()
+                        && next.pending_commits.iter().all(|sha| {
+                            next.pending
+                                .iter()
+                                .any(|delivery| delivery.commits.contains(sha))
+                        })))
+        }) {
+            next.security_lookahead = None;
+        }
         state = if dry_run {
             next
         } else {
             commit(store, &state, next, None)?
         };
         state = retire_covered_prefix(store, state, dry_run)?;
+    } else if trigger.coverage == CoverageClass::ScopedSecurityReviewV1
+        && state.active.is_none()
+        && !highest_pending_security_risk(&state)
+            .is_some_and(SecurityRiskLevel::requires_security_review)
+        && !state
+            .security_lookahead
+            .as_ref()
+            .is_some_and(|probe| probe.risk.is_some())
+    {
+        // Probe one bounded page beyond retained debt. The independent cursor
+        // never certifies coverage and the real source range is replayed when
+        // the debt has been examined. Keep unresolved identities in the probe
+        // so ordinary provider lookup delays do not create low-risk reviews.
+        let mut probe = state.clone();
+        probe.observed = state.security_lookahead.as_ref().map_or_else(
+            || state.observed.clone(),
+            |lookahead| lookahead.through.clone(),
+        );
+        probe.pending.clear();
+        probe.pending_commits.clear();
+        probe.waived.clear();
+        probe.excluded.clear();
+        probe.unresolved.clear();
+        probe.associations.clear();
+        probe.lookup_retries.clear();
+        probe.risk_classifications.clear();
+        probe.security_lookahead = None;
+        if let Some(lookahead) = &state.security_lookahead {
+            probe.pending.clone_from(&lookahead.pending);
+            probe.pending_commits.clone_from(&lookahead.pending_commits);
+            probe.unresolved.clone_from(&lookahead.unresolved);
+            probe.associations.clone_from(&lookahead.associations);
+            probe.lookup_retries.clone_from(&lookahead.lookup_retries);
+            probe
+                .risk_classifications
+                .clone_from(&lookahead.risk_classifications);
+        }
+        let page = host.observe(&trigger.branch, &probe)?;
+        let observed = observe::apply(
+            &probe,
+            page,
+            trigger.coverage,
+            trigger.security_policy.as_ref(),
+            now,
+        )?;
+        let incomplete = !observed.unresolved.is_empty()
+            || observed.pending_commits.iter().any(|sha| {
+                !observed
+                    .pending
+                    .iter()
+                    .any(|delivery| delivery.commits.contains(sha))
+            });
+        let risk = highest_pending_security_risk(&observed)
+            .filter(|risk| risk.requires_security_review())
+            .or_else(|| {
+                (incomplete
+                    && (observed.pending.len() >= 950 || observed.pending_commits.len() > 4800))
+                    .then_some(SecurityRiskLevel::Unmapped)
+            });
+        let mut next = state.clone();
+        next.security_lookahead = Some(SecurityLookahead {
+            through: observed.observed,
+            risk,
+            pending_commits: if incomplete && risk.is_none() {
+                observed.pending_commits
+            } else {
+                vec![]
+            },
+            pending: if incomplete && risk.is_none() {
+                observed.pending
+            } else {
+                vec![]
+            },
+            unresolved: if incomplete && risk.is_none() {
+                observed.unresolved
+            } else {
+                Default::default()
+            },
+            associations: if incomplete && risk.is_none() {
+                observed.associations
+            } else {
+                Default::default()
+            },
+            lookup_retries: if incomplete && risk.is_none() {
+                observed.lookup_retries
+            } else {
+                Default::default()
+            },
+            risk_classifications: if incomplete && risk.is_none() {
+                observed.risk_classifications
+            } else {
+                Default::default()
+            },
+        });
+        if next != state {
+            state = if dry_run {
+                next
+            } else {
+                commit(store, &state, next, None)?
+            };
+        }
     }
 
     if let Some(active) = &state.active {
@@ -243,7 +357,12 @@ fn evaluate_pass(
     }
 
     let security_trigger_risk = if trigger.classifies_security_risk() {
-        highest_pending_security_risk(&state)
+        highest_pending_security_risk(&state).max(
+            state
+                .security_lookahead
+                .as_ref()
+                .and_then(|probe| (!state.pending.is_empty()).then_some(probe.risk).flatten()),
+        )
     } else {
         None
     };
