@@ -3,11 +3,11 @@ id: STD-04-testing-and-verification
 title: Testing and verification — test design, hermetic tests, honest gates, docs as contracts, and evidence-based verification conduct
 summary: Normative rules for how a change is tested and verified — boundary-first tests with unit tests only by admission, regression tests that drive the real entry point and fail before the fix, no weakened guards, behaviour-only and hermetic tests, visible skips, root-caused flakes, gates that cannot pass vacuously, regenerated artifacts, docs claims and examples as contracts, and the evidence whoever makes the change (human or agent) must produce before calling it done; follow it in any project with tests, CI or docs.
 tags: [standard, docs]
-version: 5
+version: 6
 status: active
 concern: "Do the tests, and the verification the author states, prove what the change claims?"
 created_date: 2026-09-26
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 last_validated: 2026-10-03
 related: [STD-01-cli-surface, STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-05-security-boundaries, STD-06-design-docs-and-feature-tracking]
 binds:
@@ -80,7 +80,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R10.** A gate that ran zero tests or asserted nothing MUST fail. Every test selection in a gate (a filter, a named group, an ignored-only leg) MUST select at least one test. A tool the gate depends on MUST be present, or the gate fails. A missing tool never degrades to empty, "clean" output.
 - **R11.** Generated and derived artifacts MUST be regenerated in the same change as their source. These include goldens, snapshots, mirrored or vendored copies, generated indexes and lockfiles.
 - **R12.** The fast local gate an author runs before handoff MUST include every parity and drift check that CI runs: the cheap `--check` modes of generators, mirrors and indexes. Only checks that need a full build MAY be CI-only.
-- **R32.** For each platform-specific CI job, document the behavior that requires that platform. Keep general checks on every change. A selective native check MUST report a skip explicitly and run when scope is uncertain. Cancel superseded pull request checks and coalesce redundant branch checks without displacing required candidate runs. Before release, verify the exact integrated revision on every required platform. Track runner minutes and queue delay separately by repository and platform.
+- **R32.** For each platform-specific CI job, document the behavior that requires that platform. Keep general policy checks on every change. On pull requests and integration pushes proven to change prose alone, CI MUST run relevant documentation checks and skip unrelated builds, test suites, packaging and native jobs. Classify the complete diff, including both sides of moves. Treat build, test and shipped inputs as functional changes even when written in Markdown. Preserve required check results and report skips explicitly. Run full checks when scope is uncertain or the previous push lacks successful coverage. Test selection and fallback. Cancel superseded pull request checks and coalesce redundant branch checks without displacing required candidate runs. Manual full validation and release checks MUST bypass narrowing. Before release, verify the exact integrated revision on every required platform. Track runner minutes and queue delay separately by repository and platform.
 
 ### Docs as contracts
 
