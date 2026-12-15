@@ -355,11 +355,8 @@ fn bwrap_child_gets_only_the_supplied_environment() {
 /// dashboard session) while its worktree stays writable.
 ///
 /// Row `browser_profiles`:
-/// default Linux browser profile roots are masked with `--tmpfs`, while a file
-/// outside those roots stays readable through the broad host read. Chrome,
-/// Chromium and Brave defaults are under `~/.config`; Firefox's default is
-/// `~/.mozilla/firefox`. `XDG_CONFIG_HOME`, snap and flatpak copies are outside
-/// this deny and are not what this fixture creates.
+/// default, relocated and packaged browser profile roots are
+/// masked while the workspace and unrelated settings remain readable.
 #[test]
 fn bwrap_child_cannot_read_masked_home_locations_table() {
     // Probe before creating the fixture. This lane bind-mounts the checkout at
@@ -369,7 +366,7 @@ fn bwrap_child_cannot_read_masked_home_locations_table() {
         return;
     }
     // (row, masked root, file beneath it, marker it holds)
-    let secrets = [
+    let mut secrets = vec![
         ("credentials", ".ssh", "id_ed25519", "PRIVATE-KEY"),
         ("credentials", ".cargo", "credentials.toml", "PUBLISH-TOKEN"),
         (
@@ -378,35 +375,17 @@ fn bwrap_child_cannot_read_masked_home_locations_table() {
             "web-session.secret",
             "BROWSER-KEY",
         ),
-        (
-            "browser_profiles",
-            ".config/google-chrome",
-            "Default/Cookies",
-            "CHROME-COOKIE-MARKER",
-        ),
-        (
-            "browser_profiles",
-            ".config/chromium",
-            "Default/Cookies",
-            "CHROMIUM-COOKIE-MARKER",
-        ),
-        (
-            "browser_profiles",
-            ".config/BraveSoftware/Brave-Browser",
-            "Default/Cookies",
-            "BRAVE-COOKIE-MARKER",
-        ),
-        (
-            "browser_profiles",
-            ".mozilla/firefox",
-            "review.default/cookies.sqlite",
-            "FIREFOX-COOKIE-MARKER",
-        ),
     ];
+    secrets.extend(
+        super::linux_credentials::BROWSER_PROFILES
+            .iter()
+            .map(|&(root, file, marker)| ("browser_profiles", root, file, marker)),
+    );
     let home = PathBuf::from(std::env::var_os("HOME").expect("isolated home"))
         .canonicalize()
         .expect("canonical home");
-    for (_, root, file, marker) in secrets {
+    let _environment = super::linux_credentials::browser_environment(&home);
+    for &(_, root, file, marker) in &secrets {
         let path = home.join(root).join(file);
         fs::create_dir_all(path.parent().expect("secret parent")).expect("masked root");
         fs::write(&path, marker).expect("secret marker");
@@ -435,6 +414,9 @@ fn bwrap_child_cannot_read_masked_home_locations_table() {
             .map(|(_, root, file, _)| home.join(root).join(file))
             .collect();
         if !writable {
+            let sibling = home.join("relocated/other.conf");
+            fs::write(&sibling, b"SETTINGS-READABLE\n").expect("unrelated settings");
+            files.push(sibling);
             files.push(workspace.join("readable.txt"));
             fs::write(&files[files.len() - 1], b"WORKSPACE-READABLE\n").expect("workspace file");
         }
@@ -490,8 +472,8 @@ fn bwrap_child_cannot_read_masked_home_locations_table() {
             );
         } else {
             assert!(
-                stdout.contains("WORKSPACE-READABLE"),
-                "row {row}: a workspace file outside the browser roots must stay readable: {stdout}"
+                stdout.contains("WORKSPACE-READABLE") && stdout.contains("SETTINGS-READABLE"),
+                "row {row}: the workspace and sibling settings must stay readable: {stdout}"
             );
         }
     }

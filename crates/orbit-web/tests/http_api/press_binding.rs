@@ -189,6 +189,12 @@ fn enforcing_gate_takes_a_write_only_with_a_token_from_a_traded_ticket() {
 
             let ticket = open_ticket(&fixture, false);
             let token = enrol(&server, &ticket);
+            let (payload, signature) = token.split_once('.').expect("signed token");
+            assert_eq!(payload.len(), 48, "mint time and random identifier");
+            refused(write(
+                &server,
+                Some(&format!("{}.{}", &payload[16..], signature)),
+            ));
             json_ok(write(&server, Some(&token)));
             json_ok(forged(Some(&token)));
 
@@ -206,6 +212,15 @@ fn enforcing_gate_takes_a_write_only_with_a_token_from_a_traded_ticket() {
                 orbit_web::press_test_support::ticket_issued_at(&host_env(&fixture), now + 600)
                     .unwrap();
             error_code(trade(&server, &ahead), 403, "press_ticket_refused");
+
+            // Exercise the real gate with signed fixture tokens, without sleeping.
+            let token_at = |issued| {
+                orbit_web::press_test_support::token_issued_at(&host_env(&fixture), issued).unwrap()
+            };
+            refused(write(&server, Some(&token_at(now - 8 * 3600))));
+            refused(write(&server, Some(&token_at(now + 600))));
+            json_ok(write(&server, Some(&token_at(now - 7 * 3600))));
+            refused(write(&server, Some(&open_ticket(&fixture, false))));
 
             // The token outlives the server that issued it.
             server.terminate();

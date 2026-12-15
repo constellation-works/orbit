@@ -17,9 +17,8 @@ the prerequisite named in
 (`free_form`) until a dashboard press is bound to the operator.
 
 A write to a dashboard started with `--operator` is accepted only from a browser the operator
-enrolled, or from another host's dashboard over the private forward socket. Enrolling takes no
-step on the machine where the server opens the browser, and one step, once, for any other
-browser. A press stays one press.
+enrolled, or from another host's dashboard over the private forward socket. The server enrols the browser it opens. Other browsers need a ticket.
+Enrolment lasts eight hours and covers every write in that period.
 
 ## Why This Exists
 
@@ -78,7 +77,7 @@ unchanged. A server without `--operator` is unchanged.
 | Term | Meaning |
 |---|---|
 | **Press key** | 32 random bytes for each host, in `~/.orbit/run/press.key`, mode 0600 in a 0700 directory, written the first time a server starts with `--operator`. It survives restarts and updates |
-| **Press token** | What an enrolled browser holds: a random id and its keyed hash under the press key. The server checks it with no stored session, so a restart or a binary update signs nobody out |
+| **Press token** | The browser holds an issue time and a random id authenticated together under the press key. The server checks the signature and age without storing a session |
 | **Ticket** | A code good for one exchange within five minutes, carried in a URL fragment. The page trades it at `POST /api/session` for a token and removes it from the address bar |
 
 The browser keeps the token in `localStorage` and sends it in a request header. It is not a
@@ -87,8 +86,10 @@ run started would receive it when the operator opened that page. Storage is sepa
 port. A plugin page cannot read it, because its frame has an opaque origin
 (`crates/orbit-web/assets/dashboard/js/plugin-page.js`).
 
-A token does not expire. `orbit web open --reset` replaces the press key, which ends every
-token on that host.
+A token expires eight hours after the ticket exchange. Writes and server restarts
+leave that deadline unchanged. Earlier tokens without a signed issue time are refused.
+Enrol again with `orbit web open` or a new ticket. `orbit web open --reset` replaces
+the press key and ends every token on that host immediately.
 
 ## Enrolling a browser
 
@@ -96,8 +97,8 @@ token on that host.
 |---|---|---|
 | Laptop, the server opens the browser | It opens a ticket URL. The launcher is given a private file that redirects to it, so the ticket is not in a process's arguments. A tab opened before a restart keeps its token | None |
 | `orbit web connect` | Connect fetches a ticket over `ssh <host> orbit web open --no-open` and opens that URL, as it did before the removal | None |
-| A browser the server did not open | `orbit web open` on that host prints or opens a ticket URL. `--host <name>` writes it for a trusted host name, `--bind ::1` for a dashboard on the IPv6 loopback | One command, once for each browser |
-| A phone | An enrolled dashboard shows "Add a browser": the ticket URL for the trusted host name, as text and as a code to scan. From the laptop this goes through the forward to the server host. See [Add a browser](#add-a-browser) | One scan, once |
+| A browser the server did not open | `orbit web open` on that host prints or opens a ticket URL. `--host <name>` writes it for a trusted host name, `--bind ::1` for a dashboard on the IPv6 loopback | One command per enrolment |
+| A phone | An enrolled dashboard shows "Add a browser": the ticket URL for the trusted host name, as text and as a code to scan. From the laptop this goes through the forward to the server host. See [Add a browser](#add-a-browser) | One scan per enrolment |
 | Desktop app | The app runs `orbit web open --no-open` for its own server and loads the ticket URL it prints. See [the desktop app](#the-desktop-app) | None |
 
 ### Add a browser
@@ -132,7 +133,7 @@ fresh ticket for it. If the command fails, the app loads the plain address: the 
 reads, and a write names the remedy.
 
 A second tab or a background tab of an enrolled browser needs nothing: the token is shared
-within one browser profile and origin. A private window or another profile enrols once.
+within one browser profile and origin. A private window or another profile enrols separately.
 
 ## What a forwarded press carries
 
@@ -166,6 +167,10 @@ build, started with `--operator`.
 | An unconfined process running as the operator's OS user, such as a desktop agent session | Not stopped, and cannot be. It can read the key, drive the browser, or run the line itself |
 | A session that sets the operator override on the command line | Not stopped. The command line resolves the override before it looks for a terminal (`resolve_grants`, `crates/orbit-common/src/governance/authorization/caller.rs`). A run that declares an agent envelope is resolved as an agent first, so the override is open only to a process that hides that it is one. The audit row marks every use |
 | Script running in the dashboard's own page | Not stopped. It could press before this spec and it can after |
+
+A custom browser profile outside the sandbox mask list may remain readable.
+Enrol a browser using a covered profile. Expiry bounds the validity of each token
+but cannot protect other data stored in that profile.
 
 This is an accident guard in the sense of STD-05 §R5, against every caller in the table. It
 keeps an over-eager run from pressing as the operator through the dashboard. A run that sets

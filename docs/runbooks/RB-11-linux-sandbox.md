@@ -236,19 +236,18 @@ Existing custom profile files or loaded profiles that still fail the probe are p
 
 The Linux boundary enforces writes from the resolved policy. It leaves host filesystem reads and host network access available, so it does not provide worktree-only reads or policy-gated network egress.
 
-Well-known credential locations are masked inside the sandbox, including the default Linux browser profile roots:
+Orbit masks known browser profile roots at launch. The shared list in
+`crates/orbit-exec/src/credential_paths.rs` includes the following locations.
 
-- `~/.config/google-chrome`
-- `~/.config/chromium`
-- `~/.config/BraveSoftware/Brave-Browser`
-- `~/.mozilla/firefox`
+- Chrome, Chromium, Brave, Edge, Vivaldi and Opera directories under
+  `~/.config` and the launcher's absolute `XDG_CONFIG_HOME`, including
+  Chrome Beta and unstable. An empty or relative override is ignored.
+- Firefox under `~/.mozilla/firefox` and known Snap and Flatpak application
+  trees such as `~/snap/firefox` and `~/.var/app/org.mozilla.firefox`.
 
-A browser root that does not exist at launch is skipped. `~/.local/chromium-deps` stays readable. The following paths are not masked:
-
-- `XDG_CONFIG_HOME` overrides (any config home other than `~/.config`);
-- Firefox profiles outside `~/.mozilla/firefox`, including snap and flatpak;
-- snap copies of Chrome or Chromium; and
-- channel directories, other browsers, and an explicit user-data directory.
+Unrelated settings and `~/.local/chromium-deps` remain readable. Bubblewrap
+skips roots absent at launch. An unlisted browser or a custom profile outside
+these locations can remain readable. Use a covered profile for dashboard enrolment.
 
 See [SECURITY.md](../../SECURITY.md) for the full bound.
 

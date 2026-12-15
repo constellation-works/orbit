@@ -7,6 +7,55 @@ use std::path::{Path, PathBuf};
 
 use super::linux_sandbox::profile;
 
+/// Each root, representative file, and synthetic marker serves both the
+/// mount-plan check and the child run under Bubblewrap.
+pub(super) const BROWSER_PROFILES: &[(&str, &str, &str)] = &[
+    (
+        ".config/google-chrome",
+        "Default/Cookies",
+        "CHROME-COOKIE-MARKER",
+    ),
+    (
+        ".config/chromium",
+        "Default/Cookies",
+        "CHROMIUM-COOKIE-MARKER",
+    ),
+    (
+        ".config/BraveSoftware/Brave-Browser",
+        "Default/Cookies",
+        "BRAVE-COOKIE-MARKER",
+    ),
+    (
+        ".mozilla/firefox",
+        "review.default/cookies.sqlite",
+        "FIREFOX-COOKIE-MARKER",
+    ),
+    (
+        ".config/google-chrome-beta",
+        "Default/Cookies",
+        "BETA-MARKER",
+    ),
+    (".config/microsoft-edge", "Default/Cookies", "EDGE-MARKER"),
+    (
+        "snap/firefox",
+        "common/.mozilla/firefox/review.default/cookies.sqlite",
+        "SNAP-MARKER",
+    ),
+    (
+        ".var/app/org.mozilla.firefox",
+        ".mozilla/firefox/review.default/cookies.sqlite",
+        "FLATPAK-MARKER",
+    ),
+    (
+        "relocated/google-chrome-unstable",
+        "Default/Cookies",
+        "UNSTABLE-MARKER",
+    ),
+    ("relocated/vivaldi", "Default/Cookies", "VIVALDI-MARKER"),
+    ("relocated/opera", "Default/Cookies", "OPERA-MARKER"),
+    ("relocated/chromium", "Default/Cookies", "RELOCATED-MARKER"),
+];
+
 struct HomeFixture {
     _temp: tempfile::TempDir,
     home: PathBuf,
@@ -94,9 +143,16 @@ fn a_grant_inside_a_credential_dir_refuses_the_plan_instead_of_hiding_it() {
     );
 }
 
-/// The shared deny list masks the default Linux browser profile roots and
-/// leaves a sibling file outside them unmasked. The fixture home is a private
-/// temp directory, so this does not depend on a user namespace.
+pub(super) fn browser_environment(home: &Path) -> orbit_common::test_env::ScopedEnv {
+    orbit_common::test_env::scoped([
+        ("HOME", home.to_str()),
+        ("CARGO_HOME", None),
+        ("XDG_CONFIG_HOME", home.join("relocated").to_str()),
+    ])
+}
+
+/// The shared deny list masks browser profiles and leaves adjacent paths
+/// readable. This plan check needs no user namespace.
 #[test]
 fn linux_browser_profile_roots_are_masked_beside_a_readable_file() {
     if super::audit_support::run_isolated(
@@ -110,18 +166,12 @@ fn linux_browser_profile_roots_are_masked_beside_a_readable_file() {
     let readable = root.join("workspace/readable.txt");
     fs::create_dir_all(readable.parent().expect("workspace parent")).expect("workspace");
     fs::write(&readable, b"WORKSPACE-READABLE").expect("workspace file");
-    for relative in [
-        ".config/google-chrome/Default/Cookies",
-        ".config/chromium/Default/Cookies",
-        ".config/BraveSoftware/Brave-Browser/Default/Cookies",
-        ".mozilla/firefox/review.default/cookies.sqlite",
-    ] {
-        let path = home.join(relative);
+    for &(browser, file, _) in BROWSER_PROFILES {
+        let path = home.join(browser).join(file);
         fs::create_dir_all(path.parent().expect("profile parent")).expect("browser profile");
         fs::write(&path, b"browser-marker").expect("browser marker");
     }
-    let _environment =
-        orbit_common::test_env::scoped([("HOME", home.to_str()), ("CARGO_HOME", None)]);
+    let _environment = browser_environment(&home);
 
     let denies = orbit_exec::default_credential_read_denies(&orbit_common::Env::capture());
     let plan = compile_linux_bwrap_argv(
@@ -133,12 +183,7 @@ fn linux_browser_profile_roots_are_masked_beside_a_readable_file() {
         false,
     )
     .expect("browser roots must compile into masks");
-    for browser in [
-        ".config/google-chrome",
-        ".config/chromium",
-        ".config/BraveSoftware/Brave-Browser",
-        ".mozilla/firefox",
-    ] {
+    for &(browser, _, _) in BROWSER_PROFILES {
         let masked = home.join(browser);
         assert!(
             denies.iter().any(|deny| deny == &masked),
@@ -150,6 +195,11 @@ fn linux_browser_profile_roots_are_masked_beside_a_readable_file() {
             plan.args
         );
     }
+    let sibling = home.join("relocated");
+    assert!(
+        !has_pair(&plan.args, "--tmpfs", &sibling),
+        "unrelated settings must remain readable in {sibling:?}"
+    );
     assert!(
         !has_pair(&plan.args, "--tmpfs", readable.parent().expect("workspace")),
         "a workspace directory beside the browser roots must stay unmasked: {:?}",

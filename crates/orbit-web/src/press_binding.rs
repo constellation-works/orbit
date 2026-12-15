@@ -7,9 +7,9 @@
 //! This is an accident guard: a process running unconfined as the operator's
 //! OS user can read the key.
 //!
-//! A token is a random id and its keyed hash under the press key. Nothing is
-//! stored for one, so a server restart signs nobody out and replacing the key
-//! ends every token. A ticket is a mint time, a nonce and their keyed hash. It
+//! A press token authenticates its issue time and random id under the press
+//! key. It lasts eight hours across server restarts. Replacing the key ends
+//! every token immediately. A ticket is a mint time, a nonce and their keyed hash. It
 //! trades for a token once, within [`TICKET_LIFETIME_SECS`]; the spent nonces
 //! live beside the key so a restart, or a second dashboard on the host, does
 //! not accept one again.
@@ -41,10 +41,12 @@ const TOKEN_ID_BYTES: usize = 16;
 
 const TICKET_NONCE_BYTES: usize = 16;
 
-/// Hex digits of a ticket's mint time, a big-endian `u64` of Unix seconds.
-const TICKET_ISSUED_HEX_LEN: usize = 16;
+/// Hex digits of a ticket or token's mint time, a big-endian `u64` of Unix seconds.
+const ISSUED_HEX_LEN: usize = 16;
 
-const TOKEN_CONTEXT: &[u8] = b"orbit press token v1:";
+const TOKEN_LIFETIME_SECS: u64 = 8 * 60 * 60;
+
+const TOKEN_CONTEXT: &[u8] = b"orbit press token v2:";
 
 const TICKET_CONTEXT: &[u8] = b"orbit press ticket v1:";
 
@@ -116,12 +118,16 @@ impl PressKey {
         Ok(format!("{payload}.{}", mac.to_hex()))
     }
 
-    /// Whether `token` was minted under this key.
+    /// Mint a token whose lifetime starts at the ticket exchange.
+    pub(crate) fn token_issued_at(&self, issued: u64) -> Result<String, OrbitError> {
+        let payload = format!("{issued:016x}{}", random_hex(TOKEN_ID_BYTES)?);
+        let mac = self.mac(TOKEN_CONTEXT, payload.as_bytes());
+        Ok(format!("{payload}.{}", mac.to_hex()))
+    }
+
+    /// Whether this key minted the token within its lifetime.
     pub(crate) fn admits_token(&self, token: &str) -> bool {
-        let Some((id, mac)) = token.split_once('.') else {
-            return false;
-        };
-        is_lower_hex(id, TOKEN_ID_BYTES * 2) && self.mac_matches(TOKEN_CONTEXT, id, mac)
+        unix_now().is_ok_and(|now| self.admits_token_at(token, now))
     }
 
     /// Trade `ticket` for a token: `None` when the ticket is malformed, was
@@ -131,12 +137,12 @@ impl PressKey {
         let Some((payload, mac)) = ticket.split_once('.') else {
             return Ok(None);
         };
-        if !is_lower_hex(payload, TICKET_ISSUED_HEX_LEN + TICKET_NONCE_BYTES * 2)
+        if !is_lower_hex(payload, ISSUED_HEX_LEN + TICKET_NONCE_BYTES * 2)
             || !self.mac_matches(TICKET_CONTEXT, payload, mac)
         {
             return Ok(None);
         }
-        let (issued, nonce) = payload.split_at(TICKET_ISSUED_HEX_LEN);
+        let (issued, nonce) = payload.split_at(ISSUED_HEX_LEN);
         let Ok(issued) = u64::from_str_radix(issued, 16) else {
             return Ok(None);
         };
@@ -149,9 +155,20 @@ impl PressKey {
         if !spend(dir, nonce, issued + TICKET_LIFETIME_SECS, now)? {
             return Ok(None);
         }
-        let id = random_hex(TOKEN_ID_BYTES)?;
-        let mac = self.mac(TOKEN_CONTEXT, id.as_bytes());
-        Ok(Some(format!("{id}.{}", mac.to_hex())))
+        self.token_issued_at(now).map(Some)
+    }
+
+    fn admits_token_at(&self, token: &str, now: u64) -> bool {
+        let Some((id, mac)) = token.split_once('.') else {
+            return false;
+        };
+        if !is_lower_hex(id, ISSUED_HEX_LEN + TOKEN_ID_BYTES * 2)
+            || !self.mac_matches(TOKEN_CONTEXT, id, mac)
+        {
+            return false;
+        }
+        u64::from_str_radix(&id[..ISSUED_HEX_LEN], 16)
+            .is_ok_and(|issued| issued <= now && now - issued < TOKEN_LIFETIME_SECS)
     }
 
     fn mac(&self, context: &[u8], payload: &[u8]) -> blake3::Hash {
@@ -180,7 +197,7 @@ pub(crate) fn press_dir(env: &Env) -> Result<PathBuf, OrbitError> {
 pub(crate) fn ticket_in_fragment(fragment: &str) -> Option<&str> {
     let ticket = fragment.strip_prefix(TICKET_FRAGMENT_PREFIX)?;
     let (payload, mac) = ticket.split_once('.')?;
-    (is_lower_hex(payload, TICKET_ISSUED_HEX_LEN + TICKET_NONCE_BYTES * 2)
+    (is_lower_hex(payload, ISSUED_HEX_LEN + TICKET_NONCE_BYTES * 2)
         && is_lower_hex(mac, blake3::OUT_LEN * 2))
     .then_some(ticket)
 }
