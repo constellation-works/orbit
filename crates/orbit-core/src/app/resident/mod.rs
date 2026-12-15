@@ -55,6 +55,7 @@ mod seat;
 mod shift_handoff;
 mod shortfall;
 mod standing_warn;
+mod state_file;
 mod step;
 mod task_port;
 mod view;

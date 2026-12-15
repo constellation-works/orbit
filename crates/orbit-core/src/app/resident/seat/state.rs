@@ -1,13 +1,10 @@
 //! The seat state file: its admission lock, read and write.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{
-    atomic_write_text, create_private_dir_all, open_read_only_no_follow, with_exclusive_file_lock,
-};
+use orbit_common::fs::io::{create_private_dir_all, with_exclusive_file_lock};
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_types::task::TaskArtifact;
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::keeper;
@@ -15,6 +12,7 @@ use super::model::{ResidentSeats, SeatControlRecord, SeatStateDocument};
 #[cfg(feature = "test-support")]
 use super::test_hook::{ADMISSION_PROBE, SEAT_CONTROL_GAP_HOOK, notify_admission_arrival};
 use super::{SEAT_STATE_FILE, SEAT_STATE_SCHEMA};
+use crate::app::resident::state_file::{SchemaCheck, read_versioned_json, write_pretty_json};
 use crate::app::task;
 
 thread_local! {
@@ -133,15 +131,7 @@ impl ResidentSeats<'_> {
     pub(super) fn save_state_doc(&self, doc: &SeatStateDocument) -> Result<(), OrbitError> {
         let mut to_save = doc.clone();
         to_save.schema = SEAT_STATE_SCHEMA.to_string();
-        let path = self.state_path();
-        let content = serde_json::to_string_pretty(&to_save)
-            .map_err(|error| OrbitError::Execution(format!("serialize resident seats: {error}")))?;
-        atomic_write_text(&path, &format!("{content}\n")).map_err(|error| {
-            OrbitError::Io(format!(
-                "write '{}': {error}",
-                redact_home_dir(&path.display().to_string())
-            ))
-        })
+        write_pretty_json(&self.state_path(), "resident seats", &to_save)
     }
 
     /// Whether the shift keeper opened this mandate. The mandate row carries
@@ -164,34 +154,17 @@ impl ResidentSeats<'_> {
 }
 
 fn read_state_doc(path: &Path) -> Result<SeatStateDocument, OrbitError> {
-    let mut raw = String::new();
-    match open_read_only_no_follow(path).and_then(|mut file| file.read_to_string(&mut raw)) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(SeatStateDocument {
-                schema: SEAT_STATE_SCHEMA.to_string(),
-                seats: BTreeMap::new(),
-            });
-        }
-        Err(error) => {
-            return Err(OrbitError::Io(format!(
-                "read '{}': {error}",
-                redact_home_dir(&path.display().to_string())
-            )));
-        }
-    }
-    let doc: SeatStateDocument = serde_json::from_str(&raw).map_err(|error| {
-        OrbitError::Execution(format!(
-            "invalid resident seat state '{}': {error}",
-            redact_home_dir(&path.display().to_string())
-        ))
-    })?;
-    if !doc.schema.is_empty() && doc.schema != SEAT_STATE_SCHEMA {
-        return Err(OrbitError::Execution(format!(
-            "unsupported resident seat state schema '{}' in '{}'",
-            doc.schema,
-            redact_home_dir(&path.display().to_string())
-        )));
-    }
-    Ok(doc)
+    let doc = read_versioned_json(
+        path,
+        "resident seat state",
+        SchemaCheck {
+            expected: SEAT_STATE_SCHEMA,
+            allow_empty: true,
+        },
+        |doc: &SeatStateDocument| doc.schema.as_str(),
+    )?;
+    Ok(doc.unwrap_or_else(|| SeatStateDocument {
+        schema: SEAT_STATE_SCHEMA.to_string(),
+        seats: BTreeMap::new(),
+    }))
 }

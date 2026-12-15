@@ -16,8 +16,6 @@
 //! mandate observe-only when the key is empty).
 
 use chrono::{DateTime, Utc};
-use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
-use orbit_common::security::redaction::redact_home_dir;
 use orbit_common::{DecisionRefusalCode, Env, OrbitError};
 use orbit_config::{
     ConfigRoots, ConfigScope, ConfigStore, ConfigValueSourceKind, WorkspaceInitMode,
@@ -35,7 +33,6 @@ use orbit_types::workflow::{
     canonical_rights,
 };
 use serde::{Deserialize, Serialize};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::grant::{
@@ -43,6 +40,7 @@ use super::grant::{
     ensure_grantable_workspaces, grant_mandate_ended, names, read_authority,
 };
 use super::resident_mandate_from_artifact;
+use super::state_file::{SchemaCheck, read_versioned_json, write_pretty_json};
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
@@ -782,48 +780,23 @@ fn record_path_for_scope(roots: &ConfigRoots, scope: ConfigScope) -> PathBuf {
 }
 
 fn read_record(path: &Path) -> Result<ResidentDefaultRightsRecord, OrbitError> {
-    let mut raw = String::new();
-    match open_read_only_no_follow(path).and_then(|mut file| file.read_to_string(&mut raw)) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ResidentDefaultRightsRecord {
-                schema: DEFAULT_RIGHTS_RECORD_SCHEMA.to_string(),
-                ..Default::default()
-            });
-        }
-        Err(error) => {
-            return Err(OrbitError::Io(format!(
-                "failed to read '{}': {error}",
-                redact_home_dir(&path.display().to_string())
-            )));
-        }
-    }
-    let record: ResidentDefaultRightsRecord = serde_json::from_str(&raw).map_err(|error| {
-        OrbitError::Execution(format!(
-            "invalid resident.default_rights record '{}': {error}",
-            redact_home_dir(&path.display().to_string())
-        ))
-    })?;
-    if record.schema != DEFAULT_RIGHTS_RECORD_SCHEMA {
-        return Err(OrbitError::Execution(format!(
-            "unsupported resident.default_rights record schema '{}' in '{}'",
-            record.schema,
-            redact_home_dir(&path.display().to_string())
-        )));
-    }
-    Ok(record)
+    let record = read_versioned_json(
+        path,
+        "resident.default_rights record",
+        SchemaCheck {
+            expected: DEFAULT_RIGHTS_RECORD_SCHEMA,
+            allow_empty: false,
+        },
+        |record: &ResidentDefaultRightsRecord| record.schema.as_str(),
+    )?;
+    Ok(record.unwrap_or_else(|| ResidentDefaultRightsRecord {
+        schema: DEFAULT_RIGHTS_RECORD_SCHEMA.to_string(),
+        ..Default::default()
+    }))
 }
 
 fn write_record(path: &Path, record: &ResidentDefaultRightsRecord) -> Result<(), OrbitError> {
-    let content = serde_json::to_string_pretty(record).map_err(|error| {
-        OrbitError::Execution(format!("serialize resident.default_rights record: {error}"))
-    })?;
-    atomic_write_text(path, &format!("{content}\n")).map_err(|error| {
-        OrbitError::Io(format!(
-            "failed to write '{}': {error}",
-            redact_home_dir(&path.display().to_string())
-        ))
-    })
+    write_pretty_json(path, "resident.default_rights record", record)
 }
 
 fn resolve_writer(
