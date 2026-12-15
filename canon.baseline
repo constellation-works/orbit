@@ -910,7 +910,6 @@ STD-12 §R22	13	crates/orbit-cli/tests/workspace/host_fleet.rs
 STD-12 §R22	1	crates/orbit-cli/tests/workspace/workspace_sync_all.rs
 STD-12 §R22	2	crates/orbit-clock/src/tests/support.rs
 STD-12 §R22	3	crates/orbit-cmd/src/log_format.rs
-STD-12 §R22	1	crates/orbit-cmd/src/update/source.rs
 STD-12 §R22	1	crates/orbit-cmd/src/workspace_catalog.rs
 STD-12 §R22	22	crates/orbit-common/src/error/classification.rs
 STD-12 §R22	1	crates/orbit-common/src/fs/file_lock/hold.rs
