@@ -1242,12 +1242,17 @@ in `task_pr_pipeline`:
   dispatch (same crew, tool grant, sandbox, worktree boundary and task
   authority), with `input.implementation_continuation` carrying the round,
   `remaining_work`, the original error and the remaining budget. It refuses,
-  in order, once `max_rounds` continuations have run and the request now asking
-  did not leave strictly fewer `remaining_work` items than the one before it
-  (`rounds_exhausted`; a request that did shrink earns another round, so an
-  exhaustive audit that clears its list in steps is not cut off while its
-  budget is unspent [ORB-37267]), once six continuations have run in all, a
-  policy with a larger `max_rounds` keeping its own bound (`round_ceiling`),
+  in order, once `max_rounds` continuations have run and either the request
+  now asking did not leave strictly fewer `remaining_work` items than the one
+  before it (the first request has no predecessor, so it counts as not
+  shrinking) or `max_rounds` is already at least six (`rounds_exhausted`; a
+  request that did shrink earns another round only while `max_rounds` is below
+  six, so an exhaustive audit that clears its list in steps is not cut off
+  while its budget is unspent [ORB-37267]; a policy of six or more reports
+  even a still-shrinking chain at its own bound as `rounds_exhausted` because
+  the progress ceiling equals `max_rounds`), once `max(max_rounds, 6)`
+  continuations have run for a still-shrinking chain under a smaller policy
+  (`round_ceiling`; only a policy below six can reach it, under its own name),
   when less than
   `min_remaining_seconds` of the activity's original wall-clock budget is
   unspent (each continuation's timeout is that remainder; build-admission
@@ -1258,7 +1263,7 @@ in `task_pr_pipeline`:
   `after N implementation continuation(s)`, any refusal and the original
   error appended, and the worktree keeps the candidate. The step output
   records `incomplete_continuation: {rounds, max_rounds, max_progress_rounds,
-  refusal}`, where `max_progress_rounds` is that ceiling. This is
+  refusal}`, where `max_progress_rounds` is `max(max_rounds, 6)`. This is
   not recovery: `step_failure_recovery` still repairs only completed delivery
   candidates.
 - **A contradictory reply can be corrected inside the budget.** A reply that says
