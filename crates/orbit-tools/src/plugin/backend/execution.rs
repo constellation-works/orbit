@@ -538,31 +538,31 @@ impl PluginBackendSpec {
     /// `permissions.orbit_tools` ∩ the `orbit_tools` grant ∩ the caller's own
     /// allowlist when it has one (§4.2), minus anything a deny-mode caller's
     /// activity disallows — a callback never reaches past its caller.
+    ///
+    /// The intersection is taken per action: a manifest family the caller
+    /// admits only partly contributes the `family:action` names it does admit,
+    /// rather than all or nothing. Every consumer (the child's
+    /// `ORBIT_ALLOWED_TOOLS`, the minted callback ceiling and the `mcp`
+    /// session key) reads this one list.
     pub fn allowed_tools(&self, ctx: &ToolContext) -> Vec<String> {
         if !self.granted(PluginGrant::OrbitTools) {
             return Vec::new();
         }
-        self.permissions
-            .orbit_tools
-            .iter()
-            .filter(|tool| {
-                ctx.run_binding
+        let run_binding_tools = ctx
+            .run_binding
+            .as_ref()
+            .and_then(|binding| binding.tools.as_ref());
+        orbit_types::workflow::narrow_tool_entries(&self.permissions.orbit_tools, |name| {
+            // Entries are tools, families or `family:action` names; `name` is
+            // a tool or one `family:action`.
+            run_binding_tools.is_none_or(|tools| orbit_types::workflow::tool_allowed(name, tools))
+                && (ctx.allowed_tools.is_empty()
+                    || orbit_types::workflow::tool_allowed(name, &ctx.allowed_tools))
+                && !ctx
+                    .tool_deny_policy
                     .as_ref()
-                    .and_then(|binding| binding.tools.as_ref())
-                    .is_none_or(|tools| orbit_types::workflow::tool_allowed(tool, tools))
-            })
-            .filter(|tool| {
-                // Entries are tools, families or `family:action` names.
-                ctx.allowed_tools.is_empty()
-                    || orbit_types::workflow::tool_allowed(tool, &ctx.allowed_tools)
-            })
-            .filter(|tool| {
-                !ctx.tool_deny_policy
-                    .as_ref()
-                    .is_some_and(|policy| policy.denies(tool))
-            })
-            .cloned()
-            .collect()
+                    .is_some_and(|policy| policy.denies(name))
+        })
     }
 
     /// Bound what the plugin may spawn by who chose the call (§4.3).

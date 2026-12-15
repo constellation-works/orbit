@@ -6,8 +6,8 @@
 
 use orbit_tools::plugin::{
     PluginLoadError, PluginSourceRequest, PluginValidationPolicy, load_plugin_dir,
-    load_plugin_dir_without_tests, load_sidecar_manifest, migrate_sidecars, resolve_plugin_source,
-    validate_loaded_plugin,
+    load_plugin_dir_without_tests, load_sidecar_manifest, migrate_sidecars,
+    resolve_plugin_definitions, resolve_plugin_source, validate_loaded_plugin,
 };
 use orbit_types::plugin::{
     MANIFEST_FILE_NAME, PLUGIN_DIR_NAME, PluginBackendType, PluginMcpScope, SemverRange,
@@ -170,6 +170,65 @@ fn host_loader_tolerates_goldens_the_full_loader_refuses() {
     assert!(load_plugin_dir(temp.path()).is_err());
     let host = load_plugin_dir_without_tests(temp.path()).expect("host load skips missing golden");
     assert!(host.tests.is_empty());
+}
+
+/// Overlapping patterns (a literal before a wildcard that matches it again)
+/// load each canonical file once, at its first occurrence, for goldens and
+/// definitions alike.
+#[test]
+fn overlapping_patterns_load_each_file_once_in_first_occurrence_order() {
+    let temp = scratch_example();
+    let goldens = temp.path().join("tests/conformance");
+    std::fs::create_dir_all(&goldens).expect("golden dir");
+    for name in ["a", "b"] {
+        std::fs::write(
+            goldens.join(format!("{name}.yaml")),
+            VALID_GOLDEN.replace("status_ok", &format!("status_{name}")),
+        )
+        .expect("write golden");
+    }
+    rewrite_manifest(
+        temp.path(),
+        "tests: [tests/conformance/*.yaml]",
+        "tests: [tests/conformance/b.yaml, tests/conformance/*.yaml, tests/conformance/b*]",
+    );
+    let activities = temp.path().join("definitions/activities");
+    std::fs::create_dir_all(&activities).expect("activities dir");
+    for name in ["a", "b"] {
+        std::fs::write(activities.join(format!("{name}.yaml")), "{}\n").expect("definition");
+    }
+    rewrite_manifest(
+        temp.path(),
+        "activities: [definitions/activities/*.yaml]",
+        "activities: [definitions/activities/b.yaml, definitions/activities/*.yaml, \
+         definitions/activities/b*]",
+    );
+
+    let plugin = load_plugin_dir(temp.path()).expect("overlapping patterns load");
+    let names: Vec<String> = plugin
+        .tests
+        .iter()
+        .map(|file| {
+            file.path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(
+        names,
+        ["b.yaml", "a.yaml"],
+        "one entry per file, first occurrence first"
+    );
+    let expanded = resolve_plugin_definitions(&plugin.root, &plugin.manifest).expect("expands");
+    assert_eq!(expanded.activities, plugin.definitions.activities);
+    let names: Vec<String> = expanded
+        .activities
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["b.yaml", "a.yaml"]);
 }
 
 #[test]

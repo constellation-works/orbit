@@ -861,8 +861,13 @@ allowlist or deny policy inside the audit boundary. A global call needs no works
 it carries the trusted activity policy into its execution context and records policy refusals
 in the global audit store. The backend's callback ceiling intersects its manifest permissions
 with that same allowlist and removes tools the activity denies, including wildcard matches.
+The intersection is taken per action: a manifest family that the caller, the run binding or
+the deny list admits only partly contributes just the `family:action` names admitted (a
+manifest `orbit.run` against a caller allowing only `orbit.run:show` yields
+`orbit.run:show`), and a family survives whole only when every action does. The child's
+`ORBIT_ALLOWED_TOOLS`, the minted ceiling and the `mcp` session key all read that one list.
 Every callback is decided by **recorded allowlist ∩ session ceiling**, both consulted per
-call, neither read from the child's environment:
+call and intersected per action the same way, neither read from the child's environment:
 
 - The *recorded* half (row `enabled`, grants, `permissions.orbit_tools` from the install tree)
   is re-read on every callback, so revoking a grant, disabling or narrowing the manifest stops
@@ -870,14 +875,21 @@ call, neither read from the child's environment:
 - The *session* half is fixed at mint and never rewritten, so nothing done to the row
   afterwards (re-grant, widening upgrade, a backend rewriting its tree) widens a live child.
 
-**Session record schema.** Current records use `schema_version: 5`: version 5 adds the
-application-invocation evidence (entry bindings, text digests, the predicate it was admitted
-on) and the pin slot, version 4 bound the application scope, version 3 gave records their own
-token, and the tool ceiling dates to version 2. The reader still accepts the previous schema
-4, whose invocations read with the newer fields defaulted. A record with no ceiling or a
-schema this host cannot read is refused and counted stale: `orbit plugin doctor` reports it
-and the next session mint's sweep removes it [ORB-12879]. Incomplete JSON is left alone,
-since a record is briefly empty between open and its single write.
+**Session record schema.** Current records use `schema_version: 5` and serialize the plugin's
+name, version and manifest digest; the tool ceiling fixed at mint; the record's own token,
+which names its file; the child's pid and start time (zero until bound); the sandbox workspace
+root and whether the child ran unconfined; and, when known, the spawning caller's workspace id,
+writer label and decision-apply provenance, which are provenance only. The ceiling dates to
+version 2 and the token to version 3. The reader accepts schemas 5 and 4, the numbers of the
+retired application-consent records: a member of that era the current record does not declare
+(an application invocation or pin) is ignored and grants nothing, so such a record authorizes
+exactly its ceiling. A record with no ceiling or a schema this host cannot read is refused and
+counted stale: `orbit plugin doctor` reports it and the next session mint's sweep removes it
+[ORB-12879]. Incomplete JSON is left alone, since a record is briefly empty between open and
+its single write. A record may take at most 8 KiB: mint and every in-place rewrite measure it
+with the widest possible pid and start time and refuse one that could outgrow the bound once
+bound, before it is published, and both the descriptor and the ancestry readers refuse a
+longer record.
 
 **Every other CLI command is refused.** The CLI resolves the callback session once, before it
 pins a generation or opens a runtime. A recognized plugin child may run only `orbit tool run
@@ -1001,8 +1013,10 @@ the consenting operator's `PATH`:
   path is no longer granted gets no link and adds
   nothing to the child's `PATH`. Absolute declared entries run as written and get no link.
 - A recorded path is granted only while it still names that executable: it exists, is an
-  executable regular file, is still its own canonical path (a link retargeted after consent
-  stops matching), and lies outside the unreadable trees below. A path for a name the manifest
+  executable regular file, is still its own canonical path (a recorded target replaced by a
+  link stops matching), and lies outside the unreadable trees below. Retargeting the `PATH`
+  alias that resolved to it is different: a pinned grant keeps running the recorded file, and
+  only operator-approved follow consent (below) carries a grant to the alias's new target. A path for a name the manifest
   no longer declares grants nothing.
 - A changed resolution is a re-consent event: re-running `orbit plugin enable <ns>` records the
   new path and warns with the old and new one. Enable warns when a program cannot resolve or when a

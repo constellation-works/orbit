@@ -30,31 +30,36 @@ pub(super) const TOKEN_HEX_LEN: usize = TOKEN_BYTES * 2;
 
 /// Most a session record may occupy. Records are a few hundred bytes of JSON;
 /// the cap bounds what an arbitrary descriptor on the callback number can make
-/// this process read before it is rejected.
+/// this process read before it is rejected. Both readers (descriptor and
+/// ancestry) refuse a longer record, and every writer refuses one that could
+/// grow past it once its process identity is bound.
 pub(super) const MAX_SESSION_BYTES: usize = 8 * 1024;
 
-/// Version 5 marks an application invocation that may carry constrained
-/// evidence (entry bindings, text digests, the predicate it was admitted on)
-/// and a pin slot; a reader that only knows version 4 would ignore them.
-/// Version 4 binds an optional application scope so an older reader cannot
-/// ignore it and answer completion calls under a wider callback allowlist.
-/// Version 3 records carried their own token, which is what lets a child verify
-/// that the descriptor it holds is the record the host wrote for it — the
-/// token names the file, and only the host can put a file under that name.
-/// Records carry the session's effective tool ceiling from version 2 on. A
-/// record without one states no ceiling, so it is not parsed at all rather
-/// than read as an unbounded session: these files live only as long as the
-/// child they identify, and refusing a leftover from an older host is the
-/// fail-closed half of the choice. The other half is the janitor's: a record
-/// this host cannot read is counted stale by `orbit plugin doctor` and swept
-/// when the next backend starts, so refusing it never leaves an orphan no
-/// surface mentions [ORB-12879].
+/// The record schema this host writes. A record serializes the plugin's
+/// `plugin`, `version` and `manifest_digest`; the `effective_tools` ceiling
+/// fixed at mint; its own `token`, which names the file so a child can check
+/// that the descriptor it holds is the record the host wrote for it; the
+/// child's `pid` and `starttime`, zero until it is bound; the sandbox
+/// `workspace_root` and whether the child ran `unconfined`; and, when known,
+/// the `spawning_caller` (workspace id, writer label and decision-apply
+/// provenance, all provenance only); `SessionRecord` is the shape.
+///
+/// Records carry their ceiling from version 2 on and their token from
+/// version 3 on. A record this host cannot read states no ceiling it can
+/// trust, so it is refused rather than read as an unbounded session: these
+/// files live only as long as the child they identify, and refusing a
+/// leftover from an older host is the fail-closed half of the choice. The
+/// other half is the janitor's: a record this host cannot read is counted
+/// stale by `orbit plugin doctor` and swept when the next backend starts, so
+/// refusing it never leaves an orphan no surface mentions [ORB-12879].
 pub(super) const SESSION_SCHEMA_VERSION: u32 = 5;
 
 /// The previous schema, still read so callbacks from backends a pre-upgrade
-/// host started keep resolving, application-bound ones included: its
-/// invocation reads with the newer fields defaulted, so it carries no pin and
-/// matches exactly what it was admitted for.
+/// host started keep resolving. Versions 4 and 5 were the numbers of the
+/// retired application-consent records; members of that era that the current
+/// record no longer declares (such as an `application` invocation) are
+/// ignored on read and grant nothing, so such a record authorizes exactly its
+/// `effective_tools` ceiling, like any current one.
 pub(super) const PREVIOUS_SESSION_SCHEMA_VERSION: u32 = 4;
 
 /// Live callback session the host minted for one backend child.
@@ -138,11 +143,8 @@ impl PluginCallbackSession {
         self.record.unconfined = unconfined;
         self.record.workspace_root =
             root.map(|root| std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()));
-        if session_bytes(&self.record)?.len() > MAX_SESSION_BYTES {
-            return Err(OrbitError::InvalidInput(
-                "callback workspace binding exceeds the session byte limit".into(),
-            ));
-        }
+        // Refuses, before any write, a binding whose record could outgrow the
+        // readers' bound once the child's identity is bound.
         rewrite_session_in_place(&self.path, &self.record)
     }
 
@@ -192,6 +194,8 @@ impl PluginCallbackSession {
                 pid: 0,
                 starttime: 0,
             };
+            // Before the file exists: an oversize ceiling publishes nothing.
+            ensure_session_within_bound(&record)?;
             match write_session_exclusive(&path, &record) {
                 Ok(()) => {
                     // The record exists and nothing owns it yet: its `pid` is
@@ -417,9 +421,12 @@ pub struct PluginCallbackIdentity {
 }
 
 impl PluginCallbackIdentity {
-    /// Whether this session's ceiling still names `tool`.
+    /// Whether this session's ceiling covers `tool`: a tool, a whole family
+    /// (every action of it) or one `family:action`, matched per action so a
+    /// ceiling of `orbit.run:show` admits that action of an `orbit.run`
+    /// family entry and nothing else of it.
     pub fn ceiling_admits(&self, tool: &str) -> bool {
-        self.effective_tools.iter().any(|allowed| allowed == tool)
+        orbit_types::workflow::tool_allowed(tool, &self.effective_tools)
     }
 }
 

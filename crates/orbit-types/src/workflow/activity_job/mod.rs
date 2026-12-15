@@ -63,9 +63,10 @@ pub use script::{
 pub use tool_allowlist::{
     ActivityToolDenyPolicy, ActivityToolPolicyMode, ToolAllowlistError,
     V2_INTENTIONALLY_EMPTY_TOOL_WILDCARD_ROOTS, V2_TOOL_WILDCARD_ROOTS,
-    activity_tool_policy_deprecation, tool_allowed, tools_allowed_by_disallow_list,
-    validate_activity_tool_allowlist, validate_activity_tool_allowlist_against_registered_tools,
-    validate_tool_allowlist, validate_tool_allowlist_against_registered_tools,
+    activity_tool_policy_deprecation, narrow_tool_entries, tool_allowed,
+    tools_allowed_by_disallow_list, validate_activity_tool_allowlist,
+    validate_activity_tool_allowlist_against_registered_tools, validate_tool_allowlist,
+    validate_tool_allowlist_against_registered_tools,
 };
 pub use trusted_host::{
     TRUSTED_HOST_ADMISSION_KEY, TrustedHostActivityError, TrustedHostAdmission,

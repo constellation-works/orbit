@@ -29,6 +29,8 @@ mod plugin_build;
 #[cfg(unix)]
 mod plugin_environment;
 mod plugin_loader;
+#[cfg(unix)]
+mod plugin_mcp_backend;
 mod plugin_page;
 #[cfg(unix)]
 mod plugin_source_admission;

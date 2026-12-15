@@ -201,8 +201,13 @@ pub(super) fn credential_from_descriptor(
     }
     // Positional, so the caller's own file offset is left where it was: this
     // process may be reading the very same descriptor for its own reasons.
-    let mut bytes = vec![0u8; MAX_SESSION_BYTES];
+    // One byte past the bound tells an oversize record from one that fits,
+    // the same refusal the ancestry scan makes.
+    let mut bytes = vec![0u8; MAX_SESSION_BYTES + 1];
     let read = file.read_at(&mut bytes, 0).ok()?;
+    if read > MAX_SESSION_BYTES {
+        return None;
+    }
     bytes.truncate(read);
     let record = parse_session(&bytes)?;
     // The record names itself, and only the host can put a file under that
