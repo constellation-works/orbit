@@ -1537,7 +1537,7 @@ plugin subprocess calls to `orbit attention`'s recompute loop:
 
 ### 12.9 Refusals
 
-All are `DecisionRefusalCode`s (`crates/orbit-common/src/error/kinds.rs`) exposed as
+All are `DecisionRefusalCode`s (`crates/orbit-common/src/error/kind/refusal.rs`) exposed as
 `code` on the CLI and MCP (§5). The new codes are `plugin_unavailable` and
 `host_not_owner`. An apply failure is an outcome, not a refusal.
 

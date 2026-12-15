@@ -2,6 +2,7 @@
 
 mod classification;
 mod conversions;
+#[path = "kind/mod.rs"]
 mod kinds;
 mod orbit_error;
 mod reader;

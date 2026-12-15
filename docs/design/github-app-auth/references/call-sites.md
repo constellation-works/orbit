@@ -212,7 +212,7 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
 ## Failure classification after slice 1
 
 - [ORB-33862] added `Credential` and `Permission` to `PrivateVcsFailureClass`
-  (`crates/orbit-common/src/error/kinds.rs`).
+  (`crates/orbit-common/src/error/kind/delivery.rs`).
 - A text matcher in `vcs/operations/process.rs` labelled missing credentials. Slice 1 replaced
   it with the typed `credential` class. Rate limits are typed by `read_throttle` (`crates/orbit-tools/src/gh_request.rs:38`).
 - The shared `classify_github_refusal` maps integration and personal-access-token permission

@@ -10,7 +10,7 @@ doc_role: decisions
 type: design
 summary: "Decision log for the process inventory: liveness is read from the participant registry lock, not a second process table"
 tags: [process-inventory]
-paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs"]
+paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity/mod.rs"]
 related_features: [process-inventory]
 related_artifacts: [ORB-32340]
 ---
