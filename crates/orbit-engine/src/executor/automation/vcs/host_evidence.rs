@@ -158,8 +158,10 @@ fn execute<H: HostEnvironment + ?Sized>(
     // resolves on the validation PATH. An exact owner-required command is
     // admitted verbatim, whatever program it names: a bare name, even one
     // outside the Cargo forms such as `cargo check --workspace`, resolves on
-    // that PATH, while a slash-qualified path such as `./check` (as in
-    // `MODE=ci ./check`) runs relative to the checkout without a PATH lookup.
+    // that PATH. A relative slash-qualified path such as `./check` (as in
+    // `MODE=ci ./check`) runs relative to the checkout without a PATH lookup,
+    // and an absolute path such as `/usr/bin/make` runs at that path, not
+    // relative to the checkout, also without a PATH lookup.
     let outcome = run_process(
         process_env.command_inputs(),
         &ExecRequest {
