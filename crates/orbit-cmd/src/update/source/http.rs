@@ -1,36 +1,11 @@
-//! Where published release artifacts are read from.
-//!
-//! Two implementations sit behind one trait so the update flow never branches
-//! on transport: [`HttpReleaseSource`] against GitHub Releases, and
-//! [`DirectoryReleaseSource`] against a local mirror. The mirror is a real
-//! operator feature for air-gapped and staged rollouts, and it is also what
-//! lets the update tests exercise download, signature, and checksum handling
-//! against fixtures instead of the network.
-
-mod unpack;
-
+use orbit_common::OrbitError;
 use orbit_common::observability::logging::format_error_chain;
-use orbit_common::{Env, OrbitError};
 use orbit_core::app::update::source::{
-    MAX_RELEASE_METADATA_BYTES, asset_limit, read_bounded, too_large,
+    MAX_RELEASE_METADATA_BYTES, ReleaseSource, asset_limit, read_bounded, too_large,
 };
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Environment variable naming the GitHub repository to read releases from.
-/// Shares its name with the variable `install.sh` reads.
-pub use orbit_common::env_vars::ORBIT_INSTALL_REPO as RELEASE_REPO_ENV;
-/// Environment variable naming a local release mirror directory.
-pub use orbit_common::env_vars::ORBIT_UPDATE_RELEASE_DIR as RELEASE_DIR_ENV;
-pub(super) use orbit_core::app::update::source::MAX_METADATA_BYTES;
-pub use orbit_core::app::update::source::ReleaseSource;
-
-/// Repository the HTTP source reads releases from unless overridden.
-pub const DEFAULT_RELEASE_REPO: &str = "constellation-works/orbit";
-
-/// File in a mirror directory naming the newest published version.
-pub const MIRROR_LATEST_FILE: &str = "latest-version.txt";
+use super::unpack;
 
 /// Hosts a release request may be addressed to. Asset downloads redirect from
 /// `github.com` to GitHub's object storage; the client's redirect policy keeps
@@ -61,24 +36,17 @@ impl HttpReleaseSource {
     }
 
     #[cfg(all(feature = "test-release-api-base", debug_assertions))]
-    fn with_test_api_base(mut self, test_api_base: Option<String>) -> Self {
+    pub(super) fn with_test_api_base(mut self, test_api_base: Option<String>) -> Self {
         self.test_api_base = test_api_base;
         self
     }
 
-    fn client(&self) -> Result<reqwest::blocking::Client, OrbitError> {
-        reqwest::blocking::Client::builder()
-            .timeout(self.timeout)
-            // GitHub's REST API rejects requests without one.
-            .user_agent(concat!("orbit-cli/", env!("CARGO_PKG_VERSION")))
-            .redirect(https_redirect_policy())
-            .build()
-            .map_err(|error| {
-                OrbitError::Execution(format!("failed to build release HTTP client: {error}"))
-            })
-    }
-
-    pub(super) fn get(&self, url: &str, what: &str, limit: u64) -> Result<Vec<u8>, OrbitError> {
+    pub(in crate::update) fn get(
+        &self,
+        url: &str,
+        what: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, OrbitError> {
         let response = self
             .client()?
             .get(url)
@@ -97,6 +65,18 @@ impl HttpReleaseSource {
             return Err(too_large(what, limit));
         }
         read_bounded(response, what, limit)
+    }
+
+    fn client(&self) -> Result<reqwest::blocking::Client, OrbitError> {
+        reqwest::blocking::Client::builder()
+            .timeout(self.timeout)
+            // GitHub's REST API rejects requests without one.
+            .user_agent(concat!("orbit-cli/", env!("CARGO_PKG_VERSION")))
+            .redirect(https_redirect_policy())
+            .build()
+            .map_err(|error| {
+                OrbitError::Execution(format!("failed to build release HTTP client: {error}"))
+            })
     }
 
     fn latest_release_url(&self) -> Result<reqwest::Url, OrbitError> {
@@ -155,97 +135,13 @@ impl ReleaseSource for HttpReleaseSource {
     }
 }
 
-/// A local mirror laid out as `<root>/latest-version.txt` plus
-/// `<root>/v<version>/<asset>`.
-#[derive(Debug, Clone)]
-pub struct DirectoryReleaseSource {
-    root: PathBuf,
-}
-
-impl DirectoryReleaseSource {
-    /// Read releases from the mirror rooted at `root`.
-    pub fn new(root: PathBuf) -> Self {
-        Self { root }
-    }
-
-    fn read(path: &Path, what: &str, limit: u64) -> Result<Vec<u8>, OrbitError> {
-        let file = std::fs::File::open(path).map_err(|error| {
-            OrbitError::Execution(format!(
-                "failed to read {what} from the release mirror at '{}': {error}",
-                path.display()
-            ))
-        })?;
-        if file
-            .metadata()
-            .map_err(|error| {
-                OrbitError::Execution(format!(
-                    "failed to inspect {what} in the release mirror at '{}': {error}",
-                    path.display()
-                ))
-            })?
-            .len()
-            > limit
-        {
-            return Err(too_large(what, limit));
-        }
-        read_bounded(file, what, limit)
-    }
-}
-
-impl ReleaseSource for DirectoryReleaseSource {
-    fn unpack(&self, archive: &[u8], asset: &str) -> Result<Vec<u8>, OrbitError> {
-        unpack::extract_release_executable(archive, asset)
-    }
-
-    fn describe(&self) -> String {
-        format!("release mirror {}", self.root.display())
-    }
-
-    fn latest_version(&self) -> Result<String, OrbitError> {
-        let path = self.root.join(MIRROR_LATEST_FILE);
-        let body = Self::read(&path, MIRROR_LATEST_FILE, MAX_METADATA_BYTES)?;
-        let version = String::from_utf8(body)
-            .map_err(|error| {
-                OrbitError::Execution(format!("{MIRROR_LATEST_FILE} is not UTF-8: {error}"))
-            })?
-            .trim()
-            .trim_start_matches('v')
-            .to_string();
-        if version.is_empty() {
-            return Err(OrbitError::Execution(format!(
-                "{} is empty; the mirror publishes no latest version",
-                path.display()
-            )));
-        }
-        Ok(version)
-    }
-
-    fn fetch(&self, version: &str, asset: &str) -> Result<Vec<u8>, OrbitError> {
-        // Both segments are Orbit-generated (a parsed version, a built asset
-        // name), but joining unvalidated components onto a mirror root is
-        // exactly the shape that escapes it, so reject separators outright.
-        for segment in [version, asset] {
-            if segment.contains('/') || segment.contains('\\') || segment.contains("..") {
-                return Err(OrbitError::InvalidInput(format!(
-                    "release mirror path segment '{segment}' must not contain a path separator"
-                )));
-            }
-        }
-        Self::read(
-            &self.root.join(format!("v{version}")).join(asset),
-            asset,
-            asset_limit(asset),
-        )
-    }
-}
-
 /// Parse a release request URL, requiring HTTPS to a GitHub release host.
 ///
 /// Release metadata and artifacts never travel in cleartext. The configured
 /// repository name only ever lands in the path, so this also pins the host.
 /// Code scanning treats the returned URL as a cleartext-transmission barrier
 /// (`.github/codeql/extensions/orbit-rust-release-transport`).
-pub(super) fn validated_release_url(url: &str) -> Result<reqwest::Url, OrbitError> {
+pub(in crate::update) fn validated_release_url(url: &str) -> Result<reqwest::Url, OrbitError> {
     let parsed = reqwest::Url::parse(url).map_err(|error| {
         OrbitError::InvalidInput(format!("release URL '{url}' is not a URL: {error}"))
     })?;
@@ -273,33 +169,6 @@ fn https_redirect_policy() -> reqwest::redirect::Policy {
             attempt.follow()
         }
     })
-}
-
-/// Build the release source this process should use.
-///
-/// A configured mirror wins over the network so an air-gapped host never
-/// silently reaches out.
-pub fn release_source_from_env(env: &Env) -> Box<dyn ReleaseSource> {
-    if let Some(dir) = env
-        .orbit_update_release_dir()
-        .filter(|value| !value.is_empty())
-    {
-        return Box::new(DirectoryReleaseSource::new(PathBuf::from(dir)));
-    }
-    let repo = env
-        .orbit_install_repo()
-        .and_then(OsStr::to_str)
-        .filter(|value| !value.is_empty())
-        .map_or_else(|| DEFAULT_RELEASE_REPO.to_string(), str::to_string);
-    #[cfg(all(feature = "test-release-api-base", debug_assertions))]
-    let test_api_base = env
-        .orbit_test_release_api_base()
-        .filter(|value| !value.is_empty())
-        .map(|value| value.to_string_lossy().into_owned());
-    let source = HttpReleaseSource::new(repo);
-    #[cfg(all(feature = "test-release-api-base", debug_assertions))]
-    let source = source.with_test_api_base(test_api_base);
-    Box::new(source)
 }
 
 /// Validate the loopback-only endpoint used by the CLI process-test feature.

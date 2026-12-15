@@ -30,7 +30,7 @@ to a cleared environment. [ORB-37543] routes delivery through `gh_exec_request` 
 | G4 task publication `git` | `GitRunner`, `crates/orbit-store/src/migrate/task/git.rs:95` | inherits; global and system config nulled; `GIT_ASKPASS` or SSH only | git credential configuration from the provider, passed in by the caller |
 | G5 auto-task source `git` | `crates/orbit-core/src/app/automation/source/revision.rs:189` | inherits | git credential configuration from the provider |
 | G6 plugin source `git` | `crates/orbit-tools/src/plugin/source.rs:355` | baseline only | unchanged: never given the App's token |
-| Direct HTTP | `crates/orbit-cmd/src/update/source.rs:69` | unauthenticated | unchanged: out of scope |
+| Direct HTTP | `crates/orbit-cmd/src/update/source/http.rs:70` | unauthenticated | unchanged: out of scope |
 
 The quota chokepoint is `orbit_tools::github_quota::run_gh_request`
 (`crates/orbit-tools/src/github_quota/admission.rs:254`). It admits a request and runs it; it
