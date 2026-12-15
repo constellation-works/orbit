@@ -236,6 +236,16 @@ Existing custom profile files or loaded profiles that still fail the probe are p
 
 The Linux boundary enforces writes from the resolved policy. It leaves host filesystem reads and host network access available, so it does not provide worktree-only reads or policy-gated network egress.
 
+Bubblewrap maps the worker account into a user namespace. A host file whose owner
+is outside that mapping can appear as UID 65534. Keep foreign-owner checks in place.
+Orbit keeps a private, read-only `/` owned by the worker and a private writable
+`/tmp`. It binds other host entries read-only, retaining their ownership, and
+replaces `/dev` and `/proc` with sandbox mounts. Host-backed ancestors such as
+`/home` can still have unmapped owners. Use the private `/tmp` for isolated test
+fixtures that require trusted ancestors. A retry inside the same worker inherits
+its outer namespace. Compare `stat -c '%n %u %g' / /tmp` and `cat /proc/self/uid_map`
+in a host shell and the worker before attributing a failure to host ownership.
+
 Orbit masks known browser profile roots at launch. The shared list in
 `crates/orbit-exec/src/credential_paths.rs` includes the following locations.
 

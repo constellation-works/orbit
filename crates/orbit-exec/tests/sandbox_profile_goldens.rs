@@ -10,7 +10,8 @@
 //!   read boundary and network clause. The SBPL compiler is plain text
 //!   generation, so these goldens are checked on every platform.
 //! - `linux/<case>.txt` (Linux only, because the credential masks read the
-//!   host mount table): the Bubblewrap argv from
+//!   host mount table): the Bubblewrap argv with the varying host root
+//!   entries normalized after checking each read-only mount, from
 //!   [`compile_linux_bwrap_argv_with_authority`], or the Landlock grants a
 //!   plugin backend is confined by.
 //!
@@ -542,6 +543,8 @@ impl Fixture {
         let host_runtime = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }))
             .canonicalize()
             .ok();
+        // Host root entries vary by distribution. Keep the actual isolation
+        // flags and validate each omitted bind before normalizing the list.
         let mut argv = plan.args.iter().peekable();
         while let Some(arg) = argv.next() {
             if arg == "--tmpfs"
@@ -550,6 +553,22 @@ impl Fixture {
                     .is_some_and(|path| host_runtime.as_deref() == Some(Path::new(path.as_str())))
             {
                 argv.next();
+                continue;
+            }
+            if arg == "--share-net" && !after_separator {
+                lines.push(arg.clone());
+                while let Some(option) =
+                    argv.next_if(|s| matches!(s.as_str(), "--ro-bind" | "--symlink"))
+                {
+                    let source = argv.next().expect("root source");
+                    let destination = argv.next().expect("root destination");
+                    assert_eq!(Path::new(destination).parent(), Some(Path::new("/")));
+                    assert!(!matches!(destination.as_str(), "/dev" | "/proc" | "/tmp"));
+                    if option == "--ro-bind" {
+                        assert_eq!(source, destination);
+                    }
+                }
+                lines.push("<read-only host entries>".to_string());
                 continue;
             }
             let starts_option = !after_separator && arg.starts_with("--");

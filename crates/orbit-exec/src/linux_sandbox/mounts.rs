@@ -190,7 +190,7 @@ pub(super) fn cargo_home_dir(env: &orbit_common::Env) -> Option<PathBuf> {
 
 /// Bind Cargo's shared download caches writable inside the namespace.
 ///
-/// The backend's read-only bind of `/` makes every host path immutable, which
+/// The backend's read-only mounts make host paths immutable, which
 /// is right for the host but wrong for the one tree a build legitimately
 /// populates: `cargo fetch` writes the downloaded `.crate` under
 /// `$CARGO_HOME/registry/cache`, unpacks it under `registry/src`, refreshes the

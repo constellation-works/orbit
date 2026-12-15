@@ -86,7 +86,7 @@ pub struct LinuxBwrapMountEvidence {
 /// `/dev/null`.
 ///
 /// The sentinel and every target directory must exist before the plan is
-/// compiled: Bubblewrap cannot mount over a path the read-only bind of `/` does
+/// compiled: Bubblewrap cannot mount over a path the read-only host view does
 /// not already hold. A masked file that does not exist yet is skipped for the
 /// same reason. The stand-ins are bound after all other mounts, and a
 /// Bubblewrap mount cannot be undone by a process without capabilities; a

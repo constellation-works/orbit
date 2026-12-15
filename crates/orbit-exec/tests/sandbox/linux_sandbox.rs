@@ -344,6 +344,30 @@ fn bwrap_child_gets_only_the_supplied_environment() {
     }
 }
 
+/// A private fixture must be able to trust its ancestors without treating
+/// overflow IDs as root. Child mounts keep their real namespace ownership.
+#[test]
+fn bwrap_private_tmp_has_a_trusted_read_only_root() {
+    if !isolated_and_probed("bwrap_private_tmp_has_a_trusted_read_only_root", &[]) {
+        return;
+    }
+    let script = r#"set -eu
+        test "$(stat -c %u /)" = "$(id -u)"
+        test ! -w /
+        test -w /tmp
+        test ! -w /usr
+        mkdir -m 700 /tmp/private
+        test "$(stat -c %u /tmp/private)" = "$(id -u)"
+        test "$(stat -c %u /tmp)" = "$(id -u)"
+    "#;
+    let plan = compile_sh(&profile(vec![]), script, None, false).expect("compile");
+    let output = run_captured(&plan, &child_env(&[("PATH", PATH)]), None);
+    assert!(
+        output.status.success(),
+        "private scratch ownership: {output:?}"
+    );
+}
+
 /// Masked home locations, in one isolated child with its own HOME. The fake
 /// home lives under the crate directory because the sandbox replaces `/tmp`
 /// with its own tmpfs, which would hide a home created there and prove nothing.
@@ -398,7 +422,7 @@ fn bwrap_child_cannot_read_masked_home_locations_table() {
     ] {
         let row_secrets: Vec<_> = secrets.iter().filter(|secret| secret.0 == row).collect();
         // The browser row reads a file outside `/tmp` and the masked home, so
-        // the read-only bind of `/` is what keeps it visible; no write grant.
+        // the read-only host view keeps it visible; no write grant.
         let workspace_dir = if writable {
             tempfile::tempdir()
         } else {
@@ -1000,7 +1024,8 @@ fn argv_ordering_table() {
             "--new-session",
             "--unshare-all",
             "--share-net",
-            "--ro-bind / /",
+            "--ro-bind /usr /usr",
+            "--remount-ro /",
             "--dev /dev",
             "--proc /proc",
             "--tmpfs /tmp",
