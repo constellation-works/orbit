@@ -51,12 +51,16 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   - refreshes a managed copy whose body is unedited to the current shipped body;
   - upgrades a settings-only copy of a recognized shipped body, moving its
     settings into the settings table before restoring the bundled body;
-  - preserves every other copy byte for byte: a body fork (an edited body), and
-    an unmanaged definition that matches neither the current shipped body nor a
+  - preserves every other copy's body: a body fork (an edited body), and an
+    unmanaged definition that matches neither the current shipped body nor a
     recognized settings-only copy of it.
 
   A preserved copy keeps its own checklist and does not gain the evidence
-  contract.
+  contract. Preservation keeps the checklist, not the bytes: before it classifies
+  copies, sync rewrites each legacy `required_tools` name in the workspace's
+  `auto_tasks/` definitions, unmanaged copies included (`orbit.task.artifact.put`
+  becomes `orbit.task.artifact:put`). A preserved copy therefore changes only in
+  those list items. A layout the rewrite cannot reproduce exactly is left as it is.
 - **`code-review`** (`hard`) — every six hours. Reviews the two least recently
   reviewed bounded, disjoint modules, read in full at one pinned integration
   commit. Each confirmed high or critical finding is its own task; a module's
@@ -128,8 +132,8 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   `skip_if_unchanged` cursor.
 
   A workspace's own `qa-full-sweep.yaml` stays its active definition: sync
-  preserves it byte for byte and warns that it occupies the bundled default's
-  name.
+  preserves its body, apart from the legacy `required_tools` rewrite above, and
+  warns that it occupies the bundled default's name.
 - **`delivery-code-review`** (`hard`) — reviews each frozen delivery batch and
   records typed coverage evidence: per delivery, the changed paths examined (or
   skipped, with a reason) matching the frozen diff, a verdict and a rationale. A
