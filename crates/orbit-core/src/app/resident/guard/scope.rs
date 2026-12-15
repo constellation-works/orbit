@@ -235,6 +235,21 @@ pub(super) fn covered_workspaces_from_grant(
     covered
 }
 
+/// Whether the cycle's grant covers the current workspace: one of the
+/// grant's workspace selectors resolves to a canonical ID of this runtime.
+/// Unlike [`covered_workspaces_from_grant`], this does not add home IDs.
+pub(in crate::app::resident) fn grant_covers_workspace(
+    rt: &Stored,
+    grant: &ResidentCycleGrant,
+) -> Result<bool, OrbitError> {
+    let covered = grant
+        .workspaces
+        .iter()
+        .flat_map(|selector| resident_workspace_ids(rt, selector))
+        .collect::<BTreeSet<_>>();
+    Ok(!canonical_workspace_ids(rt.base())?.is_disjoint(&covered))
+}
+
 /// Whether `run_id` holds a mandate's live cycle in this workspace or
 /// another workspace in the registered catalog.
 pub(crate) fn is_live_resident_cycle_run(rt: &Stored, run_id: &str) -> bool {

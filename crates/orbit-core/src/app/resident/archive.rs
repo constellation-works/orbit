@@ -14,11 +14,9 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::ResidentRight;
 use serde_json::Value;
-use std::collections::BTreeSet;
 
 use super::guard::{
-    ResidentActionTicket, canonical_workspace_ids, refused, require_right, resident_workspace_ids,
-    subject_of,
+    ResidentActionTicket, grant_covers_workspace, refused, require_right, subject_of,
 };
 use crate::app::task;
 use crate::runtime::{Base, Host};
@@ -165,12 +163,7 @@ pub(super) fn resident_task_archive_audit(
         }
         Some(_) => {}
     }
-    let covered = grant
-        .workspaces
-        .iter()
-        .flat_map(|selector| resident_workspace_ids(rt.stored(), selector))
-        .collect::<BTreeSet<_>>();
-    if canonical_workspace_ids(rt.base())?.is_disjoint(&covered) {
+    if !grant_covers_workspace(rt.stored(), grant)? {
         return Err(refuse(format!(
             "workspace `{}` is not one the cycle's grant covers",
             rt.base().workspace_label()
