@@ -1,6 +1,6 @@
 //! `linux-bwrap-build-v1`: Bubblewrap with a constructed root (§3.2).
 //!
-//! The agent sandbox starts from `--ro-bind / /` and hides what it must; this
+//! The agent sandbox binds host entries read-only and hides what it must; this
 //! profile starts from Bubblewrap's empty root and adds what a build needs.
 //! A path outside the readable set does not exist inside the sandbox.
 

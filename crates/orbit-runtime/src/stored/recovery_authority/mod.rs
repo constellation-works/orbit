@@ -13,7 +13,7 @@
 //! [`crate::git_sandbox`] uses for Git metadata.
 //!
 //! Confinement here is by *location*, not by a secret. Bubblewrap mounts the
-//! host filesystem `--ro-bind / /` and enforces only write boundaries, so a key
+//! host entries read-only outside its masks and write grants, so a key
 //! file would be readable by every leaf and a keyed MAC would buy nothing.
 
 mod certificate;

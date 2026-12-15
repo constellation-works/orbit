@@ -1,6 +1,6 @@
 //! Credential locations and per-user runtime IPC hidden from every Bubblewrap child.
 //!
-//! The backend keeps the host filesystem readable (`--ro-bind / /`), so
+//! The backend keeps the host filesystem readable through read-only mounts, so
 //! without this a confined worker could read `~/.ssh`, `~/.aws`, the `gh`
 //! token, a cargo publish token and the default Linux browser profile roots.
 //! The macOS profile denies the same list;

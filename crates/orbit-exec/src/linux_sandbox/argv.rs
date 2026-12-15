@@ -39,7 +39,7 @@ use crate::credential_paths::CredentialReadDeny;
 ///
 /// A write-capable profile also binds Cargo's shared download caches writable
 /// before any policy mount — see `append_cargo_download_cache_mounts` for why
-/// the read-only bind of `/` cannot stand for them.
+/// the read-only host mounts cannot stand for them.
 ///
 /// Every plan also hides the host account's well-known credential locations
 /// (`~/.ssh`, `~/.aws`, `~/.config/gh`, cargo publish tokens) and per-user
@@ -113,19 +113,8 @@ pub(super) fn compile_plan_with_credentials(
             .map(|rule| rule.strip_prefix('!').unwrap_or(rule))
             .filter(|body| !is_exact_or_subtree(body)),
     )?;
-    let mut out = base_namespace_args();
+    let mut out = super::root::base_namespace_args()?;
     let mut dropped_grants = Vec::new();
-    // Replace mutable host pseudo-filesystems and scratch before applying
-    // policy mounts. A writable worktree nested below `/tmp` is then re-bound
-    // narrowly without exposing the rest of the host scratch tree.
-    out.extend([
-        "--dev".to_string(),
-        "/dev".to_string(),
-        "--proc".to_string(),
-        "/proc".to_string(),
-        "--tmpfs".to_string(),
-        "/tmp".to_string(),
-    ]);
     let mut mount_sources = Vec::new();
     let cwd = cwd
         .map(|cwd| canonical_existing(cwd, "sandbox cwd"))
@@ -395,19 +384,4 @@ pub fn compile_linux_bwrap_scoped_argv(
         super::mounts::pin_workspace_mounts(&mut plan, scope)?;
     }
     Ok(plan)
-}
-
-pub(super) fn base_namespace_args() -> Vec<String> {
-    [
-        "--die-with-parent",
-        "--new-session",
-        "--unshare-all",
-        "--share-net",
-        "--ro-bind",
-        "/",
-        "/",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect()
 }

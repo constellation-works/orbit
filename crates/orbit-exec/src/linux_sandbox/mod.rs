@@ -20,6 +20,7 @@ mod git;
 mod mask;
 mod mounts;
 mod probe;
+mod root;
 mod rules;
 mod spawn;
 mod types;

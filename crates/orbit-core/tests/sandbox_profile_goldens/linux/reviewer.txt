@@ -37,10 +37,11 @@ bwrap:
   --new-session
   --unshare-all
   --share-net
-  --ro-bind / /
+  <read-only host entries>
   --dev /dev
   --proc /proc
   --tmpfs /tmp
+  --remount-ro /
   --ro-bind <ROOT> <ROOT>
   --ro-bind <ROOT>/home <ROOT>/home
   --ro-bind <ROOT>/home/.orbit <ROOT>/home/.orbit

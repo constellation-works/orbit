@@ -447,6 +447,24 @@ fn bwrap_lines(plan: &LinuxBwrapPlan) -> Vec<String> {
             argv.next();
             continue;
         }
+        // Top-level host entries vary by distribution. Check their shape
+        // before collapsing this prefix, leaving every later mount visible.
+        if arg == "--share-net" && !after_separator {
+            lines.push(format!("  {arg}"));
+            while let Some(option) =
+                argv.next_if(|s| matches!(s.as_str(), "--ro-bind" | "--symlink"))
+            {
+                let source = argv.next().expect("root source");
+                let destination = argv.next().expect("root destination");
+                assert_eq!(Path::new(destination).parent(), Some(Path::new("/")));
+                assert!(!matches!(destination.as_str(), "/dev" | "/proc" | "/tmp"));
+                if option == "--ro-bind" {
+                    assert_eq!(source, destination);
+                }
+            }
+            lines.push("  <read-only host entries>".to_string());
+            continue;
+        }
         let starts_option = !after_separator && arg.starts_with("--");
         if arg == "--" {
             after_separator = true;
