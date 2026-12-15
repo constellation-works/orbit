@@ -78,11 +78,18 @@ pub(in crate::app::resident) fn parse_window_start(
         return Ok(DateTime::from_naive_utc_and_offset(at, Utc));
     }
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    let compact = compact.trim_end_matches('s');
     let split = compact
         .find(|c: char| c.is_ascii_alphabetic())
         .ok_or_else(|| OrbitError::InvalidInput(format!("unrecognised `--since` window: {raw}")))?;
     let (amount, unit) = compact.split_at(split);
+    // A plural is one `s` on a long unit name. Any other trailing `s` stays on
+    // the unit, so `5ms` and `2hs` fall through to the refusal below.
+    let unit = match unit.strip_suffix('s') {
+        Some(singular) if matches!(singular, "min" | "minute" | "hour" | "day" | "week") => {
+            singular
+        }
+        _ => unit,
+    };
     let amount: i64 = amount
         .parse()
         .map_err(|_| OrbitError::InvalidInput(format!("unrecognised `--since` window: {raw}")))?;
