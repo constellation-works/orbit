@@ -8,18 +8,9 @@
 //! platform (`~/Library/Keychains`, `~/.mozilla/firefox`) are harmless on the
 //! other: a path that is absent is denied by SBPL and skipped by Bubblewrap.
 //!
-//! Linux browser entries are the defaults under `$HOME`:
-//! `~/.config/google-chrome`, `~/.config/chromium`,
-//! `~/.config/BraveSoftware/Brave-Browser` and `~/.mozilla/firefox`. Chrome,
-//! Chromium and Brave replace `~/.config` when `XDG_CONFIG_HOME` names another
-//! directory; that relocated tree is not on this list. Firefox does not follow
-//! `XDG_CONFIG_HOME`. A profile outside `~/.mozilla/firefox`, including the
-//! snap tree `~/snap/firefox/common/.mozilla/firefox` and the flatpak tree
-//! `~/.var/app/org.mozilla.firefox/.mozilla/firefox`, is not denied. Channel
-//! directories (`google-chrome-beta`, `google-chrome-unstable`), snap copies
-//! of Chrome or Chromium, other browsers, and an explicit user-data directory
-//! are outside this list. `~/.local/chromium-deps` is not a profile root and
-//! stays readable.
+//! Keep default browser locations even when the launcher sets an absolute
+//! XDG_CONFIG_HOME. Custom profile directories outside these roots remain
+//! readable unless separately denied.
 //!
 //! Delivery (commit, push, PR) and owner-task transport run in the unsandboxed
 //! coordinator, never inside a confined worker, so denying these paths breaks
@@ -60,12 +51,63 @@ const HOME_CREDENTIAL_SUBPATHS: &[&str] = &[
     "Library/Application Support/Chromium",
     "Library/Application Support/BraveSoftware/Brave-Browser",
     "Library/Application Support/Firefox",
-    // Default Linux profile roots. Config-home, snap, flatpak and channel
-    // overrides are not entries; see the module docs.
-    ".config/google-chrome",
-    ".config/chromium",
-    ".config/BraveSoftware/Brave-Browser",
+    "Library/Application Support/Google/Chrome Beta",
+    "Library/Application Support/Google/Chrome Dev",
+    "Library/Application Support/Google/Chrome Canary",
+    "Library/Application Support/Google/Chrome for Testing",
+    "Library/Application Support/BraveSoftware/Brave-Browser-Beta",
+    "Library/Application Support/BraveSoftware/Brave-Browser-Nightly",
+    "Library/Application Support/Microsoft Edge",
+    "Library/Application Support/Microsoft Edge Beta",
+    "Library/Application Support/Microsoft Edge Dev",
+    "Library/Application Support/Microsoft Edge Canary",
+    "Library/Application Support/Vivaldi",
+    "Library/Application Support/com.operasoftware.Opera",
+    "Library/Application Support/Arc",
+    "Library/Application Support/Zen",
+    "Library/Safari",
+    "Library/Containers/com.apple.Safari",
     ".mozilla/firefox",
+    ".zen",
+    ".librewolf",
+    // Mask the app's root so common and revision-specific profiles are covered.
+    "snap/firefox",
+    "snap/chromium",
+    "snap/google-chrome",
+    "snap/brave",
+    "snap/opera",
+    "snap/vivaldi",
+    ".var/app/org.mozilla.firefox",
+    ".var/app/org.mozilla.firefoxbeta",
+    ".var/app/org.chromium.Chromium",
+    ".var/app/com.google.Chrome",
+    ".var/app/com.google.ChromeDev",
+    ".var/app/com.brave.Browser",
+    ".var/app/com.microsoft.Edge",
+    ".var/app/com.vivaldi.Vivaldi",
+    ".var/app/com.opera.Opera",
+    ".var/app/io.gitlab.librewolf-community",
+    ".var/app/app.zen_browser.zen",
+];
+
+const CONFIG_PROFILES: &[&str] = &[
+    "google-chrome",
+    "google-chrome-beta",
+    "google-chrome-unstable",
+    "google-chrome-canary",
+    "google-chrome-for-testing",
+    "chromium",
+    "BraveSoftware/Brave-Browser",
+    "BraveSoftware/Brave-Browser-Beta",
+    "BraveSoftware/Brave-Browser-Nightly",
+    "microsoft-edge",
+    "microsoft-edge-beta",
+    "microsoft-edge-dev",
+    "vivaldi",
+    "vivaldi-snapshot",
+    "opera",
+    "opera-beta",
+    "opera-developer",
 ];
 
 /// System-wide keychain trees (macOS).
@@ -91,24 +133,35 @@ pub(crate) fn profile_grants_write(profile: &ResolvedFsProfile) -> bool {
     profile.modify.iter().any(|rule| !rule.starts_with('!'))
 }
 
-/// The default credential read denies, resolved from `home` and `cargo_home`,
+/// The default credential read denies, resolved from the host snapshot,
 /// in the order the SBPL compiler emits them. One list serves the agent
 /// profile on both platforms and a brokered plugin backend
 /// ([`default_credential_read_denies`]), so they cannot drift.
 pub(crate) fn credential_read_denies(
     home: Option<&OsStr>,
     cargo_home: Option<&OsStr>,
+    xdg_config_home: Option<&OsStr>,
 ) -> Vec<CredentialReadDeny> {
     let mut denies = Vec::new();
     if let Some(home) = non_empty_env_path(home) {
-        let home = home.display().to_string();
         for suffix in HOME_CREDENTIAL_SUBPATHS {
             denies.push(CredentialReadDeny {
-                path: PathBuf::from(format!("{home}/{suffix}")),
+                path: home.join(suffix),
                 file: false,
                 unix_sockets: *suffix == WEB_SESSION_DIRECTORY,
             });
         }
+    }
+
+    let default_config = non_empty_env_path(home).map(|path| path.join(".config"));
+    let relocated = non_empty_env_path(xdg_config_home)
+        .filter(|path| path.is_absolute() && Some(path) != default_config.as_ref());
+    for config in default_config.into_iter().chain(relocated) {
+        denies.extend(CONFIG_PROFILES.iter().map(|name| CredentialReadDeny {
+            path: config.join(name),
+            file: false,
+            unix_sockets: false,
+        }));
     }
 
     // Cargo's crates.io publish token. It is a file at the `$CARGO_HOME` root
@@ -137,15 +190,14 @@ pub(crate) fn credential_read_denies(
 }
 
 /// The well-known credential locations denied to every confined child,
-/// resolved from this process's `HOME` and `CARGO_HOME`.
+/// resolved from the launching host’s captured environment.
 ///
 /// Exposed for a confinement that is not compiled from an agent profile — a
 /// plugin backend the host spawns on an agent's behalf — so it carries the
 /// same credential denies on either platform.
 pub fn default_credential_read_denies(env: &orbit_common::Env) -> Vec<PathBuf> {
     let home = env.home();
-    let cargo_home = env.cargo_home();
-    credential_read_denies(home, cargo_home)
+    credential_read_denies(home, env.cargo_home(), env.xdg_config_home())
         .into_iter()
         .map(|deny| deny.path)
         .collect()

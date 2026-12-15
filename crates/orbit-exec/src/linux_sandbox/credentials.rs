@@ -25,7 +25,7 @@ use super::mask::{MountEntry, host_alias, plan_alias};
 use crate::credential_paths::{CredentialReadDeny, credential_read_denies};
 
 /// Mandatory locations to mask, resolved from this process's `HOME`,
-/// `CARGO_HOME`, UID and `XDG_RUNTIME_DIR`. Empty off Linux, where a plan is
+/// `CARGO_HOME`, `XDG_CONFIG_HOME`, UID and `XDG_RUNTIME_DIR`. Empty off Linux, where a plan is
 /// only ever compiled for tests and never handed to Bubblewrap.
 pub(super) fn host_credential_denies(env: &orbit_common::Env) -> Vec<CredentialReadDeny> {
     if !cfg!(target_os = "linux") {
@@ -33,7 +33,7 @@ pub(super) fn host_credential_denies(env: &orbit_common::Env) -> Vec<CredentialR
     }
     let home = env.home();
     let cargo_home = env.cargo_home();
-    let denies = credential_read_denies(home, cargo_home);
+    let denies = credential_read_denies(home, cargo_home, env.xdg_config_home());
     #[cfg(target_os = "linux")]
     let denies = {
         let mut denies = denies;

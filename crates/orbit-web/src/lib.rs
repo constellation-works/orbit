@@ -46,11 +46,23 @@ mod shutdown;
 mod ssh_tunnel;
 mod state;
 
-/// Hooks the HTTP fixture tests use to mint press tickets at a chosen time.
+/// Hooks the HTTP fixture tests use to mint press tickets and tokens at a chosen time.
 /// Only `test-support` builds have them.
 #[cfg(feature = "test-support")]
 pub mod press_test_support {
     use orbit_common::{Env, OrbitError};
+
+    /// A token under this fixture host's press key, stamped `issued` Unix seconds.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the fixture has no readable press key or cannot mint a token.
+    pub fn token_issued_at(env: &Env, issued: u64) -> Result<String, OrbitError> {
+        let dir = crate::press_binding::press_dir(env)?;
+        crate::press_binding::PressKey::load(&dir)?
+            .ok_or_else(|| OrbitError::InvalidInput("no press key".to_string()))?
+            .token_issued_at(issued)
+    }
 
     /// A ticket under this host's press key, stamped `issued` Unix seconds.
     ///

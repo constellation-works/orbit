@@ -164,6 +164,8 @@ With an [operator session](/how-to/dashboard/access/#authorization) and one work
 
 A server started with `--operator` keeps a press key for its host. A browser enrols by opening a ticket URL: it trades the single-use ticket for a token, stores it, and sends it with every write. `orbit web serve` enrols its opened browser automatically, and the desktop app enrols its window the same way. `orbit web connect` does the same only when its separate ticket request succeeds.
 
+A browser stays enrolled for eight hours, including across page reloads. After expiry, use `orbit web open` or a fresh **Add a browser** ticket to enrol again. You can still read the dashboard while unenrolled. Use a standard browser profile because the sandbox may allow reads of custom profile directories.
+
 After the tunnel is up, `connect` asks the remote dashboard for a ticket over a second SSH session that runs with `BatchMode=yes`, so that session cannot answer a passphrase, password, or second-factor prompt. A remote that needs interactive authentication on every SSH session still connects — the tunnel's own session can prompt — but sends no ticket, and the browser opens the plain dashboard without enrolment.
 
 When the browser opens without enrolment, enrol it from an interactive SSH session that can answer those prompts:

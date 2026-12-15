@@ -336,7 +336,7 @@ fn compile_macos_sandbox_profile_with_env(
     // and the activity's negated `read` rules come last — an operator who
     // writes `denyRead` for a credential path gets that denial even when the
     // provider would otherwise be granted it. [ORB-10931]
-    emit_default_credential_read_denies(home, cargo_home, &mut out);
+    emit_default_credential_read_denies(home, cargo_home, xdg_config_home, &mut out);
     emit_provider_credential_read_reallow(provider, home, &mut out);
     for rule in &rules.read {
         if let Some(deny_path) = rule.strip_prefix('!') {
@@ -456,9 +456,10 @@ fn emit_provider_credential_read_reallow(provider: &str, home: Option<&OsStr>, o
 fn emit_default_credential_read_denies(
     home: Option<&OsStr>,
     cargo_home: Option<&OsStr>,
+    xdg_config_home: Option<&OsStr>,
     out: &mut String,
 ) {
-    for deny in credential_read_denies(home, cargo_home) {
+    for deny in credential_read_denies(home, cargo_home, xdg_config_home) {
         let path = crate::path_identity::physical_with_missing_tail(&deny.path)
             .display()
             .to_string();
