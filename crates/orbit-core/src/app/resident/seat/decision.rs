@@ -7,19 +7,18 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, ResidentMandate};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::ResidentSeats;
 use crate::app::resident::control::{
     RecordedMandateControl, ResidentControlAction, ResidentControlState,
 };
+use crate::app::resident::state_file::{SchemaCheck, read_versioned_json, write_pretty_json};
 use crate::app::task;
 
 /// Schema identifier of `state/resident-seat-control.json`.
@@ -152,11 +151,7 @@ impl ResidentSeats<'_> {
 
     /// Commit `decision` before either live effect. The caller holds the seat lock.
     pub(super) fn commit_decision(&self, decision: &SeatControlDecision) -> Result<(), OrbitError> {
-        let path = self.decision_path();
-        let content = serde_json::to_string_pretty(decision).map_err(|error| {
-            OrbitError::Execution(format!("serialize seat control decision: {error}"))
-        })?;
-        write_decision(&path, &content)
+        write_pretty_json(&self.decision_path(), "seat control decision", decision)
     }
 
     /// Replay the mandate once and publish the seat record. The caller holds
@@ -295,39 +290,14 @@ impl ResidentSeats<'_> {
     }
 }
 
-fn write_decision(path: &Path, content: &str) -> Result<(), OrbitError> {
-    atomic_write_text(path, &format!("{content}\n")).map_err(|error| {
-        OrbitError::Io(format!(
-            "write '{}': {error}",
-            redact_home_dir(&path.display().to_string())
-        ))
-    })
-}
-
 fn read_decision(path: &Path) -> Result<Option<SeatControlDecision>, OrbitError> {
-    let mut raw = String::new();
-    match open_read_only_no_follow(path).and_then(|mut file| file.read_to_string(&mut raw)) {
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(OrbitError::Io(format!(
-                "read '{}': {error}",
-                redact_home_dir(&path.display().to_string())
-            )));
-        }
-    }
-    let decision: SeatControlDecision = serde_json::from_str(&raw).map_err(|error| {
-        OrbitError::Execution(format!(
-            "invalid resident seat control '{}': {error}",
-            redact_home_dir(&path.display().to_string())
-        ))
-    })?;
-    if decision.schema != DECISION_SCHEMA {
-        return Err(OrbitError::Execution(format!(
-            "unsupported resident seat control schema '{}' in '{}'",
-            decision.schema,
-            redact_home_dir(&path.display().to_string())
-        )));
-    }
-    Ok(Some(decision))
+    read_versioned_json(
+        path,
+        "resident seat control",
+        SchemaCheck {
+            expected: DECISION_SCHEMA,
+            allow_empty: false,
+        },
+        |decision: &SeatControlDecision| decision.schema.as_str(),
+    )
 }
