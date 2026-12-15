@@ -89,11 +89,14 @@ source scan, enforces the runtime direction.
   application operations and runtime mechanisms.
 - **Bootstrap** — initialization, managed/default assets, policy seeding, and
   forward-only startup migrations [ORB-10012]. It depends on application for
-  the seed definitions. Request-time task export, import and reindex live in
-  `migrate::task_bundle` (`export_tasks`, `import_tasks`, `reindex_tasks`) and
-  publication in `app::task::bundle_publication`, so the adapter calls them
-  directly [ORB-24534]; they were `application::task_bundle` until
-  [ORB-28450] deleted the `application/` tree.
+  the seed definitions. CLI task commands enter through `app::task::exec`,
+  which authorizes, audits and runs `TaskApp`; `TaskApp::run` dispatches
+  export, import and reindex to `migrate::task_bundle` (`export_tasks`,
+  `import_tasks`, `reindex_tasks`) and publication to `publication::run` in
+  `app::task::publication`, whose workflows use
+  `app::task::bundle_publication` [ORB-24534]. The bundle operations were in
+  `application::task_bundle` until [ORB-28450] deleted the `application/`
+  tree.
 - **Composition** — root resolution and the sole join of `orbit-config`,
   bootstrap, runtime construction, and adapters [ORB-22005].
 - **Runtime roots** — `OrbitRuntimeRoots` carries `global_root`,
