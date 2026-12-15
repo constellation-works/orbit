@@ -207,7 +207,7 @@ impl TaskRunReadPort for TaskPort<'_> {
                 detail.insert("job_run_stage".to_string(), stage);
             }
             Ok(None) => {}
-            Err(error) => {
+            Err(error) if is_unreadable_agent_response(&error) => {
                 tracing::warn!(
                     task_id = %row.task.id, run_id = ?row.task.job_run_id, %error,
                     "task run stage unavailable"
@@ -220,6 +220,7 @@ impl TaskRunReadPort for TaskPort<'_> {
                     }),
                 );
             }
+            Err(error) => return Err(error),
         }
         if let Some(worktree) = super::job_run_worktree(self.0.stored(), row)? {
             detail.insert("job_run_worktree".to_string(), worktree);
@@ -241,4 +242,8 @@ impl TaskRunReadPort for TaskPort<'_> {
     ) -> Result<DeliveryAttentionRead, OrbitError> {
         super::delivery_attention(self.0.host(), row)
     }
+}
+
+fn is_unreadable_agent_response(error: &OrbitError) -> bool {
+    matches!(error, OrbitError::Store(message) if message.contains("invalid agent_response_json:"))
 }
