@@ -78,7 +78,7 @@ schema_version: 1
 workspace_id: orbit-a3f9c2
 ```
 
-Task and artifact tools must resolve bundles from the workspace binding and canonical registry path. Task mutations must make the canonical bundle and registry metadata durable before reporting success. They must not create a checkout-local task-bundle projection. If `.orbit/config.yaml` is missing, Orbit must prompt to rebind by matching the checkout path, repo root, and optional remote fingerprints against `index.sqlite`; ambiguous matches must not silently attach to a workspace.
+Task and artifact tools must resolve bundles from the workspace binding and canonical registry path. Task mutations must make the canonical bundle and registry metadata durable before reporting success. They must not create a checkout-local task-bundle projection. If `.orbit/config.yaml` is missing, Orbit reuses an existing checkout binding. Otherwise, a non-write-free open searches `index.sqlite` by local repo root, workspace path, or `.orbit` path: one candidate is reused, no candidate creates a binding, and multiple candidates cause an error requesting config restoration or explicit selection. The config is reconciled when writable. A write-free unbound read does not search or create a binding; it refuses with registration or explicit workspace/root selection guidance. There is no automatic prompt or remote-fingerprint matching.
 
 Delete publishes a canonical-bundle tombstone, unregisters the task binding and generated index rows, then removes the tombstone. Legacy checkout task links are handled only by the guarded workspace-layout upgrade, which must never follow them or remove ambiguous entries.
 
@@ -106,7 +106,7 @@ tags: []
 context_files: []
 external_refs: []
 created_by: codex:gpt-5.5
-created_by_model: gpt-5.5   # only when the create named a full model
+created_by_model: gpt-5.5   # when creation attribution resolves to a full model
 planned_by: null
 implemented_by: null
 created_at: 2026-05-11T00:00:00Z
@@ -115,7 +115,7 @@ updated_at: 2026-05-11T00:00:00Z
 
 The envelope must not contain `description`, `acceptance_criteria`, `plan`, `execution_summary`, `history`, `comments`, or `review_threads`.
 The envelope must not contain local-only `workspace_path` or `repo_root`; those live in the local registry workspace binding.
-The envelope must not contain the old `batch_id` name or internal execution-routing fields such as `agent` and `model`; job-run membership is stored as `job_run_id`, while durable task attribution uses `created_by`, `planned_by`, `implemented_by`, and the explicit `orchestrator` named-crew alias. `crew` is execution selection only; `orchestrator` is read-only orchestration attribution, never a model/provider selector. It is mutable only in `proposed` and `backlog`, and a missing field in a schema-v1 bundle reads as `null`. `orchestrator_model` is the orchestrator's model, written once when the task is created with an orchestrator and never updated: an explicit `orchestrator_model` create input (`orchestrator_model_source: explicit`), else that crew's configured model at creation (`crew_config`). Both are absent on a task created without an orchestrator and read as `null` on older bundles; nothing backfills them. `created_by_model` is likewise write-once: the creator's full model id when the `orbit.task.add` `model` input names one rather than a bare family (`created_by` still records the family), absent otherwise and on older bundles, never updated or backfilled. A legacy writer can omit this additive field, so schema-v1 compatibility guarantees readability rather than preservation across legacy writes.
+The envelope must not contain the old `batch_id` name or internal execution-routing fields such as `agent` and `model`; job-run membership is stored as `job_run_id`, while durable task attribution uses `created_by`, `planned_by`, `implemented_by`, and the explicit `orchestrator` named-crew alias. `crew` is execution selection only; `orchestrator` is read-only orchestration attribution, never a model/provider selector. It is mutable only in `proposed` and `backlog`, and a missing field in a schema-v1 bundle reads as `null`. `orchestrator_model` is the orchestrator's model, written once when the task is created with an orchestrator and never updated: an explicit `orchestrator_model` create input (`orchestrator_model_source: explicit`), else that crew's configured model at creation (`crew_config`). Both are absent on a task created without an orchestrator and read as `null` on older bundles; nothing backfills them. `created_by_model` is likewise write-once: it records the valid full model resolved from creation attribution, while `created_by` records the family. Managed CLI and MCP calls use trusted session attribution ahead of self-reported input; MCP has no per-tool `model` field. The CLI supports an explicit `--model` override on `orbit tool run` and human task commands that accept it. The field is absent for family-only and system creates and on older bundles, and is never updated or backfilled. A legacy writer can omit this additive field, so schema-v1 compatibility guarantees readability rather than preservation across legacy writes.
 Task-only relation types must target valid task IDs matching the configured-prefix grammar (including non-ORB task IDs, such as `DANI-00001` or `SHR-00001`). `produces` and `resolves` may target task IDs or friction (`FYYYY-MM-NNN`) and ADR (`ADR-NNNN+`) IDs. `covered_by` targets a task ID or GitHub PR external key.
 
 ## Documents
@@ -151,7 +151,7 @@ Convenience reads:
 - `surface`: optional operator write surface, `cli`, `mcp` or `web` [ORB-26919].
 - `caller`: optional caller label recorded with `surface` [ORB-26919].
 
-Writers must not rewrite prior event lines except during explicit cutover or repair commands. Appends must write one JSON object plus newline, flush and sync the file before success, and preserve a valid prefix if the process crashes. Readers must tolerate a final unterminated or invalid JSON line as tail corruption; repair may truncate only that final corrupt tail.
+Writers must not rewrite prior event lines except during explicit cutover or repair commands. Appends must write one JSON object plus newline, flush and sync the file before success, and preserve a valid prefix if the process crashes. Readers tolerate an unterminated final suffix, including split UTF-8, or a final UTF-8 row with invalid JSON syntax, even if newline-terminated. Repair may truncate only that corrupt tail. Newline-terminated invalid UTF-8, blank rows, syntactically valid rows that fail typed parsing, and invalid JSON before the final row fail the read.
 
 ### Notes must not inline bulk
 
@@ -305,7 +305,7 @@ Task lock reservations are not task artifacts. They remain local operational sta
 The file bundle does not provide all-or-nothing transactions across Markdown sidecars, JSONL logs, artifacts, envelope metadata, and generated SQLite indexes. The supported failure model is detect-and-repair:
 
 - `task.yaml` remains canonical for structured metadata.
-- JSONL tail corruption is repaired only at the final partial row; corruption before the tail is an error.
+- JSONL tail repair is limited to the recoverable final suffix or final JSON syntax failure described above; completed invalid UTF-8, blank or typed-invalid rows and earlier corruption fail reads.
 - The last event with `to_status` must match `task.yaml.status`; a mismatch on a *settled* bundle is corruption and must fail reads. A mismatch observed while a writer is mid-publication is not corruption and must not be observable at all — see [Concurrent reads and lifecycle writes](#concurrent-reads-and-lifecycle-writes).
 - Generated indexes are invalid when the row count, `updated_at`, `task_type`, or any indexed listing field (status, priority, job run, `created_at`, tags) differs from registered bundle envelopes and must be rebuilt from bundles.
 - Artifact manifest entries must reference existing relative files with matching size and SHA-256; unmanifested files are ignored until a future compaction/prune command removes them.
@@ -326,8 +326,10 @@ at most one partition snapshot, shared by its clones.
 The snapshot aligns bindings, index fields, fingerprints and recorded proofs
 once at refresh, so warm scans traverse one row vector without rebuilding
 lookup maps or formatting unchanged proof stamps.
-Registries admitted read-only retain their direct reads, including the
-existing immutable-main-file fallback when live WAL observation is unavailable.
+A read-only registry also reuses one selected partition snapshot, sampling
+`data_version` on its own connection before loading. If live WAL observation is
+unavailable, its existing immutable-main-file fallback retains that connection
+and its observation limits; it does not open a second live connection.
 Change-stamp reads for the dashboard stream use the same version gate on
 their own query-only connection: one partition's stamps are kept and handed
 back until a commit on another connection changes `data_version`, which is
@@ -476,13 +478,17 @@ best-effort index repair from the same scan; task-field errors encountered
 reading that scan propagate. A registry opened read-only never takes a repair
 ticket or writes freshness proofs: its fallback logs only at debug and leaves
 the writer's repair gate untouched. Writable readers still attempt repair.
-Index fields and tags are loaded in one SQLite snapshot; the freshness probe
-retries before accepting a mismatch, because a writer may finish publishing
-between the snapshot and an envelope probe. A writer shows its envelope before it
-updates the index row, and a coordinated commit keeps that gap open across its
-deferred apply, so a writable probe first waits, bounded, for the mismatching
-bundle's lock. Only the same task mismatching again with no writer on it proves
-the row stale ([ORB-22425]). Completed task creation and update
+Index fields and tags are loaded in one SQLite snapshot; freshness probes
+retry incomplete snapshots. A strict coordinated probe may wait up to two
+seconds for a mismatching bundle writer and re-probe ([ORB-22425]); strict
+callers receive an unusable index if the mismatch remains. Tolerant list and
+filter probes instead accept up to 256 combined unsettled, stale and in-flight
+rows: they exclude those rows from SQL selection, reuse cached envelopes for
+in-flight writers without waiting, and merge settled stale bundle reads.
+Coordinated reads may best-effort repair those stale rows individually;
+read-only observation does not repair. An incomplete snapshot or excess
+exclusions falls back to a bundle scan, with a gated best-effort rebuild only
+on coordinated paths. Completed task creation and update
 publish the generated row before returning, including history-only updates.
 A refused writable repair is recorded per process,
 registry and workspace against the envelope stamps of every registered task
