@@ -2,7 +2,7 @@
 title: GitHub App Auth — Design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-08
+updated_date: 2026-12-14
 last_validated: 2026-12-07
 status: Accepted
 feature: github-app-auth
@@ -11,12 +11,12 @@ type: design
 summary: "Mechanisms: the auth mode and its keys, one credential provider for gh and git, the installation token store and refresh, failure and permission reporting, attribution, the required permission set, migration and slices"
 tags: [github-app-auth, security, github]
 related_features: [crew-credentials, host-onboarding, task-publication, policy-sandbox]
-related_artifacts: [ORB-33794]
+related_artifacts: [ORB-33794, ORB-33862, ORB-37543]
 ---
 
 # GitHub App Auth — Design
 
-The operator approved this design on 2026-12-07. [ORB-33862] built slice 1 except its single request builder (§8); the App mode remains to be built. It specifies the two
+The operator approved this design on 2026-12-07. [ORB-37543] adds App authentication for `gh`. Network Git and acting identity remain planned. It specifies the two
 auth modes, the one place
 a GitHub credential enters a child process, how an installation token is minted and shared, what
 fails and how it is reported, and what changes for the operator. File and line references are to
@@ -79,10 +79,7 @@ credential from one provider, and from nowhere else:
 1. **One request builder for `gh`.** `gh_exec_request` builds every `gh` request with a cleared
    environment: the baseline, the `gh` allowlist that two lanes already use, and what the provider
    adds. The three inheriting lanes move to it. `orbit_exec::run_process` stays the spawn.
-   *Status:* both builders compose their cleared environment through `gh_environment`, shipped in
-   [ORB-33862]. The single builder is not done: delivery's `gh` requests (`build_vcs_request` in
-   `crates/orbit-engine/src/executor/automation/vcs/operations/process.rs`) construct their own
-   `ExecRequest` and do not pass through `gh_exec_request`.
+   *Status.* [ORB-33862] centralized the environment. [ORB-37543] uses `gh_exec_request` in delivery as well.
 2. **`gh` mode.** The provider adds nothing. The allowlist passes the operator's `GH_TOKEN`,
    `GITHUB_TOKEN`, `GH_HOST` and `GH_CONFIG_DIR` through, as the engine lanes do today.
 3. **`app` mode.** The provider sets `GH_TOKEN` to the installation token and `GH_HOST` to
@@ -391,7 +388,7 @@ Each lands and is seen working before the next is filed.
    per-permission probes. This alone names today's missing Checks permission.
    Not shipped: the single request builder of §2 item 1. `gh_exec_request` and delivery's
    `build_vcs_request` are still two builders.
-2. **The token.** Config keys, minting, the token store, refresh, the redaction fix, the `app`
+2. **The token.** [ORB-37543] also completes the single `gh` builder and keys quota records by installation to avoid probing personal credentials. Config keys, minting, the token store, refresh, the redaction fix, the `app`
    provider for `gh` children, `doctor`'s App checks.
 3. **`git`.** The per-command credential and URL configuration for every network runner, and
    task publication.
@@ -418,14 +415,14 @@ Each lands and is seen working before the next is filed.
     the way it does for a personal token. Orbit's landing gate depends on those runs.
   - Which permission `gh label create` and the GraphQL branch-protection read need.
   - That every `gh` and `git` child's deadline is under 10 minutes.
-  - That the `rsa` crate's enabled features parse the PKCS#1 PEM GitHub issues; a feature flag
-    may be needed.
   - How the owner host's `git` authenticates today, and whether its remotes are HTTPS or SSH.
   - The line numbers of nine engine `git` sites were confirmed by search, not by reading each
     call ([call sites](./references/call-sites.md#not-determined)).
-- **No code was run.**
+- The implementation uses offline fixtures. Live App registration and installation checks require the operator.
 
 ## Task References
+
+- [ORB-37543] — add the installation token provider, settings and App checks for `gh`.
 
 - [ORB-33794] — design configurable GitHub auth: gh (default) or a GitHub App.
 - [ORB-33862] — build slice 1, including typed failures and doctor probes.

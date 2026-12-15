@@ -28,7 +28,7 @@ fn home_fixture() -> HomeFixture {
 /// The absolute system keychain trees exist on a macOS host running these
 /// tests, so leaving them in would make the outcome depend on the host.
 fn home_denies(home: &Path) -> Vec<CredentialReadDeny> {
-    credential_read_denies(Some(home.as_os_str()), None, None)
+    credential_read_denies(Some(home.as_os_str()), None, None, None)
         .into_iter()
         .filter(|deny| deny.path.starts_with(home))
         .collect()

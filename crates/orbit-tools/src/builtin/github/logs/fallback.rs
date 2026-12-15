@@ -36,14 +36,6 @@ impl FallbackJob {
     }
 }
 
-/// Why one fallback job read produced no log.
-enum JobLogFailure {
-    /// Quota admission refused the job-log read before any download.
-    Admission(OrbitError),
-    /// The read ran, or its metadata check did, and failed.
-    Read(OrbitError),
-}
-
 /// Why the fallback found no job to read, already rendered, and the provider
 /// throttle behind it when one answered.
 struct FallbackGap {
@@ -84,10 +76,17 @@ fn fallback_job_log(
     const LABEL: &str = "gh api job logs";
     let shape = ExcerptShape::TailWeighted;
     let selection = requests.selection.clone();
-    let admit = || guard(request).map_err(JobLogFailure::Admission);
     let plain = || {
-        stream_bounded_log(env, &admit()?, bounds, shape, LABEL, selection.clone())
-            .map_err(JobLogFailure::Read)
+        stream_log_source(
+            env,
+            request,
+            bounds,
+            (shape, LABEL),
+            selection.clone(),
+            false,
+            guard,
+        )
+        .map(|(log, _)| log)
     };
     let Some(cache) = &requests.cache else {
         return plain();
@@ -102,14 +101,13 @@ fn fallback_job_log(
     }
     let read = stream_log_source(
         env,
-        &admit()?,
+        request,
         bounds,
-        shape,
-        LABEL,
+        (shape, LABEL),
         selection.clone(),
         true,
-    )
-    .map_err(JobLogFailure::Read)?;
+        guard,
+    )?;
     Ok(store_completed_log(
         &key, cache, bounds, shape, selection, read,
     ))
@@ -232,16 +230,14 @@ fn fallback_jobs(
     let view = match cached_run_view {
         Some(view) => view,
         None => {
-            let request = guard(&requests.run_view).map_err(|error| FallbackGap {
+            let (result, _) = guarded_log_read(env, &requests.run_view, guard, |request| {
+                run_process_kill_at_once(env, request, &NoSandbox).map(|result| (result, ()))
+            })
+            .map_err(JobLogFailure::into_error)
+            .map_err(|error| FallbackGap {
                 reason: error.to_string(),
                 throttle: throttle_of(&error).map(Box::new),
             })?;
-            let deadline =
-                crate::github_quota::gh_request_deadline(&request, std::time::Instant::now());
-            // Budgeted: the child is killed at its deadline, even under SIGTERM.
-            let result = run_process_kill_at_once(env, &request, &NoSandbox)
-                .map_err(|error| format!("gh run view could not run: {error}"))?;
-            crate::github_quota::observe_gh_result_by_deadline(env, &request, &result, deadline);
             check_read_result(&result, "gh run view").map_err(|error| FallbackGap {
                 reason: error.to_string(),
                 throttle: throttle_of(&error).map(Box::new),

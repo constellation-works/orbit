@@ -300,6 +300,7 @@ fn run_git(
     repo_root: &Path,
     args: &[&str],
 ) -> Result<ExecutionResult, OrbitError> {
+    orbit_common::fs::git::require_network_auth(env, args)?;
     let request = ExecRequest {
         program: "git".to_string(),
         args: args.iter().map(|arg| (*arg).to_string()).collect(),

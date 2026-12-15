@@ -43,7 +43,7 @@ pub use account::{
 };
 pub use admission::{
     admit_gh_request, admit_gh_request_within_budget, gh_request_deadline,
-    observe_gh_failure_by_deadline, observe_gh_result_by_deadline, run_gh_request,
+    observe_gh_failure_by_deadline, observe_gh_result_by_deadline, run_bound_retry, run_gh_request,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use fixture::FixtureGh;

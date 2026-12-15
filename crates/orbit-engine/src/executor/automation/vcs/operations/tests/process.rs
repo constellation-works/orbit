@@ -34,7 +34,8 @@ fn held_core_refuses_a_delivery_read_before_gh_runs() {
         timeout_ms: None,
         stdin_mode: StdinMode::Null,
         environment_mode: EnvironmentMode::ClearAndSet(
-            crate::executor::automation::vcs::git::gh_environment(&orbit_common::Env::capture()),
+            crate::executor::automation::vcs::git::gh_environment(&orbit_common::Env::capture())
+                .unwrap(),
         ),
         debug: false,
     };

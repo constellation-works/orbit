@@ -233,7 +233,7 @@ Read the run diagnostic for the affected object and repair that host. For object
 
 `provider:<crew>` omits disabled crews. An executor with no CLI command, or whose `host_os` excludes this OS (`unsupported on this OS`, with no install advice), is `skipped`. Restore a missing crew, executor or CLI, or change routing.
 
-`github-auth` makes GitHub requests only when you run `orbit doctor`; the dashboard and workspace catalog show the row without probing (`skipped`) for a well-formed remote. A `github.com` `origin` that names no `owner/repo` (for example `ssh://git@github.com/owner`) reports `warning` with a remediation on both surfaces, before any identity or permission request. Each permission probe is a read and names the feature that needs it (`workflows` is optional and not probed):
+`github-auth` makes GitHub requests only when you run `orbit doctor`; the dashboard and workspace catalog show the row without probing (`skipped`) for a well-formed remote. A `github.com` `origin` that names no `owner/repo` (for example `ssh://git@github.com/owner`) reports `warning` with a remediation on both surfaces, before any identity or permission request. In [App mode](../config/32-github.md), doctor verifies a fresh installation token, reports the bot and clock offset, compares installation grants and checks repository access. In `gh` mode each permission probe is a read and names the feature that needs it (`workflows` is optional and not probed):
 
 - A successful read proves a required read permission (`granted`), while a required write permission reports `read granted only` and stays unverified.
 - A refused probe is a refusal. `not found`, a timeout, an unexpected error, or a permission with no read probe stays unverified, never granted or refused.

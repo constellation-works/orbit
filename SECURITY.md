@@ -35,6 +35,8 @@ Fixes land on `main` and ship in the latest tagged release. Older tags do not re
 
 ## Sandbox model and known limits
 
+Store the [GitHub App](docs/config/32-github.md) RSA key in a regular owner-only file (mode `0600`). Orbit stores installation tokens under `state/github-app/` in its global data directory. Keep the directory owner-only (`0700`). Exclude both the key and cache from logs, attachments and shared backups. Anyone who can read the key can request installation tokens.
+
 Orbit evaluates `fsProfile` and global `denyRead` and `denyModify` rules. Its agent sandboxes primarily confine writes. **Assume broad host reads and network access.** Orbit protects its secret stores and masks selected credential locations. The credential denylist is incomplete. Treat any workspace an attacker can modify during a run as untrusted.
 
 - **macOS** uses `sandbox-exec`. Some provider state directories are writable by agents from other providers, and some providers can read login keychains. Glob protections have limits for new files and renamed paths.

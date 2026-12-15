@@ -53,7 +53,7 @@ A few lookups use a name that Orbit works out when it runs, so the table cannot 
 
 ## What a GitHub CLI process receives
 
-Every GitHub CLI (`gh`) process Orbit starts gets a cleared environment holding only the names below. That covers delivery, sweeps, forge reads and merges, task sources, and the `github.*` tools. A sweep is a repository-wide check Orbit runs, such as for CI failures or security alerts. See [operations](13-operations.md).
+In the default `gh` mode, every GitHub CLI (`gh`) process Orbit starts gets a cleared environment holding only the names below. That covers delivery, sweeps, forge reads and merges, task sources, and the `github.*` tools. A sweep is a repository-wide check Orbit runs, such as for CI failures or security alerts. See [operations](13-operations.md).
 
 | Group | Names |
 |---|---|
@@ -63,7 +63,9 @@ Every GitHub CLI (`gh`) process Orbit starts gets a cleared environment holding 
 
 Nothing else from Orbit's own environment reaches `gh`. Provider API keys do not. Neither do proxy or CA variables such as `HTTPS_PROXY` or `SSL_CERT_FILE`, so `gh` runs without them.
 
-`orbit doctor` reports the `github-auth` row, which shows what the credential's GitHub probes returned. It does not list the credential's grants. Only `orbit doctor` sends the row's requests; the dashboard's report shows it as `skipped`. Each probe is a read, and a read shows only what it reads:
+In [App mode](32-github.md), Orbit keeps the baseline, supplies the installation token as `GH_TOKEN` and sets `GH_HOST` to `github.com`. It drops the other token, host and login settings. Doctor verifies the installation grants and repository access.
+
+In `gh` mode, `orbit doctor` reports the `github-auth` row, which shows what the credential's GitHub probes returned. It does not list the credential's grants. Only `orbit doctor` sends the row's requests; the dashboard's report shows it as `skipped`. Each probe is a read, and a read shows only what it reads:
 
 - **A successful read verifies read access only.** A required read permission reports `granted`. A required write permission (`contents`, `pull_requests`, `actions` or `issues`) reports `read granted only` and counts as unverified, because no read shows whether the credential may write. So the row cannot report `ok` from probes alone. Confirm write grants in the credential's permissions on GitHub.
 - **Some answers say nothing.** `not found` (the feature is off, or the credential cannot see the repository), `unknown` (a timeout or another error) and `not probed` (GitHub offers no read for `workflows`) leave a required permission unverified. Only `refused` and `credential refused` are refusals; the others are not evidence that the permission is missing. Optional permissions, including `workflows` and the security sweep's alerts, never change the row's status.

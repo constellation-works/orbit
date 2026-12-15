@@ -155,6 +155,48 @@ macro_rules! assemble_config_settings {
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<u32>| Ok::<_, OrbitError>(raw.unwrap_or(0)),
     },
+    github_auth: String => String {
+        key: "github.auth", value_type: "string",
+        description: "GitHub authentication for this workspace: gh or app.",
+        section: ConfigSection::Delivery, order: 142,
+        allowed: one_of(&["gh", "app"]),
+        resolve: |raw: Option<String>| resolve_choice(raw, "gh", "github.auth"),
+    },
+    machine_github_app_client_id: Option<String> => String {
+        key: "machine.github.app.client_id", value_type: "string",
+        description: "Client identifier of the GitHub App.",
+        section: ConfigSection::Machine, order: 90,
+        resolve: |raw: Option<String>| {
+            resolve_optional_non_empty(raw, "machine.github.app.client_id")
+        },
+    },
+    machine_github_app_installation_id: Option<u64> => u64 {
+        key: "machine.github.app.installation_id", value_type: "integer",
+        description: "Positive GitHub App installation identifier.",
+        section: ConfigSection::Machine, order: 91,
+        allowed: integers_from(1, "installation id"),
+        resolve: |raw: Option<u64>| if raw == Some(0) {
+            Err(OrbitError::InvalidInput(
+                "machine.github.app.installation_id must be positive".into()
+            ))
+        } else { Ok(raw) },
+    },
+    machine_github_app_private_key: Option<String> => String {
+        key: "machine.github.app.private_key", value_type: "string",
+        description: "Absolute or ~/ path to the owner-only GitHub App RSA private key file.",
+        section: ConfigSection::Machine, order: 92,
+        resolve: |raw: Option<String>| {
+            let path = resolve_optional_non_empty(raw, "machine.github.app.private_key")?;
+            if path.as_ref().is_some_and(|p| {
+                (!Path::new(p).is_absolute() && !p.starts_with("~/")) || p.contains(['\r','\n'])
+            }) {
+                return Err(OrbitError::InvalidInput(
+                    "machine.github.app.private_key must be an absolute or ~/ file path".into()
+                ));
+            }
+            Ok(path)
+        },
+    },
     pr_delivery_authors: Vec<String> => Vec<String> {
         key: "pr.delivery_authors", value_type: "array<string>",
         description: "Forge logins whose pull requests count as Orbit-authored.",

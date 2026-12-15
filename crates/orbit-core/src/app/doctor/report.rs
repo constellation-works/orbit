@@ -54,7 +54,7 @@ const REPORT_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("github-auth", |probe| {
         super::github_auth::github_auth_row(
             &probe.runtime.base().paths().repo_root,
-            probe.env,
+            probe.runtime.base().env(),
             probe.operator_run,
         )
     })

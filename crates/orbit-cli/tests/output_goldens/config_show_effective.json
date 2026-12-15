@@ -224,6 +224,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "github.auth": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "machine.auto_concurrency.admit_cpu_percent": {
       "scope": "built-in",
       "state": "default",
@@ -241,6 +248,27 @@
     "machine.auto_concurrency.mode": {
       "scope": "built-in",
       "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "machine.github.app.client_id": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "machine.github.app.installation_id": {
+      "scope": "built-in",
+      "state": "unset",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "machine.github.app.private_key": {
+      "scope": "built-in",
+      "state": "unset",
       "tier": "standard",
       "path": null,
       "shadowed_by": []

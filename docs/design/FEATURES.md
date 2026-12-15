@@ -21,7 +21,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Condition Triggers](./condition-triggers/1_overview.md) | File phase 3: host scope and notifications | claude |
 | [Experiments](./experiments/1_overview.md) | The horizon decision-channel step remains unfiled | claude |
 | [Friction](./friction/1_overview.md) | Finish ORB-31589 (canonical references), then approve ORB-31590 (shared listing and rates). | codex |
-| [GitHub App Auth](./github-app-auth/1_overview.md) | Build slice 2, the GitHub App token: config keys, minting, the token store and refresh | claude |
+| [GitHub App Auth](./github-app-auth/1_overview.md) | Verify installation authentication for gh before adding network Git and task publication | claude |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
 | [Operator Acts](./operator-act/1_overview.md) | Pre-approved lines (ORB-34932, ORB-34933); then the attention page (ORB-34941). | claude |

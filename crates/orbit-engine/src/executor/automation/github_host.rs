@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::input::{canonicalize_existing_dir, input_string_field};
-use super::vcs::git::gh_environment;
 use crate::context::{HostEnvironment, VcsEnvironment};
 
 /// A GitHub client was absent or unauthenticated on this host, so no
@@ -67,8 +66,7 @@ pub(super) fn run_gh_process(
     mut request: ExecRequest,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
     request.current_dir = Some(repo_root.to_string_lossy().into_owned());
-    request.environment_mode =
-        EnvironmentMode::ClearAndSet(gh_environment(process_env.command_inputs()));
+    request.environment_mode = EnvironmentMode::ClearAndSet(Vec::new());
     github_quota::run_gh_request(
         process_env.command_inputs(),
         github_quota::GithubCaller::Background,
@@ -87,8 +85,7 @@ pub(super) fn clear_gh_environment(
     caller: github_quota::GithubCaller,
 ) -> Result<ExecRequest, OrbitError> {
     let mut request = request.clone();
-    request.environment_mode =
-        EnvironmentMode::ClearAndSet(gh_environment(process_env.command_inputs()));
+    request.environment_mode = EnvironmentMode::ClearAndSet(Vec::new());
     github_quota::admit_gh_request_within_budget(process_env.command_inputs(), caller, &request)
 }
 

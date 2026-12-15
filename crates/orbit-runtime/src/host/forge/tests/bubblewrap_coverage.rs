@@ -419,7 +419,7 @@ fn evidence_reads_spend_the_reserve_only_for_the_final_pass() {
             None,
             15_000,
         );
-        let request = orbit_tools::github_auth::bind_gh_environment(&env, &request);
+        let request = orbit_tools::github_auth::bind_gh_environment(&env, &request).unwrap();
         let account = github_quota::request_account_key(&env, &request);
         let store = GithubQuotaStore::new(records.path().to_path_buf());
         let policy = GithubQuotaPolicy::default();

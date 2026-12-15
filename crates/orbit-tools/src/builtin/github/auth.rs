@@ -11,10 +11,11 @@ super::gh_tool! {
     description: "Preflight the GitHub CLI surface (`available` and `authenticated`); neither absence nor missing credentials is an error. Quota details: the orbit skill's tool-surface-registry.md reference, section `GitHub auth status`.";
     parameters: [];
     execute: |ctx, input| {
-        let req = crate::github_auth::bind_gh_environment(&ctx.env, &build_exec_request(&input)?);
+        let probe = build_exec_request(&input)?;
+        let caller = super::common::quota_caller(ctx);
         // A missing `gh`, or a sandbox that denies executing it, surfaces here
         // as a spawn error. That is a capability answer, not a tool fault.
-        let result = match orbit_exec::run_process(&ctx.env, &req, &orbit_exec::NoSandbox) {
+        let result = match crate::github_quota::run_gh_request(&ctx.env, caller, &probe) {
             Ok(result) => result,
             Err(error) => {
                 return Ok(unavailable(ctx, redact_all(&error.to_string())));

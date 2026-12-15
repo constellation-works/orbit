@@ -63,7 +63,7 @@ pub fn read_run_log(
     cached_run_view: Option<&Value>,
 ) -> Result<RunLogRead, OrbitError> {
     read_run_log_guarded(env, requests, bounds, cached_run_view, &|request| {
-        Ok(crate::github_auth::bind_gh_environment(env, request))
+        crate::github_auth::bind_gh_environment(env, request)
     })
 }
 

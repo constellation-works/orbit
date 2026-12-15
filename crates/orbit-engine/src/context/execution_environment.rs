@@ -195,4 +195,5 @@ fn project<'a>(env: &Env, names: impl IntoIterator<Item = &'a str>) -> Env {
             .into_iter()
             .filter_map(|name| env.var(name).map(|value| (name, value))),
     )
+    .inherit_github(env)
 }

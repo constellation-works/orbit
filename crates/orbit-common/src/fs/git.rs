@@ -175,20 +175,23 @@ pub struct GitCommandEnvironment(crate::Env);
 impl GitCommandEnvironment {
     /// Resolve the child environment from the startup snapshot.
     pub fn from_startup(env: &crate::Env) -> Self {
-        Self(crate::Env::from_vars(
-            env.vars()
-                .filter(|(name, _)| git_child_inherits(name))
-                .chain([
-                    (
-                        std::ffi::OsStr::new(env_vars::LC_ALL),
-                        std::ffi::OsStr::new("C"),
-                    ),
-                    (
-                        std::ffi::OsStr::new("GIT_TERMINAL_PROMPT"),
-                        std::ffi::OsStr::new("0"),
-                    ),
-                ]),
-        ))
+        Self(
+            crate::Env::from_vars(
+                env.vars()
+                    .filter(|(name, _)| git_child_inherits(name))
+                    .chain([
+                        (
+                            std::ffi::OsStr::new(env_vars::LC_ALL),
+                            std::ffi::OsStr::new("C"),
+                        ),
+                        (
+                            std::ffi::OsStr::new("GIT_TERMINAL_PROMPT"),
+                            std::ffi::OsStr::new("0"),
+                        ),
+                    ]),
+            )
+            .inherit_github(env),
+        )
     }
 
     /// Find the common directory using this command environment.
@@ -528,8 +531,37 @@ pub fn run_git(
     run_git_within(env, workspace_path, args, GIT_LOCAL_TIMEOUT)
 }
 
+/// Until network Git has its own installation credential route, forbid
+/// switching silently to an operator helper or SSH agent in App mode.
+pub fn require_network_auth(env: &crate::Env, args: &[&str]) -> Result<(), OrbitError> {
+    if env.github_app().is_none() {
+        return Ok(());
+    }
+    let mut iter = args.iter().copied();
+    while let Some(arg) = iter.next() {
+        match arg {
+            "-C" | "-c" | "--git-dir" | "--work-tree" => {
+                iter.next();
+            }
+            option if option.starts_with('-') => {}
+            "ls-remote" if iter.clone().any(|flag| flag == "--get-url") => break,
+            "clone" | "fetch" | "push" | "pull" | "ls-remote" | "send-pack" | "fetch-pack"
+            | "submodule" => {
+                return Err(OrbitError::InvalidInput(
+                    "Network Git is unavailable in GitHub App mode. Select github.auth = gh \
+                     explicitly to use personal Git credentials."
+                        .into(),
+                ));
+            }
+            _ => break,
+        }
+    }
+    Ok(())
+}
+
 /// Build a sanitized `git` [`Command`] rooted at `workspace_path` after
 /// validating `args` through the same argv admission rules as [`run_git`].
+///
 /// The child runs under the C locale without `LANGUAGE`, so stderr
 /// classification is stable, never prompts (`GIT_TERMINAL_PROMPT=0`), and has
 /// inherited `GIT_DIR` and `GIT_CONFIG*` overrides removed.
@@ -538,6 +570,7 @@ pub fn git_command(
     workspace_path: &Path,
     args: &[&str],
 ) -> Result<Command, OrbitError> {
+    require_network_auth(env, args)?;
     let admitted = admitted_git_args(args)?;
     let mut command = Command::new("git");
     command

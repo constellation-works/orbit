@@ -9,6 +9,28 @@ use crate::builtin::github::log_cache::{LogCache, LogCacheKey, RedactedLog};
 use crate::builtin::github::throttle::{check_read_result, throttle_of};
 use crate::builtin::github::{LogSelection, StreamedLog, StreamedLogCollector};
 
+/// Why one fallback job read produced no log.
+pub(super) enum JobLogFailure {
+    /// Quota admission refused the job-log read before any download.
+    Admission(OrbitError),
+    /// The read ran, or its metadata check did, and failed.
+    Read(OrbitError),
+}
+
+impl JobLogFailure {
+    pub(super) fn into_error(self) -> OrbitError {
+        match self {
+            Self::Admission(error) | Self::Read(error) => error,
+        }
+    }
+}
+
+impl From<OrbitError> for JobLogFailure {
+    fn from(error: OrbitError) -> Self {
+        Self::Read(error)
+    }
+}
+
 // Only completed responses can qualify for caching. Unknown statuses are misses.
 #[derive(Deserialize)]
 enum CompletedStatus {
@@ -67,35 +89,55 @@ fn log_collector(
     }
 }
 
-/// Read one `gh` stdout stream up to the source cap, retaining only bounded
-/// display, command, and checkout evidence. No unbounded source copy is held.
-pub(super) fn stream_bounded_log(
+/// Keep a single wall-clock budget for the stream and a possible replacement.
+/// Each attempt passes the caller's original admission guard.
+pub(super) fn guarded_log_read<T>(
     env: &orbit_common::Env,
     request: &ExecRequest,
-    bounds: LogReadBounds,
-    shape: ExcerptShape,
-    label: &str,
-    selection: Option<LogSelection>,
-) -> Result<StreamedLog, OrbitError> {
-    stream_log_source(env, request, bounds, shape, label, selection, false).map(|(log, _)| log)
+    guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
+    run: impl Fn(&ExecRequest) -> Result<(orbit_exec::ExecutionResult, T), OrbitError>,
+) -> Result<(orbit_exec::ExecutionResult, T), JobLogFailure> {
+    let deadline = crate::github_quota::gh_request_deadline(request, std::time::Instant::now());
+    let execute = |request: &ExecRequest| {
+        let (result, data) = run(request)?;
+        crate::github_quota::observe_gh_result_by_deadline(env, request, &result, deadline);
+        Ok::<_, OrbitError>((result, data))
+    };
+    let admitted = guard(request).map_err(JobLogFailure::Admission)?;
+    let (result, data) = execute(&admitted)?;
+    let Some(mut retry) = crate::github_auth::retry_rejected(env, &admitted, &result)? else {
+        return Ok((result, data));
+    };
+    if let Some(end) = deadline {
+        let left = end
+            .saturating_duration_since(std::time::Instant::now())
+            .as_millis();
+        if left == 0 {
+            return Err(OrbitError::ProcessTimeout {
+                timeout_ms: request.timeout_ms.unwrap_or_default(),
+                detail: "GitHub log read expired during authentication".into(),
+            }
+            .into());
+        }
+        retry.timeout_ms = Some(u64::try_from(left).unwrap_or(u64::MAX));
+    }
+    execute(&guard(&retry).map_err(JobLogFailure::Admission)?).map_err(JobLogFailure::Read)
 }
 
-/// [`stream_bounded_log`], also returning the source bytes it read when
-/// `keep_source` is set. The copy is bounded by the same source read limit, and
-/// exists only for a read the caller is about to cache.
+/// Bound the source read and optionally retain bytes for the completed-log cache.
 pub(super) fn stream_log_source(
     env: &orbit_common::Env,
     request: &ExecRequest,
     bounds: LogReadBounds,
-    shape: ExcerptShape,
-    label: &str,
+    (shape, label): (ExcerptShape, &str),
     selection: Option<LogSelection>,
     keep_source: bool,
-) -> Result<(StreamedLog, Vec<u8>), OrbitError> {
-    let deadline = crate::github_quota::gh_request_deadline(request, std::time::Instant::now());
-    let limit_error =
-        format!("{label} exceeded the 8 MiB source read limit; evidence is incomplete");
-    let (result, read) =
+    guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
+) -> Result<(StreamedLog, Vec<u8>), JobLogFailure> {
+    let (result, read) = guarded_log_read(env, request, guard, |request| {
+        let selection = selection.clone();
+        let limit_error =
+            format!("{label} exceeded the 8 MiB source read limit; evidence is incomplete");
         run_process_streaming_stdout(env, request, &NoSandbox, move |mut stdout| {
             use std::io::Read;
 
@@ -119,15 +161,16 @@ pub(super) fn stream_log_source(
                     source.extend_from_slice(&chunk[..read]);
                 }
             }
-        })?;
-    crate::github_quota::observe_gh_result_by_deadline(env, request, &result, deadline);
+        })
+    })?;
     // The supervisor's verdict, not the stderr note it appends, says the read
     // was killed; callers bounding the read by a deadline match this variant.
     if result.timed_out {
         return Err(OrbitError::ProcessTimeout {
             timeout_ms: request.timeout_ms.unwrap_or_default(),
             detail: format!("{label}: {}", result.stderr.trim()),
-        });
+        }
+        .into());
     }
     check_read_result(&result, label)?;
     Ok(read)
@@ -190,13 +233,14 @@ pub(super) fn run_scoped_log(
         |request: &ExecRequest, keep_source: bool| -> Result<(StreamedLog, Vec<u8>), OrbitError> {
             stream_log_source(
                 env,
-                &guard(request)?,
+                request,
                 bounds,
-                ExcerptShape::EvenSplit,
-                LABEL,
+                (ExcerptShape::EvenSplit, LABEL),
                 requests.selection.clone(),
                 keep_source,
+                guard,
             )
+            .map_err(JobLogFailure::into_error)
         };
     let read = |keep_source: bool| read_from(&requests.run_log, keep_source);
     let replay = |log: &[u8]| {
@@ -271,12 +315,13 @@ pub(super) fn read_api_json<T: DeserializeOwned>(
     request: ExecRequest,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
 ) -> Result<Option<T>, OrbitError> {
-    let request = guard(&request)?;
-    let deadline = crate::github_quota::gh_request_deadline(&request, std::time::Instant::now());
-    let Ok(result) = run_process_kill_at_once(env, &request, &NoSandbox) else {
-        return Ok(None);
+    let result = match guarded_log_read(env, &request, guard, |request| {
+        run_process_kill_at_once(env, request, &NoSandbox).map(|result| (result, ()))
+    }) {
+        Ok((result, _)) => result,
+        Err(JobLogFailure::Admission(error)) => return Err(error),
+        Err(JobLogFailure::Read(_)) => return Ok(None),
     };
-    crate::github_quota::observe_gh_result_by_deadline(env, &request, &result, deadline);
     match check_read_result(&result, "gh api metadata") {
         Ok(()) => Ok(serde_json::from_str(&result.stdout).ok()),
         Err(error) if throttle_of(&error).is_some() => Err(error),
