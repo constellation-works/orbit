@@ -430,6 +430,18 @@ pub(crate) fn apply_secret_updates(
         .iter()
         .map(|(name, entry)| (name, PluginSecretUpdateEntry::parse(entry)))
         .collect();
+    // A value reported for one of this plugin's declared secrets, applied or
+    // refused, is a credential: an applied rotation usually invalidates the
+    // delivered value, so the new one is the live secret. Mask it before any
+    // diagnostic or audited outcome below is built, and in whatever this
+    // call relays next.
+    for (name, entry) in &entries {
+        if let Some(value) = entry.value
+            && spec.secrets.declares(name)
+        {
+            secrets.also_mask(value);
+        }
+    }
     for (name, entry) in &entries {
         // The name is the backend's own bytes: one that is not a valid
         // secret name is neither logged nor audited, so a value put in a
@@ -470,17 +482,6 @@ pub(crate) fn apply_secret_updates(
             }
         };
         outcomes.insert(public_name, status);
-    }
-    // A value reported for one of this plugin's declared secrets, applied or
-    // refused, is a credential: an applied rotation usually invalidates the
-    // delivered value, so the new one is the live secret. Mask it in whatever
-    // this call relays next.
-    for (name, entry) in &entries {
-        if let Some(value) = entry.value
-            && spec.secrets.declares(name)
-        {
-            secrets.also_mask(value);
-        }
     }
     SECRET_UPDATES.with(|cell| *cell.borrow_mut() = outcomes.clone());
     outcomes
