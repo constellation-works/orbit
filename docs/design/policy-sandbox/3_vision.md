@@ -4,7 +4,7 @@ type: design
 title: "Policy & Sandboxing — Vision"
 owner: claude
 created_date: 2026-04-26
-updated_date: 2026-11-02
+updated_date: 2026-12-14
 status: Draft
 feature: policy-sandbox
 doc_role: vision
@@ -20,7 +20,7 @@ This document captures the questions Orbit must answer before policy and sandbox
 
 ## 1. Open Questions
 
-1. **How far should Linux sandboxing go after the first backend?** §1.1 records the shipped Bubblewrap write-confinement boundary. Full read-policy parity, network policy, seccomp, and generic `run_process` adoption remain separate decisions.
+1. **How far should Linux sandboxing go after the first backend?** §1.1 records the shipped Bubblewrap write-confinement boundary. Full read-policy parity, network policy, seccomp, and generic `run_process` adoption remain separate decisions. [specs/restricted-access.md](./specs/restricted-access.md) proposes an answer for reads and network on both platforms; it awaits approval.
 2. **Should enforcement move below the tool layer?** The in-process `fs.*` helper is gone ([ORB-10833]). A revived harness, or any future tool that performs filesystem work, is unguarded unless Orbit adds a `PolicyAwareFs` trait, syscall interception, or linting.
 3. **Should process controls move into `PolicyDef`?** `proc.spawn` applies activity program allowlists or denylists, while its child inherits the enclosing CLI worker's operating-system sandbox. It does not evaluate arbitrary path arguments against `FsProfile` or apply a Linux Landlock read boundary. The program policy is not part of `PolicyDef`; future shapes include `allowExec` / `denyExec` or env access tied to `fsProfile`.
 4. **What is the symlink contract?** `PolicyEngine::check_resolved` follows symlinks and denies resolved paths outside the workspace; TOCTOU between that check and filesystem access remains an OS-level concern.
@@ -183,6 +183,7 @@ Orbit-internal:
 - [2_design.md](./2_design.md) — shipped implementation and limitations.
 - [specs/fs-profile-resolution.md](./specs/fs-profile-resolution.md) — prescriptive resolution and evaluation contract.
 - [specs/sandbox-exec-contract.md](./specs/sandbox-exec-contract.md) — exec spawn and supervision contract.
+- [specs/restricted-access.md](./specs/restricted-access.md) — proposed read and network allowlists for agent workers.
 - [../auditability/2_design.md](../auditability/2_design.md) — how policy denials surface to durable audit.
 - [../activity-job/2_design.md](../activity-job/2_design.md) — how activities thread `fsProfile:` through dispatch.
 

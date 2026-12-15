@@ -78,7 +78,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Task Search](./orbit-search/1_overview.md) | — | codex |
 | [Plugin Pages](./plugin-pages/1_overview.md) | — | claude |
 | [Plugins](./plugins/1_overview.md) | Run-binding tool ceiling, no checkout [ORB-35938] | claude |
-| [Policy & Sandboxing](./policy-sandbox/1_overview.md) | — | claude |
+| [Policy & Sandboxing](./policy-sandbox/1_overview.md) | Operator reviews the restricted reads and network proposal (specs/restricted-access.md) | claude |
 | [Process Supervision](./process-supervision/1_overview.md) | — | claude |
 | [Remote Access](./remote-access/1_overview.md) | — | codex |
 | [Resident Consensus](./resident-consensus/1_overview.md) | Measure whether disputes and elections are used; the operator turns off the one shadow setting (`consensus.shadow`) once the agreement figures satisfy them. | claude |
