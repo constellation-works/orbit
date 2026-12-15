@@ -160,6 +160,7 @@ fn synonym_tool_fields(unknown: &str) -> &'static [&'static str] {
         "requiredtools" => &["required_tools"],
         "content" | "file" | "file_path" | "src" => &["source_path"],
         "name" => &["path"],
+        "ref" => &["branch"],
         _ => &[],
     }
 }

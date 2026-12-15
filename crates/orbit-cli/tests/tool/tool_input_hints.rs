@@ -100,6 +100,49 @@ fn tool_run_input_misses_return_actionable_suggestions() {
     }
 }
 
+/// `github.ref.checks` takes `branch`. A caller who passes `ref` is pointed at
+/// `branch`, not at the optional `repo` selector that edit distance would pick,
+/// and the refusal stays strict: `ref` is not accepted in place of `branch`.
+#[test]
+fn github_ref_checks_refusal_suggests_branch_not_repo() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "ref-checks-hint"])
+        .assert()
+        .success();
+
+    for input in [
+        json!({"ref": "main"}),
+        json!({"ref": "main", "repo": "owner/name"}),
+    ] {
+        let output = orbit_command(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "github.ref.checks",
+                "--input",
+                &input.to_string(),
+                "--json",
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        assert_eq!(error["did_you_mean"], json!(["branch"]), "{error}");
+        assert_eq!(
+            error["error"], "invalid input: unknown field 'ref' (did you mean 'branch'?)",
+            "{error}"
+        );
+    }
+}
+
 /// `orbit.task.list` refuses `all` by name and names the two routes that list
 /// every status. The CLI `--all` flag stays a deprecated no-op: the CLI strips
 /// it before the operation parses its input.
