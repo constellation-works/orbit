@@ -452,6 +452,68 @@ fn scratch_in(parent: &Path) -> PathBuf {
     scratch.canonicalize().expect("physical scratch")
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn compiled_profiles_protect_enclosing_and_granted_checkout_metadata() {
+    use orbit_exec::{compile_linux_script_argv, compile_macos_script_profile};
+    use std::fs;
+
+    let dir = tempfile::tempdir().expect("fixture");
+    let root = dir.path().canonicalize().expect("physical root");
+    let checkout = root.join("checkout");
+    let cwd = checkout.join("src");
+    let other = root.join("other");
+    let gitdir = root.join("metadata/worktrees/linked");
+    let common = root.join("metadata");
+    for path in [&cwd, &other.join(".git"), &gitdir] {
+        fs::create_dir_all(path).expect("fixture directory");
+    }
+    fs::write(
+        checkout.join(".git"),
+        format!("gitdir: {}\n", gitdir.display()),
+    )
+    .expect("pointer");
+    fs::write(gitdir.join("commondir"), "../..\n").expect("common pointer");
+    let scratch = scratch_in(&root);
+    let writable = vec![
+        checkout.clone(),
+        other.clone(),
+        gitdir.clone(),
+        common.clone(),
+    ];
+    let spec = ScriptSandboxSpec {
+        cwd: &cwd,
+        cwd_writable: true,
+        scratch: &scratch,
+        readable: &[],
+        writable: &writable,
+        masked: &[],
+        home: None,
+        inputs: &[],
+        network: ScriptSandboxNetwork::None,
+    };
+    let env = orbit_common::Env::capture();
+    let args =
+        compile_linux_script_argv(&env, &spec, &[], &["/bin/true".into()]).expect("Linux profile");
+    let profile = compile_macos_script_profile(&env, &spec).expect("macOS profile");
+    let deny = profile
+        .lines()
+        .find(|line| line.starts_with("(deny file-write*"))
+        .expect("write denial");
+    for path in [checkout.join(".git"), other.join(".git"), common, gitdir] {
+        let path = path.display().to_string();
+        assert!(
+            args.windows(3)
+                .any(|a| a[0] == "--ro-bind" && a[1] == path && a[2] == path),
+            "missing {path} in {args:?}"
+        );
+        assert!(
+            deny.contains(&format!("\"{path}\"")),
+            "missing {path} in {deny}"
+        );
+    }
+}
+
 /// The script process runs under the design's `RLIMIT_*` limits: the
 /// open-file limit at [`orbit_exec::SCRIPT_OPEN_FILES_LIMIT`] (a descriptor
 /// past it cannot be opened, and the limit cannot be raised) and the CPU

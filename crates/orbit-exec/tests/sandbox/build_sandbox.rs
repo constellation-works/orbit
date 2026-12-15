@@ -284,6 +284,56 @@ mod script_linked_worktree {
     }
 
     #[test]
+    fn subdirectory_cwd_and_writable_checkout_protect_linked_metadata() {
+        let fixture = linked_worktree();
+        let cwd = fixture.worktree.join("src");
+        fs::create_dir(&cwd).expect("cwd");
+        let other = fixture._temp.path().join("other");
+        fs::create_dir_all(other.join(".git")).expect("other checkout");
+        let writable = vec![fixture.worktree.clone(), other.clone()];
+        let spec = ScriptSandboxSpec {
+            cwd: &cwd,
+            cwd_writable: true,
+            scratch: &fixture.scratch,
+            readable: &[],
+            writable: &writable,
+            masked: &[],
+            home: None,
+            inputs: &[],
+            network: orbit_exec::ScriptSandboxNetwork::None,
+        };
+        let argv = compile_linux_script_argv(
+            &orbit_common::Env::capture(),
+            &spec,
+            &[],
+            &["/bin/true".into()],
+        )
+        .expect("profile");
+        let last_grant = writable
+            .iter()
+            .map(|root| {
+                let path = root.display().to_string();
+                argv.windows(3)
+                    .position(|a| a[0] == "--bind" && a[1] == path && a[2] == path)
+                    .expect("grant")
+            })
+            .max()
+            .expect("grants");
+        for path in [
+            fixture.worktree.join(".git"),
+            fixture.common.clone(),
+            fixture.gitdir.clone(),
+            other.join(".git"),
+        ] {
+            assert!(
+                ro_bind_at(&argv, &path).expect("read-only metadata") > last_grant,
+                "{}",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
     fn a_script_in_a_linked_worktree_reads_git_and_keeps_its_writes() {
         if !build_sandbox_available("a_script_in_a_linked_worktree_reads_git_and_keeps_its_writes")
         {
