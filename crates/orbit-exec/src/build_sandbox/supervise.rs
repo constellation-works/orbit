@@ -115,6 +115,10 @@ impl Default for BuildLog {
 /// One supervised sandbox start: the wrapper's environment and working
 /// directory, the bounds that kill its process group, and its stdio.
 pub(super) struct Phase<'a> {
+    /// Static subject reported when `spawn` fails (for example `"the build
+    /// sandbox"`, `"the script sandbox"`, or `"the host program"`). Never
+    /// interpolate command arguments or secrets into this label.
+    pub(super) launch_subject: &'static str,
     pub(super) env: &'a [(String, String)],
     pub(super) cwd: &'a Path,
     pub(super) timeout: Duration,
@@ -219,6 +223,7 @@ pub(super) fn run<G>(
     log: &mut BuildLog,
 ) -> Result<BuildPhaseEnd, OrbitError> {
     let phase = Phase {
+        launch_subject: "the build sandbox",
         env: request.env,
         cwd: request.cwd,
         timeout: request.timeout,
@@ -310,7 +315,10 @@ pub(super) fn run_phase<G>(
         }
     }
     let child = SupervisedChild::adopt(command.spawn().map_err(|error| {
-        OrbitError::Execution(format!("failed to start the build sandbox: {error}"))
+        OrbitError::Execution(format!(
+            "failed to start {}: {error}",
+            request.launch_subject
+        ))
     })?);
     // Both pipe workers append to the same capped log, including prior phase
     // output and Orbit's notes. Restore it even if supervision returns an error.

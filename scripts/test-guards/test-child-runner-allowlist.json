@@ -322,13 +322,6 @@
     "reason": "Isolated environment child waited with .output() so the parent can compare the captured env."
   },
   {
-    "path": "crates/orbit-exec/src/linux_sandbox/tests/descriptor.rs",
-    "function": "descriptor_inheritance_preserves_the_command_exec_error_pipe",
-    "call": ".output()",
-    "ordinal": 0,
-    "reason": "Isolated descriptor child waited with .output() and assert_child_test_passed. The subject is the exec-error pipe."
-  },
-  {
     "path": "crates/orbit-exec/tests/sandbox/linux_sandbox.rs",
     "function": "a_deferred_bwrap_test_reports_its_deferral_past_output_capture",
     "call": ".output()",
