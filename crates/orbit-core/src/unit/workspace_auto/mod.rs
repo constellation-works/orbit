@@ -42,7 +42,9 @@ pub(crate) use task_port::TaskPort;
 pub(crate) use window::drain_window;
 
 #[cfg(feature = "test-support")]
-pub use classify::release_failure_hook::with_reservation_release_failure;
+pub use classify::release_failure_hook::{
+    with_post_forecast_checkpoint, with_reservation_release_failure,
+};
 #[cfg(feature = "test-support")]
 pub use limiter::forecast_accuracy;
 #[cfg(feature = "test-support")]

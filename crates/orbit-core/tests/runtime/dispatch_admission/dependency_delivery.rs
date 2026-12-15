@@ -168,8 +168,10 @@ fn a_dependent_waits_in_backlog_until_its_done_dependency_reaches_the_base() {
 /// A second readiness read in the same process for unchanged PR-mode inputs
 /// must perform zero backlog bundle reads, zero git subprocesses (including
 /// `git remote -v` and `git log`), zero repository opens/ref stamps for
-/// base-delivered dependencies, and zero executor YAML parses; mutating
-/// `.git/config` or an executor definition invalidates the matching cache.
+/// base-delivered dependencies, and zero executor YAML parses. Mutating
+/// `.git/config` invalidates the PR forge cache. Executor edit invalidation
+/// on task show/list is covered in `host_os_executor` by
+/// `effective_os_readouts_follow_configuration_and_filter_before_the_limit`.
 #[test]
 fn second_readiness_read_skips_bundle_reads_git_subprocesses_ref_stamps_and_executor_parses() {
     if !isolated(

@@ -171,6 +171,7 @@ pub mod test_support {
     pub use crate::unit::pull_drain::{
         deliver_recorded_pull_settlements, pending_pull_settlements, settle_orphaned_pulls,
     };
+    pub use crate::unit::workspace_auto::with_post_forecast_checkpoint;
     /// Fail the next drain pass's release of its unadmitted gap-fit reservations.
     pub use crate::unit::workspace_auto::with_reservation_release_failure;
     /// The engine crate, for a fixture that drives an engine mechanism directly.
