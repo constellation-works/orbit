@@ -5,10 +5,7 @@ use orbit_common::Env;
 use orbit_exec::{EnvironmentMode, ExecRequest};
 
 use crate::github_auth::refusal::{GithubRefusal, classify_github_refusal};
-use crate::github_auth::{
-    GhCliCredential, GithubAuthMode, GithubCredentialProvider, bind_gh_environment,
-    credential_provider, gh_environment,
-};
+use crate::github_auth::{GithubAuthMode, bind_gh_environment, gh_environment, mode};
 
 fn host_env() -> Env {
     Env::from_vars([
@@ -38,7 +35,7 @@ fn names(environment: &[(String, String)]) -> Vec<&str> {
 #[test]
 fn gh_environment_is_the_baseline_and_allowlist_without_provider_keys() {
     assert_eq!(
-        names(&gh_environment(&host_env())),
+        names(&gh_environment(&host_env()).unwrap()),
         [
             "GH_CONFIG_DIR",
             "GH_HOST",
@@ -48,9 +45,7 @@ fn gh_environment_is_the_baseline_and_allowlist_without_provider_keys() {
             "PATH"
         ]
     );
-    assert!(GhCliCredential.gh_credential(&host_env()).is_empty());
-    let (provider, _) = credential_provider();
-    assert_eq!(provider.mode(), GithubAuthMode::Gh);
+    assert_eq!(mode(&host_env()), GithubAuthMode::Gh);
 }
 
 #[test]
@@ -65,7 +60,7 @@ fn the_request_builder_never_inherits_and_its_spawn_binds_the_gh_environment() {
         "the builder's request starts cleared: {:?}",
         request.environment_mode
     );
-    let expected = gh_environment(&host_env());
+    let expected = gh_environment(&host_env()).unwrap();
     for unbound in [
         request.clone(),
         ExecRequest {
@@ -74,7 +69,7 @@ fn the_request_builder_never_inherits_and_its_spawn_binds_the_gh_environment() {
         },
     ] {
         assert!(matches!(
-            bind_gh_environment(&host_env(), &unbound).environment_mode,
+            bind_gh_environment(&host_env(), &unbound).unwrap().environment_mode,
             EnvironmentMode::ClearAndSet(ref pairs) if pairs == &expected
         ));
     }
@@ -85,7 +80,7 @@ fn the_request_builder_never_inherits_and_its_spawn_binds_the_gh_environment() {
     };
     assert!(
         matches!(
-            bind_gh_environment(&host_env(), &composed).environment_mode,
+            bind_gh_environment(&host_env(), &composed).unwrap().environment_mode,
             EnvironmentMode::ClearAndSet(ref pairs) if pairs == &fixture
         ),
         "a caller-composed environment is kept"

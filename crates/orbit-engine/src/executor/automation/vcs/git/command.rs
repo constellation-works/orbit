@@ -180,7 +180,7 @@ pub(crate) fn git_run(
     GIT_RUNS.with(|runs| runs.set(runs.get() + 1));
     let result = run_process(
         process_env.command_inputs(),
-        &git_request(process_env, current_dir, args, timeout_ms),
+        &git_request(process_env, current_dir, args, timeout_ms)?,
         &NoSandbox,
     )?;
     Ok(GitOutcome {
@@ -214,7 +214,7 @@ pub(crate) fn git_run_bytes_with_env(
     env: &[(&str, &str)],
 ) -> Result<GitBytesOutcome, OrbitError> {
     let timeout_ms = command_timeout(args)?;
-    let mut request = git_request(process_env, current_dir, args, timeout_ms);
+    let mut request = git_request(process_env, current_dir, args, timeout_ms)?;
     if !env.is_empty()
         && let EnvironmentMode::ClearAndSet(environment) = &mut request.environment_mode
     {
@@ -306,8 +306,9 @@ pub(crate) fn git_request(
     current_dir: &Path,
     args: &[&str],
     timeout_ms: u64,
-) -> ExecRequest {
-    ExecRequest {
+) -> Result<ExecRequest, OrbitError> {
+    orbit_common::fs::git::require_network_auth(process_env.command_inputs(), args)?;
+    Ok(ExecRequest {
         program: "git".to_string(),
         args: git_args(args),
         current_dir: Some(current_dir.to_string_lossy().into_owned()),
@@ -315,7 +316,7 @@ pub(crate) fn git_request(
         stdin_mode: StdinMode::Null,
         environment_mode: EnvironmentMode::ClearAndSet(git_environment(process_env)),
         debug: false,
-    }
+    })
 }
 
 pub(in crate::executor::automation) fn base_sync_mode_from_input(
@@ -505,7 +506,7 @@ pub(crate) fn git_output_raw_with_env(
     env: &[(&str, &str)],
 ) -> Result<String, OrbitError> {
     let timeout_ms = command_timeout(args)?;
-    let mut request = git_request(process_env, current_dir, args, timeout_ms);
+    let mut request = git_request(process_env, current_dir, args, timeout_ms)?;
     if let EnvironmentMode::ClearAndSet(environment) = &mut request.environment_mode {
         environment.extend(
             env.iter()

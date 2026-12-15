@@ -141,6 +141,7 @@ pub(crate) fn credential_read_denies(
     home: Option<&OsStr>,
     cargo_home: Option<&OsStr>,
     xdg_config_home: Option<&OsStr>,
+    app: Option<&orbit_common::env::GithubApp>,
 ) -> Vec<CredentialReadDeny> {
     let mut denies = Vec::new();
     if let Some(home) = non_empty_env_path(home) {
@@ -179,6 +180,26 @@ pub(crate) fn credential_read_denies(
         }
     }
 
+    if let Some(app) = app {
+        for (path, file) in [
+            (app.private_key.clone(), true),
+            (app.global_dir.join("state/github-app"), false),
+        ] {
+            let resolved = path.canonicalize().ok();
+            denies.push(CredentialReadDeny {
+                path: path.clone(),
+                file,
+                unix_sockets: false,
+            });
+            if let Some(target) = resolved.filter(|real| *real != path) {
+                denies.push(CredentialReadDeny {
+                    path: target,
+                    file,
+                    unix_sockets: false,
+                });
+            }
+        }
+    }
     for path in SYSTEM_CREDENTIAL_SUBPATHS {
         denies.push(CredentialReadDeny {
             path: PathBuf::from(path),
@@ -197,10 +218,15 @@ pub(crate) fn credential_read_denies(
 /// same credential denies on either platform.
 pub fn default_credential_read_denies(env: &orbit_common::Env) -> Vec<PathBuf> {
     let home = env.home();
-    credential_read_denies(home, env.cargo_home(), env.xdg_config_home())
-        .into_iter()
-        .map(|deny| deny.path)
-        .collect()
+    credential_read_denies(
+        home,
+        env.cargo_home(),
+        env.xdg_config_home(),
+        env.protected_github_app(),
+    )
+    .into_iter()
+    .map(|deny| deny.path)
+    .collect()
 }
 
 /// Resolve Cargo's home directory the way cargo itself does: `$CARGO_HOME`

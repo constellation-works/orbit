@@ -3,18 +3,19 @@
 //! Every `gh` request Orbit starts for a workspace runs under
 //! [`gh_environment`]: a cleared environment holding the baseline, the `gh`
 //! allowlist ([`GH_ALLOWLIST`]) and what the active
-//! [`GithubCredentialProvider`] adds. Nothing else of the parent process, a
+//! [`mode`] adds. Nothing else of the parent process, a
 //! provider key or the `ORBIT_*` envelope included, reaches `gh`.
 //!
 //! [`permission`] holds the GitHub permissions Orbit needs, read by `orbit
 //! doctor` and the failure report; [`refusal`] types GitHub's credential and
 //! permission refusals.
 
+pub mod app;
 pub mod permission;
 pub mod refusal;
 
-use orbit_common::env_vars;
 use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
+use orbit_common::{Env, OrbitError, env_vars};
 use orbit_exec::{EnvironmentMode, ExecRequest};
 
 /// The names `gh` reads to find the host's GitHub credential: a token, the
@@ -39,6 +40,8 @@ pub const GH_ALLOWLIST: &[&str] = &[
 pub enum GithubAuthMode {
     /// The operator's own `gh` login or `GH_TOKEN`.
     Gh,
+    /// A host installation selected by the workspace.
+    App,
 }
 
 impl GithubAuthMode {
@@ -47,95 +50,114 @@ impl GithubAuthMode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Gh => "gh",
+            Self::App => "app",
         }
     }
 }
 
-/// Where the active [`GithubAuthMode`] was decided.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GithubAuthModeSource {
-    /// No configuration chose a mode; `gh` is the default.
-    Default,
-}
-
-impl GithubAuthModeSource {
-    /// How a report names the source.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Default => "default",
-        }
-    }
-}
-
-/// The source of the GitHub credential a `gh` child gets. Lanes never pick a
-/// credential themselves: they take [`gh_environment`], which asks the active
-/// provider.
-pub trait GithubCredentialProvider: Sync {
-    /// The mode this provider implements.
-    fn mode(&self) -> GithubAuthMode;
-
-    /// Variables this provider sets on a `gh` child over the allowlisted
-    /// environment. A name it returns replaces the allowlisted value.
-    fn gh_credential(&self, process_env: &orbit_common::Env) -> Vec<(String, String)>;
-}
-
-/// `gh` mode: the operator's login or token, passed through the allowlist.
-/// It adds nothing.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct GhCliCredential;
-
-impl GithubCredentialProvider for GhCliCredential {
-    fn mode(&self) -> GithubAuthMode {
+/// Report selection without touching a private key or contacting GitHub.
+pub fn mode(env: &Env) -> GithubAuthMode {
+    if env.github_app().is_some() {
+        GithubAuthMode::App
+    } else {
         GithubAuthMode::Gh
     }
-
-    fn gh_credential(&self, _process_env: &orbit_common::Env) -> Vec<(String, String)> {
-        Vec::new()
-    }
 }
 
-/// The active credential provider and where its mode was decided.
-#[must_use]
-pub fn credential_provider() -> (&'static dyn GithubCredentialProvider, GithubAuthModeSource) {
-    static GH: GhCliCredential = GhCliCredential;
-    (&GH, GithubAuthModeSource::Default)
-}
-
-/// The one environment every `gh` child runs under: the baseline and the
-/// `gh` allowlist read from `process_env`, then the active provider's
-/// variables.
-#[must_use]
-pub fn gh_environment(process_env: &orbit_common::Env) -> Vec<(String, String)> {
-    let mut environment: Vec<(String, String)> = AGENT_SUBPROCESS_BASELINE_VARS
+/// Public baseline for local host probes. Never includes an installation credential.
+pub fn baseline(env: &Env) -> Vec<(String, String)> {
+    AGENT_SUBPROCESS_BASELINE_VARS
         .iter()
-        .chain(GH_ALLOWLIST)
-        .filter_map(|name| {
-            process_env
-                .var(name)
-                .and_then(std::ffi::OsStr::to_str)
-                .map(|value| ((*name).to_owned(), value.to_owned()))
-        })
-        .collect();
-    let (provider, _) = credential_provider();
-    for (name, value) in provider.gh_credential(process_env) {
-        environment.retain(|(existing, _)| *existing != name);
-        environment.push((name, value));
-    }
-    environment
+        .filter_map(|name| env.var(name)?.to_str().map(|v| ((*name).into(), v.into())))
+        .collect()
 }
 
-/// `request` with its environment bound to [`gh_environment`] when it has none
-/// of its own: a request [`crate::github_cli::gh_exec_request`] built (an
-/// empty cleared environment) or one that would inherit the parent. A
-/// request whose caller already composed a cleared environment keeps it.
-#[must_use]
-pub fn bind_gh_environment(process_env: &orbit_common::Env, request: &ExecRequest) -> ExecRequest {
-    let mut bound = request.clone();
-    if needs_gh_environment(request) {
-        bound.environment_mode = EnvironmentMode::ClearAndSet(gh_environment(process_env));
+/// Build the environment of a GitHub CLI child. Installation credentials are
+/// selected only from the runtime's admitted settings.
+pub fn gh_environment(env: &Env) -> Result<Vec<(String, String)>, OrbitError> {
+    let mut pairs = baseline(env);
+    if env.github_app().is_some() {
+        let record = app::installation(env, None)?;
+        pairs.retain(|(name, _)| !GH_ALLOWLIST.contains(&name.as_str()));
+        pairs.push((env_vars::GH_HOST.into(), "github.com".into()));
+        pairs.push((env_vars::GH_TOKEN.into(), record.token));
+    } else {
+        pairs.extend(
+            GH_ALLOWLIST
+                .iter()
+                .filter_map(|name| env.var(name)?.to_str().map(|v| ((*name).into(), v.into()))),
+        );
     }
-    bound
+    Ok(pairs)
+}
+
+/// A cleared, already composed login request may carry caller-specific settings.
+/// App mode replaces even a precomposed environment so a stale login cannot win.
+pub fn bind_gh_environment(env: &Env, request: &ExecRequest) -> Result<ExecRequest, OrbitError> {
+    if env.github_app().is_some()
+        && request.args.iter().enumerate().any(|(i, arg)| {
+            let host = if arg == "--hostname" {
+                request.args.get(i + 1).map(String::as_str)
+            } else {
+                arg.strip_prefix("--hostname=")
+            };
+            host.is_some_and(|host| !host.eq_ignore_ascii_case("github.com"))
+        })
+    {
+        return Err(OrbitError::InvalidInput(
+            "GitHub App authentication only supports github.com".into(),
+        ));
+    }
+    let mut bound = request.clone();
+    if env.github_app().is_some() && request.args == ["auth", "status"] {
+        bound.args = ["api", "installation/repositories", "--silent"]
+            .map(String::from)
+            .to_vec();
+    }
+    if env.github_app().is_some() || needs_gh_environment(request) {
+        bound.environment_mode = EnvironmentMode::ClearAndSet(gh_environment(env)?);
+    }
+    Ok(bound)
+}
+
+/// A confirmed HTTP 401 did not perform the operation. Never retry a permission
+/// refusal, timeout or ambiguous transport failure.
+pub fn retry_rejected(
+    env: &Env,
+    request: &ExecRequest,
+    result: &orbit_exec::ExecutionResult,
+) -> Result<Option<ExecRequest>, OrbitError> {
+    if result.success || result.timed_out {
+        return Ok(None);
+    }
+    retry_diagnostic(env, request, &result.stderr)
+}
+
+/// Prepare a replacement for a supervised child with a confirmed authentication refusal.
+pub fn retry_diagnostic(
+    env: &Env,
+    request: &ExecRequest,
+    diagnostic: &str,
+) -> Result<Option<ExecRequest>, OrbitError> {
+    if env.github_app().is_none()
+        || !diagnostic.lines().any(|line| {
+            let line = line.trim().to_ascii_lowercase();
+            line.starts_with("gh: ") && line.ends_with("(http 401)")
+                || line.starts_with("http 401:")
+        })
+    {
+        return Ok(None);
+    }
+    let mut retry = request.clone();
+    if let EnvironmentMode::ClearAndSet(pairs) = &mut retry.environment_mode
+        && let Some((_, value)) = pairs
+            .iter_mut()
+            .find(|(name, _)| name == env_vars::GH_TOKEN)
+    {
+        *value = app::installation(env, Some(value))?.token;
+        return Ok(Some(retry));
+    }
+    Ok(None)
 }
 
 fn needs_gh_environment(request: &ExecRequest) -> bool {

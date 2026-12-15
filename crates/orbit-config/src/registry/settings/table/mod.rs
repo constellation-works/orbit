@@ -90,6 +90,8 @@ macro_rules! define_config_settings {
         pub struct ConfigSnapshot {
             /// Derived security invariant, shown by `config show` but not settable.
             pub execution_env_inherit: bool,
+            /// Layer that chose the GitHub mode.
+            pub github_source: Option<&'static str>,
             $(
                 #[doc = $description]
                 pub $field: $resolved,
@@ -147,8 +149,22 @@ macro_rules! define_config_settings {
                 };)+
                 let mut snapshot = Self {
                     execution_env_inherit: false,
+                    github_source: None,
                     $($field,)+
                 };
+                if matches!(scope, AdmissionScope::Layered) && snapshot.github_auth == "app" {
+                    for (key, present) in [
+                        ("client_id", snapshot.machine_github_app_client_id.is_some()),
+                        ("installation_id", snapshot.machine_github_app_installation_id.is_some()),
+                        ("private_key", snapshot.machine_github_app_private_key.is_some()),
+                    ] {
+                        if !present {
+                            return Err(OrbitError::InvalidInput(format!(
+                                "github.auth = app requires machine.github.app.{key} globally"
+                            )));
+                        }
+                    }
+                }
                 snapshot.finish_admission(
                     crews,
                     env_default,

@@ -197,10 +197,15 @@ pub fn run_build_phase(
 /// system runtime rather than one of the declared toolchain roots.
 fn credential_denies(env: &orbit_common::Env, home: Option<&OsStr>) -> Vec<(PathBuf, bool)> {
     let cargo_home = env.cargo_home();
-    crate::credential_paths::credential_read_denies(home, cargo_home, env.xdg_config_home())
-        .into_iter()
-        .map(|deny| (deny.path, deny.file))
-        .collect()
+    crate::credential_paths::credential_read_denies(
+        home,
+        cargo_home,
+        env.xdg_config_home(),
+        env.protected_github_app(),
+    )
+    .into_iter()
+    .map(|deny| (deny.path, deny.file))
+    .collect()
 }
 
 #[cfg(test)]

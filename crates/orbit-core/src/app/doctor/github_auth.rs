@@ -4,9 +4,9 @@
 //! doctor`; the dashboard's report names the mode and remote without them.
 
 use orbit_common::Env;
+use orbit_tools::github_auth;
 use orbit_tools::github_auth::permission::{PermissionLevel, REQUIRED_PERMISSIONS, probe_endpoint};
 use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
-use orbit_tools::github_auth::{credential_provider, gh_environment};
 use orbit_tools::github_quota::{GithubCaller, run_gh_request};
 use std::path::Path;
 
@@ -85,8 +85,11 @@ pub(super) fn github_auth_row(
     env: &Env,
     requests: bool,
 ) -> WorkspaceDoctorResult {
-    let (provider, source) = credential_provider();
-    let mode = format!("mode {} ({})", provider.mode().as_str(), source.as_str());
+    let mode = format!(
+        "mode {} ({})",
+        github_auth::mode(env).as_str(),
+        env.github_source()
+    );
     let Some(url) = origin_url(repo_root, env) else {
         return row(
             WorkspaceDoctorStatus::Skipped,
@@ -125,7 +128,66 @@ pub(super) fn github_auth_row(
             None,
         );
     }
+    if env.github_app().is_some() {
+        return probe_app(repo_root, env, &mode, &repository);
+    }
     probe_github(repo_root, env, &mode, &repository)
+}
+
+fn probe_app(root: &Path, env: &Env, mode: &str, repo: &str) -> WorkspaceDoctorResult {
+    let record = match github_auth::app::verify(env) {
+        Ok(record) => record,
+        Err(error) => {
+            return row(
+                WorkspaceDoctorStatus::Warning,
+                format!("{mode}; {error}"),
+                Some("Check the host key file, installation, clock and network access.".into()),
+            );
+        }
+    };
+    let mut lines = vec![format!(
+        "{mode}; identity {}; server clock offset {} s; repository selection {}",
+        record.bot_login, record.clock_offset_seconds, record.repository_selection
+    )];
+    let reachable = gh(root, env, &["api", &format!("repos/{repo}"), "--silent"]);
+    let mut healthy = reachable.is_ok();
+    match reachable {
+        Ok(_) => lines.push(format!("github.com/{repo} reachable")),
+        Err(answer) => lines.push(format!(
+            "github.com/{repo} access unverified ({})",
+            answer.describe()
+        )),
+    }
+    for entry in REQUIRED_PERMISSIONS {
+        let level = record
+            .permissions
+            .get(entry.permission)
+            .map_or("none", String::as_str);
+        let granted = level == "write"
+            || level == "admin"
+            || (level == "read" && entry.level == PermissionLevel::Read);
+        if !granted && !entry.optional {
+            healthy = false;
+        }
+        lines.push(format!(
+            "{}: {level}{} ({})",
+            entry.label(),
+            if entry.optional { " optional" } else { "" },
+            entry.feature
+        ));
+    }
+    if healthy {
+        row(WorkspaceDoctorStatus::Ok, lines.join("\n"), None)
+    } else {
+        row(
+            WorkspaceDoctorStatus::Warning,
+            lines.join("\n"),
+            Some(
+                "Check repository access and required permissions on the GitHub App installation."
+                    .into(),
+            ),
+        )
+    }
 }
 
 fn probe_github(
@@ -287,7 +349,7 @@ fn origin_url(repo_root: &Path, env: &Env) -> Option<String> {
         .args(["ls-remote", "--get-url", "origin"])
         .current_dir(repo_root)
         .env_clear()
-        .envs(gh_environment(env))
+        .envs(github_auth::baseline(env))
         .env("GIT_OPTIONAL_LOCKS", "0");
     let output = orbit_common::process::run_bounded_capped(
         &mut command,

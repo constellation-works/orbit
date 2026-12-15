@@ -21,6 +21,7 @@ pub(crate) use fetch::fetch_remote_base_within;
 pub(in crate::executor::automation) use fetch::{
     normalize_base_branch, resolve_worktree_start_point, resolve_worktree_start_point_for_admission,
 };
+#[cfg(test)]
 pub(in crate::executor::automation) use orbit_tools::github_auth::gh_environment;
 pub(crate) use scratch::{git_path, with_scratch_index, working_tree_snapshot};
 pub(crate) use status::{

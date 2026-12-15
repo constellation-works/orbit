@@ -331,6 +331,14 @@ fn load_layered_resolved_with_staged(
     for document in [global.as_ref(), workspace.as_ref()].into_iter().flatten() {
         warn_compatibility_keys(&document.value, &document.path);
     }
+    resolved.snapshot.github_source = [
+        ("workspace", workspace.as_ref()),
+        ("global", global.as_ref()),
+    ]
+    .into_iter()
+    .find_map(|(name, doc)| {
+        config_document::config_value_at_path(&doc?.value, "github.auth").map(|_| name)
+    });
     resolved.operation = resolve_operation_layers(global.as_ref(), workspace.as_ref())?;
     // The winning layer's pool is the merged one, which the snapshot has
     // admitted against the crew registry; keep its canonical entries.

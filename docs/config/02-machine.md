@@ -18,6 +18,7 @@ This page lists the global-only `[machine]` settings for one Orbit host, for som
 - [Declare capability labels for this machine](#declare-capability-labels-for-this-machine)
 - [Bound detached workers with worker containment](#bound-detached-workers-with-worker-containment)
 - [Admit work by host load forecast](#admit-work-by-host-load-forecast)
+- [Configure a GitHub App](#configure-a-github-app)
 - [Reserve host GitHub API quota](#reserve-host-github-api-quota)
 - [Host registry](#host-registry)
 
@@ -436,6 +437,10 @@ Each drain classifies every admission pass in `pipeline_state.drain_pass_counter
 - `orbit run show <drain>` prints an `Admission passes:` line, and `orbit run profiles --accuracy` reports per-drain limiter shares (`limiters` in `--json`). Counters survive resume.
 
 See [auto-concurrency §7](../design/auto-concurrency/2_design.md#7-surfaces-and-configuration).
+
+## Configure a GitHub App
+
+The global `[machine.github.app]` table holds `client_id`, `installation_id` and `private_key`, the path to a private RSA key. Select `github.auth = "app"` separately. See [GitHub authentication](32-github.md) for the scope, delivery limitations and verification steps.
 
 <a id="machinegithub_quota--the-hosts-github-api-quota"></a>
 

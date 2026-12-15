@@ -87,6 +87,7 @@ impl<'a> GitRunner<'a> {
 
     /// Run `git` and return the outcome even when the command exits non-zero.
     pub(super) fn try_run(&self, args: &[&str]) -> Result<GitAttempt, OrbitError> {
+        orbit_common::fs::git::require_network_auth(self.process_env, args)?;
         if let Some(git_dir) = git_dir_from_args(args) {
             isolate_git_dir(git_dir)?;
         }

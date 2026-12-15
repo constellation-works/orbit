@@ -298,6 +298,9 @@ These keys live only in the global file. The rules for them are in
 | `machine.auto_concurrency.mode` | string · **Default:** `off`<br>Forecast admission: `off`, `shadow` (record only) or `enforce`. |
 | `machine.auto_concurrency.admit_cpu_percent` | integer · **Default:** `90`<br>Maximum forecast CPU utilization as a percentage of host cores (1–100). |
 | `machine.auto_concurrency.min_profile_deliveries` | integer · **Default:** `10`<br>Completed deliveries needed before a profile is used without fallback. |
+| `machine.github.app.client_id` | string · **Default:** unset<br>Global GitHub App client ID. |
+| `machine.github.app.installation_id` | integer · **Default:** unset<br>Global positive GitHub App installation ID. |
+| `machine.github.app.private_key` | string · **Default:** unset<br>Global absolute or `~/` path to an owner-only RSA PEM file. |
 | `machine.github_quota.agent_reserve_percent` | integer · **Default:** `20`<br>Share of the host's GitHub API quota per resource that agents' `github.*` reads may not spend (0–100; `0` disables the agent reserve). On `core`, a nonzero agent reserve is raised to at least the delivery reserve below; `graphql` agent reads use their independent agent reserve. |
 | `machine.github_quota.background_reserve_percent` | integer · **Default:** `10`<br>The same for background reads, such as sweeps and auto-task sources (0–100; `0` disables the background reserve). On `core`, a nonzero background reserve is raised to at least the delivery reserve below; `graphql` background reads use their independent background reserve. |
 | `machine.github_quota.delivery_reserve_percent` | integer · **Default:** `2`<br>Share of the host's GitHub API `core` quota (0–100) kept for delivery mutations; Core delivery polling reads stop at this threshold. It is a Core-only floor for agent and background reads when their own reserve is nonzero; a zero own reserve disables that class's refusal. `graphql` has no delivery reserve, so agent and background reads use their own reserves independently. A reserve is a caller threshold, not an exhaustion hold; an authenticated primary rate-limit hold still refuses all reads of that resource, including delivery mutations. |
@@ -377,6 +380,7 @@ The rules and template placeholders are in
 
 | Key | Type, default and purpose |
 |---|---|
+| `github.auth` | string · **Default:** `"gh"`<br>Use the host GitHub CLI login (`gh`) or select an installation (`app`). App mode requires all three `machine.github.app` settings and currently blocks network Git. |
 | `pr.delivery_authors` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Forge logins whose pull requests count as Orbit-authored; empty means the login the forge CLI uses on this machine. |
 | `pr.title_template` | **Advanced.** string · **Default:** Unset<br>Template for a single-task pull request title. Unset uses the task title. See [Delivery templates](#delivery-templates). |
 | `pr.body_template` | **Advanced.** string · **Default:** Unset<br>Pull request body template: `"repo"` (the repository's `pull_request_template.md`) or a repository-relative path. |

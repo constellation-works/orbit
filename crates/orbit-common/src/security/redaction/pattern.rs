@@ -361,7 +361,8 @@ impl PatternRedactor {
                 OP_REDACT_SECRET,
             ),
             PatternRule::new(
-                Regex::new(r"gh[opsur]_[A-Za-z0-9]{36,}").expect("valid regex"),
+                Regex::new(r"(?:ghs_[A-Za-z0-9_.\-]{36,}|gh[opur]_[A-Za-z0-9]{36,})")
+                    .expect("valid regex"),
                 "[REDACTED_SECRET]",
                 OP_REDACT_SECRET,
             ),
@@ -842,7 +843,8 @@ fn high_confidence_single_token_patterns() -> &'static [Regex] {
                 Regex::new(r"^AIza[0-9A-Za-z_\-]{35}$").expect("valid regex"),
                 Regex::new(r"^glpat-[A-Za-z0-9_\-]{20,}$").expect("valid regex"),
                 Regex::new(r"^github_pat_[A-Za-z0-9_]{22,}$").expect("valid regex"),
-                Regex::new(r"^gh[opsur]_[A-Za-z0-9]{36,}$").expect("valid regex"),
+                Regex::new(r"^(?:ghs_[A-Za-z0-9_.\-]{36,}|gh[opur]_[A-Za-z0-9]{36,})$")
+                    .expect("valid regex"),
                 Regex::new(r"^AKIA[0-9A-Z]{16}$").expect("valid regex"),
                 Regex::new(r"(?i)^aws[_-]?secret[_-]?access[_-]?key=[^&\s]+$")
                     .expect("valid regex"),

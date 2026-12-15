@@ -35,6 +35,40 @@ impl Base {
         worker_invocation: Option<orbit_types::tool::WorkerInvocation>,
         temp_dir: Option<tempfile::TempDir>,
     ) -> Result<Self, OrbitError> {
+        let cfg = &runtime_config.snapshot;
+        let app = if cfg.github_auth == "app"
+            || (cfg.machine_github_app_private_key.is_some()
+                && cfg.machine_github_app_client_id.is_some()
+                && cfg.machine_github_app_installation_id.is_some())
+        {
+            let missing =
+                || OrbitError::InvalidInput("incomplete machine.github.app configuration".into());
+            let key = cfg
+                .machine_github_app_private_key
+                .as_deref()
+                .ok_or_else(missing)?;
+            let private_key = match key.strip_prefix("~/") {
+                Some(rest) => orbit_common::fs::path::home_dir(env)?.join(rest),
+                None => PathBuf::from(key),
+            };
+            Some(orbit_common::env::GithubApp {
+                client_id: cfg
+                    .machine_github_app_client_id
+                    .clone()
+                    .ok_or_else(missing)?,
+                installation_id: cfg.machine_github_app_installation_id.ok_or_else(missing)?,
+                private_key,
+                global_dir: paths.global_dir.clone(),
+            })
+        } else {
+            None
+        };
+        let bound = env.clone().with_github(app, cfg.github_source);
+        let env = &if cfg.github_auth == "app" {
+            bound
+        } else {
+            bound.use_personal_github()
+        };
         let persistence = &runtime_config.persistence;
         // The host's GitHub quota guard reserves come from the machine config; the
         // guard itself is on only in the `orbit` binary.

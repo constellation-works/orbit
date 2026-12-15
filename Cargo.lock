@@ -2363,6 +2363,7 @@ dependencies = [
 name = "orbit-tools"
 version = "0.60.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "flate2",
  "jsonschema",
@@ -2373,6 +2374,8 @@ dependencies = [
  "orbit-tools",
  "orbit-types",
  "regex",
+ "reqwest",
+ "rsa",
  "serde",
  "serde_json",
  "sha2",

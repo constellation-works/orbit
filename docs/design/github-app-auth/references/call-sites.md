@@ -12,7 +12,7 @@ Test-only code is left out. Each listed site was opened and confirmed, except th
 [Not determined](#not-determined). Nothing was run.
 
 The tables below preserve the baseline for the design in [ORB-33794], before slice 1. [ORB-33862] moved the `gh` lanes
-to a cleared, provider-bound environment; the App and network `git` routes remain planned.
+to a cleared environment. [ORB-37543] routes delivery through `gh_exec_request` and binds the installation through `github_auth` in App mode. Network Git remains blocked in that mode pending slice 3.
 
 ## Lanes and routes
 

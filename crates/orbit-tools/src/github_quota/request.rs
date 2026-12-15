@@ -95,6 +95,9 @@ fn is_endpoint(arg: &str, endpoint: &str) -> bool {
 /// environment, or of the config location `gh` reads its stored login from.
 /// The credential itself never reaches the record.
 pub(crate) fn request_account(env: &orbit_common::Env, request: &ExecRequest) -> String {
+    if let Some(app) = env.github_app() {
+        return format!("github.com-installation-{}", app.installation_id);
+    }
     let lookup = |name: &str| -> Option<String> {
         let value = match &request.environment_mode {
             EnvironmentMode::Inherit => env
@@ -176,6 +179,9 @@ pub(super) fn authenticated_core_request(
         .or_else(|| value(env_vars::GITHUB_TOKEN))
         .is_none()
     {
+        if env.github_app().is_some() {
+            return None;
+        }
         let timeout = deadline.map_or(REFRESH_TIMEOUT_MS, super::remaining_millis);
         if timeout == 0 {
             return None;

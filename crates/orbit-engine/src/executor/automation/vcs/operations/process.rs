@@ -1,5 +1,5 @@
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
-use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process};
+use orbit_exec::{ExecRequest, NoSandbox, run_process};
 use orbit_tools::github_auth::permission::permission_failure_hint;
 use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
 use std::path::Path;
@@ -235,24 +235,15 @@ fn build_vcs_request(
             OrbitError::InvalidInput("Git operation requires a working directory".to_string())
         })?;
         let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-        Ok(crate::executor::automation::vcs::git::git_request(
-            process_env,
-            root,
-            &args,
-            timeout_ms,
-        ))
+        crate::executor::automation::vcs::git::git_request(process_env, root, &args, timeout_ms)
     } else {
-        Ok(ExecRequest {
-            program: program.to_string(),
+        let mut request = orbit_tools::github_cli::gh_exec_request(
             args,
-            current_dir: current_dir.map(|path| path.to_string_lossy().into_owned()),
-            timeout_ms: Some(timeout_ms),
-            stdin_mode: StdinMode::Null,
-            environment_mode: EnvironmentMode::ClearAndSet(
-                orbit_tools::github_auth::gh_environment(process_env.command_inputs()),
-            ),
-            debug: false,
-        })
+            current_dir.map(|path| path.to_string_lossy().into_owned()),
+            timeout_ms,
+        );
+        request.program = program.to_owned();
+        orbit_tools::github_auth::bind_gh_environment(process_env.command_inputs(), &request)
     }
 }
 
@@ -326,11 +317,11 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process_within(
     timeout_ms: u64,
     remaining_after_admission: impl FnOnce(u64) -> Result<u64, OrbitError>,
 ) -> Result<orbit_exec::ExecutionResult, OrbitError> {
+    let admit_started = std::time::Instant::now();
     let mut request = build_vcs_request(process_env, program, args, current_dir, timeout_ms)?;
     if program == "git" {
         return run_process(process_env.command_inputs(), &request, &NoSandbox);
     }
-    let admit_started = std::time::Instant::now();
     // The instant the original budget runs out; the post-child accounting
     // waits for the quota record only until then.
     let deadline = orbit_tools::github_quota::gh_request_deadline(&request, admit_started);
@@ -360,6 +351,21 @@ pub(in crate::executor::automation::vcs) fn run_vcs_process_within(
         &result,
         deadline,
     );
+    if let Some(mut retry) =
+        orbit_tools::github_auth::retry_rejected(process_env.command_inputs(), &request, &result)?
+    {
+        let ms = remaining_ms.saturating_sub(
+            u64::try_from(admit_started.elapsed().as_millis())
+                .unwrap_or(u64::MAX)
+                .saturating_sub(admit_elapsed_ms),
+        );
+        retry.timeout_ms = Some(ms);
+        return orbit_tools::github_quota::run_bound_retry(
+            process_env.command_inputs(),
+            super::quota_scope::delivery_caller(),
+            &retry,
+        );
+    }
     Ok(result)
 }
 

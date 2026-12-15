@@ -7,11 +7,28 @@ use crate::env_vars;
 
 const REDACTED_ENV_VALUE: &str = "[REDACTED_ENV]";
 
+static ISSUED: std::sync::RwLock<Vec<(std::time::Instant, String)>> =
+    std::sync::RwLock::new(Vec::new());
+
 static PROCESS_REDACTION: OnceLock<ProcessRedaction> = OnceLock::new();
 
 struct ProcessRedaction {
     sensitive_values: Vec<String>,
     home: Option<String>,
+}
+
+/// Cover short-lived credentials issued after the process snapshot was captured.
+pub fn register_process_secret(value: &str) {
+    if value.is_empty() {
+        return;
+    }
+    let mut issued = ISSUED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    issued.retain(|(at, _)| at.elapsed().as_secs() < 7200);
+    if !issued.iter().any(|(_, s)| s == value) {
+        issued.push((std::time::Instant::now(), value.to_owned()));
+    }
 }
 
 /// Prepare the process redactor from the application's captured environment.
@@ -217,12 +234,23 @@ fn quoted_body(encoded: &str) -> Option<&str> {
 }
 
 fn sensitive_env_values() -> Cow<'static, [String]> {
-    if let Some(env) = fixture_env() {
-        return Cow::Owned(collect_sensitive_env_values(&env));
+    let mut values = if let Some(env) = fixture_env() {
+        Cow::Owned(collect_sensitive_env_values(&env))
+    } else {
+        Cow::Borrowed(
+            process_redaction().map_or(&[][..], |redaction| redaction.sensitive_values.as_slice()),
+        )
+    };
+    let issued = ISSUED
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !issued.is_empty() {
+        values
+            .to_mut()
+            .extend(issued.iter().map(|(_, s)| s.clone()));
+        values.to_mut().sort_by_key(|v| std::cmp::Reverse(v.len()));
     }
-    Cow::Borrowed(
-        process_redaction().map_or(&[], |redaction| redaction.sensitive_values.as_slice()),
-    )
+    values
 }
 
 pub(super) fn redaction_home() -> Option<Cow<'static, str>> {

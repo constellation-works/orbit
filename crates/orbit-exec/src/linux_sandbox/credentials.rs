@@ -33,7 +33,12 @@ pub(super) fn host_credential_denies(env: &orbit_common::Env) -> Vec<CredentialR
     }
     let home = env.home();
     let cargo_home = env.cargo_home();
-    let denies = credential_read_denies(home, cargo_home, env.xdg_config_home());
+    let denies = credential_read_denies(
+        home,
+        cargo_home,
+        env.xdg_config_home(),
+        env.protected_github_app(),
+    );
     #[cfg(target_os = "linux")]
     let denies = {
         let mut denies = denies;
