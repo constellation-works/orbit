@@ -49,18 +49,51 @@ function historyText(text) {
   return document.createTextNode(text);
 }
 
-// The note as text, and as a JSON object or array when it is one.
+// End index (exclusive) of the JSON object starting at `start`, or -1.
+function historyObjectEnd(text, start) {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === "\\") i += 1;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === "{") depth += 1;
+    else if (ch === "}" && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+// The note as text, and as a JSON object or array when it is one. A
+// `[marker] {json} trailing text` note also yields its `marker`, the JSON
+// object as `raw` and the `trailing` text.
 function parseHistoryNote(note) {
   const text = typeof note === "string" ? note.trim() : "";
   if (text && (text[0] === "{" || text[0] === "[")) {
     try {
       const json = JSON.parse(text);
-      if (json && typeof json === "object") return { text, json };
+      if (json && typeof json === "object") return { text, raw: text, json };
     } catch (_) {
-      // Not JSON after all; the note reads as text.
+      // Not whole-string JSON; it may still be a marker note.
     }
   }
-  return { text, json: null };
+  const marked = /^\[([\w.-]+)\]\s*(?=\{)/.exec(text);
+  if (marked) {
+    const end = historyObjectEnd(text, marked[0].length);
+    if (end > 0) {
+      try {
+        const raw = text.slice(marked[0].length, end);
+        const json = JSON.parse(raw);
+        if (json && typeof json === "object" && !Array.isArray(json)) {
+          return { text, raw, json, marker: marked[1], trailing: text.slice(end).trim() };
+        }
+      } catch (_) {
+        // Not JSON after all; the note reads as text.
+      }
+    }
+  }
+  return { text, raw: "", json: null };
 }
 
 function historyStatusFlow(entry) {
@@ -124,6 +157,7 @@ function historyStructured(entry, parsed) {
 const HISTORY_SUMMARY_TEXT_FIELDS = [
   "summary", "disposition", "verdict", "blocker", "detail", "tool", "phase", "ref", "outcome", "status", "code",
 ];
+const HISTORY_SUMMARY_LABELLED_FIELDS = ["class", "provider", "classification"];
 const HISTORY_SUMMARY_MAX_CHARS = 75;
 
 // Words of a field that are neither a `sha256` digest nor a 32+ character hex run.
@@ -136,13 +170,21 @@ function historySummaryWords(value) {
     .join(" ");
 }
 
-function historyJsonSummary(data) {
+// `marked` is the `{ marker, trailing }` of a `[marker] {json} trailing` note.
+function historyJsonSummary(data, marked) {
   if (Array.isArray(data)) return historyCountLabel(data.length, "item");
   const parts = HISTORY_SUMMARY_TEXT_FIELDS.map((key) => historySummaryWords(data[key])).filter(Boolean);
-  const classification = historySummaryWords(data.classification);
-  if (classification) parts.push(`classification=${classification}`);
+  for (const key of HISTORY_SUMMARY_LABELLED_FIELDS) {
+    const words = historySummaryWords(data[key]);
+    if (words) parts.push(`${key}=${words}`);
+  }
   if (Number.isInteger(data.attempts) && data.attempts >= 0) parts.push(`attempts=${data.attempts}`);
-  const summary = parts.length ? parts.join(" · ") : "structured note";
+  if (marked && marked.marker) {
+    parts.unshift(historySummaryWords(marked.marker));
+    parts.push(historySummaryWords(marked.trailing));
+  }
+  const present = parts.filter(Boolean);
+  const summary = present.length ? present.join(" · ") : "structured note";
   const chars = Array.from(summary);
   return chars.length > HISTORY_SUMMARY_MAX_CHARS ? `${chars.slice(0, HISTORY_SUMMARY_MAX_CHARS).join("")}…` : summary;
 }
@@ -258,6 +300,8 @@ function buildHistoryDetails(group, data, id) {
   };
   if (entry.surface) add("surface", historyValueNode(entry.surface));
   if (entry.caller) add("caller", historyValueNode(entry.caller));
+  if (first.parsed.marker) add("marker", historyValueNode(first.parsed.marker));
+  if (first.parsed.trailing) add("note", historyValueNode(first.parsed.trailing));
   if (data && !Array.isArray(data)) {
     for (const [key, value] of Object.entries(data)) add(key, historyValueNode(value));
   } else if (data) {
@@ -271,7 +315,7 @@ function buildHistoryDetails(group, data, id) {
     ]))));
   const details = el("div", { class: "history-details", id }, [list]);
   if (data) {
-    const raw = first.parsed.json ? first.parsed.text : JSON.stringify(data);
+    const raw = first.parsed.json ? first.parsed.raw : JSON.stringify(data);
     const copy = el("button", { class: "history-copy", text: "Copy raw JSON", "aria-description": "Copy the recorded payload" });
     copy.type = "button";
     copy.addEventListener("click", (event) => {
@@ -315,7 +359,7 @@ function buildHistoryRow(task, group, expandedKeys) {
   }
   const note = described.note !== undefined ? described.note : (data ? "" : first.parsed.text);
   if (data && !described.summarized) {
-    body.appendChild(el("span", { class: "history-summary", text: historyJsonSummary(data) }));
+    body.appendChild(el("span", { class: "history-summary", text: historyJsonSummary(data, first.parsed) }));
   }
   if (note) body.appendChild(el("span", { class: "history-note", text: note }));
 

@@ -30,37 +30,40 @@ const TEXT_FIELDS: [&str; 11] = [
 ];
 
 /// The summary of a history note: a JSON object note reduces to its
-/// human-oriented fields, any other note is returned unchanged.
+/// human-oriented fields, a JSON array note to its item count, and a
+/// `[marker] {json} trailing text` note to the marker, the object's
+/// human-oriented fields and the trailing text. Any other note is returned
+/// unchanged.
 ///
 /// Arbitrary scalar fields can hold ledger keys, identifiers or hashes, so
 /// only `summary`, `disposition`, `verdict`, `blocker`, `detail`, `tool`,
-/// `phase`, `ref`, `outcome`, `status`, `code`, `classification` and
-/// `attempts` are eligible (the last two, the retry-exhaustion fields, with
-/// their labels). Words containing `sha256` or a 32+ character hex run are
-/// dropped.
+/// `phase`, `ref`, `outcome`, `status`, `code`, `class`, `provider`,
+/// `classification` and `attempts` are eligible (the last four, with their
+/// labels). Words containing `sha256` or a 32+ character hex run are dropped.
 pub fn history_note_summary(note: &str) -> String {
-    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(note) else {
-        return note.to_owned();
-    };
-    let words = |key: &str| {
-        object
-            .get(key)
-            .and_then(Value::as_str)
-            .map(history_text_words)
-            .filter(|value| !value.is_empty())
-    };
-    let mut parts: Vec<String> = TEXT_FIELDS.iter().copied().filter_map(words).collect();
-    parts.extend(words("classification").map(|value| format!("classification={value}")));
-    parts.extend(
-        object
-            .get("attempts")
-            .and_then(Value::as_u64)
-            .map(|attempts| format!("attempts={attempts}")),
-    );
-    let summary = if parts.is_empty() {
-        STRUCTURED_NOTE.to_owned()
-    } else {
-        parts.join(" · ")
+    let summary = match serde_json::from_str::<Value>(note) {
+        Ok(Value::Object(object)) => {
+            let parts = object_parts(&object);
+            if parts.is_empty() {
+                STRUCTURED_NOTE.to_owned()
+            } else {
+                parts.join(" · ")
+            }
+        }
+        Ok(Value::Array(items)) => {
+            let count = items.len();
+            format!("{count} item{}", if count == 1 { "" } else { "s" })
+        }
+        _ => match marker_note(note) {
+            Some((marker, object, trailing)) => {
+                let mut parts = vec![history_text_words(marker)];
+                parts.extend(object_parts(&object));
+                parts.push(history_text_words(trailing));
+                parts.retain(|part| !part.is_empty());
+                parts.join(" · ")
+            }
+            None => return note.to_owned(),
+        },
     };
     let mut chars = summary.chars();
     let prefix: String = chars.by_ref().take(SUMMARY_MAX_CHARS).collect();
@@ -69,6 +72,50 @@ pub fn history_note_summary(note: &str) -> String {
     } else {
         prefix
     }
+}
+
+/// The human-oriented parts of a JSON object note, in display order.
+fn object_parts(object: &serde_json::Map<String, Value>) -> Vec<String> {
+    let words = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .map(history_text_words)
+            .filter(|value| !value.is_empty())
+    };
+    let mut parts: Vec<String> = TEXT_FIELDS.iter().copied().filter_map(words).collect();
+    for label in ["class", "provider", "classification"] {
+        parts.extend(words(label).map(|value| format!("{label}={value}")));
+    }
+    parts.extend(
+        object
+            .get("attempts")
+            .and_then(Value::as_u64)
+            .map(|attempts| format!("attempts={attempts}")),
+    );
+    parts
+}
+
+/// Splits a `[marker] {json-object} trailing text` note into the marker, the
+/// object and the trimmed trailing text.
+fn marker_note(note: &str) -> Option<(&str, serde_json::Map<String, Value>, &str)> {
+    let (marker, rest) = note.trim().strip_prefix('[')?.split_once(']')?;
+    if marker.is_empty()
+        || !marker
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return None;
+    }
+    let rest = rest.trim_start();
+    if !rest.starts_with('{') {
+        return None;
+    }
+    let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+    let Value::Object(object) = stream.next()?.ok()? else {
+        return None;
+    };
+    Some((marker, object, rest[stream.byte_offset()..].trim()))
 }
 
 /// Keeps the words of a note field that are not digests or long hex identifiers.
