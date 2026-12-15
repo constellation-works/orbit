@@ -442,16 +442,25 @@ record_finished_guard() {
 
 # Reaps the first launched, unfinished guard whose process has exited and
 # returns 0, returns 1 when every one is alive, or returns 2 when a completion
-# is pending. Check the fifo after observing death: a member can signal and
-# exit between the caller's timeout and this check.
+# was pending, leaving its launch index in pending_index. Check the fifo after
+# observing death: a member can signal and exit between the caller's timeout
+# and this check. The probe is a short positive timed read that keeps the line
+# it takes: bash 3.2 treats `read -t 0` as an untimed blocking read, which would
+# hang on an empty fifo or consume a completion.
+pending_index=""
 reap_unsignaled_guard() {
-  local index status
+  local index status read_status
   for ((index = 0; index < launched; index++)); do
     if [[ -n "${finished[$index]}" ]] || kill -0 "${pids[$index]}" 2>/dev/null; then
       continue
     fi
-    if read -r -t 0 <&3; then
+    read_status=0
+    IFS= read -r -t 1 pending_index <&3 || read_status=$?
+    if [[ "$read_status" -eq 0 ]]; then
       return 2
+    elif [[ "$read_status" -ne 1 && "$read_status" -le 128 ]]; then
+      echo "ci-guardrails: guard pool lost a completion signal" >&2
+      exit 1
     fi
     status=0
     wait "${pids[$index]}" || status=$?
@@ -497,7 +506,7 @@ collect_finished_guard() {
     if [[ "$read_status" -eq 0 ]]; then
       return 0
     elif [[ "$read_status" -eq 2 ]]; then
-      IFS= read -r index <&3
+      index="$pending_index"
       break
     fi
   done

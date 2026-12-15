@@ -230,6 +230,11 @@ else:
             shim = '''
 read() {
   local result=0
+  # bash 3.2 sets no alarm for a zero timeout: it is an ordinary blocking read.
+  if [[ "${2:-}" == -t && "${3:-}" == 0 ]]; then
+    builtin read -r "${@:4}"
+    return
+  fi
   builtin read "$@" || result=$?
   if [[ "${2:-}" == -t ]] && ((result > 128 || result == 1)); then
     printf 'timeout %s\\n' "${3:-}" >> "$GUARD_TEST_TIMEOUTS"
