@@ -194,7 +194,8 @@ provider = "grok"
 model = "grok-code-fast-1"
 "#;
         let runtime = open_workspace(&global, &repo, both_enabled);
-        let t0 = Utc.with_ymd_and_hms(2026, 10, 24, 8, 0, 0).unwrap();
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 24, 8, 0, 0).unwrap()
+            + Duration::nanoseconds(123_456_789);
 
         // First tick reads both Antigravity and Grok with no prior run.
         tick(&global, &runtime, t0);
@@ -212,7 +213,7 @@ model = "grok-code-fast-1"
             .expect("antigravity gemini-5h stored");
         assert_eq!(flash.source, ProviderLimitSource::Event);
         assert_eq!(flash.used_percent, Some(9.81));
-        assert_eq!(flash.observed_at, t0);
+        assert_eq!(flash.observed_at.timestamp_micros(), t0.timestamp_micros());
         assert_eq!(flash.run_id, None);
 
         let grok = limits
@@ -222,7 +223,13 @@ model = "grok-code-fast-1"
         assert_eq!(grok.source, ProviderLimitSource::Event);
         assert_eq!(grok.used_percent, Some(100.0));
         assert!(grok.exhausted);
-        assert_eq!(grok.observed_at, t0);
+        assert_eq!(grok.observed_at.timestamp_micros(), t0.timestamp_micros());
+        assert!(
+            provider_limits_view(runtime.host(), t0)
+                .readings
+                .iter()
+                .any(|r| r.provider == "grok" && r.gated && !r.refresh_missed)
+        );
         assert_eq!(grok.run_id, None);
 
         // Second tick within five minutes does not read again.

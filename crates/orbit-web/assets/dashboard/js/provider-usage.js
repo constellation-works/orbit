@@ -308,7 +308,7 @@ function allModel(models) {
     key: ALL_KEY, title: 'Provider usage', label: 'Provider usage, every provider',
     count: `${models.length} provider${models.length === 1 ? '' : 's'}`,
     rows: models.map(model => ({
-      name: model.title, value: model.chip.value, fill: model.chip.fill, severity: model.chip.severity,
+      refreshMissed: model.refreshMissed, name: model.title, value: model.chip.value, fill: model.chip.fill, severity: model.chip.severity,
       window: model.chip.window, flag: model.chip.flag, stale: model.chip.stale, pressure: model.chip.pressure,
     })),
   };
@@ -420,6 +420,13 @@ function windowRow(row) {
   ]);
 }
 
+function refreshNote(row) {
+  return row.refreshMissed ? [el('p', {
+    class: 'usage-note',
+    text: 'The last refresh returned no new reading. Check /usage in Grok on this host, then allow five minutes for Orbit to refresh.',
+  })] : [];
+}
+
 function providerRow(row) {
   return el('div', { class: `usage-row usage-row-provider ${row.severity}${row.stale ? ' stale' : ''}`, role: 'listitem' }, [
     el('div', { class: 'usage-row-head' }, [
@@ -432,6 +439,7 @@ function providerRow(row) {
       el('span', { class: 'usage-row-reset', text: row.window }),
       ...(row.pressure ? [el('span', { class: 'usage-row-gate', text: `pressure ${row.pressure}` })] : []),
     ]),
+    ...refreshNote(row),
   ]);
 }
 
@@ -464,10 +472,7 @@ function providerDialog(view) {
       el('span', { class: 'pill', 'data-tone': resourcePillTone(view.pill.tone), text: view.pill.text }),
       ...(view.observed.text ? [el('span', { class: 'usage-observed', text: view.observed.text, title: view.observed.title || null })] : []),
     ]),
-    ...(view.refreshMissed ? [el('p', {
-      class: 'usage-note',
-      text: 'The last refresh returned no new reading. Check /usage in Grok on this host, then allow five minutes for Orbit to refresh.',
-    })] : []),
+    ...refreshNote(view),
     ...(view.pressure ? [el('section', { class: 'usage-section usage-pressure' }, [
       el('div', { class: 'usage-section-head' }, [
         el('h3', { class: 'usage-section-title', text: 'Weekly pressure' }, [pressureExplainer()]),

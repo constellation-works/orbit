@@ -321,7 +321,11 @@ impl ProviderLimitsView {
                                 "grok",
                                 observation.account.as_deref(),
                             ))
-                            .is_some_and(|&at| observation.observed_at < at && at <= now),
+                            .is_some_and(|&at| {
+                                // SQLite stores microseconds, while sweep timestamps keep nanoseconds.
+                                observation.observed_at.timestamp_micros() < at.timestamp_micros()
+                                    && at <= now
+                            }),
                     age_seconds: (now - observation.observed_at).num_seconds().max(0),
                     stale: observation.observed_at.date_naive() < now.date_naive()
                         || gate_until <= now,
