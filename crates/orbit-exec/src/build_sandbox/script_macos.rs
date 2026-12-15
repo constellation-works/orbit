@@ -61,7 +61,7 @@ pub fn compile_macos_script_profile(
     }
     let writable_roots = admitted_profile_roots(env, spec)?;
     let scratch = |name: &str| subpath(&spec.scratch.join(name));
-    let git_dirs = super::script::cwd_git_dirs(spec.cwd);
+    let git_dirs = super::script::script_git_dirs(spec.cwd, &writable_roots);
 
     let mut profile = deny_default_preamble();
     let mut readable = runtime_read_filters();

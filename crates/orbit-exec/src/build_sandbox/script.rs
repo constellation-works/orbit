@@ -265,7 +265,7 @@ pub fn compile_linux_script_argv(
     }
     // Git metadata is readable so `git describe` and `git archive` work,
     // and never writable, even inside a writable worktree.
-    for git_dir in cwd_git_dirs(spec.cwd) {
+    for git_dir in script_git_dirs(spec.cwd, &writable) {
         push_ro_bind(&mut args, &git_dir);
     }
     // A mask is a tmpfs over the tree. It stays writable until the credential
@@ -402,24 +402,28 @@ fn overlaps_enclosing_mask(spec: &ScriptSandboxSpec<'_>, root: &Path) -> bool {
 /// common directory. Anything that does not resolve is left out; a script
 /// that needs Git then fails on its own terms.
 pub(super) fn cwd_git_dirs(cwd: &Path) -> Vec<PathBuf> {
-    let dot_git = cwd.join(".git");
-    let Ok(metadata) = std::fs::metadata(&dot_git) else {
+    let Some((root, dot_git, metadata)) = cwd.ancestors().find_map(|root| {
+        let dot_git = root.join(".git");
+        std::fs::metadata(&dot_git)
+            .ok()
+            .map(|metadata| (root, dot_git, metadata))
+    }) else {
         return Vec::new();
     };
     if metadata.is_dir() {
         return vec![dot_git];
     }
     let Ok(pointer) = std::fs::read_to_string(&dot_git) else {
-        return Vec::new();
+        return vec![dot_git];
     };
     let Some(git_dir) = pointer
         .lines()
         .find_map(|line| line.strip_prefix("gitdir:"))
         .map(str::trim)
-        .map(|path| cwd.join(path))
+        .map(|path| root.join(path))
         .and_then(|path| path.canonicalize().ok())
     else {
-        return Vec::new();
+        return vec![dot_git];
     };
     let common = std::fs::read_to_string(git_dir.join("commondir"))
         .ok()
@@ -434,6 +438,18 @@ pub(super) fn cwd_git_dirs(cwd: &Path) -> Vec<PathBuf> {
         dirs.push(common);
     }
     dirs.push(git_dir);
+    dirs
+}
+
+/// Git metadata associated with the cwd and each admitted writable root.
+/// Parent mounts precede children, including when roots share metadata.
+pub(super) fn script_git_dirs(cwd: &Path, writable: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = std::iter::once(cwd)
+        .chain(writable.iter().map(PathBuf::as_path))
+        .flat_map(cwd_git_dirs)
+        .collect();
+    dirs.sort();
+    dirs.dedup();
     dirs
 }
 

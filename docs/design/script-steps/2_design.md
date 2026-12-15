@@ -301,7 +301,7 @@ is no unsandboxed fallback and no `unsandboxed` grant in v1.
 | Script snapshot (manifest and entry) | read | In the step's scratch directory; the `entry` argument |
 | Run worktree (when the job has one) | read, write | The cwd |
 | Workspace root (when the job has no worktree) | read only | The cwd; write only if the grant lists it in `write_roots` |
-| `.git` of the cwd tree | read only | So `git describe` and `git archive` work |
+| Git metadata of the enclosing cwd checkout and each writable checkout root | read only | Includes linked-worktree pointers, gitdirs and common directories, so `git describe` and `git archive` work without granting metadata writes |
 | `.orbit/` of the workspace | none | Masked: no store, no config, no task bundles |
 | Step scratch: `home/`, `tmp/`, `in/`, `out/` | `in/` read, the rest read-write | `$HOME` and `$TMPDIR` point here; size-bounded |
 | Grant `read_roots` / `write_roots` | as granted | Absolute paths that must exist; probed at grant and again before every spawn (§9 item 5), and never created by Orbit |
