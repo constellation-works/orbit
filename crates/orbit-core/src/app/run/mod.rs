@@ -370,6 +370,9 @@ pub use workflow_rule::{CompletionPolicy, ShipMode, resolved_ship_mode};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pipeline::auto_drain_submission_receipt;
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+#[doc(hidden)]
+pub use pipeline::install_worker_scope_hook;
 #[cfg(all(feature = "test-support", unix))]
 #[doc(hidden)]
 pub use pipeline::with_pipeline_worker_log_open_hook;

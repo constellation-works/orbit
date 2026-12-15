@@ -119,6 +119,8 @@ pub(crate) use worker::command::worker_command_override;
 pub use worker::log::pipeline_worker_log_test_hook::with_pipeline_worker_log_open_hook;
 #[cfg(feature = "test-support")]
 pub use worker::supervisor::worker_reap_hook::{WorkerReapPhase, install_worker_reap_hook};
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub use worker::supervisor::worker_scope_hook::install_worker_scope_hook;
 
 /// [ORB-11998] Run-input field carrying the owning workspace's `.orbit`
 /// directory, as set by routine dispatch (`RuntimeDispatch::submit`). The

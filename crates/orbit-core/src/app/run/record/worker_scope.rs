@@ -63,6 +63,16 @@ impl WorkerScopeCgroup {
         None
     }
 
+    /// Whether the unit is the scope generated for this run.
+    pub(crate) fn belongs_to_run(&self, run_id: &str) -> bool {
+        let run = scope_run_component(run_id);
+        let prefix = format!("{SCOPE_UNIT_PREFIX}{run}-");
+        self.unit
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(SCOPE_UNIT_SUFFIX))
+            .is_some_and(|nonce| nonce.len() == 8 && nonce.bytes().all(|b| b.is_ascii_hexdigit()))
+    }
+
     /// The scope's systemd unit name.
     pub(crate) fn unit(&self) -> &str {
         &self.unit
@@ -153,4 +163,19 @@ pub(crate) fn stat_value(content: &str, key: &str) -> Option<u64> {
 /// The value of `key` in a cgroup `*.events` file (`<key> <count>` lines).
 pub(crate) fn event_count(events: &str, key: &str) -> u64 {
     stat_value(events, key).unwrap_or(0)
+}
+
+/// The run component used in a systemd worker unit.
+pub(crate) fn scope_run_component(run_id: &str) -> String {
+    run_id
+        .chars()
+        .take(128)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }

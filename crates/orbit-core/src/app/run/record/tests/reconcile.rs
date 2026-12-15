@@ -787,3 +787,81 @@ fn stopped_worker_rescue_records_failure_for_distinct_staged_content() {
     );
     assert_fingerprint_unchanged(&matching, &matching_before, "matching-staged");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn orphan_clause_uses_only_own_scope_and_detects_reboot() {
+    use crate::app::run::record::worker_exit::{WORKER_CLAIM_AUDIT, set_test_boot_time};
+    if run_isolated_test(std::any::type_name_of_val(
+        &orphan_clause_uses_only_own_scope_and_detects_reboot,
+    )) {
+        return;
+    }
+    for (own_scope, rebooted) in [(false, true), (false, false), (true, true), (true, false)] {
+        let (_root, runtime) = test_runtime();
+        let run = insert_pending_run(&runtime, "task_pr_pipeline");
+        let mut owner = spawn_process();
+        let running = mark_running(&runtime, &run, &owner);
+        let entry = Utc::now();
+        let unit = if own_scope {
+            format!("orbit-worker-{}-abcdef12.scope", run.run_id)
+        } else {
+            "orbit-worker-sibling-abcdef12.scope".to_string()
+        };
+        crate::app::run::record_pipeline_audit(
+            runtime.stored(),
+            WORKER_CLAIM_AUDIT,
+            Some(&run.run_id),
+            Some("supervisor"),
+            AuditEventStatus::Success,
+            json!({
+                "worker_pid": owner.id(),
+                "scope_unit": unit,
+                "scope_cgroup": format!("/sys/fs/cgroup/user.slice/{unit}")
+            }),
+            None,
+        )
+        .expect("record claim");
+        let logs = &runtime.base().paths().logs_dir;
+        std::fs::create_dir_all(logs).expect("logs");
+        let name = crate::app::run::pipeline_worker_file_name(&run.run_id, ".worker.log")
+            .expect("log name");
+        let receipt = json!({
+            "run_id": run.run_id, "worker_pid": owner.id(),
+            "pid_start_time": running.pid_start_time, "parent_pid": null,
+            "parent_start_time": null, "entered_at": entry, "scope": null,
+            "returned_at": null, "error": null, "unwound": false
+        });
+        std::fs::write(
+            logs.join(name),
+            format!("orbit pipeline worker lifetime: {receipt}\n"),
+        )
+        .expect("receipt");
+        owner.kill().expect("kill owner");
+        owner.wait().expect("reap owner");
+        set_test_boot_time(if rebooted {
+            entry + chrono::Duration::seconds(1)
+        } else {
+            entry - chrono::Duration::seconds(1)
+        });
+        let reconciled = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
+        let clause = reconciled
+            .steps
+            .iter()
+            .filter_map(|step| step.error_message.as_deref())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(clause.contains(&unit), own_scope, "{clause}");
+        assert_eq!(
+            clause.contains("host rebooted after the worker started"),
+            rebooted,
+            "{clause}"
+        );
+        if !own_scope {
+            assert!(
+                clause.contains("no worker scope evidence is available"),
+                "{clause}"
+            );
+        }
+    }
+}

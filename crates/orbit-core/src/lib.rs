@@ -126,6 +126,8 @@ pub mod test_support {
     /// must install one: a test harness has no production entry-point marker,
     /// so an unsubstituted submission fails.
     pub use crate::app::run::install_substitute_pipeline_worker;
+    #[cfg(target_os = "linux")]
+    pub use crate::app::run::install_worker_scope_hook;
     /// Run drain merge-quota recovery passes on this thread at a fixed time.
     pub use crate::app::run::with_merge_quota_recovery_time;
     #[cfg(unix)]

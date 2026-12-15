@@ -287,6 +287,7 @@ pub(super) fn recorded_worker_scope(
             let unit = arguments.get("scope_unit")?.as_str()?;
             let directory = arguments.get("scope_cgroup")?.as_str()?;
             WorkerScopeCgroup::from_recorded(unit, directory)
+                .filter(|scope| scope.belongs_to_run(run_id))
         }))
 }
 
@@ -314,6 +315,48 @@ pub(crate) fn reconciled_worker_exit_clause(
     store: &Store,
     run: &JobRun,
     logs_dir: &Path,
+) -> Option<String> {
+    reconciled_worker_exit_clause_at_boot(store, run, logs_dir, current_boot_time())
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_BOOT_TIME: std::cell::Cell<Option<chrono::DateTime<chrono::Utc>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_boot_time(boot: chrono::DateTime<chrono::Utc>) {
+    TEST_BOOT_TIME.set(Some(boot));
+}
+
+fn current_boot_time() -> Option<chrono::DateTime<chrono::Utc>> {
+    #[cfg(test)]
+    if let Some(boot) = TEST_BOOT_TIME.get() {
+        return Some(boot);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string("/proc/stat").ok()?;
+        let seconds = stat
+            .lines()
+            .find_map(|line| line.strip_prefix("btime "))?
+            .trim()
+            .parse()
+            .ok()?;
+        chrono::DateTime::from_timestamp(seconds, 0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+fn reconciled_worker_exit_clause_at_boot(
+    store: &Store,
+    run: &JobRun,
+    logs_dir: &Path,
+    boot_time: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Option<String> {
     let pid = run.pid?;
     let provenance = lifecycle::worker_log_provenance(logs_dir, run);
@@ -350,6 +393,14 @@ pub(crate) fn reconciled_worker_exit_clause(
             )
         }
         Err(error) => format!("{NO_EXIT_OBSERVED}: exit records unreadable: {error}"),
+    };
+    let clause = if provenance
+        .as_ref()
+        .is_some_and(|record| boot_time.is_some_and(|boot| record.entered_at < boot))
+    {
+        format!("{clause}; host rebooted after the worker started")
+    } else {
+        clause
     };
     Some(match provenance {
         Some(mut record) => {

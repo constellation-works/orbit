@@ -59,6 +59,28 @@ pub(crate) mod worker_reap_hook {
     }
 }
 
+/// Inject cgroup readings into an isolated supervisor regression fixture.
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub mod worker_scope_hook {
+    use std::sync::{Mutex, PoisonError};
+
+    static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
+
+    type Hook = Box<dyn FnMut(&str) -> String + Send>;
+
+    /// Supply successive proc cgroup readings to the worker observer.
+    pub fn install_worker_scope_hook(hook: impl FnMut(&str) -> String + Send + 'static) {
+        *HOOK.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+    }
+
+    pub(super) fn read(run_id: &str) -> Option<String> {
+        HOOK.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            .map(|hook| hook(run_id))
+    }
+}
+
 use chrono::DateTime;
 use orbit_common::env_vars;
 use orbit_store::Store;
@@ -359,13 +381,14 @@ impl PipelineWorkerSupervisor {
         let workspace = self.workspace();
         let child_pid = child.id();
         let mut claimed = false;
+        let mut scope_recorded = false;
         let mut exit_status = None;
         // [ORB-12903] The worker's own scope, located while the child is
         // alive: once every process in it is gone the cgroup goes with it.
         let mut scope = None;
         loop {
             let run = self.read_run_while_reaping(run_id, &mut child, &mut exit_status, &mut scope);
-            if run.pid == Some(child_pid) && !claimed {
+            if run.pid == Some(child_pid) && (!claimed || (!scope_recorded && scope.is_some())) {
                 log_best_effort(
                     "audit worker claim",
                     run_id,
@@ -390,6 +413,7 @@ impl PipelineWorkerSupervisor {
                     ),
                 );
                 claimed = true;
+                scope_recorded = scope.is_some();
             }
 
             // A persisted owner or non-pending state settles the only startup
@@ -398,7 +422,9 @@ impl PipelineWorkerSupervisor {
             let status = if exit_status.is_some() {
                 exit_status
             } else {
-                let observation = if run.pid.is_some() || run.state != JobRunState::Pending {
+                let observation = if (run.pid.is_some() || run.state != JobRunState::Pending)
+                    && (scope.is_some() || run.pid != Some(child_pid))
+                {
                     child.wait().map(Some)
                 } else {
                     child.try_wait()
@@ -598,7 +624,7 @@ impl PipelineWorkerSupervisor {
                 return Ok(());
             }
 
-            thread::sleep(Duration::from_millis(25));
+            thread::sleep(Duration::from_millis(if claimed { 250 } else { 25 }));
         }
     }
 
@@ -630,7 +656,17 @@ impl PipelineWorkerSupervisor {
             // worker inside its scope. Capture before reaping, including on
             // read faults, so a reused PID cannot supply another worker's scope.
             if scope.is_none() && exit_status.is_none() {
-                *scope = WorkerScopeCgroup::of_process(child.id());
+                #[cfg(all(feature = "test-support", target_os = "linux"))]
+                let observed = match worker_scope_hook::read(run_id) {
+                    Some(content) => WorkerScopeCgroup::from_proc_cgroup(
+                        &content,
+                        std::path::Path::new("/sys/fs/cgroup"),
+                    ),
+                    None => WorkerScopeCgroup::of_process(child.id()),
+                };
+                #[cfg(not(all(feature = "test-support", target_os = "linux")))]
+                let observed = WorkerScopeCgroup::of_process(child.id());
+                *scope = observed.filter(|scope| scope.belongs_to_run(run_id));
             }
             let error = match result {
                 Ok(Some(run)) => return run,

@@ -267,7 +267,7 @@ The launching process had exited, so the init process or the user manager reaped
 - its systemd unit `state=…, result=…` and counters; or
 - `worker scope '<unit>' was already gone`, with the `journalctl --user -u <unit>` command that still has its end.
 
-A worker that ran in no scope (macOS, containment off, no user manager) reads `no worker scope evidence is available`. Nothing is inferred.
+A worker that ran in no scope (macOS, containment off, no user manager), or whose recorded scope belongs to another run, reads `no worker scope evidence is available`. When a validated worker log entry predates the current host boot, the clause also says the host rebooted after the worker started.
 
 ### When reconciliation won the race
 
