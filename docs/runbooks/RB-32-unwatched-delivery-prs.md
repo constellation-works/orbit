@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: []
-last_validated: 2026-12-13
+last_validated: 2026-12-14
 ---
 
 # Recover an unwatched, conflicting, or red delivery pull request
@@ -85,6 +85,8 @@ A leaf is adopted only when all of these hold:
 - every task it carries is still in `review`, checked again just before the resume is submitted;
 - the drain holds the `--complete` and `--auto-fix` grants the leaf was started with;
 - checkpoint resume accepts it.
+
+A leaf held on `base_chase_exhausted` is exempt from the worker-death and original-attempt conditions. Its worker is not dead, and it is adopted again even when it is itself a resume. A resumed attempt that dies again is still left to you.
 
 Adopted leaves take free drain slots. A stopped drain, or a pass held by host resource pressure, adopts nothing. Each adoption, and each final refusal, is decided once and recorded in the audit log as `pipeline.run.orphan_adoption`.
 
@@ -186,6 +188,7 @@ Then read `step_output.auto_fix.skipped`. Each entry names `task_id`, `pr_number
 | `refresh_conflicted`, `refresh_refused`, `refresh_failed` | The base refresh did not move the head. Only a newer base tip earns the same head another refresh. |
 | `held_successor` | The task's newest delivery held before it published, and the blocker is not a failure that a now-green base caused. |
 | `successor_bound` | The base is green, but the conflict needs a repair and the held newer delivery holds the task's claim. |
+| `base_chase_exhausted` | The held leaf's base advanced past its chase budget. The pass does not hand it back, even with an `auto_fix_stopped:` diagnostic. Orphan adoption or `orbit job resume <run_id>` continues it ([details](#hand-back-a-hold-that-a-fresh-read-clears)). |
 | `store_unreadable`, `forge_unreadable`, `resume_unplannable`, `resume_failed`, `task_moved` | A later pass tries again. |
 
 **`failure_handoff`:** When the published candidate is sound, requeue the task. The reason is recorded with the operator decision.
@@ -256,7 +259,12 @@ Completion reruns with a fresh budget, and it repairs only what its own watcher 
 
 A drain pass hands a held leaf back no earlier than 5 minutes after it held. That wait (the backoff) doubles for each earlier hand-back of that pull request for that code. A pull request gets at most 3 hand-backs for each head and code.
 
-Other holds keep their own next step, and the pass does not list them. Examples are `delivery_head_changed` or `delivery_repair_dispatched` without an `auto_fix_stopped:` or unrepaired `pr_auto_fix_check_repair:` diagnostic, `delivery_pr_draft`, `delivery_landing_repair_requeue` and `base_chase_exhausted`.
+Other holds keep their own next step, and the pass does not list them. Examples are `delivery_head_changed` or `delivery_repair_dispatched` without an `auto_fix_stopped:` or unrepaired `pr_auto_fix_check_repair:` diagnostic, `delivery_pr_draft` and `delivery_landing_repair_requeue`.
+
+`base_chase_exhausted` is the exception the pass does report. Its held leaf is skipped with reason `base_chase_exhausted`, even when its message carries an `auto_fix_stopped:` diagnostic, and the pass never hands it back to completion. The leaf continues in one of two ways, neither of them a hand-back:
+
+- orphan adoption: the drain's `adopt_orphans` step resumes it with a fresh chase budget, under the [adoption rules](#how-the-drain-adopts-a-leaf);
+- explicit resume: `orbit job resume <run_id>`, for a leaf that adoption has not taken, such as one that ended more than 24 hours ago.
 
 ### Hand back a leaf that succeeded without --complete
 
