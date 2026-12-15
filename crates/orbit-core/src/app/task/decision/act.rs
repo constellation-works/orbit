@@ -429,9 +429,7 @@ fn bind_free_form_act(
     let at_head = match proposed.at_head.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(head) => {
-            let full = matches!(head.len(), 40 | 64)
-                && head.chars().all(|digit| digit.is_ascii_hexdigit());
-            if !full {
+            if !orbit_types::plugin::is_full_commit_id(head) {
                 return Err(format!(
                     "`at_head` is '{head}'; it is a full commit id, as `git rev-parse HEAD` prints it"
                 ));
