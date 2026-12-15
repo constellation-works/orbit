@@ -33,9 +33,9 @@ The caller that matters is a sandboxed run on the same host.
 
 | Fact | Anchor |
 |---|---|
-| A Linux worker's sandbox shares the host's network, so it reaches the loopback port | `--share-net`, `base_namespace_args`, `crates/orbit-exec/src/linux_sandbox/argv.rs` |
+| A Linux worker's sandbox shares the host's network, so it reaches the loopback port | `--share-net` in `base_namespace_args`, `crates/orbit-exec/src/linux_sandbox/root.rs` |
 | A macOS worker's profile allows the network | `(allow network*)`, `crates/orbit-exec/tests/sandbox_profile_goldens/macos/leaf_worker.sbpl` |
-| A Linux worker can read the host's config, which names the trusted host and login to forge | `--ro-bind / /`, the same function |
+| A Linux worker can read the host's config, which names the trusted host and login to forge | Read-only host mounts in `append_host_entries`, `crates/orbit-exec/src/linux_sandbox/root.rs` |
 | On both platforms a worker may also write the task records, the host store and the provider homes | `crates/orbit-core/tests/sandbox_profile_goldens/linux/leaf_worker.txt`; the macOS golden above |
 
 Today such a run can answer triage and change settings as the operator. With `free_form` it

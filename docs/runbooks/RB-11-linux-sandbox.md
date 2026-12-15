@@ -280,7 +280,14 @@ cargo test -p orbit-exec --test sandbox linux_runtime_ipc:: -- --nocapture
 
 The `linux_sandbox::` module runs live children through `spawn_under_linux_bwrap`. It checks credential masking, worktree writes, protected `.env` paths, Orbit store exceptions, and Git metadata integrity.
 
-Tests that cannot create the namespace print `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` and return early. The ignored tests fail instead.
+Tests that cannot create the namespace print `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` and return early. The ignored tests fail instead. The Linux sandbox gate runs these tests with `--run-ignored only`. To check root ownership alone on a Linux host with Bubblewrap, run
+
+```sh
+cargo test -p orbit-cli -p orbit-exec --test sandbox \
+  linux_sandbox::bwrap_private_tmp_has_a_trusted_read_only_root -- --ignored --exact
+```
+
+The isolated child requires a working namespace. It verifies that the worker owns the read-only root and writable private `/tmp`, and that `/usr` stays read-only.
 
 The `linux_runtime_ipc::` fixture creates host Unix sockets and checks that the runtime mask hides them while a control socket stays reachable. It also checks inherited children, explicit bus-address queries, and refusal of grants or caller-mask aliases that would reopen the runtime.
 
