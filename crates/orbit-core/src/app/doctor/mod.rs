@@ -45,7 +45,6 @@
 
 mod activity_catalog;
 mod artifact;
-mod artifact_diagnostic;
 mod automation;
 mod browser_kit;
 mod command;

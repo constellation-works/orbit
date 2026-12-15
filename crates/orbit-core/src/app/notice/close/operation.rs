@@ -1,30 +1,10 @@
-//! Manual and automatic notice closure.
-
-mod resident;
-
-use chrono::{DateTime, Utc};
-use orbit_common::{NoticeRefusalCode, OrbitError};
-use orbit_store::Store;
-use orbit_store::contract::{NoticeEventRow, NoticeRow, NoticeScopeFilter};
-use orbit_types::record::{
-    AuthorClass, EffectiveStatus, Notice, NoticeAuthor, NoticeCloseCause, NoticeClosed,
-};
-
-#[cfg(feature = "test-support")]
-use super::test_support;
-use super::{
-    LinkedDone, NoticeAudit, NoticeCaller, NoticeCloseResult, NoticeSelector, notice_row,
-    parse_notice_row, refuse,
-};
-use crate::app::task::TaskNoticePort;
-use crate::runtime::Run;
-use crate::runtime::Stored;
+use super::*;
 
 /// The longest close reason.
 const MAX_CLOSE_REASON_CHARS: usize = 240;
 
 #[derive(Clone, Copy)]
-enum SystemNoticeCloseCause {
+pub(super) enum SystemNoticeCloseCause {
     LinkedTaskDone,
     ResidentMandateEnded,
     ResidentWarningResolved,
@@ -54,7 +34,7 @@ pub(crate) struct TaskPort<'a>(pub(crate) &'a Stored);
 impl TaskPort<'_> {
     /// Persist a system-authored closure, its event and success audit through
     /// the revision-checked transaction shared by all system close causes.
-    fn materialize_system_notice_close(
+    pub(super) fn materialize_system_notice_close(
         &self,
         store: &Store,
         row: &NoticeRow,
@@ -196,7 +176,7 @@ fn close_notice_unaudited(
     audit: &mut NoticeAudit,
 ) -> Result<NoticeCloseResult, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let poster = super::authority::resolve_notice_poster(rt, caller)?;
+    let poster = crate::app::notice::authority::resolve_notice_poster(rt, caller)?;
     audit.poster = Some(poster.class);
     let reason = reason.trim();
     if reason.is_empty()
@@ -218,7 +198,7 @@ fn close_notice_unaudited(
                 .read()?
                 .notice()
                 .list(NoticeScopeFilter::Workspace(&workspace_id))?;
-            let done = super::read::linked_done_tasks(rt.stored(), &rows);
+            let done = crate::app::notice::read::linked_done_tasks(rt.stored(), &rows);
             rows.into_iter()
                 .filter(|row| row.dedupe_key == *key)
                 .find(|row| {
@@ -238,7 +218,7 @@ fn close_notice_unaudited(
     })?;
     audit.target = Some(row.id.clone());
     let mut notice = parse_notice_row(&row)?;
-    let done = super::read::linked_done_tasks(rt.stored(), std::slice::from_ref(&row));
+    let done = crate::app::notice::read::linked_done_tasks(rt.stored(), std::slice::from_ref(&row));
     notice.resolve_effective_status(now, linked_done_at(&row, &done));
     if notice.status != EffectiveStatus::Open {
         return Ok(NoticeCloseResult {
@@ -324,7 +304,7 @@ pub fn run_notice_closure_tick(runtime: &Run) -> Result<usize, OrbitError> {
         .read()?
         .notice()
         .list(NoticeScopeFilter::Workspace(&workspace_id))?;
-    let done = super::read::linked_done_tasks(rt, &rows);
+    let done = crate::app::notice::read::linked_done_tasks(rt, &rows);
     for task_id in done.keys() {
         materialize_notice_closures(rt, task_id)?;
     }
@@ -453,7 +433,10 @@ fn requires_decision(row: &NoticeRow) -> bool {
 }
 
 /// When a row's linked task became done, for its effective state.
-pub(super) fn linked_done_at(row: &NoticeRow, done: &LinkedDone) -> Option<DateTime<Utc>> {
+pub(in crate::app::notice) fn linked_done_at(
+    row: &NoticeRow,
+    done: &LinkedDone,
+) -> Option<DateTime<Utc>> {
     row.linked_task_id
         .as_ref()
         .and_then(|task| done.get(task).copied())
