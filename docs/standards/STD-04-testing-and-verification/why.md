@@ -123,3 +123,5 @@ R1 already puts regression tests at the production entry point. R23 extends the 
 
 **R32.** Obsolete runs can occupy scarce native runners while current changes and releases wait. A skipped check supplies no evidence about a platform. Separate measures show whether to reduce execution cost or remove queue pressure (F2026-12-028).
 
+A documentation merge can repeat expensive work already covered on the branch. Checking the previous revision prevents a prose edit from hiding an untested push.
+

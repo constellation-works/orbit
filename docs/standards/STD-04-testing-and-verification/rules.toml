@@ -139,6 +139,7 @@ partial = true
 state = "live"
 cluster = "Gates and CI"
 added = { version = 5, date = "2026-12-14" }
+changed = { version = 6, date = "2026-12-15" }
 origin = "incident"
 refs = ["F2026-12-028"]
 check = "review"
