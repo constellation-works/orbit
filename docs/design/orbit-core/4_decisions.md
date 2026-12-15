@@ -2,7 +2,7 @@
 title: Orbit Core — Decisions
 owner: claude
 created_date: 2026-07-04
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 status: Accepted
 feature: orbit-core
 doc_role: decisions
@@ -12,7 +12,7 @@ tags: [orbit-core, orbit-cmd, architecture, north-star]
 paths: ["crates/orbit-core/**", "crates/orbit-cmd/**"]
 related_features: [orbit-core]
 related_artifacts: [ORB-10026, ORB-10545, ORB-12772, ORB-28457]
-last_validated: 2026-12-13
+last_validated: 2026-12-14
 ---
 
 # Orbit Core — Decisions
@@ -576,7 +576,7 @@ Each rule below remains in `canon.toml` because part or all of the original depa
   - *Rationale:* These modules compose host-local registry, filesystem and OS-installer operations that sit above a single opened workspace; relocating them is outside the completed restructure and remains incremental cleanup.
 - **`STD-02@5 §R6` and `STD-02@5 §R39` (machine-checked direction, acyclic in-crate order) — Restated (narrowed).**
   - *Resolved portion:* The `orbit-core` `application/` 11-module chain gap recorded in [ORB-27886] is resolved: `55c38a3525` ([ORB-28450]) deleted `application/`, `b6810f4ea6` ([ORB-31022]) declared one total order over every app, frame module, binder and unit in `docs/architecture/orbit-core.md#app-order`, `7aeb4a1c08` ([ORB-31738]) drove wrong-direction app/frame edges to zero, and `bad6e4e869` ([ORB-28456]) retired that ratchet to the hard `app_order.py check-order` / `check-names` gate in `scripts/architecture/check-dependency-direction.sh`. The same guard enforces `orbit-runtime`'s four-layer chain and no extra top-level modules (`3c2294edf1` [ORB-28388], `57be171f41` [ORB-28389], `bad6e4e869` [ORB-28456]), `orbit-store`'s internal unit order (`0680a16a00` [ORB-32784]), `orbit-core` surface crate edges (`9e01a28836` [ORB-28417]), and production `rusqlite` confinement (`92cb215fd3` [ORB-28386]); `clippy.toml` enforces `std::env` (`84d8b6d13f` [ORB-28371]) and `Store::open` (`46fafd45f3` [ORB-28383]); `check-architecture-ratchet.py` bans global environment accessors unconditionally (`e15de70a9d` [ORB-36432]).
-  - *Standing deviation:* (1) Under `STD-02@5 §R39` and `§R6`, there is still no general in-crate cycle check or declared total module order across the other workspace crates that have more than ten top-level modules (`orbit-config` 30, `orbit-web` 23, `orbit-tools` 21, `orbit-common` 17, `orbit-cmd` 15, `orbit-exec` 13, `orbit-types` 12, `orbit-clock` 11, `orbit-mcp` 11), beyond targeted rules for `orbit-web` and `orbit-engine`. (2) Under `STD-02@5 §R6`, one restructure gate follow-up remains open in backlog: closing visibility so `app/exec/` is the sole caller of authorization and audit functions ([ORB-36487]). The `.process_env()` count ([ORB-36485]) and `worker_or_owner_reads` ([ORB-36486]) retired at zero, and the ratchet baseline file was deleted.
+  - *Standing deviation:* (1) Under `STD-02@5 §R39` and `§R6`, there is still no general in-crate cycle check or declared total module order across the other workspace crates that have more than ten top-level modules (`orbit-config` 30, `orbit-web` 23, `orbit-tools` 21, `orbit-common` 17, `orbit-cmd` 15, `orbit-exec` 13, `orbit-types` 12, `orbit-clock` 11, `orbit-mcp` 11), beyond targeted rules for `orbit-web` and `orbit-engine`. (2) Under `STD-02@5 §R6`, the restructure gate follow-up that closes visibility so `app/exec/` is the sole caller of authorization and audit functions was open at this entry's date and is complete ([ORB-36487]; see [the boundary decision](../architecture-restructure/4_decisions.md#authorization-and-audit-stay-behind-the-execution-boundary)). The `.process_env()` count ([ORB-36485]) and `worker_or_owner_reads` ([ORB-36486]) retired at zero, and the ratchet baseline file was deleted.
 - **`STD-02@5 §R18` (size heuristic: >800 lines, spread `impl` blocks, ungrouped sibling modules) — Restated (narrowed).**
   - *Resolved portion:* The 324-file `impl OrbitRuntime` spread and the 44 ungrouped sibling modules of `application/mod.rs` are gone (`55c38a3525` [ORB-28450] deleted `application/`; `b8fa69bd54` [ORB-28455] deleted `OrbitRuntime` and `RuntimeKernel`).
   - *Standing deviation:* 126 production `*.rs` files under `crates/` (outside `*/tests/*` and `*tests.rs`) exceed 800 lines at `bad6e4e869` (63 in `orbit-core`, 13 in `orbit-engine`, 10 in `orbit-store`, 8 in `orbit-types`, 6 each in `orbit-common` and `orbit-runtime`, 5 in `orbit-cli`, 4 in `orbit-mcp`, 3 in `orbit-automation`, 2 each in `orbit-cmd`, `orbit-tools` and `orbit-web`, 1 each in `orbit-config` and `orbit-exec`; largest: `crates/orbit-core/src/app/task/mod.rs` at 1,648 lines). In addition, `crates/orbit-core/src/app/` (29 subject apps) and `crates/orbit-core/src/unit/` (18 subsystem units) stay flat directories by design so surface paths remain stable across tier changes ([ORB-31016]).
@@ -606,7 +606,7 @@ Retire the two resolved deviations (`STD-02@5 §R42` and `STD-02@10 §R51`) from
 
 - `canon.toml` matches the verified post-restructure codebase rather than pre-restructure deferrals.
 - Every remaining departure has current file paths, counts and an explicit boundary explaining why it was not closed by phases 0–7.
-- Cost: ten STD-02 deviations remain active in `canon.toml` and require review discipline (and follow-ups [ORB-36485], [ORB-36486], [ORB-36487] plus per-subject R41/R18/R43/R2 cleanups and the R40 claim-rule operator decision) to retire further.
+- Cost: ten STD-02 deviations remain active in `canon.toml` and require review discipline (and per-subject R41/R18/R43/R2 cleanups and the R40 claim-rule operator decision) to retire further.
 
 ## Task References
 
@@ -675,7 +675,7 @@ Retire the two resolved deviations (`STD-02@5 §R42` and `STD-02@10 §R51`) from
 - [ORB-36432] — passed entry `Env` through composition and banned static snapshot accessors.
 - [ORB-36485] — resolved in `afd8bb0972`: replaced the remaining `.process_env()` method calls with resolved values and retired their count at zero.
 - [ORB-36486] — follow-up: make worker invocation and coordination owner private to `orbit-runtime`.
-- [ORB-36487] — follow-up: make `app/exec/` the sole caller of authorization and audit functions.
+- [ORB-36487] — made `app/exec/` the sole caller of authorization and audit functions through Rust visibility.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
 
