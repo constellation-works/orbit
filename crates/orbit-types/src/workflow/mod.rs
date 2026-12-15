@@ -50,7 +50,7 @@ pub use activity_job::{
     V2_EVENT_TYPE_SCRIPT_EXECUTION, V2_EVENT_TYPE_STEP_DENIED, V2_EVENT_TYPE_TOOL_DENIED,
     V2_INTENTIONALLY_EMPTY_TOOL_WILDCARD_ROOTS, V2_TOOL_WILDCARD_ROOTS, V2AuditEnvelope,
     V2AuditEvent, V2AuditEventKind, activity_tool_policy_deprecation, check_retired_backend_value,
-    retired_provider_id, tool_allowed, tools_allowed_by_disallow_list,
+    narrow_tool_entries, retired_provider_id, tool_allowed, tools_allowed_by_disallow_list,
     validate_activity_tool_allowlist, validate_activity_tool_allowlist_against_registered_tools,
     validate_tool_allowlist, validate_tool_allowlist_against_registered_tools,
 };

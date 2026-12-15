@@ -31,7 +31,7 @@ mod managed_assets;
 mod pilot_approval;
 mod pilot_persist;
 mod plugin_build;
-mod plugin_conformance;
+pub(super) mod plugin_conformance;
 mod plugin_fixture;
 mod plugin_host;
 mod plugin_install;

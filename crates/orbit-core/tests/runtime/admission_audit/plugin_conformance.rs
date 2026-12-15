@@ -13,12 +13,20 @@ use super::plugin_fixture::PluginFixture;
 use crate::scenarios::Outcome;
 
 /// The libtest test these scenario rows run inside. A nested Seatbelt lane
-/// refuses the plugin backend's own sandbox, so both rows defer under this
+/// refuses the plugin backend's own sandbox, so all rows defer under this
 /// one name: it is the filter a host replay runs to execute the rows
 /// natively, and the test the reviewer's `host_sandbox_test` requirement
 /// names [ORB-19501].
-const SCENARIO_TABLE: &str =
+pub(crate) const SCENARIO_TABLE: &str =
     "a_config_templated_write_root_outside_scratch_needs_fs_consent_scenarios";
+
+/// Expected rows shared by the deferral and claimed-host replay checks.
+pub(crate) const SEATBELT_CONFORMANCE_ROWS: &[&str] = &[
+    "a_config_templated_write_root_outside_scratch_needs_fs_consent",
+    "goldens_supply_fixture_secrets_and_the_host_store_is_never_read",
+    "a_workspace_exact_file_grant_passes_conformance_on_a_created_file",
+    "overlapping_golden_patterns_keep_a_unique_case_selectable",
+];
 
 /// Skip a row the lane's Seatbelt sandbox cannot run, printing only the
 /// sanctioned deferral notice and recording no pass. Without this the row
@@ -387,17 +395,102 @@ fn a_golden_supplying_an_undeclared_secret_is_refused() {
     );
 }
 
+/// Overlapping `spec.tests` patterns name one golden twice: the suite loads
+/// it once, so its case stays selectable by `--case` rather than reading as
+/// declared in two files.
+#[cfg(unix)]
+fn overlapping_golden_patterns_keep_a_unique_case_selectable() -> Outcome {
+    if let Some(skipped) = nested_seatbelt_skip() {
+        return skipped;
+    }
+    if !super::plugin_fixture::enter_isolated_child(
+        module_path!(),
+        "overlapping_golden_patterns_keep_a_unique_case_selectable",
+    ) {
+        return Outcome::Passed;
+    }
+    let fixture = PluginFixture::new();
+    let root = write_tested_plugin(&fixture, "overlapping", "world");
+    std::fs::write(
+        root.join("tests/conformance/another.yaml"),
+        "schemaVersion: 1\nkind: PluginTest\ntests:\n  - name: another_case\n    tool: \
+         greet\n    input: {}\n    expect:\n      output:\n        subject: world\n",
+    )
+    .expect("write second golden");
+    let manifest = root.join("plugin.yaml");
+    let text = std::fs::read_to_string(&manifest).expect("read manifest");
+    let patched = text.replace(
+        "tests: [tests/conformance/*.yaml]",
+        "tests: [tests/conformance/greet.yaml, tests/conformance/*.yaml]",
+    );
+    assert_ne!(patched, text, "the fixture manifest shape changed");
+    std::fs::write(&manifest, patched).expect("write manifest");
+
+    let report = run_with(
+        &fixture.runtime,
+        &root,
+        PluginTestOptions {
+            case: Some("greet_answers".to_string()),
+            ..PluginTestOptions::default()
+        },
+    )
+    .expect("a case unique on disk is selectable");
+    assert_eq!(report.results.len(), 1, "{:?}", report.results);
+    assert!(report.passed(), "{:?}", report.results);
+    Outcome::Passed
+}
+
+/// The same case name in two different golden files is still ambiguous for
+/// `--case`; refused before any backend runs.
+#[test]
+fn a_case_name_in_two_golden_files_is_refused_for_selection() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "a_case_name_in_two_golden_files_is_refused_for_selection",
+    ) {
+        return;
+    }
+    if !super::plugin_fixture::enter_isolated_child(
+        module_path!(),
+        "a_case_name_in_two_golden_files_is_refused_for_selection",
+    ) {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let root = write_tested_plugin(&fixture, "duplicatecase", "world");
+    std::fs::copy(
+        root.join("tests/conformance/greet.yaml"),
+        root.join("tests/conformance/greet-again.yaml"),
+    )
+    .expect("copy golden");
+
+    let error = run_with(
+        &fixture.runtime,
+        &root,
+        PluginTestOptions {
+            case: Some("greet_answers".to_string()),
+            ..PluginTestOptions::default()
+        },
+    )
+    .expect_err("one name in two files is ambiguous");
+    assert!(
+        error.to_string().contains("in more than one file"),
+        "{error}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 #[cfg(unix)]
 crate::scenario_table!(
     a_config_templated_write_root_outside_scratch_needs_fs_consent_scenarios,
     a_config_templated_write_root_outside_scratch_needs_fs_consent,
     goldens_supply_fixture_secrets_and_the_host_store_is_never_read,
-    a_workspace_exact_file_grant_passes_conformance_on_a_created_file
+    a_workspace_exact_file_grant_passes_conformance_on_a_created_file,
+    overlapping_golden_patterns_keep_a_unique_case_selectable
 );
 
 /// A nested-Seatbelt lane [ORB-19501]: with the Seatbelt apply refused, the
-/// table passes while both rows defer under the table's own name and take no
+/// table passes while all rows defer under the table's own name and take no
 /// pass credit. The sanctioned notice is what the required-validation parser
 /// and the reviewer key a `host_sandbox_test` requirement on, so the claimed
 /// leaf's host replays the table outside the sandbox instead of escalating.
@@ -434,11 +527,7 @@ fn nested_seatbelt_defers_conformance_rows_without_pass_credit() {
         .chain(stderr.lines())
         .map(str::trim_start)
         .collect();
-    for row in [
-        "a_config_templated_write_root_outside_scratch_needs_fs_consent",
-        "goldens_supply_fixture_secrets_and_the_host_store_is_never_read",
-        "a_workspace_exact_file_grant_passes_conformance_on_a_created_file",
-    ] {
+    for row in SEATBELT_CONFORMANCE_ROWS {
         let unavailable = format!("SKIP: {row}: ");
         assert!(
             notices.iter().any(|line| line.starts_with(&unavailable)),

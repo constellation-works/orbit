@@ -44,6 +44,10 @@ use crate::ToolContext;
 /// must accept.
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
+/// Most `tools/list` pages startup follows. A plugin's tools are its
+/// manifest's, so a legitimate list ends long before this.
+const MAX_TOOLS_LIST_PAGES: usize = 64;
+
 pub struct McpBackend {
     spec: Arc<PluginBackendSpec>,
     expected: Vec<McpExpectedTool>,
@@ -114,6 +118,21 @@ impl McpBackend {
         }
     }
 
+    /// How many live sessions and startup entries this backend holds, for a
+    /// supervisor or a test checking that one-shot children were released.
+    pub fn retained_entries(&self) -> (usize, usize) {
+        let sessions = match &*self.state.lock().unwrap_or_else(PoisonError::into_inner) {
+            McpState::Ready { sessions } => sessions.len(),
+            McpState::Refused(_) => 0,
+        };
+        let startups = self
+            .startups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len();
+        (sessions, startups)
+    }
+
     /// The server disagreed with the manifest: nothing restarts it, and the
     /// sessions are dropped. A session another caller is mid-call on ends
     /// when that call releases its last reference, rather than having its
@@ -127,11 +146,12 @@ impl McpBackend {
         let mut allowed_tools = self.spec.allowed_tools(ctx);
         allowed_tools.sort();
         allowed_tools.dedup();
-        let requested_by = allowed_tools
-            .iter()
-            .any(|tool| tool == orbit_common::governance::decision::PLUGIN_RAISE_TOOL)
-            .then(|| PluginCallbackSession::spawning_writer(ctx))
-            .flatten();
+        let requested_by = orbit_types::workflow::tool_allowed(
+            orbit_common::governance::decision::PLUGIN_RAISE_TOOL,
+            &allowed_tools,
+        )
+        .then(|| PluginCallbackSession::spawning_writer(ctx))
+        .flatten();
         Ok(SessionKey {
             requested_by,
             decision: ctx.decision_apply.as_ref().map(|decision| {
@@ -189,12 +209,43 @@ impl McpBackend {
         // for this call: a value set since the child started reaches it
         // without a respawn, and none is ever in its environment.
         let params = tools_call_params(&self.spec, ctx, tool_name, verb, input, secrets);
+        let call = McpCall {
+            key: &key,
+            params: &params,
+            deadline,
+            spec: &prepared,
+        };
+        let result = self.call_in_session(&call, ctx, tool_name, secrets);
+        if key.decision.is_some() {
+            // A decision apply runs once, under a request id no later call
+            // shares: nothing could reuse or retire this child afterwards, so
+            // it is released as soon as the apply settles, either way.
+            self.release(&key);
+        }
+        result
+    }
+
+    /// Run one `tools/call` on the session for `key`, spawning it first when
+    /// there is none.
+    fn call_in_session(
+        &self,
+        call: &McpCall<'_>,
+        ctx: &ToolContext,
+        tool_name: &str,
+        secrets: &CallSecrets,
+    ) -> Result<Value, OrbitError> {
+        let McpCall {
+            key,
+            params,
+            deadline,
+            spec: prepared,
+        } = *call;
         // At most one retry: the session this call found may have been ended
         // by another caller's failure between the lookup and the lock, and
         // that caller's broken wire is not this one's error.
         let mut retried = false;
         loop {
-            let handle = self.ensure_running(&key, ctx, tool_name, deadline, &prepared)?;
+            let handle = self.ensure_running(key, ctx, tool_name, deadline, prepared)?;
             let outcome = {
                 let mut session = lock_for_call(&handle.session, ctx, deadline)?;
                 session.cancelled = ctx
@@ -204,7 +255,7 @@ impl McpBackend {
                 if !session.is_live() && !retried {
                     retried = true;
                     drop(session);
-                    self.retire(&key, &handle);
+                    self.retire(key, &handle);
                     continue;
                 }
                 secrets.record_delivery();
@@ -231,7 +282,7 @@ impl McpBackend {
                     // state: an unanswered request would otherwise be matched
                     // by a later call's id. Kill this context's child and let
                     // the next matching call respawn it.
-                    self.retire(&key, &handle);
+                    self.retire(key, &handle);
                     let message = format!(
                         "plugin tool '{tool_name}': the plugin's mcp server {error}; it will be \
                          restarted on the next call"
@@ -340,6 +391,32 @@ impl McpBackend {
         }
     }
 
+    /// End the session published for `key`, if any, and drop its startup
+    /// entry: for a one-shot key whose child no later call can reach. Ending
+    /// the session kills the child, which ends its reader threads, and drops
+    /// its callback record.
+    fn release(&self, key: &SessionKey) {
+        let handle = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            match &mut *state {
+                McpState::Ready { sessions } => sessions.remove(key),
+                McpState::Refused(_) => None,
+            }
+        };
+        // The map lock is released before the session lock, as in `retire`.
+        if let Some(handle) = handle {
+            handle
+                .session
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .end();
+        }
+        self.startups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key);
+    }
+
     /// End one session and unpublish it, so the next call with this key
     /// spawns a fresh child. The entry is removed only while it is still
     /// *this* session: another caller may already have published a
@@ -364,6 +441,16 @@ impl McpBackend {
             sessions.remove(key);
         }
     }
+}
+
+/// What one proxied call has settled before it reaches a session.
+#[derive(Clone, Copy)]
+struct McpCall<'a> {
+    key: &'a SessionKey,
+    params: &'a Value,
+    deadline: Instant,
+    /// The spec with this call's program grants applied.
+    spec: &'a PluginBackendSpec,
 }
 
 enum McpState {
@@ -515,8 +602,24 @@ impl McpSession {
             }),
             deadline,
         )?;
-        if response["result"].get("protocolVersion").is_none() {
-            return Err("answered initialize without a protocolVersion".to_string());
+        // The server's choice is binding: a revision this host does not
+        // speak ends the handshake before `initialized`, as the lifecycle
+        // requires of a client that cannot follow it.
+        match response["result"].get("protocolVersion") {
+            None => return Err("answered initialize without a protocolVersion".to_string()),
+            Some(Value::String(version)) if version == PROTOCOL_VERSION => {}
+            Some(Value::String(version)) => {
+                return Err(format!(
+                    "selected MCP protocol revision '{version}', which this host does not \
+                     support; it supports only '{PROTOCOL_VERSION}'"
+                ));
+            }
+            Some(other) => {
+                return Err(format!(
+                    "answered initialize with a protocolVersion that is not a revision string: \
+                     {other}"
+                ));
+            }
         }
         self.send(
             &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
@@ -524,12 +627,44 @@ impl McpSession {
         )
     }
 
+    /// Every tool the server advertises, following `nextCursor` across
+    /// pages: the manifest check needs the whole list, not its first page.
+    /// Traversal stops at [`MAX_TOOLS_LIST_PAGES`] or on a cursor the server
+    /// already returned, so a server cannot keep the startup paging forever.
     fn list_tools(&mut self, deadline: Instant) -> Result<Vec<Value>, String> {
-        let response = self.request("tools/list", json!({}), deadline)?;
-        response["result"]["tools"]
-            .as_array()
-            .cloned()
-            .ok_or_else(|| "answered tools/list without a tools array".to_string())
+        let mut tools = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_TOOLS_LIST_PAGES {
+            let params = match &cursor {
+                Some(cursor) => json!({ "cursor": cursor }),
+                None => json!({}),
+            };
+            let response = self.request("tools/list", params, deadline)?;
+            let page = response["result"]["tools"]
+                .as_array()
+                .ok_or_else(|| "answered tools/list without a tools array".to_string())?;
+            tools.extend(page.iter().cloned());
+            match response["result"].get("nextCursor") {
+                None | Some(Value::Null) => return Ok(tools),
+                Some(Value::String(next)) => {
+                    if !seen.insert(next.clone()) {
+                        return Err(format!(
+                            "repeated the tools/list cursor '{next}' instead of finishing the list"
+                        ));
+                    }
+                    cursor = Some(next.clone());
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "answered tools/list with a nextCursor that is not a string: {other}"
+                    ));
+                }
+            }
+        }
+        Err(format!(
+            "did not finish tools/list within {MAX_TOOLS_LIST_PAGES} pages"
+        ))
     }
 
     fn request(&mut self, method: &str, params: Value, deadline: Instant) -> Result<Value, String> {

@@ -16,9 +16,10 @@ pub struct McpExpectedTool {
     pub input_schema: Option<Value>,
 }
 
-/// The first disagreement between the manifest and the server, naming the
-/// tool: a manifest tool the server lacks, a server tool the manifest never
-/// declared, or an input schema that differs.
+/// The first disagreement between the manifest and the server's complete
+/// (every page) `tools/list`, naming the tool: a manifest tool the server
+/// lacks, a server tool the manifest never declared or served twice, or an
+/// input schema that differs.
 pub(super) fn manifest_mismatch(
     expected: &[McpExpectedTool],
     advertised: &[Value],
@@ -42,8 +43,14 @@ pub(super) fn manifest_mismatch(
             ));
         }
     }
+    let mut names = std::collections::BTreeSet::new();
     for served in advertised {
         let name = served["name"].as_str().unwrap_or("<unnamed>");
+        // Pages are concatenated, so a repeat on a later page would let one
+        // schema be checked and another served.
+        if !names.insert(name) {
+            return Some(format!("the server serves tool '{name}' more than once"));
+        }
         if !expected.iter().any(|tool| tool.verb == name) {
             return Some(format!(
                 "the server serves tool '{name}' which the manifest does not declare"

@@ -336,6 +336,25 @@ fn entry_matches(entry: &str, tool_name: &str) -> bool {
     }
 }
 
+/// Narrow a list of tool entries to what `admits` allows, one action at a
+/// time: a family whose every action is admitted stays whole, a family
+/// admitted only partly contributes its admitted `family:action` names, and
+/// any other entry stays when it is admitted. Order follows `entries`, with
+/// duplicates dropped.
+///
+/// Filtering whole entries instead would drop `orbit.run` against a caller
+/// allowing only `orbit.run:show`, and keep it against a disallow list
+/// covering only some of its actions.
+pub fn narrow_tool_entries(entries: &[String], admits: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    entries
+        .iter()
+        .flat_map(|entry| callable_names(entry, &admits))
+        .map(Cow::into_owned)
+        .filter(|name| seen.insert(name.clone()))
+        .collect()
+}
+
 /// The policy names a registered tool contributes to an exact callable set:
 /// itself, or for a family whose actions `included` admits only partly,
 /// one `family:action` name per included action.

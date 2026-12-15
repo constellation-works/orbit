@@ -287,11 +287,10 @@ fn refuse_unless_recorded(
         Some(installed) => recorded_orbit_tools(global_root, installed)?,
         None => Vec::new(),
     };
-    let allowed: Vec<String> = recorded
-        .iter()
-        .filter(|tool| identity.ceiling_admits(tool))
-        .cloned()
-        .collect();
+    // Narrowed per action, the same way the ceiling was minted: a recorded
+    // family the session admits only partly keeps just those actions.
+    let allowed =
+        orbit_types::workflow::narrow_tool_entries(&recorded, |tool| identity.ceiling_admits(tool));
     // An entry is a tool, a whole family or one `family:action`; `name` is
     // the tool or the operation serving a family action.
     if orbit_types::workflow::tool_allowed(name, &allowed) {

@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use super::env::{PluginBuildHostEnv, Toolchain, invoked_path, toolchain_for};
-use crate::plugin::backend::resolve_declared_program;
+use super::env::{PluginBuildHostEnv, Toolchain, toolchain_for};
+use crate::plugin::backend::{ResolvedProgramEntry, resolve_program_entry};
 use crate::plugin::source::{MAX_UNPACKED_BYTES, ResolvedCommit};
 
 /// One `spec.build.programs` entry as resolved at consent.
@@ -123,12 +123,17 @@ pub fn plan_plugin_build(
     let mut path_dirs: Vec<PathBuf> = Vec::new();
     let mut rustup_home: Option<PathBuf> = None;
     for name in &spec.programs {
-        let canonical = resolve_declared_program(name, env.path.as_deref()).map_err(|reason| {
+        // One lookup supplies both the spelling the build runs and the
+        // canonical target it consents to, so they always name one entry.
+        let ResolvedProgramEntry {
+            invoked,
+            target: canonical,
+            ..
+        } = resolve_program_entry(name, env.path.as_deref()).map_err(|reason| {
             OrbitError::InvalidInput(format!(
                 "spec.build.programs: `{name}` did not resolve: {reason}; nothing was built"
             ))
         })?;
-        let invoked = invoked_path(name, env.path.as_deref()).unwrap_or_else(|| canonical.clone());
         if let Some(dir) = invoked.parent()
             && !path_dirs.iter().any(|known| known == dir)
         {
