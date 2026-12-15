@@ -268,6 +268,55 @@ The `agent-main` ruleset requires all four checks before merge:
 merge the PR using squash or rebase. The ruleset blocks merge commits. Do not
 tag the release until the preparation PR has merged and all four required checks have passed again on the exact merged commit on `agent-main`.
 
+### 9a. Verify the deployed candidate
+
+Before creating a tag, the release operator records a **pass** or **hold** on
+the release task. Use the merged release commit from step 9, or the merged
+`main` commit for a hotfix. Repeat this step if the target commit changes.
+Keep private evidence in the restricted release record.
+
+1. **Prepare a controlled rollout.** Record the full candidate SHA, required
+   CI results, previous binary digests, active worker hosts and drain settings.
+   Choose a disposable workspace with a Linux owner and a macOS pull follower.
+   Use dedicated test data and credentials with no publication rights.
+   Stop admissions and let active work settle before replacing any binary.
+   Check migration compatibility and prepare a recoverable state snapshot.
+2. **Deploy the candidate.** Build each platform from that SHA and install
+   through the guarded update path. Verify each installed digest against its
+   own build manifest. Check `orbit --version` and verify that the running
+   service and new workers use the installed build. Keep older workers out
+   of the pool. A version number alone cannot identify a build.
+3. **Run two jobs, one at a time.** Use the normal worker configuration.
+   On the owner, run a small task that writes a disposable fixture, runs a
+   focused test and records the result. On the follower, pull a second task,
+   run its validation and confirm that the owner receives and settles the
+   result exactly once. Disable automatic approval and landing for these
+   jobs. Verify the intended host, build, successful leaf and parent results,
+   expected output and audit record for each job. Confirm that claims and
+   locks clear. An empty drain or a skipped validation does not count.
+4. **Replay the highest-risk change** through the installed path. For a
+   sandbox change, run a previously failing fixture and verify that a
+   forbidden operation still fails. For a migration, open a disposable copy
+   of the previous release's state and verify a read and write after upgrade.
+   Exercise each additional affected platform before clearing it.
+5. **Decide before tagging.** Hold on missing evidence, a failed check,
+   unexpected retries, stale workers or incomplete settlement. Stop new
+   admissions, preserve logs and investigate. Roll back only when the
+   previous build can read the resulting state. Otherwise isolate the
+   candidate and recover from the snapshot or ship a corrected candidate
+   through this same procedure. Recheck the tag target against the tested SHA.
+
+Record the following on the release task before proceeding to step 10.
+
+| Evidence | Record |
+|---|---|
+| Candidate | Full SHA, CI links, host and installed digest for each build |
+| Owner and pull jobs | Run and leaf IDs, execution hosts, outputs, settlement and cleanup |
+| Risk replay | Fixture, expected and observed outcomes, evidence links |
+| Decision | Pass or hold, operator, UTC time, outstanding issues and recovery state |
+
+Passing this check does not authorize publication.
+
 ### 10. Tag and publish
 
 After the PR merges, tag its merge commit on `agent-main`. This keeps the tag
@@ -523,7 +572,7 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
    gh pr create --base main --head "$release_branch"
    ```
 
-   Wait for the required checks and have a release operator merge the PR with **Create a merge commit**. After it merges, tag its merged SHA, checking that it is on the fetched `main` before creating the tag:
+   Wait for the required checks and have a release operator merge the PR with **Create a merge commit**. Run [step 9a](#9a-verify-the-deployed-candidate) on the merged SHA. Only after it passes, check that the tested commit is on the fetched `main` and tag it:
 
    ```sh
    release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
