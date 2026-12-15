@@ -170,30 +170,31 @@ impl ResidentSeats<'_> {
         #[cfg(feature = "test-support")]
         self.run_seat_control_gap_hook();
         let mut doc = self.load_state_doc()?;
-        let record = doc.seats.entry(decision.seat.clone()).or_default();
+        let seat_entry = doc.seats.entry(decision.seat.clone()).or_default();
         // A newer direct pause or resume decides the seat's flag; the older
         // decision only settles. The seat then agrees with the mandate and a
         // cycle is blocked exactly while the newer control pauses it.
         if let Some(state @ (ResidentControlState::Active | ResidentControlState::Paused)) =
             overtaken
         {
-            record.paused = state == ResidentControlState::Paused;
+            seat_entry.paused = state == ResidentControlState::Paused;
         } else {
             match decision.action {
                 ResidentControlAction::Pause => {
-                    record.paused = true;
-                    record.paused_at = Some(decision.at);
-                    record.paused_by = Some(decision.by.clone());
-                    record.paused_by_session = decision.by_session.clone();
-                    record.paused_reason = Some(decision.reason.clone());
-                    record.last_fill_error = None;
+                    seat_entry.apply_pause(
+                        decision.at,
+                        &decision.by,
+                        decision.by_session.as_deref(),
+                        &decision.reason,
+                    );
                 }
                 ResidentControlAction::Resume => {
-                    record.paused = false;
-                    record.resumed_at = Some(decision.at);
-                    record.resumed_by = Some(decision.by.clone());
-                    record.resumed_by_session = decision.by_session.clone();
-                    record.resumed_reason = Some(decision.reason.clone());
+                    seat_entry.apply_resume(
+                        decision.at,
+                        &decision.by,
+                        decision.by_session.as_deref(),
+                        &decision.reason,
+                    );
                 }
                 other => {
                     return Err(OrbitError::Execution(format!(
@@ -204,7 +205,7 @@ impl ResidentSeats<'_> {
                 }
             }
         }
-        record.control_decision_id = Some(decision.id.clone());
+        seat_entry.control_decision_id = Some(decision.id.clone());
         self.save_state_doc(&doc)?;
         self.remove_decision()?;
         Ok(())

@@ -12,7 +12,7 @@ use super::decision::{self, SeatControlWriter};
 use super::model::{ConfiguredSeat, ResidentSeats};
 use super::status::active_human_stop;
 #[cfg(feature = "test-support")]
-use super::test_hook::{notify_admission_arrival, take_injected_mandate_control_failure};
+use super::test_hook::take_injected_mandate_control_failure;
 use crate::app::resident::control::{ResidentChannelCaller, ResidentControlAction};
 use crate::app::resident::mandate::ResidentMandateState;
 
@@ -39,11 +39,7 @@ impl ResidentSeats<'_> {
         // record. A live mandate moves only from a decision committed before
         // either effect; a failed seat publication leaves that decision for
         // the next read or the same pause to finish once.
-        #[cfg(feature = "test-support")]
-        if !self.admission_held() {
-            notify_admission_arrival(&self.state_path());
-        }
-        self.lock_seat_state(|| {
+        self.hold_seat_admission(|| {
             // A newer direct control can overtake the recovered decision.
             // Only reuse its response if recovery left the requested state;
             // otherwise admit this request as a fresh control below.
@@ -81,13 +77,10 @@ impl ResidentSeats<'_> {
                     now,
                 );
             }
-            let record = doc.seats.entry(seat.seat.clone()).or_default();
-            record.paused = true;
-            record.paused_at = Some(now);
-            record.paused_by = Some(writer.clone());
-            record.paused_by_session = by_session.map(str::to_string);
-            record.paused_reason = Some(reason.to_string());
-            record.last_fill_error = None;
+            doc.seats
+                .entry(seat.seat.clone())
+                .or_default()
+                .apply_pause(now, &writer, by_session, reason);
             self.save_state_doc(&doc)?;
             Ok(json!({
                 "seat": seat.seat,
@@ -119,11 +112,7 @@ impl ResidentSeats<'_> {
         let now = Utc::now();
         // Same decision as `pause_seat` when a paused live mandate moves.
         // Resuming a stopped seat with no live mandate is one seat-record write.
-        #[cfg(feature = "test-support")]
-        if !self.admission_held() {
-            notify_admission_arrival(&self.state_path());
-        }
-        self.lock_seat_state(|| {
+        self.hold_seat_admission(|| {
             // As with pause, an overtaken decision is not a successful retry
             // unless the recovered seat actually has the requested state.
             if let Some(done) = self.finish_pending_while_locked()?
@@ -160,11 +149,7 @@ impl ResidentSeats<'_> {
                 );
             }
             let record = doc.seats.entry(seat.seat.clone()).or_default();
-            record.paused = false;
-            record.resumed_at = Some(now);
-            record.resumed_by = Some(writer.clone());
-            record.resumed_by_session = by_session.map(str::to_string);
-            record.resumed_reason = Some(reason.to_string());
+            record.apply_resume(now, &writer, by_session, reason);
             if let Some(mandate_id) = stopped_mandate {
                 record.resumed_after_mandate_id = Some(mandate_id);
             }
@@ -235,11 +220,11 @@ impl ResidentSeats<'_> {
         }
     }
 
-    pub(super) fn matches_current_workspace(&self, seat: &str) -> Result<bool, OrbitError> {
-        Ok(self.current_workspace_aliases()?.contains(seat))
+    pub(super) fn matches_current_workspace(&self, seat: &str) -> bool {
+        self.current_workspace_aliases().contains(seat)
     }
 
-    pub(super) fn current_workspace_aliases(&self) -> Result<BTreeSet<String>, OrbitError> {
+    pub(super) fn current_workspace_aliases(&self) -> BTreeSet<String> {
         let mut aliases = BTreeSet::new();
         let label = self.0.base().workspace_label();
         if !label.is_empty() {
@@ -255,6 +240,6 @@ impl ResidentSeats<'_> {
                 aliases.insert(workspace.name.clone());
             }
         }
-        Ok(aliases)
+        aliases
     }
 }
