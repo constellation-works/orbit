@@ -54,7 +54,7 @@ fn follower_claim_holds_admission_and_readiness_until_released() {
     ) {
         return;
     }
-    assert_follower_claim_holds_admission_until_released(&[]);
+    assert_follower_claim_holds_admission_until_released();
 }
 
 #[test]
@@ -86,6 +86,24 @@ fn explicit_no_diff_task_overlaps_follower_claim() {
         readiness_task(&default_readiness(&runtime), &queued.id)["reason"],
         "ready"
     );
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+    let wave = classify(&runtime, &drain);
+    assert!(
+        wave["loose_task_ids"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(queued.id)),
+        "{wave:#}"
+    );
+    let connection =
+        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
+    let payload: String = connection.query_row(
+        "SELECT payload_json FROM task_coordination_rows WHERE workspace_id=?1 AND kind='owner-wave-admission-v1' AND row_id=?2",
+        rusqlite::params![runtime.base().workspace_id().unwrap(), queued.id],
+        |row| row.get(0),
+    ).unwrap();
+    let reservation: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(reservation["footprint"], json!([]));
     assert!(
         RunLifecycle::admit_task_for_workflow(
             &orbit_core::test_support::EngineHost::new(&runtime),
@@ -97,7 +115,7 @@ fn explicit_no_diff_task_overlaps_follower_claim() {
     assert_no_diff_follower_claim_allows_admission(&["no-diff-expected"]);
 }
 
-fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
+fn assert_follower_claim_holds_admission_until_released() {
     let (_root, runtime, repo) = runtime();
     write_files(&repo, &["shared.rs", "other.rs"]);
     // The frozen claim is authoritative even when its owner's task envelope
@@ -106,12 +124,7 @@ fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
         &runtime,
         Seed::named("follower holder").files(&["other.rs"]),
     );
-    let queued = seed(
-        &runtime,
-        Seed::named("queued")
-            .tags(queued_tags)
-            .files(&["shared.rs"]),
-    );
+    let queued = seed(&runtime, Seed::named("queued").files(&["shared.rs"]));
     let mut claim = seed_follower_claim(&runtime, &holder.id);
     let workspace_id = runtime.base().workspace_id().unwrap();
     let connection =
@@ -181,22 +194,6 @@ fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
         )),
         vec![queued.id.clone()]
     );
-    if queued_tags.contains(&"no-diff-expected") {
-        let payload: String = connection
-            .query_row(
-                "SELECT payload_json FROM task_coordination_rows
-                 WHERE workspace_id=?1 AND kind='owner-wave-admission-v1' AND row_id=?2",
-                rusqlite::params![workspace_id, queued.id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let wave: Value = serde_json::from_str(&payload).unwrap();
-        assert_eq!(
-            wave["footprint"],
-            json!([]),
-            "admitting no-diff work must not reserve its declared surface"
-        );
-    }
     assert!(admitted(&list_backlog_tasks(&runtime, json!({}))).contains(&queued.id));
     let wave = classify(&runtime, &drain);
     assert!(

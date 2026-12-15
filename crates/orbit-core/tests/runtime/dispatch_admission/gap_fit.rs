@@ -465,8 +465,8 @@ fn candidates_admitted_in_one_pass_count_each_other() {
 
 /// A candidate gap fit admits and the owner-wave section then refuses, for a
 /// live claim on its file, starts no run: the pass leaves no reservation for
-/// it, however many passes repeat, so its profile never stacks onto the
-/// forecast. A candidate the section admits keeps its one reservation.
+/// it, while a candidate the section admits keeps its reservation. A later
+/// pass sees the claim in its initial snapshot.
 fn a_candidate_the_section_refuses_leaves_no_reservation() {
     let fixture = Fixture::new("enforce", None);
     fixture.finished_delivery("low", &[1.0, 1.0]);
@@ -490,45 +490,49 @@ fn a_candidate_the_section_refuses_leaves_no_reservation() {
         phase: ExecutionClaimPhase::Running,
         repair: None,
     };
-    rusqlite::Connection::open(fixture.global.join("orbit.db"))
-        .unwrap()
-        .execute(
-            "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
-             VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
-            rusqlite::params![
-                fixture.workspace_id(),
-                claim.claim_id,
-                serde_json::to_string(&claim).unwrap(),
-                Utc::now().to_rfc3339()
-            ],
-        )
-        .unwrap();
-    let drain = fixture.drain();
-
-    for pass in 1..=3 {
-        let output = classify(&fixture.runtime, &drain, 5);
-        assert!(
-            admitted(&output).is_empty(),
-            "pass {pass}: the section refuses the claimed file: {output:#}"
-        );
-        assert_eq!(
-            fixture.reserved(&fixture.runtime),
-            Vec::<String>::new(),
-            "pass {pass}: no reservation for the refused {refused}"
-        );
-    }
-
-    // The same pass reserves a candidate the section admits, once.
     let admitted_task = fixture.task("admitted", TaskPriority::Medium, TaskComplexity::Low);
-    for pass in 1..=2 {
-        let output = classify(&fixture.runtime, &drain, 5);
-        assert_eq!(admitted(&output), vec![admitted_task.clone()], "{output:#}");
-        assert_eq!(
-            fixture.reserved(&fixture.runtime),
-            vec![admitted_task.clone()],
-            "pass {pass}: the admitted task holds one reservation"
-        );
-    }
+    let drain = fixture.drain();
+    let db = fixture.global.join("orbit.db");
+    let workspace = fixture.workspace_id();
+    let expected_refused = refused.clone();
+    let expected_admitted = admitted_task.clone();
+    let output = orbit_core::test_support::with_post_forecast_checkpoint(
+        move |reserved| {
+            assert!(reserved.iter().any(|(_, task)| task == &expected_refused));
+            assert!(reserved.iter().any(|(_, task)| task == &expected_admitted));
+            rusqlite::Connection::open(db)
+                .unwrap()
+                .execute(
+                    "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
+                     VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
+                    rusqlite::params![
+                        workspace,
+                        claim.claim_id,
+                        serde_json::to_string(&claim).unwrap(),
+                        Utc::now().to_rfc3339()
+                    ],
+                )
+                .unwrap();
+        },
+        || classify(&fixture.runtime, &drain, 5),
+    );
+    assert_eq!(admitted(&output), vec![admitted_task.clone()], "{output:#}");
+    let deferred = output["deferred_conflicts"].as_array().unwrap();
+    let refusal = deferred
+        .iter()
+        .find(|entry| entry["task_id"] == refused)
+        .unwrap();
+    assert_eq!(refusal["blocking_task_ids"], json!(["ORB-claim-holder"]));
+    assert_eq!(
+        fixture.reserved(&fixture.runtime),
+        vec![admitted_task.clone()]
+    );
+
+    // On the next pass the snapshot sees the claim and filters the refused
+    // candidate before forecast selection, while the survivor stays reserved.
+    let output = classify(&fixture.runtime, &drain, 5);
+    assert_eq!(admitted(&output), vec![admitted_task.clone()], "{output:#}");
+    assert_eq!(fixture.reserved(&fixture.runtime), vec![admitted_task]);
 }
 
 /// Memory fits by a high quantile of the deliveries' summed memory, not the

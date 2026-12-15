@@ -362,6 +362,8 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
             )?
         }
     };
+    #[cfg(feature = "test-support")]
+    super::release_failure_hook::after_forecast(&reserved);
     // [ORB-16376] `enforce` has already committed this wave's reservations.
     // A pass that stops here admits nothing, so it gives them back: a pass
     // deferred on a busy lock is retried, and every retry would otherwise
