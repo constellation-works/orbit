@@ -6,7 +6,7 @@
 //! on the base branch or `done` task named beside a one-line reason.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::git::run_git;
+use orbit_common::fs::git::{GitAncestry, git_ancestry, run_git};
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_types::task::{
@@ -251,7 +251,11 @@ fn commit_on_base_branch(rt: &Base, revision: &str, branch: &str) -> Result<Stri
         if !exists.success {
             continue;
         }
-        if git(&["merge-base", "--is-ancestor", commit, &base])?.success {
+        if matches!(
+            git_ancestry(rt.env(), repo, commit, &base)
+                .map_err(|error| format!("could not read the workspace checkout: {error}"))?,
+            GitAncestry::Ancestor
+        ) {
             return Ok(commit.to_string());
         }
     }
