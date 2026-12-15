@@ -2,12 +2,12 @@
 //!
 //! `ci_failure` files CI failures as proposed repair tasks and admits piloted
 //! repairs to the backlog; `dependabot` files Dependabot, code scanning and
-//! secret scanning alerts. `duplicate_tasks` decides whether an existing task
+//! secret scanning alerts. `duplicate_task` decides whether an existing task
 //! already owns a finding. This module holds the helpers both sweeps share.
 
 mod ci_failure;
 mod dependabot;
-mod duplicate_tasks;
+mod duplicate_task;
 mod task_port;
 
 use orbit_common::OrbitError;

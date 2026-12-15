@@ -10,12 +10,12 @@ use serde_json::{Value, json};
 
 use super::CrewPoolExperimentPort;
 use super::auto_effort::{reresolve_auto_candidates, task_auto_effort_subject};
+use super::candidate::task_crew_source;
 use super::candidate::{
     auto_crew_pools_for_input, auto_task_crew_candidates, capture_auto_crew_pools,
     complexity_pool_candidates, pool_member_candidates, refresh_auto_crew_pools,
     usage_pressure_redraw_view,
 };
-use super::candidate_assignment::task_crew_source;
 use super::draw::{
     DrawWeighting, auto_task_id, permitted_candidates, pools_from_input, weighted_candidates,
     weighted_draw,

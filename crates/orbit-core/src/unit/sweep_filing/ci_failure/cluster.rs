@@ -21,7 +21,7 @@ use super::log_signature::{
 use super::runner_os::{RunnerOsEvidence, RunnerOsSource};
 use crate::app::task::{CiSweepFilingEvidence, CiSweepFilingSource};
 use crate::unit::crew_pool::CI_FAILURE_TAG;
-use crate::unit::sweep_filing::duplicate_tasks::{
+use crate::unit::sweep_filing::duplicate_task::{
     CoverageAnchor, CoverageFingerprint, DuplicateCandidate, DuplicateMatchKind,
     DuplicateTaskLookup, DuplicateTaskMatch, find_covering_task_at,
 };

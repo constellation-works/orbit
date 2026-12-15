@@ -32,7 +32,7 @@ use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
 use crate::unit::sweep_filing::ci_failure::operator_cover::OperatorCoverWithholding;
 use crate::unit::sweep_filing::ci_failure::repair_assessment;
 use crate::unit::sweep_filing::ci_failure::runner_os;
-use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
+use crate::unit::sweep_filing::duplicate_task::{DuplicateMatchKind, DuplicateTaskMatch};
 use crate::unit::sweep_filing::{bounded_error, digest, display, is_open_ci_owner_status};
 
 /// Which clusters fold into a sibling, and the owner each folded aggregate

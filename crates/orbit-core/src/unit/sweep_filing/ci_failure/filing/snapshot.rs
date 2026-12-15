@@ -38,7 +38,7 @@ use crate::unit::sweep_filing::ci_failure::grouping::cluster_failures;
 use crate::unit::sweep_filing::ci_failure::infrastructure::{
     infrastructure_audit, split_declared_infrastructure,
 };
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 
 /// A prepared snapshot, or the outcome that ends the filing before any
 /// cluster is formed.

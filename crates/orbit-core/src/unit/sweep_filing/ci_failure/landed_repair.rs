@@ -17,7 +17,7 @@ use super::identity::CiTaskIdentities;
 use crate::app::automation::source::Source;
 use crate::runtime::Run;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 use crate::unit::sweep_filing::{digest, display, full_revision, landed_task_commit};
 
 /// Why a cluster was deferred rather than filed.

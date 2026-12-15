@@ -16,7 +16,7 @@ use crate::app::task::ci_sweep_resolution::RESOLVED_ELSEWHERE_EVENT;
 use crate::app::task::{self, FailedOperatorCover};
 use crate::runtime::Run;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 use crate::unit::sweep_filing::{full_revision, landed_task_commit};
 
 /// Hours an archived or rejected CI sweep task suppresses re-filing.

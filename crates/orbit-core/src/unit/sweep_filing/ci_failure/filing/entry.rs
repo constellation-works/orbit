@@ -16,7 +16,7 @@ use crate::runtime::Run;
 use crate::unit::sweep_filing::ci_failure::branch_observation::{
     note_branch_retention, retain_branch_observations,
 };
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 
 pub(crate) fn file_ci_failure_tasks(runtime: &Run, input: &Value) -> Result<Value, OrbitError> {
     let output = file_ci_failure_tasks_with_ops(runtime, input, runtime, |params| {

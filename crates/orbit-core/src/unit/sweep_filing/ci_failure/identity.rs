@@ -15,7 +15,7 @@ use crate::app::task;
 use crate::runtime::Stored;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::digest;
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
+use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
 
 pub(super) struct TaskCiIdentity {
     pub(super) identity: CiFailureIdentity,

@@ -7,19 +7,21 @@ use orbit_types::task::{
 };
 use serde_json::Value;
 
-use super::admission::task_crew_has_admitted_delivery;
-use super::auto_effort::reresolve_auto_candidates;
-use super::candidate::{capture_auto_crew_pools, complexity_pool_candidates};
-use super::draw::{permitted_candidates, random_crew_ticket, weighted_candidates, weighted_draw};
-use super::pool::PoolHost;
-use super::purpose::purpose_pool_candidates;
-use super::purpose::task_crew_purpose;
-use super::task_type::{task_type_pool_route, type_pool_candidates};
+use super::pool::{capture_auto_crew_pools, complexity_pool_candidates};
 use crate::app::task;
 use crate::app::task::{CreationCrewAssignment, CrewCandidate};
 use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::run_input::non_empty;
+use crate::unit::crew_pool::admission::task_crew_has_admitted_delivery;
+use crate::unit::crew_pool::auto_effort::reresolve_auto_candidates;
+use crate::unit::crew_pool::draw::{
+    permitted_candidates, random_crew_ticket, weighted_candidates, weighted_draw,
+};
+use crate::unit::crew_pool::pool::PoolHost;
+use crate::unit::crew_pool::purpose::purpose_pool_candidates;
+use crate::unit::crew_pool::purpose::task_crew_purpose;
+use crate::unit::crew_pool::task_type::{task_type_pool_route, type_pool_candidates};
 
 /// Recover legacy assignment provenance only from the latest assignment
 /// that names the current crew. Missing evidence preserves an explicit pin.
@@ -173,7 +175,10 @@ pub(crate) fn creation_crew_assignment(
     }
     // A `<crew>@auto` member resolves from the tier and footprint this
     // write leaves the task with; admission resolves it again.
-    let subject = super::auto_effort::creation_auto_effort_subject(complexity, context_files);
+    let subject = crate::unit::crew_pool::auto_effort::creation_auto_effort_subject(
+        complexity,
+        context_files,
+    );
     if let Some(purpose) = task_crew_purpose(tags)
         && let Some((candidates, _)) = purpose_pool_candidates(rt, purpose, false)?
     {
