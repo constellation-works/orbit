@@ -6,9 +6,10 @@
 //! `[acts.council_ceiling]`: its directory read-only unless a ceiling write
 //! root holds it, the ceiling's write roots, the ceiling's network, and
 //! only the `env` names the ceiling passes. Orbit's own state (the
-//! checkout's `.orbit/`, the workspace's and the global root) is masked, so
-//! the line can edit neither the table that approved it nor a grant, and a
-//! write root inside that state is refused. A host that cannot apply the
+//! checkout's `.orbit/`, that of every checkout registered on the host, the
+//! workspace's and the global root) is masked, so the line can edit neither
+//! the table that approved it nor a grant, and a write root inside that
+//! state is refused. A host that cannot apply the
 //! profile refuses the line with nothing run. `acts.council_runs = "host"`
 //! is the operator's opt-in to run it as his own press does.
 
@@ -27,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::execution::{SCRIPT_FIXED_ENV, ScriptScratch, script_launcher_env};
+use super::line::registered_state_trees;
 use super::step::{MACOS_STRICT_REFUSAL, Refusal, refuse, script_masked_trees};
 use crate::app::run::{ScriptScopeLauncher, script_containment_is_strict, script_scope_launcher};
 use crate::app::task;
@@ -90,7 +92,7 @@ pub(super) fn run_council_line(
 ) -> Result<ScriptSandboxRun, Refusal> {
     let env = rt.env();
     let home = env.home();
-    let masked = script_masked_trees(rt, line.cwd);
+    let masked = council_masked_trees(rt, line.cwd);
     let write_roots = ceiling_write_roots(env, ceiling, &masked, home)?;
     let cwd_writable = write_roots.iter().any(|root| line.cwd.starts_with(root));
     record.capabilities = Vec::new();
@@ -212,6 +214,19 @@ pub(super) fn run_council_line(
     run
 }
 
+/// The trees a council-approved line at `cwd` must not see: the script
+/// profile's own, and the `.orbit/` state of every checkout registered on
+/// this host and of every directory enclosing `cwd`.
+pub(crate) fn council_masked_trees(rt: &Base, cwd: &Path) -> Vec<PathBuf> {
+    let mut masked = script_masked_trees(rt, cwd);
+    for tree in registered_state_trees(rt, cwd) {
+        if !masked.contains(&tree) {
+            masked.push(tree);
+        }
+    }
+    masked
+}
+
 /// The ceiling's write roots on their physical paths. A root that does not
 /// resolve, that this process cannot write, or that is or lies inside
 /// Orbit's own state runs nothing: no council-approved line writes the
@@ -260,6 +275,17 @@ fn ceiling_write_roots(
         roots.push(physical);
     }
     Ok(roots)
+}
+
+/// [`ceiling_write_roots`] with its refusal as the message a card shows.
+#[cfg(test)]
+pub(crate) fn ceiling_write_roots_or_message(
+    env: &orbit_common::Env,
+    ceiling: &CouncilCeiling,
+    masked: &[PathBuf],
+    home: Option<&OsStr>,
+) -> Result<Vec<PathBuf>, String> {
+    ceiling_write_roots(env, ceiling, masked, home).map_err(|refusal| refusal.message)
 }
 
 /// The line's complete environment inside the profile: the profile's fixed

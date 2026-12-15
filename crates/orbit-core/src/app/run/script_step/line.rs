@@ -93,6 +93,16 @@ struct RegisteredRoot {
     workspace: String,
 }
 
+/// One checkout registered on this host: this runtime's own, then each
+/// checkout binding of the host's registry.
+struct RegisteredCheckout {
+    repo_root: PathBuf,
+    orbit_dir: PathBuf,
+    workspace: String,
+    /// Extra roots the binding names.
+    path_overrides: Vec<PathBuf>,
+}
+
 /// The checkout of `repo_root` and its linked worktrees under `orbit_dir`,
 /// each on its physical path. A worktrees directory that resolves outside
 /// its `.orbit` is left out, so a planted link cannot enlarge the set.
@@ -116,12 +126,17 @@ fn checkout_roots(repo_root: &Path, orbit_dir: &Path, workspace: &str) -> Vec<Re
     roots
 }
 
-/// Every checkout and linked-worktree root registered on this host: the
-/// workspace this runtime is open on, then each checkout binding of the
-/// host's registry. A registry that cannot be read adds nothing.
-fn registered_roots(rt: &Base) -> Vec<RegisteredRoot> {
+/// Every checkout registered on this host: the workspace this runtime is
+/// open on, then each checkout binding of the host's registry. A registry
+/// that cannot be read adds nothing.
+fn registered_checkouts(rt: &Base) -> Vec<RegisteredCheckout> {
     let paths = rt.paths();
-    let mut roots = checkout_roots(&paths.repo_root, &paths.orbit_dir, &rt.workspace_label());
+    let mut checkouts = vec![RegisteredCheckout {
+        repo_root: paths.repo_root.clone(),
+        orbit_dir: paths.orbit_dir.clone(),
+        workspace: rt.workspace_label(),
+        path_overrides: Vec::new(),
+    }];
     let registry_path = workspace_registry::registry_path_for(&rt.global_root());
     match workspace_registry::load_validated_registry_from(
         &registry_path,
@@ -132,26 +147,67 @@ fn registered_roots(rt: &Base) -> Vec<RegisteredRoot> {
                 let Some(checkout) = row.checkout else {
                     continue;
                 };
-                roots.extend(checkout_roots(
-                    &checkout.repo_root,
-                    &checkout.orbit_dir,
-                    &row.workspace.name,
-                ));
-                for extra in &checkout.path_overrides {
-                    if let Ok(root) = extra.canonicalize() {
-                        roots.push(RegisteredRoot {
-                            root,
-                            workspace: row.workspace.name.clone(),
-                        });
-                    }
-                }
+                checkouts.push(RegisteredCheckout {
+                    repo_root: checkout.repo_root.clone(),
+                    orbit_dir: checkout.orbit_dir.clone(),
+                    workspace: row.workspace.name.clone(),
+                    path_overrides: checkout.path_overrides.clone(),
+                });
             }
         }
         Err(error) => {
             tracing::debug!(%error, "the host's workspace registry could not be read");
         }
     }
+    checkouts
+}
+
+/// Every checkout and linked-worktree root registered on this host.
+fn registered_roots(rt: &Base) -> Vec<RegisteredRoot> {
+    let mut roots = Vec::new();
+    for checkout in registered_checkouts(rt) {
+        roots.extend(checkout_roots(
+            &checkout.repo_root,
+            &checkout.orbit_dir,
+            &checkout.workspace,
+        ));
+        for extra in &checkout.path_overrides {
+            if let Ok(root) = extra.canonicalize() {
+                roots.push(RegisteredRoot {
+                    root,
+                    workspace: checkout.workspace.clone(),
+                });
+            }
+        }
+    }
     roots
+}
+
+/// The `.orbit/` state directory of every checkout registered on this host
+/// and of every directory enclosing `cwd`, each on its physical path: the
+/// trees a sandboxed line must not see whichever workspace holds its
+/// request.
+pub(super) fn registered_state_trees(rt: &Base, cwd: &Path) -> Vec<PathBuf> {
+    let mut trees = Vec::new();
+    let mut add = |tree: PathBuf| {
+        if let Ok(tree) = tree.canonicalize()
+            && tree.is_dir()
+            && !trees.contains(&tree)
+        {
+            trees.push(tree);
+        }
+    };
+    for checkout in registered_checkouts(rt) {
+        add(checkout.orbit_dir);
+        add(checkout.repo_root.join(".orbit"));
+        for extra in &checkout.path_overrides {
+            add(extra.join(".orbit"));
+        }
+    }
+    for dir in cwd.ancestors() {
+        add(dir.join(".orbit"));
+    }
+    trees
 }
 
 /// `requested` on its physical path, when it is a directory inside a

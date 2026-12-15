@@ -369,6 +369,7 @@
         "app/run/tests/pipeline/admission.rs::failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic",
         "app/run/tests/pipeline/admission.rs::repeated_automation_admission_preserves_pending_running_and_terminal_state",
         "app/run/tests/pipeline/admission.rs::trigger_recording_preserves_a_competing_checkpoint_and_drain_controls",
+        "app/run/tests/scripts.rs::a_council_line_masks_and_refuses_every_registered_workspaces_state",
         "app/run/tests/scripts.rs::attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes",
         "app/run/tests/scripts.rs::script_launcher_env_carries_user_bus_locators_but_script_env_does_not",
         "app/task/blocked_recovery/tests/backstop.rs::a_human_field_edit_after_the_block_is_never_overridden",
