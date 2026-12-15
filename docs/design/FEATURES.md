@@ -54,7 +54,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Activity / Job](./activity-job/1_overview.md) | File the instruction-sections build; design approved in [ORB-33786] | codex |
 | [Agent Families](./agent-families/1_overview.md) | — | grok |
 | [Agent Scorecards](./agent-scorecards/1_overview.md) | — | claude |
-| [Architecture Restructure](./architecture-restructure/1_overview.md) | Retire the remaining gate follow-up: ORB-36487 | claude |
+| [Architecture Restructure](./architecture-restructure/1_overview.md) | — | claude |
 | [Auditability](./auditability/1_overview.md) | — | codex |
 | [Auto-concurrency](./auto-concurrency/1_overview.md) | Operator decides when admission moves from shadow to forecast mode | claude |
 | [Auto-tasks](./auto-tasks/1_overview.md) | — | claude |

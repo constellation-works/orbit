@@ -2,8 +2,8 @@
 title: Orbit Core — Overview
 owner: codex
 created_date: 2026-07-04
-updated_date: 2026-11-30
-last_validated: 2026-11-14
+updated_date: 2026-12-14
+last_validated: 2026-12-14
 status: Implemented
 stage: shipped
 next: "—"
@@ -89,9 +89,11 @@ source scan, enforces the runtime direction.
   application operations and runtime mechanisms.
 - **Bootstrap** — initialization, managed/default assets, policy seeding, and
   forward-only startup migrations [ORB-10012]. It depends on application for
-  the seed definitions. Request-time task export, import, reindex and
-  publication live in `application::task_bundle`, so the adapter calls them
-  directly [ORB-24534].
+  the seed definitions. Request-time task export, import and reindex live in
+  `migrate::task_bundle` (`export_tasks`, `import_tasks`, `reindex_tasks`) and
+  publication in `app::task::bundle_publication`, so the adapter calls them
+  directly [ORB-24534]; they were `application::task_bundle` until
+  [ORB-28450] deleted the `application/` tree.
 - **Composition** — root resolution and the sole join of `orbit-config`,
   bootstrap, runtime construction, and adapters [ORB-22005].
 - **Runtime roots** — `OrbitRuntimeRoots` carries `global_root`,
@@ -132,7 +134,7 @@ source scan, enforces the runtime direction.
 | Task-owned ports to job, review, distributed, sweep_filing and workspace_auto | `crates/orbit-core/src/app/task/*_port.rs` (job: `job_{crew,dispatch,publication,run_read}_port.rs`), implemented in each module's `task_port.rs` (job: `app/run/task_{crew,dispatch,publication,run_read}_port.rs`) | [ORB-17936] |
 | Task-owned notice closure on done | `crates/orbit-core/src/app/task/notice_port.rs` (`TaskNoticePort`), implemented in `app/notice/close.rs` and bound in `app/port.rs` | [ORB-23017] |
 | Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/app/task/{base_revision,executor_host_os_limit}.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `crates/orbit-core/src/unit/crew_pool/host_os_wait.rs`, reached for task execution through task-owned `TaskCrewPoolPort::host_os_wait_for_task` | [ORB-22289], [ORB-28395] |
-| Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/unit/backlog_forecast/`; `BacklogForecastHistory` at the crate root and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
+| Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/unit/backlog_forecast/`; `BacklogForecastHistory` from `app::drain` (the surface owner, re-exported from `unit::backlog_forecast`) and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
 | Job review-admission hook | `crates/orbit-core/src/app/run/review_hook.rs` | [ORB-17924] |
 | Job-owned drain and pull-settlement ports | `crates/orbit-core/src/app/run/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
 | Crew-pool-owned drain and experiment ports | `crates/orbit-core/src/unit/crew_pool/port.rs` (`CrewPoolDrainPort`, `CrewPoolExperimentPort`), implemented in `distributed/job_port.rs` and `experiment/job_port.rs`, bound in `app/port.rs` | [ORB-30484] |
@@ -171,7 +173,9 @@ application operation.
 
 ## 5. Application-Internal Layering
 
-This section describes the chain that [ORB-17924] through [ORB-22287] built, lowest first. "Outside the chain" below means outside it. [ORB-31022] declared a total order over every app and subsystem unit as the target. Existing wrong-direction edges remain documented as exceptions and are tracked by the ratchet as they are removed ([App order](../../architecture/orbit-core.md#app-order)). The chain's names predate that order: `job` is now `app::run`.
+> **Dated history.** This section records the cuts that broke the `application/` cycle before [ORB-28450] deleted that tree. The live order and its gates are in [App order](../../architecture/orbit-core.md#app-order).
+
+This section describes the chain that [ORB-17924] through [ORB-22287] built, lowest first. "Outside the chain" below means outside it. [ORB-31022] declared a total order over every app and subsystem unit ([App order](../../architecture/orbit-core.md#app-order)), which `scripts/architecture/check-dependency-direction.sh` now enforces as a hard gate through `app_order.py check-order` and `check-names` ([ORB-28456]). The chain below, its `application/` module tree and its fixed-name and inherent-method guards are dated background: during the transition wrong-direction edges were documented as exceptions and tracked by a ratchet until it was retired. The chain's names predate that order: `job` is now `app::run`, and `application/` (with its `contracts` module) was deleted by [ORB-28450].
 
 `application/` is one module tree, but its use-case modules depend on each
 other in a direction too. Nine of them (`task`, `automation`, `job`, `review`,
@@ -187,7 +191,7 @@ the back edges among the modules above job, and [ORB-22003] cut the task
 and job edges that had regrown past the fixed-name guard, and [ORB-22287]
 moved the backlog forecast out of `task` to its own place in the chain:
 
-- **Contracts.** `application::contracts` holds the constants and DTOs that
+- **Contracts.** *(Historical: `application::contracts` was dissolved with the `application/` tree; shared values now live in the app or unit that owns them, per [§3](#3-at-a-glance).)* `application::contracts` held the constants and DTOs that
   several of these modules name: the job names `PULL_DRAIN_JOB`,
   `ESCALATION_TRIAGE_JOB` and `FINDING_VERIFICATION_JOB`, `DrainEntryPoint`,
   `PullSettlementEntry` and `PullSettlementOutcome`, the pilot
@@ -365,8 +369,10 @@ moved the backlog forecast out of `task` to its own place in the chain:
   Same-named methods on other types are exact-line allowances (store reads
   through `stores().jobs()` and `stores().tasks()`). `task` has no exempt path
   and names no higher module, including `backlog_forecast` [ORB-24548].
-  `BacklogForecastHistory` is exported at the crate root and the budget override
-  in `test_support`, both directly from `backlog_forecast` [ORB-24548]. The
+  `BacklogForecastHistory` was then exported at the crate root and the budget override
+  in `test_support`, both directly from `backlog_forecast` [ORB-24548]; the root
+  alias was removed when run's upward dependencies were cut, and consumers now
+  import it from `orbit_core::app::drain`. The
   guard also fails when a module above job names a
   module above it in the order below by path, grouped tree or `super::`
   chain, or calls the inherent methods and functions the [ORB-17939] ports
@@ -628,7 +634,9 @@ the lower modules’ direct edges into `landing`.
 - [ORB-22844] — stopped finding-verification steps from taking state claim, staleness, fingerprints and live holders through `task::TaskAutomationPort`.
 - [ORB-23015] — left the public `task_experiments` readout and the adapter's `experiment::validate_experiment_capture` call unchanged while the experiment back-edges were cut.
 - [ORB-23198] — added `run::JobDrainLeafPort` beside `JobAutoConcurrencyPort` so a reconciling auto-drain read records finished leaves terminal.
-- [ORB-24534] — moved request-time bundle export, import and reindex into `application/task_bundle`.
-- [ORB-24548] — kept `task` from naming `backlog_forecast`; `BacklogForecastHistory` and the budget override are reached directly from `backlog_forecast`.
+- [ORB-24534] — moved request-time bundle export, import and reindex into `application/task_bundle` (now `migrate::task_bundle`).
+- [ORB-24548] — kept `task` from naming `backlog_forecast`; `BacklogForecastHistory` and the budget override are reached directly from `backlog_forecast` (the root export was later removed; the surface export is `app::drain`).
+- [ORB-28450] — deleted the `application/` tree, so its modules and `contracts` are now `app/`, `unit/` and `migrate/`.
+- [ORB-28456] — retired the exception ratchet to the hard `app_order.py check-order` and `check-names` gate.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

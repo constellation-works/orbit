@@ -2,8 +2,8 @@
 title: Architecture Restructure — Design
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-13
-last_validated: 2026-12-13
+updated_date: 2026-12-14
+last_validated: 2026-12-14
 status: Accepted
 feature: architecture-restructure
 doc_role: design
@@ -17,7 +17,7 @@ related_artifacts: [ORB-28318, ORB-28362, ORB-28364, ORB-28455, ORB-28456, ORB-2
 
 # Architecture Restructure — Design
 
-This doc describes Orbit's built architecture after phases 0–7 of the restructure ([ORB-28362] through [ORB-28457]). Follow-ups [ORB-36485] and [ORB-36486] are done; [ORB-36487] remains in backlog and is noted in §10. The decisions are in [4_decisions.md](./4_decisions.md), the proposal-time alternatives in [3_vision.md](./3_vision.md), and the pre-restructure baseline measurements in [1_overview.md](./1_overview.md).
+This doc describes Orbit's built architecture after phases 0–7 of the restructure ([ORB-28362] through [ORB-28457]). Follow-ups [ORB-36485], [ORB-36486] and [ORB-36487] are done; §10 records the execution boundary. The decisions are in [4_decisions.md](./4_decisions.md), the proposal-time alternatives in [3_vision.md](./3_vision.md), and the pre-restructure baseline measurements in [1_overview.md](./1_overview.md).
 
 ## 1. The architecture in one picture
 
