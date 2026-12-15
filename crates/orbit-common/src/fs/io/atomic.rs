@@ -294,11 +294,7 @@ pub fn write_private_bytes_beneath(
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
 
-    let mut components = Path::new(name).components();
-    if !matches!(
-        (components.next(), components.next()),
-        (Some(std::path::Component::Normal(_)), None)
-    ) {
+    if !crate::fs::path::is_single_path_component(name) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "scratch artifact must be a single file name",

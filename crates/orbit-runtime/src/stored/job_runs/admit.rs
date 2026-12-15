@@ -17,7 +17,7 @@ use orbit_store::contract::{
 use orbit_types::workflow::{ChildDispatch, JobRun, JobRunState, PipelineState, RunIdRole};
 use serde_json::Value;
 
-use super::{JobRuns, validate_job_id};
+use super::JobRuns;
 
 /// One pending run's fields; everything else starts empty.
 struct NewRun {
@@ -39,7 +39,7 @@ impl JobRuns {
         input: Option<Value>,
         retry_source_run_id: Option<String>,
     ) -> Result<JobRun, OrbitError> {
-        validate_job_id(job_id)?;
+        orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         let created_at = Utc::now();
         self.store.write(|tx| {
             let runs = tx.job_run();
@@ -80,7 +80,7 @@ impl JobRuns {
         input: Option<Value>,
         retry_source_run_id: &str,
     ) -> Result<JobRun, OrbitError> {
-        validate_job_id(job_id)?;
+        orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         let created_at = Utc::now();
         self.store.write(|tx| {
             let runs = tx.job_run();
@@ -126,7 +126,7 @@ impl JobRuns {
         &self,
         params: &KeyedJobRunParams,
     ) -> Result<KeyedJobRunAdmission, OrbitError> {
-        validate_job_id(&params.job_id)?;
+        orbit_common::fs::path::validate_single_path_component(&params.job_id, "job")?;
         let key = params
             .input
             .get(&params.retry_key_field)
@@ -194,7 +194,7 @@ impl JobRuns {
         input: Value,
         key: &str,
     ) -> Result<KeyedJobRunAdmission, OrbitError> {
-        validate_job_id(job_id)?;
+        orbit_common::fs::path::validate_single_path_component(job_id, "job")?;
         self.store.write(|tx| {
             let runs = tx.job_run();
             if let Some(id) = runs.get_automation_key(&self.workspace_id, key)? {
@@ -244,7 +244,7 @@ impl JobRuns {
         &self,
         params: &ChildJobRunAdmissionParams,
     ) -> Result<ChildJobRunAdmissionOutcome, OrbitError> {
-        validate_job_id(&params.job_id)?;
+        orbit_common::fs::path::validate_single_path_component(&params.job_id, "job")?;
         self.store.write(|tx| {
             let runs = tx.job_run();
             let (parent_run_state, raw_parent_state) = runs
