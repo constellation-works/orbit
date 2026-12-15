@@ -35,4 +35,4 @@ Each gate below is real and can be adopted. "Orbit:" says what Orbit runs today.
 | R27 | Test that replayed content cannot supply trusted instructions or grant permission. |
 | R28 | Check argument round trips with spaces, quotes and shell metacharacters, or verify the output separates untrusted data from executable text. |
 | R29 | Test that missing or invalid authentication blocks execution before any installation hook runs. |
-| R30 | Trace each confirmed miss to a checklist change and test evidence on the affected boundary. |
+| R30 | Verify evidence of failure before the fix and success afterward for each confirmed finding. Record why a manual check cannot run in CI. For moderate or higher severity, recurrence or multiple affected projects, require a rule citation or tracked amendment, a checklist update and an owner for remaining work. |

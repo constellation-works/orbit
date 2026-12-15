@@ -379,6 +379,7 @@ pub(crate) use provider_hold::{
     admission_provider_hold, held_claimed_leaf_crew_candidates, held_crew_candidates,
     provider_backoff_deferral, remember_admission_provider_holds,
 };
+pub(crate) use provider_limit::attempt as usage_attempt;
 pub use provider_limit::{CrewUsagePressure, ProviderLimitReading, ProviderUsageStatus};
 pub(crate) use provider_limit::{
     ProviderLimit, ProviderLimitWait, ProviderLimitWaits, UsagePressure, UsagePressureRead,

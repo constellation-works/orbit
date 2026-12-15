@@ -122,14 +122,10 @@ The coverages a new delivery trigger may select are `landed_code_review_v1` and
 that touches a trust boundary or an unmapped path, without waiting for `threshold`
 or `max_wait_minutes`, and a before-PR code-review certificate never excludes a
 landing from it. The optional `security_policy` (`boundaries`, `low_risk_paths`)
-extends the built-in path rules; `recover --adopt-settings` refuses with
-`security_policy_changed` when it differs from the recorded one.
-When a long low-risk backlog fills the retained window, bounded lookahead keeps
-checking later landings without recording coverage. A qualifying or unmapped
-landing makes the retained prefixes due; each prefix advances coverage only
-after its own accepted examination, and later landings are observed again in
-order. Incomplete identity lookups remain in the bounded lookahead until they
-resolve; a full unresolved lookahead fails closed as unmapped.
+extends the built-in path rules. Changing it leaves the existing consumer held
+with its debt retained; `recover --adopt-settings` refuses with
+`security_policy_changed` when it differs from the recorded one. Restore the
+recorded definition to resume that consumer under its existing policy.
 `integrated_qa_v1` is retired. Persisted batches, coverage evidence, automation
 state, and a not-yet-refreshed definition still decode it; auto-task add and a
 schedule update refuse to select it. Threshold must be
@@ -433,8 +429,9 @@ continues the same pass, so the consumer keeps admitting and `orbit doctor`
 stays healthy. Later ticks see the adopted identity and repeat nothing.
 
 The evaluator never adopts an edit `--adopt-settings` would refuse — a changed
-branch, repository, owner machine or coverage class, or an action still claimed
-or admitted whose task remains open or whose liveness is unknown — nor one it cannot judge alone: legacy state with no recorded
+branch, repository, owner machine, coverage class or security policy, or an
+action still claimed or admitted whose task remains open or whose liveness is
+unknown — nor one it cannot judge alone: legacy state with no recorded
 trigger (`coverage_unverifiable`), a state-member consumer, or a consumer
 already stalled for an operator (`consumer_stalled`). Those still report
 `definition_changed` and admit nothing while every obligation stays retained.
@@ -486,11 +483,19 @@ applied: `unknown_consumer`, `member_consumer`, `owned_elsewhere`,
 `ownership_unresolved`, `branch_changed`, `repository_changed`, `owner_changed`, `coverage_changed`,
 `coverage_unverifiable`, `active_execution`, `settings_unchanged`,
 `recovery_mode_conflict` (replay combined with adopt or reissue),
+`security_policy_changed` (the path rules differ from the recorded policy),
 `no_settled_action`, `action_evidenced`, `definition_changed` (a reissue that
 does not also adopt the identity it would run under) or `missing_authorization`
 (no reason or actor). A change of workspace, owner machine, repository, branch
 or coverage class is never adopted: those change what the retained debt means,
-so settle the old consumer's debt and preview a new baseline instead. An action
+so settle the old consumer's debt and preview a new baseline instead. A changed
+`security_policy` is also never adopted because it changes how retained debt is
+classified. Restore the recorded definition and let the old consumer settle its
+debt under that policy. To move to a new policy, settle all old-policy debt
+first. Then update the policy, preview `orbit auto-task reset <name> --json` and
+inspect the new baseline. Apply the reasoned reset only after confirming it
+will not discard outstanding obligations; reset starts the new consumer
+position at the branch head. An action
 that is claimed or admitted and still live has to settle first. A claimed or admitted action whose task
 is already terminal without evidence its settlement would accept counts as
 settled: it is reissuable and does not refuse as `active_execution`, even

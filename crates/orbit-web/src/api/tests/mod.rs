@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod activity;
+mod bounded_child;
 mod codebase_blocking;
 mod handlers;
 mod log;

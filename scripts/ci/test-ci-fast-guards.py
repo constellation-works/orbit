@@ -230,9 +230,14 @@ else:
             shim = '''
 read() {
   local result=0
+  # bash 3.2 sets no alarm for a zero timeout: it is an ordinary blocking read.
+  if [[ "${2:-}" == -t && "${3:-}" == 0 ]]; then
+    builtin read -r "${@:4}"
+    return
+  fi
   builtin read "$@" || result=$?
   if [[ "${2:-}" == -t ]] && ((result > 128 || result == 1)); then
-    printf 'timeout\\n' >> "$GUARD_TEST_TIMEOUTS"
+    printf 'timeout %s\\n' "${3:-}" >> "$GUARD_TEST_TIMEOUTS"
     return 1
   fi
   return "$result"
@@ -1012,23 +1017,53 @@ os.kill(os.getpid(), signal.SIGKILL)
         self.assertNotIn("lost a completion signal", result.stderr)
         self.assertGreaterEqual(len((self.root / "timeouts").read_text().splitlines()), 2)
 
+    def write_rendezvous_member(self, name, events, timeouts, phases, limit=30):
+        # Stays alive until the parent has logged every timeout phase in
+        # `phases`, then finishes normally and signals. Waiting on the parent's
+        # own record, not a sleep, keeps the sequence independent of scheduling.
+        # The wait is bounded; on expiry the member exits 3 and the pool names it.
+        self.write_executable(self.scripts / script_path(name), f'''#!/usr/bin/env python3
+import sys, time
+def log(event):
+    with open({str(events)!r}, "a") as stream:
+        stream.write(event + "\\n")
+log("start {name}")
+deadline = time.monotonic() + {limit}
+while time.monotonic() < deadline:
+    try:
+        seen = open({str(timeouts)!r}).read().splitlines()
+    except FileNotFoundError:
+        seen = []
+    if all(phase in seen for phase in {list(phases)!r}):
+        log("end {name}")
+        sys.exit(0)
+    time.sleep(0.05)
+log("gave up {name}")
+sys.exit(3)
+''')
+
     def test_pool_with_only_normal_guards_passes_and_waits_out_a_long_guard(self):
         self.prepare_ci()
         events = self.root / "events"
+        timeouts = self.root / "timeouts"
         slow, fast = "check-orphan-modules.sh", "check-doc-links.py"
-        # The slow guard outlives several wait intervals while alive, so the
-        # parent keeps waiting and never reports it lost.
-        self.write_event_stub(slow, events, hold=3)
+        # The shim logs each timed read's seconds. The pool's wait is 2 s and its
+        # grace read 1 s, so the log names the phase that timed out.
+        wait_phase, grace_phase = "timeout 2", "timeout 1"
+        # The slow guard stays alive until the parent has timed out on both
+        # reads, so the parent keeps waiting and never reports it lost.
+        self.write_rendezvous_member(slow, events, timeouts, (wait_phase, grace_phase))
         self.write_event_stub(fast, events)
         result = self.run_guard("ci-guardrails.sh", "--fast",
                                 env_overrides={"CI_TEST_BASE": "missing-delivery-base",
-                                               "ORBIT_GUARD_POOL_WAIT_SECONDS": "1"},
+                                               "ORBIT_GUARD_POOL_WAIT_SECONDS": "2"},
                                 bash32_timeouts=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("exited without signaling completion", result.stderr)
         self.assertNotIn("FAILED", result.stderr)
+        self.assertNotIn("gave up", events.read_text())
         self.assertIn(f"end {slow}", events.read_text().splitlines())
-        self.assertGreaterEqual(len((self.root / "timeouts").read_text().splitlines()), 2)
+        self.assertEqual(timeouts.read_text().splitlines()[:2], [wait_phase, grace_phase])
 
     def test_completion_after_timeout_before_dead_pid_check(self):
         self.prepare_ci()

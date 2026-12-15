@@ -92,6 +92,9 @@ resumes that leaf from its checkpoints.
 - It resumes once. A resumed attempt that dies again is left to an operator.
 - It resumes only when the drain holds the same `--complete` and `--auto-fix` grants the
   leaf was started with.
+- A leaf held on `base_chase_exhausted` is exempt from the dead-worker and resume-once
+  rules. It resumes with a fresh chase budget, even when it is itself a resume. A resumed
+  attempt that dies again is still left to an operator.
 
 The watcher then repairs the same pull request and head, under the run's retry lineage and
 attempt ledger. The resumed run's crew comes from the leaf's own input, not the adopting
@@ -223,7 +226,8 @@ hold code as its `reason`.
 
 - A task that a `completion.hold` rule keeps in review is skipped as `completion_held`.
 - A `delivery_repair_dispatched` hold left by an unsuccessful check repair (`pr_auto_fix_check_repair:`) is handed back through the repair ledger while a blocker remains, or to completion once the published head reports green required checks ([details](30-validation-holds.md#delivery_repair_dispatched)).
-- An auto-fix stop (`auto_fix_stopped:`) that no code above covers is handed back to completion once required checks are green.
+- A `base_chase_exhausted` hold is reported as skipped under that reason, even when its message carries an `auto_fix_stopped:` diagnostic. The pass never hands it back to completion. Its leaf continues only by orphan adoption (above) or an explicit `orbit job resume <run_id>`.
+- An auto-fix stop (`auto_fix_stopped:`) that no code above covers, other than `base_chase_exhausted`, is handed back to completion once required checks are green.
 - Other holds keep their own next step.
 - The held leaf still counts as `held` in run history.
 

@@ -40,25 +40,54 @@ const pressEnrolment = enrolPress(takePressTicket());
 const PRESS_TOKEN_SHAPE = /^([0-9a-f]{16})[0-9a-f]{32}\.[0-9a-f]{64}$/;
 const PRESS_TOKEN_LIFETIME_MS = 8 * 60 * 60 * 1000;
 
+// The issue time is the serving host's clock, so the age is measured on that
+// clock: this browser's own may be minutes off, and a remote browser's often
+// is. `hostClockOffsetMs` is the host clock minus this one, read from the
+// `Date` header of the host's `/healthz`; null until read.
+let hostClockOffsetMs = null;
+let hostClockRead = null;
+
+function readHostClock() {
+  hostClockRead ??= fetch("/healthz", { cache: "no-store" })
+    .then((res) => {
+      const host = Date.parse(res.headers.get("date") ?? "");
+      if (Number.isFinite(host)) hostClockOffsetMs = host - Date.now();
+    })
+    .catch(() => {
+      /* The clock stays unread; the server judges the token. */
+    })
+    .finally(() => {
+      if (hostClockOffsetMs === null) hostClockRead = null;
+    });
+  return hostClockRead;
+}
+
 function pressTokenLive(token) {
   const issued = Number.parseInt(PRESS_TOKEN_SHAPE.exec(token || "")?.[1] ?? "", 16);
   if (!Number.isSafeInteger(issued)) return false;
-  // A token dated after this clock is skew between machines, not expiry: let
-  // the server judge it.
-  return Date.now() - issued * 1000 < PRESS_TOKEN_LIFETIME_MS;
+  // Without the host's clock the age is unknown, and a wrong guess would
+  // withhold a token the host still admits: let the server judge. A token
+  // dated after the host's clock is the same case.
+  if (hostClockOffsetMs === null) return true;
+  return Date.now() + hostClockOffsetMs - issued * 1000 < PRESS_TOKEN_LIFETIME_MS;
 }
 
-function livePressToken() {
+function storedPressToken() {
   try {
-    const token = window.localStorage.getItem(PRESS_TOKEN_KEY);
-    return pressTokenLive(token) ? token : "";
+    return window.localStorage.getItem(PRESS_TOKEN_KEY) || "";
   } catch {
     return "";
   }
 }
 
+function livePressToken() {
+  const token = storedPressToken();
+  return pressTokenLive(token) ? token : "";
+}
+
 /// Whether this browser holds a press token the server can still admit. Wait
-/// on `pressHeaders()` first to count a trade still in flight.
+/// on `pressHeaders()` first to count a trade still in flight and to read the
+/// host's clock.
 export function pressEnrolled() {
   return Boolean(livePressToken());
 }
@@ -68,13 +97,16 @@ export function pressEnrolled() {
 /// expired.
 export async function pressHeaders() {
   await pressEnrolment;
+  if (hostClockOffsetMs === null && storedPressToken()) await readHostClock();
   const token = livePressToken();
   return token ? { "x-orbit-press-token": token } : {};
 }
 
 /// Drop the token a write was refused with, so this browser reads as not
 /// enrolled. A newer enrolment stands: only the token that was sent goes, and
-/// only while it is still the stored one.
+/// only while it is still the stored one. Only a `press_token_required` refusal
+/// calls this; `press_verification_unavailable` (the server cannot read its key)
+/// leaves the enrolment alone.
 export function pressRefused(sent) {
   const token = sent?.["x-orbit-press-token"];
   if (!token) return;

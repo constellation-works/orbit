@@ -13,3 +13,4 @@ Why each rule in [STD-16](STD-16.md) exists, tied to the incident behind it wher
 - **R9 (Tree equality).** Even a clean merge can produce untested content (ORB-35874).
 - **R10 (Merge history).** A squash or rebase loses the direct link to the validated commit (ORB-35874).
 - **R11.** Passing artifact checks cannot establish whether changes since the previous review were assessed (ORB-37208).
+- **R12.** A valid signature can authenticate an older release or a different build. A checksum alone cannot establish which release the caller requested (ORB-37478).

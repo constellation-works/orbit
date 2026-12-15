@@ -57,6 +57,9 @@ pub struct ProviderLimitReading {
     pub resets_at: Option<DateTime<Utc>>,
     pub source: ProviderLimitSource,
     pub observed_at: DateTime<Utc>,
+    /// A later direct sweep did not replace this account's weekly Grok reading.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refresh_missed: bool,
     /// Seconds from `observed_at` until the view was built. Never negative:
     /// a reading observed in the future reports `0`.
     #[serde(default)]
@@ -277,6 +280,7 @@ impl ProviderLimitsView {
         let settings = runtime.base().settings();
         let policy = runtime.provider_limit_policy();
         let crews = settings.crews().values().collect::<Vec<_>>();
+        let mut attempts = None;
         let mut readings = observations
             .iter()
             .filter_map(|observation| {
@@ -306,6 +310,22 @@ impl ProviderLimitsView {
                     resets_at: observation.resets_at,
                     source: observation.source,
                     observed_at: observation.observed_at,
+                    refresh_missed: observation.provider == "grok"
+                        && observation.window.as_deref() == Some("weekly")
+                        && observation.source == ProviderLimitSource::Event
+                        && attempts
+                            .get_or_insert_with(|| {
+                                super::attempt::load_last_reads(&runtime.base().global_root())
+                            })
+                            .get(&provider_account_label(
+                                "grok",
+                                observation.account.as_deref(),
+                            ))
+                            .is_some_and(|&at| {
+                                // Compare at SQLite precision.
+                                observation.observed_at.timestamp_micros() < at.timestamp_micros()
+                                    && at <= now
+                            }),
                     age_seconds: (now - observation.observed_at).num_seconds().max(0),
                     stale: observation.observed_at.date_naive() < now.date_naive()
                         || gate_until <= now,

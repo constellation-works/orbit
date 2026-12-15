@@ -12,17 +12,17 @@ This directory holds read-only copies of the standards this repository adopts fr
 | STD-02 | 16 | Architecture and errors — layering, boundaries, typed errors, failure semantics, idiom and naming, logging, and test layout, as a common core with language subgroups | [STD-02-architecture-and-errors/STD-02.md](STD-02-architecture-and-errors/STD-02.md) |
 | STD-03 | 3 | Concurrency and process safety — locks, channels, durable writes, state evolution, subprocess lifecycles, destructive operations, remote effects, test containment and resource bounds | [STD-03-concurrency-and-process-safety/STD-03.md](STD-03-concurrency-and-process-safety/STD-03.md) |
 | STD-04 | 5 | Testing and verification — test design, hermetic tests, honest gates, docs as contracts, and evidence-based verification conduct | [STD-04-testing-and-verification/STD-04.md](STD-04-testing-and-verification/STD-04.md) |
-| STD-05 | 2 | Security boundaries — authority, filesystem containment, child environments, redaction, local network surfaces, supply chain and consent | [STD-05-security-boundaries/STD-05.md](STD-05-security-boundaries/STD-05.md) |
+| STD-05 | 3 | Security boundaries — authority, filesystem containment, child environments, redaction, local network surfaces, supply chain and consent | [STD-05-security-boundaries/STD-05.md](STD-05-security-boundaries/STD-05.md) |
 | STD-06 | 7 | Design docs and feature tracking — one folder per feature, a delivery stage separate from doc approval, a generated feature board, admitted decisions, and tasks tagged with their feature | [STD-06-design-docs-and-feature-tracking/STD-06.md](STD-06-design-docs-and-feature-tracking/STD-06.md) |
 | STD-07 | 20 | UI and UX — consistent spacing, shared edges, one type scale, minimal words, show each thing once, honest charts, stable layouts, visible state | [STD-07-ui-ux/STD-07.md](STD-07-ui-ux/STD-07.md) |
 | STD-09 | 8 | Project docs — a shared structure for the README and common repository documentation | [STD-09-project-docs/STD-09.md](STD-09-project-docs/STD-09.md) |
 | STD-11 | 7 | Agent context — skills, instruction files, and any context an agent rereads | [STD-11-agent-context/STD-11.md](STD-11-agent-context/STD-11.md) |
 | STD-12 | 12 | Language and source style — names, layout and idiom, as a common core with one subgroup per language | [STD-12-source-style/STD-12.md](STD-12-source-style/STD-12.md) |
-| STD-16 | 2 | Release engineering | [STD-16-release-engineering/STD-16.md](STD-16-release-engineering/STD-16.md) |
+| STD-16 | 3 | Release engineering | [STD-16-release-engineering/STD-16.md](STD-16-release-engineering/STD-16.md) |
 
 Each standard is a directory. `STD-nn.md` holds its rules, where they apply and how to deviate: read it first. `why.md` explains each rule, `checks.md` names what enforces it, `exemplars.md` gives worked examples, `CHANGELOG.md` records its versions, and `rules.toml` indexes its rules.
 
-Source: `https://github.com/constellation-works/constellation-hub.git` at commit `05527a6362cc14ee33a43d0337571d10544e2a58`; `canon.lock` records each standard's pin.
+Source: `https://github.com/constellation-works/constellation-hub.git` at commit `7da244514ac658247194e98aff96d55ccd36eac3`; `canon.lock` records each standard's pin.
 
 ## Normative
 
@@ -61,4 +61,4 @@ Principles v1: [principles.md](principles/principles.md)
 - STD-12: common, rust
 - STD-16: common
 
-30 deviations recorded in canon.toml.
+31 deviations recorded in canon.toml.

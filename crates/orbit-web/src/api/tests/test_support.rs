@@ -4,6 +4,8 @@ use axum::body::to_bytes;
 use axum::response::Response;
 use serde_json::Value;
 
+use super::bounded_child::{ChildLimits, is_truncated, run_bounded};
+
 const ISOLATED_TEST_ENV: &str = "ORBIT_TEST_WEB_FIXTURE_CHILD";
 
 /// Run the calling test's body in a child of this test binary.
@@ -51,74 +53,26 @@ fn run_isolated_child(module: &str, test: &str, on_terminal: bool) -> Option<Str
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
         .current_dir(home.path());
-    let output = if on_terminal {
-        run_on_terminal(command)
-    } else {
-        command.output().expect("run isolated fixture")
-    };
+    // Bounded in time and bytes on both routes; a stalled child or a retained
+    // terminal fails here with what the child printed, never parks the parent.
+    let output = run_bounded(&mut command, on_terminal, ChildLimits::ISOLATED)
+        .unwrap_or_else(|failure| panic!("isolated `{exact_test}` did not finish: {failure}"));
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !is_truncated(&output.stdout) && !is_truncated(&output.stderr),
+        "isolated `{exact_test}` printed more than {} bytes on a stream:\n{stdout}\n{stderr}",
+        ChildLimits::ISOLATED.output_limit
+    );
     assert!(
         output.status.success(),
-        "isolated `{exact_test}` failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
+        "isolated `{exact_test}` failed:\n{stdout}\n{stderr}"
     );
     assert!(
         stdout.contains("test result: ok. 1 passed;"),
         "the isolated child must run `{exact_test}` itself, not filter it out:\n{stdout}"
     );
     Some(stdout)
-}
-
-/// Run `command` with stdin and stderr on a fresh pseudo-terminal and stdout
-/// piped. The master side is drained on a thread so the child never blocks on a
-/// full terminal buffer; it ends when the child and this side close the slave.
-#[cfg(unix)]
-fn run_on_terminal(mut command: std::process::Command) -> std::process::Output {
-    use std::io::Read;
-    use std::os::fd::FromRawFd;
-
-    let mut master_fd = -1;
-    let mut slave_fd = -1;
-    // SAFETY: openpty initializes both valid out-pointers on success; the
-    // name, termios and window-size arguments may be null.
-    let opened = unsafe {
-        libc::openpty(
-            &mut master_fd,
-            &mut slave_fd,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    assert_eq!(opened, 0, "open PTY: {}", std::io::Error::last_os_error());
-    // SAFETY: openpty succeeded, so `master_fd` is an open descriptor no other
-    // handle owns; this File takes sole ownership and closes it.
-    let mut master = unsafe { std::fs::File::from_raw_fd(master_fd) };
-    // SAFETY: openpty succeeded, so `slave_fd` is the distinct, open slave of
-    // that pair that no other handle owns; this File takes sole ownership.
-    let slave = unsafe { std::fs::File::from_raw_fd(slave_fd) };
-    let stdin_slave = slave.try_clone().expect("clone PTY slave");
-    let drain = std::thread::spawn(move || {
-        let mut sink = Vec::new();
-        // A closed slave reads as EIO on Linux and EOF elsewhere; either ends it.
-        let _ = master.read_to_end(&mut sink);
-        String::from_utf8_lossy(&sink).into_owned()
-    });
-    command
-        .stdin(stdin_slave)
-        .stderr(slave)
-        .stdout(std::process::Stdio::piped());
-    let child = command.spawn().expect("spawn isolated fixture on a PTY");
-    // Close this side's slave handles, held by `command`, so the drain ends.
-    drop(command);
-    let mut output = child.wait_with_output().expect("run isolated fixture");
-    output.stderr = drain.join().expect("drain PTY").into_bytes();
-    output
-}
-
-#[cfg(not(unix))]
-fn run_on_terminal(_command: std::process::Command) -> std::process::Output {
-    unreachable!("terminal fixtures are unix-only")
 }
 
 /// Refuse an explicit-root fixture outside [`enter_isolated_child`], so a new
