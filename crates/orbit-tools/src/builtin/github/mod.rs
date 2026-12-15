@@ -6,9 +6,7 @@ pub(crate) mod landing;
 mod log_cache;
 pub mod logs;
 mod nextest_regions;
-pub mod pr_delivery;
-pub mod pr_list;
-pub mod pr_state;
+pub(crate) mod pr;
 pub mod ref_check;
 pub mod repo;
 pub mod run;
@@ -25,5 +23,6 @@ use serde_json::Value;
 use crate::{ToolContext, ToolRegistry, require_str};
 
 pub use self::common::*;
+pub(crate) use self::pr::{delivery as pr_delivery, list as pr_list, state as pr_state};
 pub use self::streaming::*;
 pub use diagnostic::strip_ansi_sequences;
