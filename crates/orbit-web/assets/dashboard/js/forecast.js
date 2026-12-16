@@ -732,11 +732,12 @@ function proposedWarning(info, hasBaseline) {
 // baseline, and they are labelled as that baseline. Only the metrics with a
 // figure are listed; a missing one, or a missing drain p90, is explained in the
 // words the totals tiles use, never as a dash.
-function subsetNote(forecast) {
+function subsetNote(scenario) {
+  const forecast = scenario.source;
   const picked = schedulableSubsetFigures(forecast);
   if (!picked) return null;
   const { subset, fromBaseline } = picked;
-  const why = forecastSubsetReason(forecast, view.payload.coverage);
+  const why = forecastSubsetReason(forecast, scenario.coverage);
   const shown = [
     quantilePair(subset.time_to_drain_hours) ? `drain ${formatForecastRange(subset.time_to_drain_hours, formatForecastHours)}` : null,
     quantilePair(subset.usd) ? `cost ${formatForecastRange(subset.usd, formatForecastUsd)}` : null,
@@ -789,7 +790,7 @@ function totalsNodes(scenario) {
       el("div", { class: "stat-tiles-row" }, adjustedTiles(scenario)),
     ]);
     if (boundedGap) figures.dataset.boundedGap = "true";
-    return [figures, boundedGapNote(boundedGap), subsetNote(source)];
+    return [figures, boundedGapNote(boundedGap), subsetNote(scenario)];
   }
   const hasBaseline = Boolean(forecastBaselineFigures(source.pre_regression_baseline));
   const figures = el("section", { class: "stat-tiles", "aria-label": "Totals" }, [
@@ -799,7 +800,7 @@ function totalsNodes(scenario) {
   return [
     figures,
     scenario.key === "proposed" ? proposedWarning(info, hasBaseline) : warningLine(scenario, hasBaseline),
-    subsetNote(source),
+    subsetNote(scenario),
   ];
 }
 
