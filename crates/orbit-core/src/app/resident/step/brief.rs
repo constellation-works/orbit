@@ -37,7 +37,7 @@ pub(super) struct ResidentBriefInput<'a> {
 ///
 /// The author label cannot tell the two apart: `system` is also a label a
 /// local operator may write under, and every record write stamps the same
-/// attribution. What only [`synthesize_resident_checkpoint`] produces is a
+/// attribution. What only [`super::synthesize_resident_checkpoint`] produces is a
 /// record whose `next_wake.not_before` is the very instant its comment was
 /// stamped (`append_system_resident_checkpoint` takes both from one `now`).
 /// Every stored format of that record carries it, and a checkpoint admitted
