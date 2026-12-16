@@ -51,7 +51,7 @@ its serde shapes are persisted contracts.
 | [`orbit-common`](docs/architecture/orbit-common.md) | stable | `OrbitError` and shared workspace mechanisms (fs, process, security, storage, protocol, governance, observability, text, migration, model defaults). | types |
 | [`orbit-config`](docs/architecture/orbit-config.md) | internal | `config.toml` schema admission, workspace-over-global layering (ordinary keys override per key; replace-only security keys do not inherit from global once a workspace policy layer exists; `[machine]` is global-only), provenance, resolved views, atomic edits, and seeding over explicit roots. | common, types |
 | [`orbit-policy`](docs/architecture/orbit-policy.md) | internal | Filesystem-profile policy resolution and deny-read/deny-modify path evaluation. | common, types |
-| [`orbit-exec`](docs/architecture/orbit-exec.md) | internal | Sandboxed and supervised subprocess execution, capture, timeouts, and build/browser-kit environments. | common, types |
+| [`orbit-exec`](docs/architecture/orbit-exec.md) | internal | Sandboxed and supervised subprocess execution, capture, timeouts, and build/browser-kit environments. | common, types (dev: exec) |
 | [`orbit-auth`](docs/architecture/orbit-auth.md) | internal | Lease-listener credentials (`orbl_` tokens, scopes, token store, client-address checks, and request rate limiting). | common, types |
 | [`orbit-search`](docs/architecture/orbit-search.md) | internal | SQLite FTS5 lexical indexing and BM25 retrieval over synchronously maintained task chunks. | common, types |
 | [`orbit-store`](docs/architecture/orbit-store.md) | stable | Record contracts, private file and SQLite drivers, concrete repositories, one-shot migrations, and store composition. | common, types (dev: store) |

@@ -17,7 +17,7 @@ Sandboxes and runner entry points for commands run under an `FsProfile`; process
 
 ## Dependencies
 
-- Depends on (internal, production): `orbit-common`, `orbit-types`.
+- Depends on (internal, production): `orbit-common`, `orbit-types` (dev: `orbit-exec` for `test-support`).
 - Depended on by: `orbit-core`, `orbit-engine`, `orbit-runtime`, `orbit-tools`.
 
 Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.

@@ -49,8 +49,12 @@ allowed_internal_deps() {
       # keeping a second parser and a second set of validators.
       echo "orbit-common orbit-config orbit-types"
       ;;
-    orbit-policy | orbit-exec)
+    orbit-policy)
       echo "orbit-common orbit-types"
+      ;;
+    orbit-exec)
+      # Its dev-only self dependency enables the `test-support` feature.
+      echo "orbit-common orbit-exec orbit-types"
       ;;
     orbit-store)
       # Its dev-only self dependency enables the `test-support` feature.
@@ -157,6 +161,10 @@ allowed_dev_only_deps() {
       # reach orbit-policy directly; production code reaches policy through
       # orbit-runtime (and orbit-tools), never directly.
       echo "orbit-core orbit-policy"
+      ;;
+    orbit-exec)
+      # Exec's own integration tests enable its `test-support` feature.
+      echo "orbit-exec"
       ;;
     *)
       echo ""

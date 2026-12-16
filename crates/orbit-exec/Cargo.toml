@@ -14,10 +14,6 @@ workspace = true
 [lib]
 doctest = false
 
-[[test]]
-name = "sandbox_profile_goldens"
-required-features = ["test-support"]
-
 [features]
 # Test-only hooks for sandbox probes and render-only fixtures. Enable only
 # for tests, never in a shipped build.
@@ -32,6 +28,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 orbit-common = { path = "../orbit-common", features = ["test-support"] }
+orbit-exec = { path = ".", features = ["test-support"] }
 tempfile.workspace = true
 wait-timeout.workspace = true
 
