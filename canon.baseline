@@ -806,7 +806,7 @@ STD-12 §R13	1	crates/orbit-types/src/workflow/review/history.rs
 STD-12 §R13	1	crates/orbit-types/src/workflow/review/report.rs
 STD-12 §R13	1	crates/orbit-types/src/workflow/review_evidence.rs
 STD-12 §R13	1	crates/orbit-types/src/workflow/routine.rs
-STD-12 §R13	15	crates/orbit-types/src/workflow/run/delivery_refusal.rs
+STD-12 §R13	15	crates/orbit-types/src/workflow/run/delivery/refusal.rs
 STD-12 §R13	1	crates/orbit-types/src/workflow/run/state/drain/admission.rs
 STD-12 §R13	1	crates/orbit-types/src/workflow/run/state/drain/pull.rs
 STD-12 §R13	20	crates/orbit-types/src/workflow/run/state/pipeline_serialization.rs
@@ -1167,7 +1167,7 @@ STD-12 §R22	1	crates/orbit-types/src/workflow/review/refusal.rs
 STD-12 §R22	1	crates/orbit-types/src/workflow/routine.rs
 STD-12 §R22	1	crates/orbit-types/src/workflow/run/agent_blocker.rs
 STD-12 §R22	5	crates/orbit-types/src/workflow/run/baseline.rs
-STD-12 §R22	1	crates/orbit-types/src/workflow/run/delivery_refusal.rs
+STD-12 §R22	1	crates/orbit-types/src/workflow/run/delivery/refusal.rs
 STD-12 §R22	2	crates/orbit-types/src/workflow/run/flaky.rs
 STD-12 §R22	1	crates/orbit-types/src/workflow/run/forge_hold.rs
 STD-12 §R22	2	crates/orbit-types/src/workflow/run/held_candidate.rs
