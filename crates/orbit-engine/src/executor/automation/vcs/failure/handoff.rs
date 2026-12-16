@@ -7,9 +7,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::adoption_conflict::hold_unresolved_adoption_conflict;
-use super::conflict::{
-    blocked_pr_body, checkpoint_base_sha, conflicts_from_error, pipeline_step, unmerged_paths,
-};
+use super::conflict::{blocked_pr_body, checkpoint_base_sha, conflicts_from_error, pipeline_step};
 use super::ownership::{
     ensure_failure_handoff_ownership, prepared_attempt_owns_rebase, preserve_completion_failure,
     preserve_landing_reviewer_repair, push_incomplete_landing_reviewer_commit,
@@ -31,7 +29,7 @@ use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
 use crate::executor::automation::vcs::commit::commit_failure_candidate;
-use crate::executor::automation::vcs::freshness::original_base_sha;
+use crate::executor::automation::vcs::freshness::{original_base_sha, unmerged_paths};
 use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, git_command_success, git_output, resolve_worktree_start_point,
