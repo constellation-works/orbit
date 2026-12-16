@@ -115,7 +115,10 @@ impl McpHost for ToolsetFilteredHost {
             return false;
         }
         match surface.per_action.get(name) {
-            Some((canonical, rules)) => self.selection.enables_call(rules, canonical, action),
+            Some((canonical, rules)) => {
+                self.selection.enables_call(rules, canonical, action)
+                    && self.inner.serves_tool_call(name, action)
+            }
             None => self.inner.serves_tool_call(name, action),
         }
     }
@@ -332,8 +335,9 @@ fn build_toolset_not_enabled(
 /// The refusal for a run-bound tool on a server whose dispatch stamp does not
 /// name it: no flag, config or role enables it, so none is suggested.
 fn run_bound_not_served(tool: &str) -> OrbitError {
+    let advertised = mcp_advertised_tool_name(tool);
     let message = format!(
-        "tool '{tool}' is served only to the managed runs that may call it, and this server was not started for one"
+        "tool '{advertised}' is served only to the managed runs that may call it, and this server was not started for one"
     );
     OrbitError::RemoteTool {
         code: RemoteToolCode::Other(TOOLSET_NOT_ENABLED_CODE.into()),
