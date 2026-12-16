@@ -2542,6 +2542,38 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
                 [
                     "test",
                     "-p",
+                    "orbit-cli",
+                    "--bin",
+                    "orbit",
+                    "entry::tests::help_row::every_short_help_row_fits_one_short_line",
+                    "--",
+                    "--exact",
+                ],
+                [
+                    "test",
+                    "-p",
+                    "orbit-mcp",
+                    "-p",
+                    "orbit-cli",
+                    "--test",
+                    "boundary",
+                    "property_description::advertised_property_descriptions_stay_within_length_bound",
+                    "--",
+                    "--exact",
+                ],
+                [
+                    "test",
+                    "-p",
+                    "orbit-cli",
+                    "--test",
+                    "mcp",
+                    "mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets",
+                    "--",
+                    "--exact",
+                ],
+                [
+                    "test",
+                    "-p",
                     "orbit-exec",
                     "-p",
                     "orbit-cli",
@@ -2587,7 +2619,7 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         result = self.run_guard("check-goldens.sh", "--update")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        self.assertEqual(len(calls), 11)
+        self.assertEqual(len(calls), 14)
         for call in calls:
             self.assertEqual(call["help"], "1")
             self.assertEqual(call["output"], "1")
@@ -2605,7 +2637,7 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         # A successful cargo with no harness summary is missing evidence,
         # not a pass. check-goldens.sh runs under `set -euo pipefail`, so
         # the first summary-less leg's refusal exits the script: only that
-        # first refusal is exercised here, not all ten legs.
+        # first refusal is exercised here, not all fourteen legs.
         self.write_executable(
             self.bin / "cargo",
             '#!/usr/bin/env python3\nimport json, os, sys\n'
@@ -2636,6 +2668,9 @@ LIVE = [
     "help_goldens::case_help",
     "output_goldens::case_output",
     "mcp_roundtrip::mcp_serve_tools_list_matches_production_snapshot",
+    "entry::tests::help_row::every_short_help_row_fits_one_short_line",
+    "property_description::advertised_property_descriptions_stay_within_length_bound",
+    "mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets",
     "sandbox_profile_goldens_case",
     "driver::sqlite::host::schema::tests::ledger::registry::store_schema_prefix_goldens",
     "driver::sqlite::host::schema::tests::ledger::registry::task_registry_schema_prefix_goldens",
@@ -2676,6 +2711,72 @@ print(f"test result: ok. {len(matched)} passed; 0 failed; 0 ignored; "
              "--test", "tools", "--", "mcp_definitions::"],
             calls,
             "the dead filter must run in its own invocation to be judged alone",
+        )
+
+    def test_goldens_dead_length_bound_filter_fails(self):
+        """A dead length-bound filter must fail the golden script (F2026-12-361).
+
+        Mirrors the dead-filter test above with the new short-help bound
+        filter removed from the live set: the script must refuse the
+        zero-match leg instead of passing vacuously."""
+        self.write_executable(
+            self.bin / "cargo",
+            '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["GUARD_TEST_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+LIVE = [
+    "ci_failure_fixture_goldens",
+    "public_tool_surface::github_log_goldens::case_one",
+    "mcp_definitions::case_live",
+    "help_goldens::case_help",
+    "output_goldens::case_output",
+    "mcp_roundtrip::mcp_serve_tools_list_matches_production_snapshot",
+    "role_surface::role_surface_budget",
+    "property_description::advertised_property_descriptions_stay_within_length_bound",
+    "mcp_roundtrip::role_tools_list_descriptions_and_byte_budgets",
+    "sandbox_profile_goldens_case",
+    "driver::sqlite::host::schema::tests::ledger::registry::store_schema_prefix_goldens",
+    "driver::sqlite::host::schema::tests::ledger::registry::task_registry_schema_prefix_goldens",
+]
+args = sys.argv[2:]
+split = args.index("--") if "--" in args else len(args)
+cargo_args, libtest_args = args[:split], args[split + 1:]
+exact = "--exact" in libtest_args
+filters = []
+index = 0
+while index < len(cargo_args):
+    token = cargo_args[index]
+    if token in ("-p", "--test", "--bin"):
+        index += 2
+        continue
+    if not token.startswith("-"):
+        filters.append(token)
+    index += 1
+filters += [token for token in libtest_args if not token.startswith("-")]
+if not filters:
+    matched = list(LIVE)
+elif exact:
+    matched = [test for test in LIVE if test in filters]
+else:
+    matched = [test for test in LIVE if any(f in test for f in filters)]
+for test in matched:
+    print(f"test {test} ... ok")
+print(f"test result: ok. {len(matched)} passed; 0 failed; 0 ignored; "
+      "0 measured; 0 filtered out; finished in 0.00s")
+''',
+        )
+        result = self.run_guard("check-goldens.sh")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("matched zero tests", result.stderr)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertIn(
+            ["test", "-p", "orbit-cli",
+             "--bin", "orbit",
+             "entry::tests::help_row::every_short_help_row_fits_one_short_line",
+             "--", "--exact"],
+            calls,
+            "the dead length-bound filter must run in its own invocation to be judged alone",
         )
 
     def test_goldens_missing_sandbox_target_fails(self):
