@@ -91,8 +91,9 @@ reinstalling a changed manifest drops it.
 `orbit plugin scaffold <namespace>` creates `./<namespace>/.orbit-plugin/` in the current
 directory, or `<path>/.orbit-plugin/` with `--dir <path>`.
 `orbit plugin migrate --out-dir <dir>` writes `<dir>/.orbit-plugin/plugin.yaml`. Installation
-refuses sources inside a workspace repository, so move the scaffold out or give `--dir` an
-external path before installing.
+refuses sources in the current workspace checkout but allows valid sources in sibling checkouts
+to be installed from their canonical manifest directories. For current-checkout sources, move
+the scaffold outside or give `--dir` an external path.
 
 `orbit plugin validate <dir> --render` projects a real call's sandbox profile and child
 environment, including the program-link directory on `PATH` for a granted program. It
