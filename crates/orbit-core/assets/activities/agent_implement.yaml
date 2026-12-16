@@ -413,13 +413,12 @@ spec:
       Without it, you own every check. With it, the pipeline runs each listed
       command itself, outside the agent sandbox, on the final committed
       candidate. For a diff, do not run a listed heavy command whole as a
-      blanket gate (`make ci`, `make ci-fast`, `make ci-test-affected`, or
-      another full-workspace suite); the pipeline runs each listed command.
+      blanket gate (a full-workspace suite the workspace guide reserves for
+      the pipeline); the pipeline runs each listed command.
       Run focused checks (tests, formatter, linter for what you changed) that
       show each criterion, every workspace-required check the list does not
       name, and any listed command the workspace guide names as a pre-handoff
-      check for a diff (such as `make ci-guards`), fixing its findings before
-      handoff. In the task execution summary, name the pre-handoff phase and
+      check for a diff, fixing its findings before handoff. In the task execution summary, name the pre-handoff phase and
       record each pre-handoff command with its actual outcome, and name the
       pipeline final-validation phase and record each listed command as
       `not_run`. A pre-handoff pass is not pipeline validation. A clean
