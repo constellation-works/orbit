@@ -364,19 +364,16 @@ spec:
        `orbit.task.update` refuses its `context_files` edits: when refused,
        resend the summary or comment without `context_files` and keep your
        changes; the delivery commit widens the selectors over them. Revert
-       accidental edits. Never delete unrelated material as cleanup. Stop only
-       for a legitimate stop condition (Persistence and legitimate stops) and
-       name the specific evidence.
+       accidental edits. Never delete unrelated material as cleanup.
     5. Follow the workspace guide for repository practices and preserve
        compatibility. A tool being available does not prove it is installed
        or permit global installs, policy bypass or secret access.
     6. Validate (see Validation). Check each acceptance criterion with
        fitting evidence: sources for research, reproducibility for analysis,
        behavior checks for software.
-    7. For a real blocker (a legitimate stop condition, never merely
-       unfinished work) return `result.blocker` as `{kind, evidence}`: `kind`
-       is a short token (an ASCII letter, then letters, digits, `_`, `.`, `:`
-       or `-`, at most 64 bytes) and `evidence` is the reason. Add
+    7. For a real blocker, return `result.blocker` as `{kind, evidence}`:
+       `kind` is a short token (an ASCII letter, then letters, digits, `_`,
+       `.`, `:` or `-`, at most 64 bytes) and `evidence` is the reason. Add
        `requires_os` (`linux`, `macos` or `windows`) when the blocker is a
        required check that runs only on another OS. The run stops and keeps
        the candidate. Never set `blocked` with `orbit.task.update`; that
@@ -500,9 +497,6 @@ spec:
       `review`; set neither. Leave changes uncommitted. Do not dispatch work,
       and never delegate edits, validation, commits or dispatch to another
       agent.
-    - Hand off only a complete deliverable, a valid no-op, already-landed or
-      invalid-finding outcome below, or a legitimate stop with its evidence;
-      otherwise return to the Procedure.
     - REQUIRED: persist a meaningful `execution_summary` with
       `orbit.task.update` (claimed mode: the `execution_summary` output).
       Gates read artifacts and task state, never the summary: it is the
