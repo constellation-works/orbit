@@ -40,7 +40,7 @@ pub(crate) use record::{
     WorkerExit, reconciled_worker_exit_clause, recorded_host_manager_stop, recorded_worker_exit,
 };
 // Linux workers write stop evidence and unix tests read it back; no other build uses these names.
-#[cfg(test)]
+#[cfg(all(target_os = "linux", test))]
 pub(crate) use record::set_test_boot_time;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 pub(crate) use stop_evidence::{STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path};

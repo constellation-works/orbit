@@ -319,19 +319,19 @@ pub(crate) fn reconciled_worker_exit_clause(
     reconciled_worker_exit_clause_at_boot(store, run, logs_dir, current_boot_time())
 }
 
-#[cfg(test)]
+#[cfg(all(target_os = "linux", test))]
 thread_local! {
     static TEST_BOOT_TIME: std::cell::Cell<Option<chrono::DateTime<chrono::Utc>>> =
         const { std::cell::Cell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(all(target_os = "linux", test))]
 pub(crate) fn set_test_boot_time(boot: chrono::DateTime<chrono::Utc>) {
     TEST_BOOT_TIME.set(Some(boot));
 }
 
 fn current_boot_time() -> Option<chrono::DateTime<chrono::Utc>> {
-    #[cfg(test)]
+    #[cfg(all(target_os = "linux", test))]
     if let Some(boot) = TEST_BOOT_TIME.get() {
         return Some(boot);
     }
