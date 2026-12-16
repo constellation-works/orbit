@@ -614,6 +614,61 @@ fn a_repaired_target_restores_only_on_the_attempts_own_repair() {
     }
 }
 
+/// [ORB-37898] A settlement interrupted after a released writer committed the
+/// attempt's repair under the legacy `<family>-reviewer@orbit.local` author
+/// resumes on the exact commit: no second commit, no second charge. A
+/// legacy-shaped author that is not the reviewer's own is still refused.
+fn a_repair_committed_under_the_legacy_identity_settles_and_a_foreign_one_refuses() {
+    for (name, author, own) in [
+        (
+            "the legacy reviewer identity",
+            "orbit[review-model] <codex-reviewer@orbit.local>",
+            true,
+        ),
+        (
+            "a legacy-shaped foreign identity",
+            "orbit[review-model] <someone-else-reviewer@orbit.local>",
+            false,
+        ),
+    ] {
+        let gated = gated_fixture(BEFORE_PR);
+        let admission = gated.admit().expect("admit");
+        let attempt_id = admission["attempt_id"].as_str().expect("attempt");
+        let repo = &gated.fixture.repo;
+        gated.reviewer_edits("implementation target\nimplemented\nnote\n");
+        write_report(
+            &gated.fixture.runtime,
+            &gated.task_id,
+            &report(attempt_id, ReviewVerdict::AcceptWithFixes, true),
+        );
+        git(repo, &["add", "-A"]);
+        let message = format!("review: reviewer repairs\n\nOrbit-Review-Attempt: {attempt_id}");
+        git(
+            repo,
+            &["commit", "-m", &message, &format!("--author={author}")],
+        );
+        let repair = gated.log("HEAD", "%H");
+        let consumed = gated.ledger(&admission).consumed_seconds;
+
+        let settled = gated.settle(&admission);
+        if !own {
+            let error = settled.expect_err(name).to_string();
+            assert!(error.contains("candidate_changed"), "{name}: {error}");
+            continue;
+        }
+        let settled = settled.unwrap_or_else(|error| panic!("{name} settles: {error}"));
+        assert_eq!(settled["gate"], "passed", "{name}");
+        assert_eq!(gated.log("HEAD", "%H"), repair, "{name}: no further commit");
+        assert_eq!(gated.log("HEAD^", "%H"), gated.implementation_sha);
+        let ledger = gated.ledger(&admission);
+        assert_eq!(ledger.attempts.len(), 1, "{name}: no second attempt");
+        assert_eq!(ledger.consumed_seconds, consumed, "{name}: charged once");
+        let certificate = gated.certificate();
+        assert_eq!(certificate.repair_commits.len(), 1);
+        assert_eq!(certificate.repair_commits[0].commit, repair);
+    }
+}
+
 /// [ORB-18227] A failing `pre_fix` reproduction of the required check runs
 /// on a different tree (the base, or the candidate with the fix reverted),
 /// so it never contradicts the passing `required` record on the final
@@ -767,6 +822,7 @@ crate::scenario_table!(
     an_unfixable_finding_rejects_and_preserves_both_commits,
     a_counterfactual_mutation_of_an_out_of_scope_file_settles_by_its_restoration,
     a_repaired_target_restores_only_on_the_attempts_own_repair,
+    a_repair_committed_under_the_legacy_identity_settles_and_a_foreign_one_refuses,
     a_pre_fix_reproduction_of_the_required_check_settles_accept,
     a_candidate_side_control_sharing_the_required_check_settles_validation_contradicted
 );
