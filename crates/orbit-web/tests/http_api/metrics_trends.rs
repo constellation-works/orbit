@@ -1094,6 +1094,12 @@ fn delivery_friction_lists_done_crews_for_non_history_families() {
 /// One invocation linked to `task`, recorded now, with `cost` as its provider
 /// cost (`None` for an invocation that reported none).
 fn record_spend(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>) {
+    record_spend_at(fixture, run, task, cost, Utc::now());
+}
+
+/// [`record_spend`] stamped at `at`, so an invocation can predate every counted
+/// row of an all-time window.
+fn record_spend_at(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>, at: DateTime<Utc>) {
     fixture
         .runtime
         .stored()
@@ -1110,6 +1116,22 @@ fn record_spend(fixture: &Fixture, run: &str, task: &str, cost: Option<f64>) {
                 provider_cost_usd: cost,
                 ..Default::default()
             },
+        })
+        .unwrap();
+    fixture
+        .runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .with_transaction(|tx| {
+            tx.connection()
+                .execute(
+                    "UPDATE invocations SET ts = ?1
+                     WHERE id = (SELECT MAX(id) FROM invocations WHERE job_run_id = ?2)",
+                    (at.to_rfc3339(), run),
+                )
+                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+            Ok(())
         })
         .unwrap();
 }
@@ -1289,6 +1311,169 @@ fn delivery_friction_prices_cost_from_the_table_when_no_provider_cost() {
             assert_eq!(sol["covered_invocations"], 0, "{sol}");
             assert_eq!(sol["excluded_invocations"], 1, "{sol}");
             assert!(sol["rate"].is_null(), "{sol}");
+        },
+    );
+}
+
+/// The `families` entry for `key` in a delivery-friction response.
+fn friction_family<'a>(response: &'a Value, key: &str) -> &'a Value {
+    response["families"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|family| family["family"] == key)
+        .unwrap_or_else(|| panic!("{key} in {response}"))
+}
+
+/// An all-time window opens at the oldest sample it reads, excluded invocations
+/// included. An unpriced invocation older than every counted row stays in the
+/// first bucket and the coverage counts, and withholds the rate, while the
+/// measured sum is kept. An explicit window and the crew or complexity filters
+/// still leave out the rows they do not cover [ORB-37825].
+#[test]
+fn delivery_friction_all_time_counts_an_exclusion_older_than_every_counted_row() {
+    isolated(
+        "metrics_trends::delivery_friction_all_time_counts_an_exclusion_older_than_every_counted_row",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            let sol = add_crewed_task(&fixture, "sol");
+            close_at(&fixture, &sol, TaskStatus::Done, now - Duration::hours(2));
+            let haiku = add_crewed_task(&fixture, "haiku");
+            close_at(&fixture, &haiku, TaskStatus::Done, now - Duration::hours(1));
+            record_spend_at(&fixture, "sol-old", &sol, None, now - Duration::days(10));
+            record_spend_at(
+                &fixture,
+                "haiku-a",
+                &haiku,
+                Some(2.0),
+                now - Duration::hours(1),
+            );
+            record_spend_at(
+                &fixture,
+                "haiku-b",
+                &haiku,
+                Some(3.0),
+                now - Duration::hours(2),
+            );
+
+            let server = fixture.server(false);
+            let cost_total = |query: &str| {
+                let response = json_ok(server.get(&format!(
+                    "/api/diagnostics/delivery_friction?families=cost&{query}&{WS}"
+                )));
+                friction_family(&response, "cost")["total"].clone()
+            };
+
+            // The measured sum is kept. The old exclusion is counted, so it
+            // withholds the rate instead of reading as full coverage.
+            let all = cost_total("since=all");
+            assert_f64(&all["count"], 5.0);
+            assert_eq!(all["denominator"], 2, "{all}");
+            assert_eq!(all["covered_invocations"], 2, "{all}");
+            assert_eq!(all["excluded_invocations"], 1, "{all}");
+            assert_eq!(all["rate_withheld"], true, "{all}");
+            assert!(all["rate"].is_null(), "{all}");
+
+            // The exclusion opens the first bucket; the priced rows are counted
+            // in later buckets.
+            let response = json_ok(server.get(&format!(
+                "/api/diagnostics/delivery_friction?since=all&families=cost,tokens&{WS}"
+            )));
+            let cost = friction_family(&response, "cost");
+            let points = cost["points"].as_array().unwrap();
+            assert_eq!(points[0]["excluded_invocations"], 1, "{cost}");
+            assert_eq!(points[0]["covered_invocations"], 0, "{cost}");
+            let covered: u64 = points
+                .iter()
+                .map(|cell| cell["covered_invocations"].as_u64().unwrap())
+                .sum();
+            assert_eq!(covered, 2, "{cost}");
+
+            // Tokens lose the same exclusion, so their rate is withheld too.
+            let tokens = friction_family(&response, "tokens");
+            assert_eq!(tokens["points"][0]["excluded_invocations"], 1, "{tokens}");
+            assert_eq!(tokens["total"]["rate_withheld"], true, "{tokens}");
+            assert!(tokens["total"]["rate"].is_null(), "{tokens}");
+
+            // An explicit window leaves the older invocation out.
+            let windowed = cost_total("since=24h");
+            assert_eq!(windowed["excluded_invocations"], 0, "{windowed}");
+            assert_eq!(windowed["rate_withheld"], false, "{windowed}");
+            assert_f64(&windowed["rate"], 2.5);
+
+            // The crew and complexity filters keep only the rows they admit.
+            let haiku_only = cost_total("since=all&crew=haiku");
+            assert_eq!(haiku_only["denominator"], 1, "{haiku_only}");
+            assert_eq!(haiku_only["excluded_invocations"], 0, "{haiku_only}");
+            assert_eq!(haiku_only["rate_withheld"], false, "{haiku_only}");
+            assert_f64(&haiku_only["rate"], 5.0);
+            let sol_only = cost_total("since=all&crew=sol");
+            assert_eq!(sol_only["covered_invocations"], 0, "{sol_only}");
+            assert_eq!(sol_only["excluded_invocations"], 1, "{sol_only}");
+            assert!(sol_only["rate"].is_null(), "{sol_only}");
+            let no_match = cost_total("since=all&complexity=hard");
+            assert_eq!(no_match["excluded_invocations"], 0, "{no_match}");
+            assert_eq!(no_match["covered_invocations"], 0, "{no_match}");
+        },
+    );
+}
+
+/// An all-time history with no counted row keeps every exclusion: the window
+/// opens at the oldest excluded invocation, and each one lands in its own bucket
+/// instead of vanishing when no done task or priced invocation anchors the
+/// window [ORB-37825].
+#[test]
+fn delivery_friction_all_time_keeps_an_excluded_only_history() {
+    isolated(
+        "metrics_trends::delivery_friction_all_time_keeps_an_excluded_only_history",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            // Open work has no terminal transition, so it counts no row.
+            let open = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    title: "excluded-only friction fixture".into(),
+                    description: "delivery friction fixture".into(),
+                    complexity: TaskComplexity::Low,
+                    status: Some(TaskStatus::Backlog),
+                    crew: Some("sol".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
+            for (run, days) in [("old", 10), ("mid", 4), ("new", 1)] {
+                record_spend_at(&fixture, run, &open, None, now - Duration::days(days));
+            }
+
+            let server = fixture.server(false);
+            let response = json_ok(server.get(&format!(
+                "/api/diagnostics/delivery_friction?since=all&families=cost,tokens&{WS}"
+            )));
+            for key in ["cost", "tokens"] {
+                let family = friction_family(&response, key);
+                assert_eq!(family["total"]["count"], 0.0, "{family}");
+                assert_eq!(family["total"]["covered_invocations"], 0, "{family}");
+                assert_eq!(family["total"]["excluded_invocations"], 3, "{family}");
+                assert_eq!(family["total"]["rate_withheld"], true, "{family}");
+                assert!(family["total"]["rate"].is_null(), "{family}");
+
+                // Six-hour buckets over ten days: each exclusion sits in its own
+                // bucket, and the oldest one opens the window.
+                let occupied: Vec<usize> = family["points"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, cell)| cell["excluded_invocations"] != 0)
+                    .map(|(index, _)| index)
+                    .collect();
+                assert_eq!(occupied.len(), 3, "{family}");
+                assert_eq!(occupied[0], 0, "{family}");
+            }
         },
     );
 }
