@@ -290,7 +290,7 @@ Each settlement's typed `accounting` (`outcome`, `counts_as_failure`, `reason`) 
 | `evidence_hold` | `false` | Review released for evidence its host could not produce. |
 | `operator_cancel` | `false` | Operator cancelled the launched leaf. |
 | `upgrade_paused` | `false` | `upgrade_quiesce`: an Orbit upgrade paused the leaf. |
-| `delivery_hold` | `false` | `delivery_stale_branch`: `worktree_setup` left a retained stale branch or untouched owner base checkout for inspection. |
+| `delivery_hold` | `false` | `delivery_stale_branch`: `worktree_setup` left a retained stale branch or untouched owner base checkout for inspection; `no_diff_expected_changed`: a tagged claim retained changes for operator correction. |
 | `provider_limit_hold` | `false` | `provider_limit`: a provider release recorded a usage-limit root cause. |
 | `policy_decision_hold` | `false` | `unresolved_policy_decision`: failed `candidate` whose `task_blocked_by_agent` root parses as that blocker kind with nonempty evidence. |
 | `baseline_red` | `false` | `baseline_red`: a `release` with `failure_class` `baseline_red` and `evidence` `baseline_red`. |

@@ -608,10 +608,25 @@ fn a_claimed_no_diff_expected_task_that_changed_the_worktree_is_refused() {
             git(follower, &["commit", "-q", "-am", "Review edits code"]);
         }
         let result = engine_action(&fixture.bound, "git_commit", &fixture.input);
-        refused(
-            result,
-            "no_diff_expected_changed",
-            &format!("committed={committed}"),
+        let error = result.expect_err("changed claim must hold");
+        assert!(
+            matches!(
+                error,
+                OrbitError::DeliveryRefused {
+                    refusal: orbit_types::workflow::DeliveryRefusal::NoDiffExpectedChanged,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains("no-diff-expected") && message.contains("remove the tag"),
+            "{message}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(follower.join("src/f0.rs")).unwrap(),
+            "fn reviewed() {}\n"
         );
         assert!(
             git(follower, &["diff", "--cached", "--name-only"]).is_empty(),

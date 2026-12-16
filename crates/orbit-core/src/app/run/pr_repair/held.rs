@@ -86,7 +86,8 @@ pub(crate) fn handed_back_hold(refusal: DeliveryRefusal) -> bool {
         // The operator inspects explicit source repair or discards the candidate.
         | DeliveryRefusal::SourceRepairDecision
         // The operator inspects the retained branch or worktree before retrying setup.
-        | DeliveryRefusal::StaleBranch => false,
+        | DeliveryRefusal::StaleBranch
+        | DeliveryRefusal::NoDiffExpectedChanged => false,
     }
 }
 

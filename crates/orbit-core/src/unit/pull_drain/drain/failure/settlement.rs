@@ -477,7 +477,7 @@ fn leaf_failure(
         provider_limit,
         provider_refusal,
         owner_busy,
-        delivery_hold: is_stale_branch_hold(run, diagnostic),
+        delivery_hold: is_candidate_delivery_hold(run, diagnostic),
         os_requirement,
         upgrade_pending,
     }
@@ -685,11 +685,16 @@ fn forge_hold_release(
 
 /// Whether `run` (or its terminalizing `diagnostic`) recorded a retained
 /// stale-branch setup refusal.
-pub(super) fn is_stale_branch_hold(
+pub(super) fn is_candidate_delivery_hold(
     run: &orbit_types::workflow::JobRun,
     diagnostic: Option<(&str, &str)>,
 ) -> bool {
-    let code = DeliveryRefusal::StaleBranch.error_code();
-    crate::app::run::run_error_step(run).and_then(|step| step.error_code.as_deref()) == Some(code)
-        || diagnostic.is_some_and(|(diag_code, _)| diag_code == code)
+    let is_hold = |code: &str| {
+        DeliveryRefusal::from_error_code(code)
+            .is_some_and(DeliveryRefusal::is_claimed_candidate_hold)
+    };
+    crate::app::run::run_error_step(run)
+        .and_then(|step| step.error_code.as_deref())
+        .is_some_and(is_hold)
+        || diagnostic.is_some_and(|(code, _)| is_hold(code))
 }

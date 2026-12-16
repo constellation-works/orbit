@@ -11,6 +11,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
+use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -47,13 +48,16 @@ pub(super) fn diff_refused(
     } else {
         format!("{paths} changed path(s) in the worktree")
     };
-    OrbitError::Execution(format!(
-        "no_diff_expected_changed: task '{task_id}' is tagged no-diff-expected and ran as a claim, \
+    OrbitError::DeliveryRefused {
+        refusal: DeliveryRefusal::NoDiffExpectedChanged,
+        message: format!(
+            "no_diff_expected_changed: task '{task_id}' is tagged no-diff-expected and ran as a claim, \
          which hands off NoDiff and never delivers code; observed {observed} in '{}'. Orbit did \
          not stage or commit them. Revert the change, or remove the tag so the task ships as a \
          pull request",
-        workspace.display()
-    ))
+            workspace.display()
+        ),
+    }
 }
 
 /// Recheck the checkpoint on the leaf's live worktree: the task still carries

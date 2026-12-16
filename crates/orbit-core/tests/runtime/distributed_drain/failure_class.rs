@@ -3027,6 +3027,123 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
     assert_task_acct(&task_fail, "failure", true, "candidate_failure");
 }
 
+/// A changed tagged claim holds at the real commit step and settles separately
+/// from failures, keeping its worktree intact for operator correction.
+#[test]
+fn changed_no_diff_claim_holds_at_commit() {
+    if !isolated(module_path!(), "changed_no_diff_claim_holds_at_commit") {
+        return;
+    }
+    let pair = Pair::with_crews(&[Some("sol")]);
+    init_origin_and_worktree_job(&pair);
+    let task = pair.tasks[0].clone();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &task,
+        task::TaskUpdateParams {
+            tags: Some(vec!["no-diff-expected".into()]),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
+    let job = pair
+        .follower
+        .base()
+        .global_root()
+        .join("resources/jobs/task_claimed_pr_pipeline.yaml");
+    std::fs::write(
+        job,
+        format!("{WORKTREE_JOB_YAML}{}", concat!(
+            "    - id: commit\n      target: activity:git_commit\n      default_input:\n",
+            "        job_run_id: \"{{ steps.worktree.output.job_run_id }}\"\n        scope: all\n",
+            "        workspace_path: \"{{ steps.worktree.output.workspace_path }}\"\n",
+            "        base_ref: \"{{ steps.worktree.output.base_ref }}\"\n",
+            "        base_sha: \"{{ steps.worktree.output.base_sha }}\"\n",
+        )),
+    )
+    .unwrap();
+    let drain = pair.run_drain();
+    let (leaf, _, bound, seeded) = seed_worktree(&pair, &drain, "seed commit fixture");
+    let checkout = PathBuf::from(seeded["workspace_path"].as_str().unwrap());
+    let head = git_head(&checkout, "HEAD");
+    std::fs::write(checkout.join("base.txt"), "retained change\n").unwrap();
+    let bound = orbit_core::test_support::with_runtime_env(bound, orbit_common::Env::capture());
+    let error = orbit_core::app::run::execute_pipeline_run_worker(&bound, &leaf)
+        .expect_err("changed tagged claim holds");
+    assert!(
+        matches!(
+            error,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::NoDiffExpectedChanged,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(pair.run_state(&leaf), JobRunState::Held);
+    assert_eq!(git_head(&checkout, "HEAD"), head);
+    assert!(git(&checkout, &["diff", "--cached", "--name-only"]).is_empty());
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("base.txt")).unwrap(),
+        "retained change\n"
+    );
+    settle_only(&pair, &drain);
+    let row = settlements(&pair)
+        .into_iter()
+        .find(|row| row.task_id == task)
+        .unwrap();
+    assert_acct(
+        &row,
+        "delivery_hold",
+        false,
+        "no_diff_expected_changed",
+        &task,
+    );
+    assert_calm(&pair, &drain, "tag mismatch");
+}
+
+/// An independent commit-step error remains a counted candidate failure.
+#[test]
+fn unrelated_commit_error_is_a_failure() {
+    if !isolated(module_path!(), "unrelated_commit_error_is_a_failure") {
+        return;
+    }
+    let pair = Pair::with_crews(&[Some("sol")]);
+    init_origin_and_worktree_job(&pair);
+    let job = pair
+        .follower
+        .base()
+        .global_root()
+        .join("resources/jobs/task_claimed_pr_pipeline.yaml");
+    std::fs::write(
+        job,
+        format!(
+            "{WORKTREE_JOB_YAML}{}",
+            concat!(
+                "    - id: commit\n      target: activity:git_commit\n      default_input:\n",
+                "        workspace_path: /nonexistent-orbit-commit-fixture\n",
+            )
+        ),
+    )
+    .unwrap();
+    let drain = pair.run_drain();
+    let (leaf, task, bound, _) = seed_worktree(&pair, &drain, "seed failed commit fixture");
+    let error = orbit_core::app::run::execute_pipeline_run_worker(&bound, &leaf)
+        .expect_err("commit must fail");
+    assert!(
+        !matches!(error, OrbitError::DeliveryRefused { .. }),
+        "{error:?}"
+    );
+    assert_eq!(pair.run_state(&leaf), JobRunState::Failed);
+    settle_only(&pair, &drain);
+    let row = settlements(&pair)
+        .into_iter()
+        .find(|row| row.task_id == task)
+        .unwrap();
+    assert_acct(&row, "failure", true, "candidate_failure", &task);
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     handoff_fetch_timeout_releases_the_owner_but_missing_ref_still_blocks_scenarios,

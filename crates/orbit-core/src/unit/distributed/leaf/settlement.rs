@@ -322,11 +322,18 @@ impl SettlementAccounting {
                     .root_cause
                     .as_ref()
                     .and_then(|cause| cause.code.as_deref())
-                    == Some(DeliveryRefusal::StaleBranch.error_code()) =>
+                    .and_then(DeliveryRefusal::from_error_code)
+                    .is_some_and(DeliveryRefusal::is_claimed_candidate_hold) =>
             {
                 Self::of(
                     Outcome::DeliveryHold,
-                    DeliveryRefusal::StaleBranch.error_code(),
+                    settlement
+                        .run_evidence
+                        .root_cause
+                        .as_ref()
+                        .and_then(|cause| cause.code.as_deref())
+                        .and_then(DeliveryRefusal::from_error_code)
+                        .map_or("delivery_hold", DeliveryRefusal::error_code),
                 )
             }
             _ if settlement.kind == Some(ClaimSettlementKind::Fail)
