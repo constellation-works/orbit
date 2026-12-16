@@ -5,7 +5,7 @@ summary: Back up and restore Orbit state without losing committed changes, and l
 reader: "an operator who needs to back up, restore or move Orbit state"
 question: "how do I back up and restore Orbit state safely, and what lives where?"
 tags: [operations, backup, restore, state, sqlite, task-publication]
-paths: ["crates/orbit-cli/src/command/workspace/source_remote.rs", "crates/orbit-common/src/types/workspace.rs", "crates/orbit-config/src/**", "crates/orbit-registry/**", "crates/orbit-store/**", "crates/orbit-web/src/state/**"]
+paths: ["crates/orbit-cli/src/command/workspace/source_remote.rs", "crates/orbit-types/src/workspace/registry.rs", "crates/orbit-config/src/**", "crates/orbit-registry/**", "crates/orbit-store/**", "crates/orbit-web/src/state/**"]
 related_features: [orbit-core, remote-access, task-publication]
 related_artifacts: [ORB-10014, ORB-10294, ORB-10473, ORB-11077, ORB-11376, ORB-11426]
 last_validated: 2026-10-19
