@@ -390,7 +390,7 @@ Orbit authors and commits as `orbit[<model>] <<role>@orbit.invalid>`, or as `orb
 
 Orbit itself, `orbit <orbit@orbit.invalid>`, commits every workflow commit. It also authors a commit of several implementers, with each as a `Co-authored-by`.
 
-No `@orbit.local` address is written. A reviewer repair committed under the older `orbit[<model>] <<family>-reviewer@orbit.local>` identity is still recognised as the reviewer's own.
+No `@orbit.local` address is written.
 
 ### Squash messages
 

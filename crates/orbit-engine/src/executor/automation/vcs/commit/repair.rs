@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use std::path::Path;
 
-use super::author::{orbit_committers_accepted, reviewer_author, reviewer_authors_accepted};
+use super::author::{GitAuthor, reviewer_author};
 use super::git_ops::{
     ensure_named_branch, ensure_no_unmerged_changes, git_commit_as, staged_changed_files,
 };
@@ -43,19 +43,13 @@ pub(in crate::executor::automation::vcs) fn commit_reviewer_repairs_in(
     )
 }
 
-/// The `name <email>` author and committer pairs Git may record on a
-/// reviewer repair commit: the current identities, and for the
-/// compatibility window the ones written before the single scheme.
+/// The `name <email>` author and committer pair Git records on a
+/// reviewer repair commit: the current reviewer and Orbit identities.
 pub(in crate::executor::automation::vcs) fn reviewer_repair_identities(
     reviewer_model: &str,
 ) -> Vec<(String, String)> {
-    let committers = orbit_committers_accepted();
-    reviewer_authors_accepted(reviewer_model)
-        .iter()
-        .flat_map(|author| {
-            committers
-                .iter()
-                .map(|committer| (author.spec(), committer.spec()))
-        })
-        .collect()
+    vec![(
+        reviewer_author(reviewer_model).spec(),
+        GitAuthor::orbit().spec(),
+    )]
 }
