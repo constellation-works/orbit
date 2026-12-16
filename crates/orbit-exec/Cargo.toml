@@ -14,9 +14,13 @@ workspace = true
 [lib]
 doctest = false
 
+[[test]]
+name = "sandbox_profile_goldens"
+required-features = ["test-support"]
+
 [features]
-# Test-only hooks (the forced Seatbelt-refusal setter in the sandbox-exec
-# probe). Enable it only from `[dev-dependencies]`, never in a shipped build.
+# Test-only hooks for sandbox probes and render-only fixtures. Enable only
+# for tests, never in a shipped build.
 test-support = []
 
 [dependencies]

@@ -59,6 +59,11 @@ pub use write_grants::{
     linux_bwrap_write_grants, prepare_linux_bwrap_write_grants,
 };
 
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub use argv::compile_linux_bwrap_golden_argv;
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub use root::render_test_host_entries;
+
 /// Every existing path matched by any of `rules`: absolute globs in the
 /// profile grammar, resolved canonically from one walk per search root. A
 /// matched dangling symlink is returned as its own entry, so an exclusion
