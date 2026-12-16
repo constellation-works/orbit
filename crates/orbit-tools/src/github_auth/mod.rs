@@ -17,6 +17,7 @@ pub mod refusal;
 use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
 use orbit_common::{Env, OrbitError, env_vars};
 use orbit_exec::{EnvironmentMode, ExecRequest};
+use std::time::Instant;
 
 /// The names `gh` reads to find the host's GitHub credential: a token, the
 /// host, the config location holding a stored login, and the session bus and
@@ -75,9 +76,19 @@ pub fn baseline(env: &Env) -> Vec<(String, String)> {
 /// Build the environment of a GitHub CLI child. Installation credentials are
 /// selected only from the runtime's admitted settings.
 pub fn gh_environment(env: &Env) -> Result<Vec<(String, String)>, OrbitError> {
+    gh_environment_by_deadline(env, None)
+}
+
+/// [`gh_environment`] bounded by a caller's remaining monotonic `deadline`.
+/// Lock acquisition and both GitHub App token mint requests stay within
+/// `deadline`, returning [`OrbitError::ProcessTimeout`] once it expires.
+pub fn gh_environment_by_deadline(
+    env: &Env,
+    deadline: Option<Instant>,
+) -> Result<Vec<(String, String)>, OrbitError> {
     let mut pairs = baseline(env);
     if env.github_app().is_some() {
-        let record = app::installation(env, None)?;
+        let record = app::installation(env, None, deadline)?;
         pairs.retain(|(name, _)| !GH_ALLOWLIST.contains(&name.as_str()));
         pairs.push((env_vars::GH_HOST.into(), "github.com".into()));
         pairs.push((env_vars::GH_TOKEN.into(), record.token));
@@ -93,7 +104,21 @@ pub fn gh_environment(env: &Env) -> Result<Vec<(String, String)>, OrbitError> {
 
 /// A cleared, already composed login request may carry caller-specific settings.
 /// App mode replaces even a precomposed environment so a stale login cannot win.
+/// Finite `request.timeout_ms` budgets bound App token acquisition and minting.
 pub fn bind_gh_environment(env: &Env, request: &ExecRequest) -> Result<ExecRequest, OrbitError> {
+    let deadline = crate::github_quota::gh_request_deadline(
+        request,
+        crate::github_quota::store::monotonic_now(),
+    );
+    bind_gh_environment_by_deadline(env, request, deadline)
+}
+
+/// [`bind_gh_environment`] bounded by an explicit caller `deadline`.
+pub fn bind_gh_environment_by_deadline(
+    env: &Env,
+    request: &ExecRequest,
+    deadline: Option<Instant>,
+) -> Result<ExecRequest, OrbitError> {
     if env.github_app().is_some()
         && request.args.iter().enumerate().any(|(i, arg)| {
             let host = if arg == "--hostname" {
@@ -115,7 +140,9 @@ pub fn bind_gh_environment(env: &Env, request: &ExecRequest) -> Result<ExecReque
             .to_vec();
     }
     if env.github_app().is_some() || needs_gh_environment(request) {
-        bound.environment_mode = EnvironmentMode::ClearAndSet(gh_environment(env)?);
+        let pairs = gh_environment_by_deadline(env, deadline)
+            .map_err(|error| with_request_timeout(error, request))?;
+        bound.environment_mode = EnvironmentMode::ClearAndSet(pairs);
     }
     Ok(bound)
 }
@@ -127,10 +154,20 @@ pub fn retry_rejected(
     request: &ExecRequest,
     result: &orbit_exec::ExecutionResult,
 ) -> Result<Option<ExecRequest>, OrbitError> {
+    retry_rejected_by_deadline(env, request, result, None)
+}
+
+/// [`retry_rejected`] bounded by the caller's remaining monotonic `deadline`.
+pub fn retry_rejected_by_deadline(
+    env: &Env,
+    request: &ExecRequest,
+    result: &orbit_exec::ExecutionResult,
+    deadline: Option<Instant>,
+) -> Result<Option<ExecRequest>, OrbitError> {
     if result.success || result.timed_out {
         return Ok(None);
     }
-    retry_diagnostic(env, request, &result.stderr)
+    retry_diagnostic_by_deadline(env, request, &result.stderr, deadline)
 }
 
 /// Prepare a replacement for a supervised child with a confirmed authentication refusal.
@@ -138,6 +175,16 @@ pub fn retry_diagnostic(
     env: &Env,
     request: &ExecRequest,
     diagnostic: &str,
+) -> Result<Option<ExecRequest>, OrbitError> {
+    retry_diagnostic_by_deadline(env, request, diagnostic, None)
+}
+
+/// [`retry_diagnostic`] bounded by the caller's remaining monotonic `deadline`.
+pub fn retry_diagnostic_by_deadline(
+    env: &Env,
+    request: &ExecRequest,
+    diagnostic: &str,
+    deadline: Option<Instant>,
 ) -> Result<Option<ExecRequest>, OrbitError> {
     if env.github_app().is_none() || !confirmed_401(diagnostic) {
         return Ok(None);
@@ -148,7 +195,9 @@ pub fn retry_diagnostic(
             .iter_mut()
             .find(|(name, _)| name == env_vars::GH_TOKEN)
     {
-        *value = app::installation(env, Some(value))?.token;
+        *value = app::installation(env, Some(value), deadline)
+            .map_err(|error| with_request_timeout(error, request))?
+            .token;
         return Ok(Some(retry));
     }
     Ok(None)
@@ -167,11 +216,21 @@ pub fn invalidate_diagnostic(
     request: &ExecRequest,
     diagnostic: &str,
 ) -> Result<(), OrbitError> {
+    invalidate_diagnostic_by_deadline(env, request, diagnostic, None)
+}
+
+/// [`invalidate_diagnostic`] bounded by the caller's remaining monotonic `deadline`.
+pub fn invalidate_diagnostic_by_deadline(
+    env: &Env,
+    request: &ExecRequest,
+    diagnostic: &str,
+    deadline: Option<Instant>,
+) -> Result<(), OrbitError> {
     if confirmed_401(diagnostic)
         && let EnvironmentMode::ClearAndSet(pairs) = &request.environment_mode
         && let Some((_, token)) = pairs.iter().find(|(name, _)| name == env_vars::GH_TOKEN)
     {
-        app::invalidate(env, token)?;
+        app::invalidate(env, token, deadline)?;
     }
     Ok(())
 }
@@ -182,10 +241,30 @@ pub fn invalidate_rejected(
     request: &ExecRequest,
     result: &orbit_exec::ExecutionResult,
 ) -> Result<(), OrbitError> {
+    invalidate_rejected_by_deadline(env, request, result, None)
+}
+
+/// [`invalidate_rejected`] bounded by the caller's remaining monotonic `deadline`.
+pub fn invalidate_rejected_by_deadline(
+    env: &Env,
+    request: &ExecRequest,
+    result: &orbit_exec::ExecutionResult,
+    deadline: Option<Instant>,
+) -> Result<(), OrbitError> {
     if !result.success && !result.timed_out {
-        invalidate_diagnostic(env, request, &result.stderr)?;
+        invalidate_diagnostic_by_deadline(env, request, &result.stderr, deadline)?;
     }
     Ok(())
+}
+
+fn with_request_timeout(error: OrbitError, request: &ExecRequest) -> OrbitError {
+    match error {
+        OrbitError::ProcessTimeout { detail, .. } => OrbitError::ProcessTimeout {
+            timeout_ms: request.timeout_ms.unwrap_or_default(),
+            detail,
+        },
+        other => other,
+    }
 }
 
 fn needs_gh_environment(request: &ExecRequest) -> bool {

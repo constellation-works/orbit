@@ -1467,3 +1467,83 @@ fn source_gh_children_get_only_the_gh_environment() {
         Vec::<String>::new()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn source_app_token_contention_respects_command_budget_without_spawning_gh() {
+    use orbit_common::env::GithubApp;
+    use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let gh = orbit_tools::github_quota::FixtureGh::create(root.path(), false).expect("fake gh");
+    let global_dir = root.path().join("global");
+    let app_dir = global_dir.join("state/github-app");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    std::fs::set_permissions(&app_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let app = GithubApp {
+        client_id: "Iv1.test".into(),
+        installation_id: 99,
+        private_key: root.path().join("missing.pem"),
+        global_dir,
+    };
+    let lock_target = app_dir.join("installation-99.json");
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _lock = hold_exclusive_file_lock_options(
+            &lock_target,
+            "contending app refresh",
+            FileLockOptions::default(),
+        )
+        .unwrap();
+        ready_tx.send(()).unwrap();
+        let _ = release_rx.recv_timeout(Duration::from_secs(30));
+    });
+    ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", root.path().display()),
+        ),
+        ("HOME".to_string(), root.path().display().to_string()),
+    ])
+    .with_github(Some(app), Some("test"));
+
+    let spent = std::rc::Rc::new(std::cell::Cell::new(Duration::ZERO));
+    let clock_spent = std::rc::Rc::clone(&spent);
+    let origin = Instant::now();
+    let started = Instant::now();
+    let err = crate::app::automation::source::test_support::with_delivery_source_clock(
+        move || origin + clock_spent.get(),
+        || {
+            let source = Source::new(root.path(), &env);
+            spent.set(crate::app::automation::source::SOURCE_DEADLINE - Duration::from_millis(80));
+            source.ci_cover_pull_request("#1")
+        },
+    )
+    .expect_err("contended App lock must expire source deadline");
+    let elapsed = started.elapsed();
+    drop(release_tx);
+    holder.join().unwrap();
+
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "source App lock wait must stop at 80 ms budget, took {elapsed:?}"
+    );
+    assert!(
+        matches!(
+            err,
+            AutomationError::Deferred(DeferredReason::SourceDeadline)
+        ),
+        "expected SourceDeadline, got {err:?}"
+    );
+    assert!(
+        gh.calls().is_empty(),
+        "expired App lock must not spawn gh: {:?}",
+        gh.calls()
+    );
+}

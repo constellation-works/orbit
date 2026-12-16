@@ -176,10 +176,14 @@ A caller needs a token with at least **10 minutes** left.
 
 1. Read the file. If the token has 10 minutes or more, use it.
 2. Otherwise take the exclusive file lock on `installation-<id>.lock`
-   (`with_exclusive_file_lock_options`), with a 30-second deadline; a timeout names the holder's
-   PID, time and label (STD-03 §R6, §R7).
+   (`with_exclusive_file_lock_options`), with a 30-second deadline (or the caller's remaining
+   finite `gh` budget, whichever is shorter); an unbounded timeout names the holder's PID, time and
+   label (STD-03 §R6, §R7), while a caller-clipped budget returns that caller's timeout.
 3. Read the file again. Another process may have refreshed while this one waited.
-4. If still short, mint, write, release.
+4. If still short, mint (`GET /app` and `POST /app/installations/{id}/access_tokens`, each capped
+   at 10 seconds or the caller's remaining finite `gh` budget, without starting the second request
+   or the `gh` child once the budget expires), write, release. The same remaining budget also
+   bounds any 401 refresh, retry and cache invalidation.
 
 Many callers arriving together cause one mint. A new token does not revoke the old one, so a
 child that was handed the old token minutes ago keeps working until that token's own expiry:
@@ -214,7 +218,7 @@ stops the call that needed the credential and names its cause.
 | `401` on a call with a cached token | at the call | Invalidate, mint once, retry once. A `401` means GitHub did not perform the request, so the retry is safe for a write too |
 | `403` "Resource not accessible by integration" | at the call | A permission failure, named as below |
 | Repository outside the installation (`404` on a repository Orbit can name) | at the call | Error says the installation does not cover `owner/repo` and names the two fixes: add the repository to the installation, or set `github.auth = "gh"` for the workspace |
-| Lock deadline passed | at refresh | Error names the lock holder |
+| Lock or mint deadline passed | at refresh | Unbounded callers name the lock holder (or transient network failure); callers with a finite `gh` budget return their typed timeout without starting another request or child |
 
 A refresh that fails in the middle of a run fails the one call that needed it. The run's other
 state is untouched; the next call tries again.

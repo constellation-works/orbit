@@ -621,9 +621,12 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
             let pre_timeout = match deadline {
                 Some(deadline) => match deadline.remaining() {
                     Ok(timeout) => {
-                        last_timeout.set(timeout);
-                        request.timeout_ms = Some(timeout);
-                        Some(timeout)
+                        let bounded = request
+                            .timeout_ms
+                            .map_or(timeout, |existing| existing.min(timeout));
+                        last_timeout.set(bounded);
+                        request.timeout_ms = Some(bounded);
+                        Some(bounded)
                     }
                     Err(error) => {
                         budget_expired.set(true);

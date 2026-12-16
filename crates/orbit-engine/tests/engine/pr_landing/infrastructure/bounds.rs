@@ -1221,3 +1221,304 @@ fn slow_quota_probe_exhausting_budget_prevents_spawn_and_preserves_deadline() {
         },
     );
 }
+
+/// Delivery completion (`pr.status` via `Deadline::execute` -> `run_vcs_process_within`
+/// and `ci.job_log` via `read_run_log_guarded`) bounds GitHub App lock acquisition,
+/// both mint requests and 401 refresh to the remaining completion deadline, returning
+/// `CompletionBudgetExpired` without starting another request or child.
+#[cfg(unix)]
+#[test]
+fn app_token_acquisition_and_401_refresh_respect_completion_deadline() {
+    use orbit_common::env::GithubApp;
+    use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
+    use orbit_tools::github_auth::app::{seed_installation_cache, with_api_base};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::{Duration, Instant};
+
+    const TEST_KEY: &str = "-----BEGIN PRIVATE KEY-----\n\
+MIIEugIBADANBgkqhkiG9w0BAQEFAASCBKQwggSgAgEAAoIBAQCm2u0dz1peTq24\n\
+hrMtjjX3pNRgq6HkFYgmXQeCM6v4I0saUprgYl+/nCzhjMYmDCmAMsSd05H/WQF3\n\
+7S1s/zxip4T8n/ZK2F4d/eDbWww5zWbYNJctLvjJqbJtv5WuOzhbvoQ2Y/kVxZQn\n\
+IOMKyjXD9hVj/1JMoPhDYMj0WDe3eBo6A7A2zGmAbDgZ1//AVNQlo42YBvMdlkoJ\n\
+wD6y1d0cQb7gLoVNF8DHpGr39gpRqWEreO80+onas4cPFLy1a8LCq68GXNJWP4kM\n\
+CEnLp69wOjafsToTEVw9CtYVHpLZq0fvG52nwQrlAxtisnMz4mVXuwlELiHBsNUf\n\
+2i1EYab5AgMBAAECggEACpAvlMSMzw2iF92HOGoZZo0r2Nbkz+DBFtSq5gZJa9Mo\n\
+LQlvvqbbsvC7MqhL3xrEAda09dzwED9dRW9hgdYCx6gdVjT2TbS2+KUa+CgidQJY\n\
+8XUa4QRpQbMZlbMcUcR0A/LiweLAYS15/KQrW4KDtt08a3E9j5ZdQT6+WiG/nUDG\n\
+AnMLUHwZcuXD1CV8c7xnp/r1BI1NGDZHkkzhaiKD7O8YF9Dm2aER6/RVjV1FBWbg\n\
+jSB0tFYnjWEF6MtlaoJKqeGJuJc8mOXdcjw4IjrJw2dXfY9JFJ5b5jFMNsyJ8Uoi\n\
+Vz1nYb2l7xOgxktLTnYmV5Z7N/6Xg9AXd5ESh2mHhQKBgQDerHHohl+BMs7AjQeG\n\
+JZVcu5/7NYghWyfBqqGvdjaeai8m779g3ZASTfIimCERCLMRG984pqcrXYB3aem4\n\
+Y5+t/JYLqp643QIoH/LvBOPkfo+eJTJSQA5Oa8Ov2V+vO21ITOXulaoI3DqR2+Pm\n\
+L5sRdUPY1ho8zPb91OMUZOLVfwKBgQC/09gia2rgGNjXQTXgI4yZon6qqe0aGpSN\n\
+45CaCJymU5szADrm0x8QNY/iNw7jRx4NLRfnQFfxHvIST0KyglAM3YTJizGX5FNC\n\
+7dTqVBD7XjFrkNh08Rhe68wnJycOskpcmEqfwn4xcCkcAtKl1flpIE0urEjdV3kJ\n\
+ejIELE9vhwKBgBNPGtWSCWgXsswJrrRYP/p5nqbW/oX99JWbqUeg1Z2pEYur0Imi\n\
+zOJ5ddzAGmXyvixmoVW1RdvB0OkJ+yVtJiSdOZmrYvYe3BgEpTlK0EQ5IVUSXqm5\n\
+OkRcnex6ygxU9+YEHRAyVDtOdZm+WqXUTPsXkxmTf1T0ZRqfwk07blwbAoGAN2xG\n\
+mxM8CslDBVZC8aJzwgPP4xE7fvpFB4XDRq3MTMYFJkQfwIcpB27iRnKv63ylsxrf\n\
+OCJABltxh1a9J4Q9CqqJ7g04Y/FFGSZMCPQHAAlj7/cmgwsRhoNMNde7EiTzFTOv\n\
+A9+WxEPqrLwoDl/3MqdxhVWjq8fVIabbgpcm0EsCfwR4UYOfsGFcIJl9CAIiVRka\n\
+u44WfM0XDgDiTU0/jwShujodtpLxSItBlePia5LVhCnUzAOwWNyqQ8N18Q0FP0ZQ\n\
+FjOSep46iySeOWMhVNShL0N8ASafJp8HiCZe+o4C6b4dRRVHTqWC4smRLAfFfMEa\n\
+BCHfmiJz+zMwgBzvMH4=\n\
+-----END PRIVATE KEY-----\n";
+
+    let assert_completion_expired = |res: Result<Value, orbit_common::OrbitError>, label: &str| {
+        let error = res.expect_err(label);
+        assert!(
+            matches!(
+                &error,
+                orbit_common::OrbitError::DeliveryRefused {
+                    refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
+                    ..
+                }
+            ),
+            "{label}: expected CompletionBudgetExpired, got {error:?}"
+        );
+    };
+
+    let scratch = tempfile::TempDir::new().unwrap();
+    let global_dir = scratch.path().join("global");
+    let app_dir = global_dir.join("state/github-app");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let key_path = scratch.path().join("app.pem");
+    fs::write(&key_path, TEST_KEY).unwrap();
+    fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let app = GithubApp {
+        client_id: "Iv1.test".into(),
+        installation_id: 99,
+        private_key: key_path,
+        global_dir,
+    };
+    let cache_path = app_dir.join("installation-99.json");
+    let calls = scratch.path().join("calls");
+    let gh = scratch.path().join("gh");
+    fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
+             if [ \"$GH_TOKEN\" = stale-token ]; then\n\
+               echo 'gh: Bad credentials (HTTP 401)' >&2\n\
+               exit 1\n\
+             fi\n\
+             printf '%s\\n' '{{\"number\":42,\"state\":\"OPEN\",\"isDraft\":false,\"headRefOid\":\"abc\",\"baseRefName\":\"main\",\"url\":\"https://github.com/o/r/pull/42\"}}'\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    let app_env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", scratch.path().display()),
+        ),
+        ("HOME".to_string(), scratch.path().display().to_string()),
+    ])
+    .with_github(Some(app.clone()), Some("test"));
+
+    // 1) Contended refresh lock bounds both pr.status (run_vcs_process_within)
+    //    and ci.job_log (read_run_log_guarded) to 100 ms and preserves CompletionBudgetExpired.
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let lock_path = cache_path.clone();
+    let holder = std::thread::spawn(move || {
+        let _lock = hold_exclusive_file_lock_options(
+            &lock_path,
+            "contending app refresh",
+            FileLockOptions::default(),
+        )
+        .unwrap();
+        ready_tx.send(()).unwrap();
+        let _ = release_rx.recv_timeout(Duration::from_secs(30));
+    });
+    ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let started = Instant::now();
+    let status_res = orbit_engine::test_support::with_prerequisite_clock(
+        || 1_000,
+        |_, _| {},
+        || {
+            orbit_engine::run_private_vcs_operation(
+                &app_env,
+                "pr.status",
+                &json!({
+                    "workspace_path": scratch.path(),
+                    "pr": "42",
+                    "identity_only": true,
+                    "deadline_ms": 1_100_u64,
+                }),
+            )
+        },
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "contended lock in pr.status exceeded 100 ms deadline: {:?}",
+        started.elapsed()
+    );
+    assert_completion_expired(status_res, "pr.status contended lock");
+
+    let started = Instant::now();
+    let log_res = orbit_engine::test_support::with_prerequisite_clock(
+        || 1_000,
+        |_, _| {},
+        || {
+            orbit_engine::run_private_vcs_operation(
+                &app_env,
+                "ci.job_log",
+                &json!({
+                    "workspace_path": scratch.path(),
+                    "run_id": "700",
+                    "job_id": "1100",
+                    "deadline_ms": 1_100_u64,
+                }),
+            )
+        },
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "contended lock in ci.job_log exceeded 100 ms deadline: {:?}",
+        started.elapsed()
+    );
+    assert_completion_expired(log_res, "ci.job_log contended lock");
+    drop(release_tx);
+    holder.join().unwrap();
+    assert!(
+        !calls.exists(),
+        "contended lock expiry must not spawn gh on either completion path"
+    );
+
+    // 2) 401 refresh after a stale cached token with a hanging GET /app stays inside
+    //    the completion deadline, skips POST /access_tokens and spawns no retry child.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let api_url = format!("http://{}", listener.local_addr().unwrap());
+    let routes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&routes);
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        loop {
+            if !matches!(stop_rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                break;
+            }
+            let mut stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                Err(_) => break,
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0_u8; 2048];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let line = String::from_utf8_lossy(&buf[..n])
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            recorded.lock().unwrap().push(line);
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(20)));
+            let mut eof = [0_u8; 1];
+            loop {
+                if !matches!(stop_rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                    break;
+                }
+                match stream.read(&mut eof) {
+                    Ok(0) => break,
+                    Ok(_) => continue,
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        continue;
+                    }
+                    Err(_) => break,
+                }
+            }
+            let _ = stream.flush();
+        }
+    });
+
+    seed_installation_cache(&app, "stale-token").unwrap();
+    let started = Instant::now();
+    let retry_status = orbit_engine::test_support::with_prerequisite_clock(
+        || 1_000,
+        |_, _| {},
+        || {
+            with_api_base(&api_url, || {
+                orbit_engine::run_private_vcs_operation(
+                    &app_env,
+                    "pr.status",
+                    &json!({
+                        "workspace_path": scratch.path(),
+                        "pr": "42",
+                        "identity_only": true,
+                        "deadline_ms": 1_150_u64,
+                    }),
+                )
+            })
+        },
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "401 refresh in pr.status exceeded 150 ms deadline: {:?}",
+        started.elapsed()
+    );
+    assert_completion_expired(retry_status, "pr.status 401 refresh timeout");
+    assert_eq!(
+        *routes.lock().unwrap(),
+        vec!["GET /app".to_string()],
+        "hanging GET /app must not start POST /access_tokens"
+    );
+    assert_eq!(
+        fs::read_to_string(&calls).unwrap(),
+        "stale-token\n",
+        "exhausted 401 refresh must not spawn a retry child"
+    );
+
+    routes.lock().unwrap().clear();
+    fs::write(&calls, "").unwrap();
+    seed_installation_cache(&app, "stale-token").unwrap();
+    let started = Instant::now();
+    let retry_log = orbit_engine::test_support::with_prerequisite_clock(
+        || 1_000,
+        |_, _| {},
+        || {
+            with_api_base(&api_url, || {
+                orbit_engine::run_private_vcs_operation(
+                    &app_env,
+                    "ci.job_log",
+                    &json!({
+                        "workspace_path": scratch.path(),
+                        "run_id": "700",
+                        "job_id": "1100",
+                        "deadline_ms": 1_150_u64,
+                    }),
+                )
+            })
+        },
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "401 refresh in ci.job_log exceeded 150 ms deadline: {:?}",
+        started.elapsed()
+    );
+    assert_completion_expired(retry_log, "ci.job_log 401 refresh timeout");
+    assert_eq!(*routes.lock().unwrap(), vec!["GET /app".to_string()]);
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "stale-token\n");
+
+    let _ = stop_tx.send(());
+    server.join().unwrap();
+}

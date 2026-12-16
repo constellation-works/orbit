@@ -66,7 +66,7 @@ use std::time::{Duration, Instant};
 
 /// The monotonic instant admission and the request-budget checks compare with a
 /// request's deadline.
-pub(in crate::github_quota) fn monotonic_now() -> Instant {
+pub(crate) fn monotonic_now() -> Instant {
     #[cfg(any(test, feature = "test-support"))]
     return refusal_clock::now();
     #[cfg(not(any(test, feature = "test-support")))]
@@ -76,7 +76,7 @@ pub(in crate::github_quota) fn monotonic_now() -> Instant {
 /// Whether less than one whole millisecond of the budget ending at `deadline`
 /// remains: the point where a caller's floored remaining budget reads zero and
 /// it returns its timeout instead of spawning.
-pub(in crate::github_quota) fn budget_spent(deadline: Instant) -> bool {
+pub(crate) fn budget_spent(deadline: Instant) -> bool {
     deadline.saturating_duration_since(monotonic_now()) < Duration::from_millis(1)
 }
 
