@@ -253,6 +253,7 @@
         "app/automation/tests/source.rs::replay_moves_a_retained_exclusion_onto_its_canonical_commit",
         "app/automation/tests/source.rs::replay_provider_lookups_use_a_fresh_source_after_the_initial_head",
         "app/automation/tests/source.rs::slow_quota_probe_consuming_source_deadline_prevents_spawning_gh",
+        "app/automation/tests/source.rs::source_app_token_contention_respects_command_budget_without_spawning_gh",
         "app/automation/tests/source.rs::source_gh_children_get_only_the_gh_environment",
         "app/automation/tests/source.rs::timed_out_source_reaps_its_leader_and_kills_the_grandchild",
         "app/automation/tests/stall.rs::concurrent_reporters_for_one_divergence_persist_one_friction",

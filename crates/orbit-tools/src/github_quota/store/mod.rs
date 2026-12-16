@@ -30,7 +30,7 @@ pub(in crate::github_quota) use clock::with_fixed_clock;
 pub use clock::{
     advance_deadline_clock_after_next_refusal_decision, advance_deadline_clock_at_next_refusal,
 };
-pub(super) use clock::{budget_spent, monotonic_now};
+pub(crate) use clock::{budget_spent, monotonic_now};
 pub use quota_store::GithubQuotaStore;
 pub(super) use record::rfc3339;
 pub use types::{
