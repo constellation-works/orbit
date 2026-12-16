@@ -690,6 +690,59 @@ fn unknown_task_tools_suggest_visible_registered_tools_without_aliasing() {
     );
 }
 
+/// [ORB-37698] An MCP-advertised spelling (`orbit_task_list`) is refused, and the
+/// hint names the canonical tool it stands for. A `*_list` name never draws a
+/// `*.show` hint, because its `*.list` tool is registered.
+#[test]
+fn advertised_tool_names_are_refused_with_their_canonical_tool() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "advertised-tool-names"])
+        .assert()
+        .success();
+
+    for (advertised, canonical) in [
+        ("orbit_task_list", "orbit.task.list"),
+        ("orbit_experiment_list", "orbit.experiment.list"),
+        ("orbit_notice_list", "orbit.notice.list"),
+        ("orbit_resident_list", "orbit.resident.list"),
+        ("orbit_task_show", "orbit.task.show"),
+    ] {
+        let message = run_tool(&work, &home, &[advertised, "--input", "{}"]);
+        assert_eq!(
+            message,
+            format!("tool not found: {advertised} (did you mean {canonical}?)"),
+        );
+    }
+
+    // Every builtin the agent role advertises, spelled the way MCP advertises
+    // it, names itself. Operator-only tools stay outside this loop.
+    let listed = orbit_command(&work, &home)
+        .args(["tool", "list", "--role", "agent", "--json"])
+        .assert()
+        .success();
+    let surface: Value =
+        serde_json::from_slice(&listed.get_output().stdout).expect("tool list JSON");
+    let tools = surface["tools"].as_array().expect("agent role tools");
+    assert!(!tools.is_empty(), "the agent role advertises builtins");
+    for canonical in tools
+        .iter()
+        .filter_map(|entry| entry["name"].as_str())
+        .filter(|name| name.starts_with("orbit."))
+    {
+        let advertised = orbit_types::tool::mcp_advertised_tool_name(canonical);
+        let message = run_tool(&work, &home, &[advertised.as_str(), "--input", "{}"]);
+        assert_eq!(
+            message,
+            format!("tool not found: {advertised} (did you mean {canonical}?)"),
+        );
+    }
+}
+
 #[test]
 fn search_refuses_unknown_keys_with_did_you_mean_and_omits_friction_without_friction_kind() {
     let root = tempfile::tempdir().expect("fixture");

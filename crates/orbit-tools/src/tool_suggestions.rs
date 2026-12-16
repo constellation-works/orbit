@@ -12,8 +12,12 @@ use crate::ToolContext;
 /// builtin names. The caller supplies that surface; this additionally excludes
 /// operator-only operations and tools outside the activity's grants.
 ///
-/// Match read-verb synonyms within a namespace, plus the artifact projection
-/// folded into task show. Other names retain the ordinary not-found message.
+/// Name the canonical tool that an MCP-advertised spelling (`orbit_task_list`)
+/// stands for, and match read-verb synonyms within a namespace. A synonym is
+/// never offered for a verb that is itself a registered tool: that name is not
+/// a miss, and pointing it at `*.show` would name a different tool. The
+/// artifact projection folded into task show is matched too. Other names retain
+/// the ordinary not-found message. Hints never add a route.
 pub fn unknown_tool_error<'a>(
     name: &str,
     visible_tools: impl IntoIterator<Item = &'a str>,
@@ -23,8 +27,11 @@ pub fn unknown_tool_error<'a>(
         effective_capabilities: BTreeSet::from([McpCapability::Agent]),
         ..Default::default()
     }));
+    // The full builtin catalog, before the caller's filters, so that a verb
+    // the caller cannot run still counts as registered.
+    let catalog: BTreeSet<&str> = visible_tools.into_iter().collect();
     let mut hints = BTreeSet::new();
-    for candidate in visible_tools {
+    for &candidate in &catalog {
         if !candidate.starts_with("orbit.")
             || (!context.allowed_tools.is_empty()
                 && !tool_allowed(candidate, &context.allowed_tools))
@@ -37,12 +44,16 @@ pub fn unknown_tool_error<'a>(
         {
             continue;
         }
+        if mcp_advertised_tool_name(candidate) == name {
+            hints.insert(candidate.to_string());
+        }
         let Some(namespace) = candidate.strip_suffix(".show") else {
             continue;
         };
         if ["get", "list"].iter().any(|verb| {
             let miss = format!("{namespace}.{verb}");
-            name == miss || name == mcp_advertised_tool_name(&miss)
+            !catalog.contains(miss.as_str())
+                && (name == miss || name == mcp_advertised_tool_name(&miss))
         }) {
             hints.insert(candidate.to_string());
         }
