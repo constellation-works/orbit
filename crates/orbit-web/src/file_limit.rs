@@ -20,11 +20,7 @@ const REMEDY: &str = "Wait a moment, then reload the page.";
 /// text: every layer between the failed open and the handler wraps it in
 /// prose.
 pub(crate) fn response(message: &str) -> Option<Response> {
-    let exhausted = message.contains("Too many open files")
-        || message.contains("os error 24")
-        || message.contains("os error 23")
-        || (message.contains("unable to open database file") && exhausted_now());
-    if !exhausted {
+    if !orbit_common::fs::descriptor::exhausted_in(message) {
         return None;
     }
     tracing::warn!(
@@ -42,19 +38,4 @@ pub(crate) fn response(message: &str) -> Option<Response> {
         )
             .into_response(),
     )
-}
-
-/// Whether this process cannot open a descriptor right now. SQLite reports a
-/// refused open as `unable to open database file` and drops the errno, so
-/// asking the process is the only way to tell an exhausted descriptor table
-/// from a missing or unreadable database.
-#[cfg(unix)]
-fn exhausted_now() -> bool {
-    std::fs::File::open("/dev/null")
-        .is_err_and(|error| matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)))
-}
-
-#[cfg(not(unix))]
-fn exhausted_now() -> bool {
-    false
 }

@@ -248,7 +248,7 @@ pub fn review_switches_view(
         review_switches_under(runtime, policy, now)
     }) {
         Ok(switches) => switches,
-        Err(error) => return json!({"healthy": false, "error": format!("unknown: {error}")}),
+        Err(error) => return json!({"healthy": false, "error": unresolved_reason(&error)}),
     };
     let mut view = serde_json::to_value(&switches).unwrap_or(JsonValue::Null);
     view["before_pr"]["line"] = JsonValue::String(switches.before_pr_line());
@@ -256,6 +256,21 @@ pub fn review_switches_view(
     view["after_landing"]["line"] = JsonValue::String(switches.after_landing_line());
     view["healthy"] = JsonValue::Bool(switches.healthy());
     view
+}
+
+/// Why the switches could not be resolved. A process out of file descriptors
+/// says so in plain words: the raw chain names internal reads, and the
+/// condition passes on its own.
+fn unresolved_reason(error: &OrbitError) -> String {
+    let error = error.to_string();
+    if orbit_common::fs::descriptor::exhausted_in(&error) {
+        format!(
+            "Review health could not be checked: {}",
+            orbit_common::fs::descriptor::SHORTAGE_REASON
+        )
+    } else {
+        format!("unknown: {error}")
+    }
 }
 
 /// Resolve every review switch for `runtime`'s workspace at `now`.

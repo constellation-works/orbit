@@ -683,3 +683,31 @@ fn refused_private_dir_mode_rolls_back_unless_mkdir_reached_0700() {
     assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(mode_of(&existing), 0o755);
 }
+
+/// A descriptor shortage reaches the dashboard and review health only as
+/// wrapped text, so it is recognised anywhere in a chain, and a chain that
+/// merely names a failed database open is not one while descriptors remain.
+#[cfg(unix)]
+#[test]
+fn a_descriptor_shortage_is_recognised_through_any_error_chain() {
+    use orbit_common::fs::descriptor::{exhausted_in, exhausted_now};
+
+    // EMFILE and ENFILE share these values on Linux and macOS.
+    let emfile = io::Error::from_raw_os_error(24).to_string();
+    let enfile = io::Error::from_raw_os_error(23).to_string();
+    assert!(!exhausted_now(), "the test process still has descriptors");
+    for (chain, shortage) in [
+        (format!("io error: {emfile}"), true),
+        (
+            format!(
+                "branch agent-main does not resolve: execution failed: wait timeout error: {emfile}"
+            ),
+            true,
+        ),
+        (format!("store: open reader connection: {enfile}"), true),
+        ("store: unable to open database file".to_string(), false),
+        ("io error: permission denied".to_string(), false),
+    ] {
+        assert_eq!(exhausted_in(&chain), shortage, "{chain}");
+    }
+}

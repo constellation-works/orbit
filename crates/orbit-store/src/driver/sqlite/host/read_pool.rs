@@ -15,15 +15,19 @@
 //! registry; a pool per handle multiplied the readers, and with them the
 //! file descriptors, by the number of workspaces.
 //!
-//! A pool keeps at most [`MAX_OPEN_READERS`] readers open. A checkout past
-//! that waits up to [`CHECKOUT_WAIT`] for a reader to come back, then opens
-//! one anyway, so a thread that holds a reader while it waits on others
-//! still finishes. The bound matters beyond the readers themselves: SQLite's
-//! unix VFS cannot close a database descriptor while another connection in
-//! the process holds a lock on that file, so it parks the descriptor until
-//! every lock is released. Under WAL some connection almost always holds
-//! one, so every reader a burst opened stayed an open descriptor, and an
-//! unbounded burst ran a long-lived server out of descriptors.
+//! A pool keeps [`MAX_OPEN_READERS`] readers open. A checkout past that
+//! waits up to [`CHECKOUT_WAIT`] for a reader to come back, then opens one
+//! past the bound, so a thread that holds a reader while it waits on others
+//! still finishes. At [`READER_CEILING`] it never opens one: it waits until
+//! [`CEILING_WAIT`] for a reader to come back, then fails the read as busy,
+//! so a sustained burst of slow reads holds a fixed number of descriptors
+//! however long it lasts. The bounds matter beyond the readers themselves:
+//! SQLite's unix VFS cannot close a database descriptor while another
+//! connection in the process holds a lock on that file, so it parks the
+//! descriptor until every lock is released or a later open reuses it. Under
+//! WAL some connection almost always holds one, so every reader a burst
+//! opened stayed an open descriptor, and an unbounded burst ran a
+//! long-lived server out of descriptors.
 //!
 //! Reader connections are pinned read-only via `PRAGMA query_only=ON`, so a
 //! misrouted write fails loudly instead of racing the writer connection.
@@ -59,6 +63,16 @@ const MAX_OPEN_READERS: usize = 16;
 /// opens one past the bound. Bounded so that threads holding readers while
 /// they wait on each other cannot deadlock.
 const CHECKOUT_WAIT: Duration = Duration::from_secs(2);
+
+/// Readers a pool never exceeds, however long its readers stay busy. Every
+/// reader is a descriptor on the database file, and one SQLite parks rather
+/// than closes while another connection holds a lock, so this is the most a
+/// pool can hold on one file.
+const READER_CEILING: usize = 2 * MAX_OPEN_READERS;
+
+/// How long, from its start, a checkout at [`READER_CEILING`] waits for a
+/// reader before it fails as busy.
+const CEILING_WAIT: Duration = Duration::from_secs(30);
 
 /// Pools open in this process, by database file identity.
 static SHARED_POOLS: LazyLock<Mutex<HashMap<PoolKey, Weak<ReadPool>>>> =
@@ -138,10 +152,12 @@ impl ReadPool {
 
     /// Pop an idle reader or open a fresh one. At [`MAX_OPEN_READERS`] it
     /// waits up to [`CHECKOUT_WAIT`] for a reader to come back, then opens
-    /// one past the bound.
+    /// one past the bound; at [`READER_CEILING`] it waits until
+    /// [`CEILING_WAIT`], then fails as busy rather than open another.
     pub(crate) fn checkout(&self) -> Result<(u64, Connection), OrbitError> {
         let started = Instant::now();
-        let deadline = started + CHECKOUT_WAIT;
+        let past_bound_from = started + CHECKOUT_WAIT;
+        let refuse_from = started + CEILING_WAIT;
         let mut readers = self.lock_readers();
         let generation = loop {
             let generation = self.generation.load(Ordering::Acquire);
@@ -154,18 +170,37 @@ impl ReadPool {
                 break generation;
             }
             let now = Instant::now();
-            if now >= deadline {
+            if now >= past_bound_from && readers.open < READER_CEILING {
                 orbit_common::tracing::warn!(
                     target: "orbit.store.sqlite",
                     path = %self.path.display(),
                     open = readers.open,
+                    ceiling = READER_CEILING,
                     "every pooled reader stayed busy; opening one past the pool bound"
                 );
                 break generation;
             }
+            if now >= refuse_from {
+                let open = readers.open;
+                drop(readers);
+                orbit_common::fs::lock_wait::record(started.elapsed());
+                return Err(OrbitError::StorageLockBusy {
+                    layer: StorageLayer::Store,
+                    message: format!(
+                        "every one of the {open} database readers stayed busy for {}s; \
+                         retry in a moment",
+                        CEILING_WAIT.as_secs()
+                    ),
+                });
+            }
+            let until = if now < past_bound_from {
+                past_bound_from
+            } else {
+                refuse_from
+            };
             readers = self
                 .returned
-                .wait_timeout(readers, deadline - now)
+                .wait_timeout(readers, until - now)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         };

@@ -494,6 +494,7 @@ pub(crate) fn after_landing_health(
         &declared.branch,
     );
     if let Some(error) = &health.branch_error {
+        refuse_descriptor_shortage(error)?;
         health.problems.push(format!(
             "branch `{}` does not resolve: {error}",
             declared.branch
@@ -512,6 +513,7 @@ pub(crate) fn after_landing_health(
             }
         });
         if let Err(error) = candidates {
+            refuse_descriptor_shortage(&error.to_string())?;
             health.crew_error = Some(error.to_string());
             health
                 .problems
@@ -531,6 +533,7 @@ pub(crate) fn after_landing_health(
                 crew_hold = crew_os_hold(runtime.host(), &definition, &pool)?;
             }
             Err(error) => {
+                refuse_descriptor_shortage(&error.to_string())?;
                 health.crew_error = Some(error.to_string());
                 health
                     .problems
@@ -540,6 +543,7 @@ pub(crate) fn after_landing_health(
         if let Some(crew) = &health.crew
             && let Err(error) = runtime.host().resolve_crew_for_task(Some(crew), None)
         {
+            refuse_descriptor_shortage(&error.to_string())?;
             health.crew_error = Some(error.to_string());
             health
                 .problems
@@ -679,9 +683,20 @@ pub(crate) fn after_landing_health(
             .map(|state| state.observed.commit.as_str()),
         now,
         runtime.base().environment().delivery_environment(),
-    );
+    )?;
 
     Ok(Some(health))
+}
+
+/// A check that failed because this process ran out of file descriptors says
+/// nothing about the consumer, and its error chain names internal reads, so
+/// the report fails as a whole rather than list it as a problem; the caller
+/// words the shortage plainly.
+fn refuse_descriptor_shortage(error: &str) -> Result<(), OrbitError> {
+    if orbit_common::fs::descriptor::exhausted_in(error) {
+        return Err(OrbitError::Io(error.to_string()));
+    }
+    Ok(())
 }
 
 /// Compare the consumer's cursor with the remote-tracking head already in
@@ -695,18 +710,19 @@ fn apply_remote_trail(
     observed: Option<&str>,
     now: DateTime<Utc>,
     env: &orbit_common::Env,
-) {
+) -> Result<(), OrbitError> {
     let observation = match Source::new(root, env).remote_observation(branch, observed) {
         Ok(observation) => observation,
         Err(error) => {
+            refuse_descriptor_shortage(&error.to_string())?;
             health.problems.push(format!(
                 "could not compare the observed source with origin/{branch}: {error}"
             ));
-            return;
+            return Ok(());
         }
     };
     let Some(observation) = observation else {
-        return;
+        return Ok(());
     };
     record_remote_observation(health, &observation);
     if observation.diverged {
@@ -728,6 +744,7 @@ fn apply_remote_trail(
             "observed source trails origin/{branch} by {behind} commits past max_wait_minutes ({max_wait_minutes})"
         ));
     }
+    Ok(())
 }
 
 fn record_remote_observation(health: &mut AfterLandingHealth, observation: &RemoteObservation) {
