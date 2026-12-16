@@ -335,3 +335,94 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
     assert_eq!(rows[0].task_id, task.id);
     assert_eq!(rows[0].complexity.as_deref(), Some("low"));
 }
+
+/// A worker that runs inside another run's `orbit-worker-*` scope (chained or
+/// uncontained) must not sample that scope as its own, nor blame its limit
+/// hits on itself; its own scope still records both.
+#[cfg(target_os = "linux")]
+#[test]
+fn foreign_worker_scope_is_ignored_for_sampling_and_limit_attribution() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &foreign_worker_scope_is_ignored_for_sampling_and_limit_attribution,
+    )) {
+        return;
+    }
+    use crate::app::run::WorkerScopeCgroup;
+    use crate::app::run::pipeline::worker::audit::record_worker_resource_limit_in;
+    use crate::app::run::pipeline::worker::scope::WORKER_RESOURCE_LIMIT_ERROR_CODE;
+    use crate::app::run::pipeline::worker::usage::sampler::start_resource_sampler_in;
+    use orbit_common::OrbitError;
+
+    let (root, runtime) = runtime();
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Foreign scope fixture".into(),
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .expect("add task");
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let cgroup_root = root.path().join("cgroup");
+
+    let scope_in = |unit: &str| {
+        let path = format!("app.slice/{unit}");
+        let dir = cgroup_root.join(&path);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cpu.stat"), "usage_usec 10\n").unwrap();
+        std::fs::write(dir.join("memory.current"), "4096\n").unwrap();
+        std::fs::write(dir.join("memory.stat"), "file 1024\nshmem 0\n").unwrap();
+        std::fs::write(dir.join("memory.events"), "oom_kill 1\n").unwrap();
+        std::fs::write(dir.join("memory.max"), "8192\n").unwrap();
+        WorkerScopeCgroup::from_proc_cgroup(&format!("0::/{path}\n"), &cgroup_root)
+            .expect("a worker scope")
+    };
+
+    let failure = OrbitError::Io("worker failed".into());
+    for own in [false, true] {
+        let input = admitted(&runtime, "task_pr_pipeline", &task.id, None, false);
+        let run = persisted_run(&runtime, "task_pr_pipeline", input);
+        let unit = if own {
+            format!("orbit-worker-{}-0000abcd.scope", run.run_id)
+        } else {
+            "orbit-worker-jrun-20200101-0000-ff-0000abcd.scope".to_string()
+        };
+        let scope = scope_in(&unit);
+        assert_eq!(scope.belongs_to_run(&run.run_id), own, "{unit}");
+
+        let sampler = start_resource_sampler_in(runtime.stored(), Some(scope.clone()), &run, false);
+        assert_eq!(sampler.is_some(), own, "sampler for {unit}");
+        drop(sampler);
+        let rows = store
+            .read()
+            .unwrap()
+            .resource_usage()
+            .run_minutes(&workspace_id, &run.run_id)
+            .unwrap();
+        assert_eq!(rows.len(), usize::from(own), "{unit}: {rows:#?}");
+
+        record_worker_resource_limit_in(
+            runtime.stored(),
+            &run,
+            Some(scope),
+            Utc::now(),
+            Utc::now(),
+            Err(&failure),
+        );
+        let settled = runtime
+            .stored()
+            .stores()
+            .jobs()
+            .get_job_run(&run.run_id)
+            .unwrap()
+            .expect("run");
+        let attributed = settled
+            .steps
+            .iter()
+            .any(|step| step.error_code.as_deref() == Some(WORKER_RESOURCE_LIMIT_ERROR_CODE));
+        assert_eq!(attributed, own, "limit attribution for {unit}");
+    }
+}

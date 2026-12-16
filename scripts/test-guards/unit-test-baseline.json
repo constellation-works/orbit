@@ -298,6 +298,7 @@
         "app/routine/tests/sweep.rs::a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires",
         "app/routine/tests/sweep.rs::blocked_workspace_finishes_then_the_tick_reports_all_deferred_workspaces",
         "app/run/pipeline/worker/tests/class_capture.rs::class_is_captured_once_per_delivery_and_survives_tag_edits",
+        "app/run/pipeline/worker/tests/class_capture.rs::foreign_worker_scope_is_ignored_for_sampling_and_limit_attribution",
         "app/run/pipeline/worker/tests/class_capture.rs::work_class_prefers_template_then_no_diff_then_change",
         "app/run/pipeline/worker/tests/class_capture.rs::worker_without_a_scope_records_nothing_and_logs_nothing",
         "app/run/pipeline/worker/tests/log.rs::appends_after_the_size_snapshot_are_excluded_from_the_bounded_read",
