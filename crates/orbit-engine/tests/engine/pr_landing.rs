@@ -977,8 +977,9 @@ fn failure_comments_keep_diagnostics_in_the_run(sandbox: &Path) {
 
 fn conflict_handoff_keeps_structured_conflict_details(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
-    let candidate = fx.commit("shared.txt", "candidate\n");
-    fx.commit_on_base("shared.txt", "base\n");
+    let path = " 東京.rs ";
+    let candidate = fx.commit(path, "candidate\n");
+    fx.commit_on_base(path, "base\n");
     let base = fx.git(&["rev-parse", BASE]);
     let rebase = crate::git_test_support::command()
         .current_dir(&fx.repo)
@@ -986,22 +987,17 @@ fn conflict_handoff_keeps_structured_conflict_details(sandbox: &Path) {
         .output()
         .unwrap();
     assert!(!rebase.status.success());
-    let mut input = failure_input(
-        &fx,
-        "sync_base",
-        "pipeline_step_failed",
-        "conflicting paths: shared.txt",
-    );
+    let mut input = failure_input(&fx, "sync_base", "pipeline_step_failed", "rebase stopped");
     input["job_input"]["base_branch"] = json!(BASE);
     input["job_input"]["base_sync"] = json!("local");
     input["pipeline"]["prepare_branch"] =
         json!({"head": BRANCH, "head_sha": candidate, "base_sha": base});
     let output = action_ok(&host, "pr_failure_handoff", &input);
-    assert_eq!(output["conflicting_paths"], json!(["shared.txt"]));
+    assert_eq!(output["conflicting_paths"], json!([path]));
     assert_eq!(output["failed_step_id"], "sync_base");
     assert_eq!(output["handoff_run_id"], RUN_ID);
     let (_, _, note, decision) = locked(&host.status_events).last().cloned().unwrap();
-    assert!(note.unwrap().contains("shared.txt"));
+    assert!(note.unwrap().contains(path));
     assert_eq!(
         decision,
         Some(orbit_types::task::TaskDecision::RunTransition {

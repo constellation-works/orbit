@@ -1,11 +1,8 @@
 use orbit_common::OrbitError;
 use serde_json::Value;
-use std::path::Path;
 
 use super::PipelineFailure;
-use crate::context::VcsEnvironment;
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::git::git_output;
 
 pub(super) fn pipeline_checkpoint_string(input: &Value, step: &str, field: &str) -> Option<String> {
     input
@@ -34,22 +31,6 @@ pub(super) fn checkpoint_base_sha(input: &Value, step: &str) -> Option<String> {
         .map(str::trim)
         .filter(|sha| !sha.is_empty())
         .map(ToOwned::to_owned)
-}
-
-pub(super) fn unmerged_paths(
-    process_env: &dyn VcsEnvironment,
-    workspace_path: &Path,
-) -> Result<Vec<String>, OrbitError> {
-    Ok(git_output(
-        process_env,
-        workspace_path,
-        &["diff", "--name-only", "--diff-filter=U"],
-    )?
-    .lines()
-    .map(str::trim)
-    .filter(|path| !path.is_empty())
-    .map(ToOwned::to_owned)
-    .collect())
 }
 
 pub(super) fn conflicts_from_error(error: &str) -> Vec<String> {
