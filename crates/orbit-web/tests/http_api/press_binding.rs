@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::host_forward::{StubSsh, port, write_hosts};
 use super::support::{
     Fixture, PRESS_TOKEN_HEADER as TOKEN_HEADER, Server, error_code, executable_stub_dir, isolated,
-    json_ok,
+    json_ok, server_booted_without_press_key,
 };
 
 const TASKS: &str = "/api/tasks?workspace=ws_http_fixture";
@@ -343,6 +343,55 @@ fn enforcing_gate_keeps_an_enrolment_while_it_cannot_read_the_press_key() {
                 &server,
                 Some(&format!("{}.{}", "0".repeat(32), "0".repeat(64))),
             ));
+            server.terminate();
+        },
+    );
+}
+
+#[test]
+fn operator_server_booted_without_a_readable_press_key_says_restart_not_retry() {
+    isolated(
+        "press_binding::operator_server_booted_without_a_readable_press_key_says_restart_not_retry",
+        || {
+            let fixture = Fixture::new();
+            let mut server = fixture.server(true);
+            let token = enrol(&server, &open_ticket(&fixture, false));
+            json_ok(write(&server, Some(&token)));
+            server.terminate();
+
+            // The key goes bad while the dashboard is down, so this start reads
+            // no press key and has nothing to check a token against.
+            let key = fixture.path(".orbit/run/press.key");
+            let original = fs::read(&key).unwrap();
+            fs::write(&key, "not a press key\n").unwrap();
+            fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+            let mut server = server_booted_without_press_key(&fixture);
+
+            // This server never re-reads its key, so a retry cannot succeed: the
+            // refusal must say to restart, not to try again.
+            let body = error_code(
+                write(&server, Some(&token)),
+                503,
+                "press_verification_unavailable",
+            );
+            assert!(
+                body["error"]
+                    .as_str()
+                    .is_some_and(|error| !error.contains("try the write again")),
+                "a key unreadable at start must not promise a retry: {body}"
+            );
+            assert!(
+                body["remedy"]
+                    .as_str()
+                    .is_some_and(|remedy| remedy.contains("restart")),
+                "the remedy must name the restart that recovers the write: {body}"
+            );
+            server.terminate();
+
+            // Restarting with the key readable again admits the same token.
+            fs::write(&key, &original).unwrap();
+            let mut server = fixture.server(true);
+            json_ok(write(&server, Some(&token)));
             server.terminate();
         },
     );

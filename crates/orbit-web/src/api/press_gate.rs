@@ -47,6 +47,9 @@ enum Unpressed {
     /// This server cannot read its press key, so it cannot tell whether the
     /// token is valid. The write is refused, but the token stands.
     Unverifiable,
+    /// This server started without a readable press key. It reads the key only
+    /// at start, so it cannot check a token until it restarts. The token stands.
+    UnverifiableUntilRestart,
 }
 
 impl Unpressed {
@@ -55,6 +58,7 @@ impl Unpressed {
             Self::NoToken => "no_token",
             Self::BadToken => "bad_token",
             Self::Unverifiable => "unverifiable",
+            Self::UnverifiableUntilRestart => "unverifiable_until_restart",
         }
     }
 }
@@ -85,6 +89,7 @@ pub(super) async fn require_press_token(
     );
     match unpressed {
         Unpressed::Unverifiable => press_verification_unavailable(),
+        Unpressed::UnverifiableUntilRestart => press_key_unreadable_at_start(),
         Unpressed::NoToken | Unpressed::BadToken => press_token_required(),
     }
 }
@@ -240,7 +245,8 @@ async fn unpressed(state: &DashboardState, headers: &HeaderMap) -> Option<Unpres
         return Some(Unpressed::BadToken);
     };
     let Some(dir) = state.press_dir().map(PathBuf::from) else {
-        return Some(Unpressed::Unverifiable);
+        // The press dir is set only at boot, and only when the key loaded.
+        return Some(Unpressed::UnverifiableUntilRestart);
     };
     let checked = blocking_join("press token check", move || {
         PressKey::load(&dir).map(|key| key.map(|key| key.admits_token(&token)))
@@ -302,6 +308,26 @@ fn press_verification_unavailable() -> Response {
             "code": "press_verification_unavailable",
             "remedy": "Check the press key under .orbit/run on the dashboard's host, or run \
                        `orbit web open --reset` there and enrol again.",
+        })),
+    )
+        .into_response()
+}
+
+/// The write is refused because this server started without a readable press
+/// key. It reads the key only at start, so a retry cannot succeed until a
+/// restart: the remedy says so. The code and status match
+/// `press_verification_unavailable`, so the browser keeps its enrolment.
+fn press_key_unreadable_at_start() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "error": "this dashboard cannot check press tokens: it started without a readable \
+                      press key, and it reads that key only at start. Your enrolment is kept \
+                      if the key is unchanged.",
+            "code": "press_verification_unavailable",
+            "remedy": "Repair the press key under .orbit/run on the dashboard's host, or replace \
+                       it with `orbit web open --reset` there (this signs every browser out), \
+                       then restart the dashboard with `orbit web serve --operator`.",
         })),
     )
         .into_response()
