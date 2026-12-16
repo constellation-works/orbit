@@ -442,11 +442,18 @@ function subsetMetricGapText(forecast, metric = null) {
     const label = labels[key];
     const title = `${label[0].toUpperCase()}${label.slice(1)}`;
     const scoped = schedulableSubsetMetricCoverage(forecast, figures, key);
+    const rework = forecast?.regression_rework;
+    const reworkUnavailable = rework?.available !== false && rework && !quantilePair(rework[key]);
+    if (scoped && scoped.supported === scoped.tasks) {
+      const reason = reworkUnavailable
+        ? `regression follow-up ${label} quantiles are unavailable, leaving the subset total unknown.`
+        : "the response does not report why the subset total is unavailable.";
+      return `${title} quantiles for the schedulable subset are unavailable: ${reason}`;
+    }
     const coverageText = scoped
       ? `${scoped.supported} of ${scoped.tasks} tasks have ${label} samples; ${scoped.tasks - scoped.supported} have none.`
       : `the response reports no subset-specific ${label} coverage.`;
-    const rework = forecast?.regression_rework;
-    const reworkText = rework?.available !== false && rework && !quantilePair(rework[key])
+    const reworkText = reworkUnavailable
       ? ` Regression follow-up ${label} quantiles are also unavailable.`
       : "";
     return `${title} quantiles for the schedulable subset are unavailable: ${coverageText}${reworkText}`;
