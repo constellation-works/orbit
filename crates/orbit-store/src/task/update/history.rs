@@ -1,5 +1,17 @@
+use chrono::Utc;
+use orbit_common::OrbitError;
+use orbit_types::task::{
+    HOLD_RELEASED_EVENT, HOLD_SET_EVENT, NO_DRAIN_TAG, TASK_ARTIFACT_SCHEMA_VERSION,
+    TASK_FIELDS_UPDATED_EVENT, TaskComment, TaskCommentRowV2, TaskDecision, TaskDocumentKind,
+    TaskEventRowV2, TaskHistoryEntry, TaskStatus,
+};
+
 use super::field::{DocumentOriginals, changed_document_kinds, unrecorded_envelope_changed};
-use super::*;
+use crate::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
+use crate::repository::task_bundle::{
+    TaskBundleV2, event_row, history_entry_row, next_event_id, next_sequence, tags_changed_event,
+};
+use crate::task::creation_grant::append_creation_grant;
 
 /// The status events that begin ordinary work on a task, shared by the write
 /// guard and its pre-flight form.

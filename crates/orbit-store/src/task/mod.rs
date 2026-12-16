@@ -45,21 +45,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::boundary::TaskCommitBoundary;
-use crate::contract::{
-    RegisteredTaskResolution, TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams,
-    TaskHistoryUpdateParams,
-};
+use crate::contract::{RegisteredTaskResolution, TaskArtifactUpdateParams, TaskCreateParams};
 #[cfg(doc)]
 use crate::repository::task_bundle::envelope_cache;
 use crate::repository::task_bundle::{
-    EnvelopeCache, TaskBundleStoreV2, TaskBundleV2, TaskDocumentV2, creation_state, next_event_id,
-    next_sequence, normalize_v2_artifact_path, parallel_chunks, parse_acceptance,
-    pending_done_resolves, persisted_file_stamp, render_acceptance, tags_changed_event,
-    task_and_events_from_bundle, task_comment_from_row, task_from_bundle, task_history_from_events,
+    EnvelopeCache, TaskBundleStoreV2, TaskBundleV2, TaskDocumentV2, next_event_id, next_sequence,
+    normalize_v2_artifact_path, parallel_chunks, parse_acceptance, persisted_file_stamp,
+    render_acceptance, task_comment_from_row, task_from_bundle, task_history_from_events,
 };
 use crate::repository::task_index::{TaskIndexFilter, TaskRegistryStore};
 use creation_grant::{append_creation_grant, reject_forged_grant};
-use relations::{relations_from_create_params, replace_relations};
+use relations::relations_from_create_params;
 use row_cache::RowCache;
 
 pub use task_artifact::TaskArtifactRepository;
