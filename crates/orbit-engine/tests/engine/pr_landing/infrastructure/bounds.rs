@@ -1519,6 +1519,143 @@ BCHfmiJz+zMwgBzvMH4=\n\
     assert_eq!(*routes.lock().unwrap(), vec!["GET /app".to_string()]);
     assert_eq!(fs::read_to_string(&calls).unwrap(), "stale-token\n");
 
+    // Empty primary output reaches each fallback read. A 401 there must not
+    // be flattened into an unreadable-log answer or start a replacement gh.
+    for (target, deadline, cap_timeout) in [
+        ("metadata", 1_150_u64, false),
+        ("job", 1_150_u64, false),
+        ("job", 31_000_u64, true),
+    ] {
+        routes.lock().unwrap().clear();
+        fs::write(&calls, "").unwrap();
+        seed_installation_cache(&app, "stale-token").unwrap();
+        let lock_request = scratch.path().join("lock-request");
+        let lock_ready = scratch.path().join("lock-ready");
+        let (release_cap, cap_holder) = if cap_timeout {
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(&lock_ready)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let (release_tx, release_rx) = mpsc::channel::<()>();
+            let lock_path = cache_path.clone();
+            let request = lock_request.clone();
+            let ready = lock_ready.clone();
+            let holder = std::thread::spawn(move || {
+                let wait_until = Instant::now() + Duration::from_secs(10);
+                while !request.exists() {
+                    assert!(
+                        Instant::now() < wait_until,
+                        "fallback gh did not request the lock"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let _lock = hold_exclusive_file_lock_options(
+                    &lock_path,
+                    "fallback refresh",
+                    FileLockOptions::default(),
+                )
+                .unwrap();
+                fs::write(ready, "ready").unwrap();
+                let _ = release_rx.recv_timeout(Duration::from_secs(30));
+            });
+            (Some(release_tx), Some(holder))
+        } else {
+            (None, None)
+        };
+        fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\nprintf '%s %s %s\\n' \"$1\" \"$2\" \"$GH_TOKEN\" >> '{}'\n\
+                 case \"$*\" in\n\
+                 *--log-failed*) exit 0 ;;\n\
+                 *--json*) if [ '{}' = metadata ]; then echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1; fi; \
+                 printf '%s\\n' '{{\"databaseId\":700,\"jobs\":[{{\"databaseId\":1100,\"name\":\"test\",\"status\":\"completed\",\"conclusion\":\"failure\"}}]}}' ;;\n\
+                 *) if [ '{}' = true ]; then : > '{}'; read -r ready < '{}'; fi; echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1 ;;\n\
+                 esac\n",
+                calls.display(), target, cap_timeout, lock_request.display(), lock_ready.display()
+            ),
+        )
+        .unwrap();
+        let result = orbit_engine::test_support::with_prerequisite_clock(
+            || 1_000,
+            |_, _| {},
+            || {
+                with_api_base(&api_url, || {
+                    orbit_engine::run_private_vcs_operation(
+                        &app_env,
+                        "ci.job_log",
+                        &json!({
+                            "workspace_path": scratch.path(), "run_id": "700", "job_id": "1100",
+                            "deadline_ms": deadline,
+                        }),
+                    )
+                })
+            },
+        );
+        drop(release_cap);
+        if let Some(holder) = cap_holder {
+            holder.join().unwrap();
+        }
+        if cap_timeout {
+            assert!(
+                matches!(result, Err(orbit_common::OrbitError::ProcessTimeout { .. })),
+                "per-read cap must remain a process timeout: {result:?}"
+            );
+        } else {
+            assert_completion_expired(result, target);
+        }
+        assert_eq!(
+            *routes.lock().unwrap(),
+            if cap_timeout {
+                vec![]
+            } else {
+                vec!["GET /app".to_string()]
+            }
+        );
+        let calls_text = fs::read_to_string(&calls).unwrap();
+        assert_eq!(
+            calls_text.lines().count(),
+            if target == "metadata" { 2 } else { 3 },
+            "no replacement gh child: {calls_text}"
+        );
+        assert!(
+            calls_text.lines().all(|line| line.ends_with("stale-token")),
+            "{calls_text}"
+        );
+        if !cap_timeout {
+            routes.lock().unwrap().clear();
+            fs::write(&calls, "").unwrap();
+            seed_installation_cache(&app, "stale-token").unwrap();
+            let mut requests = orbit_tools::github_cli::RunLogRequests::from_input(
+                &json!({"run": "700", "job": "1100", "scope": "failed"}),
+            )
+            .unwrap();
+            requests.run_log.timeout_ms = Some(150);
+            requests.run_view.timeout_ms = Some(150);
+            let public_result = with_api_base(&api_url, || {
+                orbit_tools::github_cli::read_run_log_guarded(
+                    &app_env,
+                    &requests,
+                    orbit_tools::github_cli::LogReadBounds::new(4096),
+                    None,
+                    &|request| orbit_tools::github_auth::bind_gh_environment(&app_env, request),
+                )
+            });
+            assert!(matches!(
+                public_result,
+                Err(orbit_common::OrbitError::ProcessTimeout { .. })
+            ));
+            assert_eq!(*routes.lock().unwrap(), vec!["GET /app".to_string()]);
+            assert_eq!(
+                fs::read_to_string(&calls).unwrap().lines().count(),
+                if target == "metadata" { 2 } else { 3 }
+            );
+        }
+    }
+
     let _ = stop_tx.send(());
     server.join().unwrap();
 }

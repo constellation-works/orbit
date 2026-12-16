@@ -659,7 +659,11 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
                 match deadline.remaining_after(pre_timeout, admit_elapsed_ms) {
                     Ok(remaining) => {
                         let mut request = admitted?;
-                        last_timeout.set(remaining);
+                        // Admission consumes part of the read's cap. Keep the
+                        // original bound for classifying a later killed read;
+                        // the smaller child timeout alone does not mean the
+                        // absolute completion deadline set that bound.
+                        last_timeout.set(pre_timeout);
                         request.timeout_ms = Some(remaining);
                         return Ok(request);
                     }
