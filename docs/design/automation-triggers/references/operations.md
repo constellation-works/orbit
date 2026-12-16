@@ -122,7 +122,10 @@ The coverages a new delivery trigger may select are `landed_code_review_v1` and
 that touches a trust boundary or an unmapped path, without waiting for `threshold`
 or `max_wait_minutes`, and a before-PR code-review certificate never excludes a
 landing from it. The optional `security_policy` (`boundaries`, `low_risk_paths`)
-extends the built-in path rules. Changing it leaves the existing consumer held
+extends the built-in path rules and is accepted with either coverage. With
+`landed_code_review_v1` it also classifies each landing: a trust-boundary or unmapped
+landing makes review due at once, and every batch carries a security scope that its
+coverage evidence must settle, even when all its landings are low risk. Changing it leaves the existing consumer held
 with its debt retained; `recover --adopt-settings` refuses with
 `security_policy_changed` when it differs from the recorded one. Restore the
 recorded definition to resume that consumer under its existing policy.
