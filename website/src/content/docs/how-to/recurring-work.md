@@ -517,8 +517,8 @@ proposed follow-ups yourself; enabling a sweep does not approve them.
 
 ## Built-in reviews and hygiene
 
-These shipped auto-tasks cover documentation, run health, code and security
-review, and QA. Every definition below ships disabled. Cron times use the
+These shipped auto-tasks cover documentation, code and security review,
+and QA. Every definition below ships disabled. Cron times use the
 owner host's local clock.
 
 - `doc-duties` runs daily at 06:30, checking the oldest documentation batch
