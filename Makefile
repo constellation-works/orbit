@@ -219,10 +219,11 @@ ci-lint-affected:
 	CARGO="$(CARGO)" BUILD_BUDGET="$(BUILD_BUDGET)" python3 ./scripts/ci/ci-lint-affected.py
 
 # Focused pre-review golden gate: CLI long-help text, output_goldens, the
-# MCP tools/list snapshot and per-role surface budgets, CI/GitHub log fixtures,
-# sandbox profiles, and store and task-registry ledger schema prefixes. Compiles
-# orbit-cli tests plus the tools, exec, core, mcp and store golden binaries.
-# UPDATE=1 regenerates.
+# MCP tools/list snapshot, per-role surface budgets and CLI/MCP length bounds,
+# CI/GitHub log fixtures, sandbox profiles, and store and task-registry ledger
+# schema prefixes. Compiles orbit-cli tests plus the tools, exec, core, mcp and
+# store golden binaries. UPDATE=1 regenerates goldens; the length-bound legs
+# have no regeneration mode and still run as checks.
 goldens:
 	$(BUILD_BUDGET) -- ./scripts/test-guards/check-goldens.sh $(GOLDENS_FLAGS)
 
