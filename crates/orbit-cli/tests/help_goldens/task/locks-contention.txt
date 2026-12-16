@@ -23,17 +23,10 @@ Examples:
   orbit task locks contention --limit 25
   orbit task locks contention --json
 
-TASKS counts pending tasks whose lock surface overlaps that selector; a
-selector claimed by one task constrains nothing and is not listed.
+TASKS counts pending tasks whose lock surface overlaps that selector; a selector claimed by one task constrains nothing and is not listed.
 
-GROUPS counts clusters of pending tasks linked by overlapping surfaces.
-Tasks in different groups can never block each other, so the group count
-is a floor on how many dispatch can admit at once — not a ceiling, since
-two tasks inside one group are often compatible and merely linked through
-a third.
+GROUPS counts clusters of pending tasks linked by overlapping surfaces. Tasks in different groups can never block each other, so the group count is a floor on how many dispatch can admit at once — not a ceiling, since two tasks inside one group are often compatible and merely linked through a third.
 
-Surfaces are the ones conflict admission reserves: declared selectors,
-including valid ones whose target no longer exists. A task declaring
-nothing locks nothing and is counted apart.
+Surfaces are the ones conflict admission reserves: declared selectors, including valid ones whose target no longer exists. A task declaring nothing locks nothing and is counted apart.
 
 Details: the installed orbit skill reference `cli-command-details.md`.

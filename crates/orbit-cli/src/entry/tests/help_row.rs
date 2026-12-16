@@ -107,3 +107,52 @@ fn collect_long_help(command: &Command, path: &str, offenders: &mut Vec<String>)
         collect_long_help(sub, &format!("{path} {}", sub.get_name()), offenders);
     }
 }
+
+#[test]
+fn command_prose_has_no_hand_placed_line_breaks() {
+    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    tree.build();
+    let mut offenders = Vec::new();
+    collect_hand_wrapped(&tree, "orbit", &mut offenders);
+    assert!(
+        offenders.is_empty(),
+        "command about/long_about/after_help prose breaks a line inside a paragraph; write each \
+         paragraph as one line (clap wraps it to the terminal) and separate paragraphs with a \
+         blank line. Aligned rows, lists and examples are indented:\n{}",
+        offenders.join("\n")
+    );
+}
+
+fn collect_hand_wrapped(command: &Command, path: &str, offenders: &mut Vec<String>) {
+    let texts = [
+        ("about", command.get_about()),
+        ("long_about", command.get_long_about()),
+        ("after_help", command.get_after_help()),
+        ("after_long_help", command.get_after_long_help()),
+    ];
+    for (field, text) in texts {
+        let Some(text) = text else { continue };
+        if let Some(line) = hand_wrapped_line(&text.to_string()) {
+            offenders.push(format!("{path} {field}: {line:?}"));
+        }
+    }
+    for sub in command.get_subcommands() {
+        collect_hand_wrapped(sub, &format!("{path} {}", sub.get_name()), offenders);
+    }
+}
+
+/// The first prose line that a single newline joins to the next prose line.
+/// Prose lines start in column zero; indented lines are rows, lists and
+/// examples, and a line ending in `:` introduces the block after it. An
+/// `Examples:` heading always follows a blank line.
+fn hand_wrapped_line(text: &str) -> Option<&str> {
+    let lines: Vec<&str> = text.lines().collect();
+    let is_prose = |line: &str| !line.is_empty() && !line.starts_with(' ');
+    lines
+        .windows(2)
+        .find(|pair| {
+            let heading = pair[1].starts_with("Examples:");
+            is_prose(pair[0]) && is_prose(pair[1]) && (heading || !pair[0].ends_with(':'))
+        })
+        .map(|pair| pair[0])
+}

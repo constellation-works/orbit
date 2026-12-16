@@ -17,7 +17,7 @@ use crate::entry::resolved::Resolved;
 /// Orbit skill; help keeps the safety rule and a pointer to it.
 const SERVE_CONTRACT_HELP: &str = "\
 Omit `--operator` for any server an agent launches: without it a session holds agent \
-capability only.\n\
+capability only. \
 Mode, authority, workspace binding, attribution, role and toolset rules: installed Orbit \
 skill `references/tool-surface-mcp-serve.md` (Serving MCP).";
 

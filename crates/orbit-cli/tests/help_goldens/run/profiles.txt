@@ -31,9 +31,7 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-One resource profile per workspace, work class and complexity, from the CPU and memory
-recent deliveries recorded. `--accuracy` instead compares admission forecasts with the
-host's measured load: by default the newest 5000 forecasts, whatever their age. Read-only.
+One resource profile per workspace, work class and complexity, from the CPU and memory recent deliveries recorded. `--accuracy` instead compares admission forecasts with the host's measured load: by default the newest 5000 forecasts, whatever their age. Read-only.
 
 Examples:
   orbit run profiles
