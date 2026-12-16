@@ -142,7 +142,7 @@ step error:
 | --- | --- | --- | --- |
 | `[provider_capacity]` | The selected model was at capacity. | The run's crew and its `<crew>@<effort>` references. When the failing step used another provider or account, that account's crews instead. | 15 minutes |
 | `[provider_unavailable]` | The provider is unusable on this host, such as after a failed login. | The same crews as capacity, on this host only. | 30 minutes |
-| `[provider_limit]` | The account hit a usage limit. | The failing account's crews on that provider, narrowed to the crews running the named model when the limit names one. | Until the reported reset |
+| `[provider_limit]` | The account hit a usage limit. | For a named model, Orbit keeps out crews on the failing account and provider whose configured model contains that name as a case-insensitive substring. If none match (or no model is named), it keeps out every crew on that account and provider. | Until the reported reset |
 | `[provider_refusal]` | The provider's content policy refused the task. | Every crew of the provider, as above. | 24 hours |
 
 A crew that sets `env` is an account of its own; every other crew of a provider
