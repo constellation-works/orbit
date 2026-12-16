@@ -4,6 +4,36 @@ use orbit_engine::test_support::impl_test_host;
 
 use super::*;
 
+#[cfg(unix)]
+const TEST_KEY: &str = "-----BEGIN PRIVATE KEY-----\n\
+MIIEugIBADANBgkqhkiG9w0BAQEFAASCBKQwggSgAgEAAoIBAQCm2u0dz1peTq24\n\
+hrMtjjX3pNRgq6HkFYgmXQeCM6v4I0saUprgYl+/nCzhjMYmDCmAMsSd05H/WQF3\n\
+7S1s/zxip4T8n/ZK2F4d/eDbWww5zWbYNJctLvjJqbJtv5WuOzhbvoQ2Y/kVxZQn\n\
+IOMKyjXD9hVj/1JMoPhDYMj0WDe3eBo6A7A2zGmAbDgZ1//AVNQlo42YBvMdlkoJ\n\
+wD6y1d0cQb7gLoVNF8DHpGr39gpRqWEreO80+onas4cPFLy1a8LCq68GXNJWP4kM\n\
+CEnLp69wOjafsToTEVw9CtYVHpLZq0fvG52nwQrlAxtisnMz4mVXuwlELiHBsNUf\n\
+2i1EYab5AgMBAAECggEACpAvlMSMzw2iF92HOGoZZo0r2Nbkz+DBFtSq5gZJa9Mo\n\
+LQlvvqbbsvC7MqhL3xrEAda09dzwED9dRW9hgdYCx6gdVjT2TbS2+KUa+CgidQJY\n\
+8XUa4QRpQbMZlbMcUcR0A/LiweLAYS15/KQrW4KDtt08a3E9j5ZdQT6+WiG/nUDG\n\
+AnMLUHwZcuXD1CV8c7xnp/r1BI1NGDZHkkzhaiKD7O8YF9Dm2aER6/RVjV1FBWbg\n\
+jSB0tFYnjWEF6MtlaoJKqeGJuJc8mOXdcjw4IjrJw2dXfY9JFJ5b5jFMNsyJ8Uoi\n\
+Vz1nYb2l7xOgxktLTnYmV5Z7N/6Xg9AXd5ESh2mHhQKBgQDerHHohl+BMs7AjQeG\n\
+JZVcu5/7NYghWyfBqqGvdjaeai8m779g3ZASTfIimCERCLMRG984pqcrXYB3aem4\n\
+Y5+t/JYLqp643QIoH/LvBOPkfo+eJTJSQA5Oa8Ov2V+vO21ITOXulaoI3DqR2+Pm\n\
+L5sRdUPY1ho8zPb91OMUZOLVfwKBgQC/09gia2rgGNjXQTXgI4yZon6qqe0aGpSN\n\
+45CaCJymU5szADrm0x8QNY/iNw7jRx4NLRfnQFfxHvIST0KyglAM3YTJizGX5FNC\n\
+7dTqVBD7XjFrkNh08Rhe68wnJycOskpcmEqfwn4xcCkcAtKl1flpIE0urEjdV3kJ\n\
+ejIELE9vhwKBgBNPGtWSCWgXsswJrrRYP/p5nqbW/oX99JWbqUeg1Z2pEYur0Imi\n\
+zOJ5ddzAGmXyvixmoVW1RdvB0OkJ+yVtJiSdOZmrYvYe3BgEpTlK0EQ5IVUSXqm5\n\
+OkRcnex6ygxU9+YEHRAyVDtOdZm+WqXUTPsXkxmTf1T0ZRqfwk07blwbAoGAN2xG\n\
+mxM8CslDBVZC8aJzwgPP4xE7fvpFB4XDRq3MTMYFJkQfwIcpB27iRnKv63ylsxrf\n\
+OCJABltxh1a9J4Q9CqqJ7g04Y/FFGSZMCPQHAAlj7/cmgwsRhoNMNde7EiTzFTOv\n\
+A9+WxEPqrLwoDl/3MqdxhVWjq8fVIabbgpcm0EsCfwR4UYOfsGFcIJl9CAIiVRka\n\
+u44WfM0XDgDiTU0/jwShujodtpLxSItBlePia5LVhCnUzAOwWNyqQ8N18Q0FP0ZQ\n\
+FjOSep46iySeOWMhVNShL0N8ASafJp8HiCZe+o4C6b4dRRVHTqWC4smRLAfFfMEa\n\
+BCHfmiJz+zMwgBzvMH4=\n\
+-----END PRIVATE KEY-----\n";
+
 const PR_READ: &str = "workflow prerequisite read repos/{owner}/{repo}/pulls/42";
 
 fn complete_infrastructure(
@@ -1312,35 +1342,6 @@ fn app_token_acquisition_and_401_refresh_respect_completion_deadline() {
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
-    const TEST_KEY: &str = "-----BEGIN PRIVATE KEY-----\n\
-MIIEugIBADANBgkqhkiG9w0BAQEFAASCBKQwggSgAgEAAoIBAQCm2u0dz1peTq24\n\
-hrMtjjX3pNRgq6HkFYgmXQeCM6v4I0saUprgYl+/nCzhjMYmDCmAMsSd05H/WQF3\n\
-7S1s/zxip4T8n/ZK2F4d/eDbWww5zWbYNJctLvjJqbJtv5WuOzhbvoQ2Y/kVxZQn\n\
-IOMKyjXD9hVj/1JMoPhDYMj0WDe3eBo6A7A2zGmAbDgZ1//AVNQlo42YBvMdlkoJ\n\
-wD6y1d0cQb7gLoVNF8DHpGr39gpRqWEreO80+onas4cPFLy1a8LCq68GXNJWP4kM\n\
-CEnLp69wOjafsToTEVw9CtYVHpLZq0fvG52nwQrlAxtisnMz4mVXuwlELiHBsNUf\n\
-2i1EYab5AgMBAAECggEACpAvlMSMzw2iF92HOGoZZo0r2Nbkz+DBFtSq5gZJa9Mo\n\
-LQlvvqbbsvC7MqhL3xrEAda09dzwED9dRW9hgdYCx6gdVjT2TbS2+KUa+CgidQJY\n\
-8XUa4QRpQbMZlbMcUcR0A/LiweLAYS15/KQrW4KDtt08a3E9j5ZdQT6+WiG/nUDG\n\
-AnMLUHwZcuXD1CV8c7xnp/r1BI1NGDZHkkzhaiKD7O8YF9Dm2aER6/RVjV1FBWbg\n\
-jSB0tFYnjWEF6MtlaoJKqeGJuJc8mOXdcjw4IjrJw2dXfY9JFJ5b5jFMNsyJ8Uoi\n\
-Vz1nYb2l7xOgxktLTnYmV5Z7N/6Xg9AXd5ESh2mHhQKBgQDerHHohl+BMs7AjQeG\n\
-JZVcu5/7NYghWyfBqqGvdjaeai8m779g3ZASTfIimCERCLMRG984pqcrXYB3aem4\n\
-Y5+t/JYLqp643QIoH/LvBOPkfo+eJTJSQA5Oa8Ov2V+vO21ITOXulaoI3DqR2+Pm\n\
-L5sRdUPY1ho8zPb91OMUZOLVfwKBgQC/09gia2rgGNjXQTXgI4yZon6qqe0aGpSN\n\
-45CaCJymU5szADrm0x8QNY/iNw7jRx4NLRfnQFfxHvIST0KyglAM3YTJizGX5FNC\n\
-7dTqVBD7XjFrkNh08Rhe68wnJycOskpcmEqfwn4xcCkcAtKl1flpIE0urEjdV3kJ\n\
-ejIELE9vhwKBgBNPGtWSCWgXsswJrrRYP/p5nqbW/oX99JWbqUeg1Z2pEYur0Imi\n\
-zOJ5ddzAGmXyvixmoVW1RdvB0OkJ+yVtJiSdOZmrYvYe3BgEpTlK0EQ5IVUSXqm5\n\
-OkRcnex6ygxU9+YEHRAyVDtOdZm+WqXUTPsXkxmTf1T0ZRqfwk07blwbAoGAN2xG\n\
-mxM8CslDBVZC8aJzwgPP4xE7fvpFB4XDRq3MTMYFJkQfwIcpB27iRnKv63ylsxrf\n\
-OCJABltxh1a9J4Q9CqqJ7g04Y/FFGSZMCPQHAAlj7/cmgwsRhoNMNde7EiTzFTOv\n\
-A9+WxEPqrLwoDl/3MqdxhVWjq8fVIabbgpcm0EsCfwR4UYOfsGFcIJl9CAIiVRka\n\
-u44WfM0XDgDiTU0/jwShujodtpLxSItBlePia5LVhCnUzAOwWNyqQ8N18Q0FP0ZQ\n\
-FjOSep46iySeOWMhVNShL0N8ASafJp8HiCZe+o4C6b4dRRVHTqWC4smRLAfFfMEa\n\
-BCHfmiJz+zMwgBzvMH4=\n\
------END PRIVATE KEY-----\n";
-
     let assert_completion_expired = |res: Result<Value, orbit_common::OrbitError>, label: &str| {
         let error = res.expect_err(label);
         assert!(
@@ -1729,6 +1730,189 @@ BCHfmiJz+zMwgBzvMH4=\n\
             );
         }
     }
+
+    let _ = stop_tx.send(());
+    server.join().unwrap();
+}
+
+/// A 401 refresh succeeds and `guarded_log_read` retries with a timeout shrunk
+/// below the per-read cap. A kill at that smaller cap, while completion budget
+/// remains, stays a process timeout; once the deadline has arrived it is the
+/// typed expiry.
+#[cfg(unix)]
+#[test]
+fn job_log_retry_after_401_refresh_keeps_per_read_timeout_while_budget_remains() {
+    use orbit_common::env::GithubApp;
+    use orbit_tools::github_auth::app::{seed_installation_cache, with_api_base};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    let scratch = tempfile::TempDir::new().unwrap();
+    let global_dir = scratch.path().join("global");
+    let app_dir = global_dir.join("state/github-app");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let key_path = scratch.path().join("app.pem");
+    fs::write(&key_path, TEST_KEY).unwrap();
+    fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let app = GithubApp {
+        client_id: "Iv1.test".into(),
+        installation_id: 99,
+        private_key: key_path,
+        global_dir,
+    };
+    let calls = scratch.path().join("calls");
+    let gh = scratch.path().join("gh");
+    // The stale token is rejected; the refreshed token's child hangs until the
+    // per-read timeout kills it.
+    fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
+             if [ \"$GH_TOKEN\" = stale-token ]; then\n\
+               echo 'gh: Bad credentials (HTTP 401)' >&2\n\
+               exit 1\n\
+             fi\n\
+             exec sleep 60\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    let app_env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", scratch.path().display()),
+        ),
+        ("HOME".to_string(), scratch.path().display().to_string()),
+    ])
+    .with_github(Some(app.clone()), Some("test"));
+
+    // Fake App API: identity and a successful mint. Minting moves the shared
+    // completion clock when `mint_clock` is set, so a case can spend the budget
+    // during the refresh.
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let mint_clock = Arc::new(Mutex::new(None::<u64>));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let api_url = format!("http://{}", listener.local_addr().unwrap());
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let server_clock = Arc::clone(&clock);
+    let server_mint_clock = Arc::clone(&mint_clock);
+    let server = std::thread::spawn(move || {
+        loop {
+            if !matches!(stop_rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                break;
+            }
+            let mut stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                Err(_) => break,
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0_u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]);
+            let route = head
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let (status, body) = if route == "GET /app" {
+                ("200 OK", r#"{"slug":"orbit-test"}"#.to_string())
+            } else if route.ends_with("/access_tokens") {
+                if let Some(now) = *server_mint_clock.lock().unwrap() {
+                    server_clock.store(now, Ordering::SeqCst);
+                }
+                (
+                    "201 Created",
+                    json!({
+                        "token": "fresh-token",
+                        "expires_at": "2099-01-01T00:00:00Z",
+                        "permissions": {},
+                        "repository_selection": "all",
+                    })
+                    .to_string(),
+                )
+            } else {
+                ("404 Not Found", r#"{"message":"unexpected"}"#.to_string())
+            };
+            let date = chrono::Utc::now().to_rfc2822();
+            let response = format!(
+                "HTTP/1.1 {status}\r\nDate: {date}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+
+    let run_log = |app_env: &orbit_common::Env| {
+        let read_clock = Arc::clone(&clock);
+        orbit_engine::test_support::with_prerequisite_clock(
+            move || read_clock.load(Ordering::SeqCst),
+            |_, _| {},
+            || {
+                with_api_base(&api_url, || {
+                    orbit_engine::run_private_vcs_operation(
+                        app_env,
+                        "ci.job_log",
+                        &json!({
+                            "workspace_path": scratch.path(),
+                            "run_id": "700",
+                            "job_id": "1100",
+                            "deadline_ms": 31_000_u64,
+                        }),
+                    )
+                })
+            },
+        )
+    };
+
+    // Budget remains (30 s left, one 15 s read): the retry child, capped just
+    // below the per-read cap by the refresh, times out as a process timeout.
+    seed_installation_cache(&app, "stale-token").unwrap();
+    let result = run_log(&app_env);
+    assert!(
+        matches!(result, Err(orbit_common::OrbitError::ProcessTimeout { .. })),
+        "per-read cap on the retry must stay a process timeout: {result:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&calls).unwrap(),
+        "stale-token\nfresh-token\n",
+        "the refresh must start exactly one replacement child"
+    );
+
+    // The refresh spends the completion budget: no replacement child starts and
+    // the typed expiry is preserved.
+    fs::write(&calls, "").unwrap();
+    clock.store(1_000, Ordering::SeqCst);
+    *mint_clock.lock().unwrap() = Some(31_000);
+    seed_installation_cache(&app, "stale-token").unwrap();
+    let result = run_log(&app_env);
+    let error = result.expect_err("exhausted deadline must refuse");
+    assert!(
+        matches!(
+            &error,
+            orbit_common::OrbitError::DeliveryRefused {
+                refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
+                ..
+            }
+        ),
+        "expected CompletionBudgetExpired, got {error:?}"
+    );
+    assert_eq!(fs::read_to_string(&calls).unwrap(), "stale-token\n");
 
     let _ = stop_tx.send(());
     server.join().unwrap();

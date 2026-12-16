@@ -624,7 +624,10 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
                         let bounded = request
                             .timeout_ms
                             .map_or(timeout, |existing| existing.min(timeout));
-                        last_timeout.set(bounded);
+                        // Classify a later killed read by the completion bound
+                        // alone: a caller's smaller per-request cap (a 401
+                        // retry's shrunk timeout) is not the deadline.
+                        last_timeout.set(timeout);
                         request.timeout_ms = Some(bounded);
                         Some(bounded)
                     }
@@ -659,11 +662,10 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
                 match deadline.remaining_after(pre_timeout, admit_elapsed_ms) {
                     Ok(remaining) => {
                         let mut request = admitted?;
-                        // Admission consumes part of the read's cap. Keep the
-                        // original bound for classifying a later killed read;
-                        // the smaller child timeout alone does not mean the
-                        // absolute completion deadline set that bound.
-                        last_timeout.set(pre_timeout);
+                        // Admission consumes part of the read's cap; the
+                        // smaller child timeout alone does not mean the
+                        // absolute completion deadline set that bound, so
+                        // `last_timeout` keeps the pre-admission deadline bound.
                         request.timeout_ms = Some(remaining);
                         return Ok(request);
                     }
