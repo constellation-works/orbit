@@ -8,40 +8,6 @@ use orbit_types::workflow::{GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, JobRunState};
 /// the executor's run record; the owner's reader needs enough to decide.
 const MAX_FAILURE_EXCERPT_BYTES: usize = 8 * 1024;
 
-/// The settlement a terminal leaf implies, by how far its admission got: a
-/// leaf that never launched was cancelled while queued, so nothing ran and
-/// its claim is released back to the owner's backlog. A launched leaf ended
-/// without the typed handoff success records, and its settlement carries why
-/// as a typed [`ClaimFailure`] [ORB-14257]: a class that
-/// [blocks](ClaimFailureClass::blocks) — the candidate's, or the task's own —
-/// fails the claim, as does an operator's cancel that asked to block the task
-/// [ORB-14274]; any other (an operator's cancel, a provider this host
-/// could not use [ORB-13941] or whose content policy refused the task
-/// [ORB-15573], a missing validation tool, an unreachable owner, a red base,
-/// an inconclusive or interrupted run) releases it, and the drain excludes
-/// the leaf's crew for its window when the failure
-/// [says so](crate::unit::distributed::claim_failure_excludes_crew). External-prerequisite releases
-/// retain that evidence, but the owner holds their tasks for an operator.
-///
-/// Every follower process that settles a terminal leaf computes it here, so
-/// the leaf's own worker, a cancel and a drain pass agree on the value.
-/// `diagnostic` is the `(code, message)` the terminalizing caller knows before
-/// its diagnostic step is durable; `state` is the leaf's pipeline state.
-///
-/// [ORB-15956] A red base holds the task only while it is still red:
-/// `base_no_longer_red` says why a leaf's recorded red base is not, and the
-/// release then keeps the candidate without the hold, so the task's next
-/// claim resumes it on the current base instead of waiting.
-///
-/// [ORB-13907] The leaf's recorded final recovery decision rides on a failure
-/// settlement for the owner to apply — a follower never writes its owner's
-/// task — unless it was `resume`, whose rerun then failed on its own.
-///
-/// A `held` leaf whose review settled into an evidence hold did not fail; it
-/// is released with the typed hold ([`evidence_hold_release`]). One held
-/// because the forge kept refusing its push past the push's retry window is
-/// a `transient` release that carries the forge hold
-/// ([`forge_hold_release`]), which excludes neither the crew nor the host.
 /// Copy `carry` onto a failure or release that does not already name one.
 /// Other mutations, and a carry with no ledgers, are unchanged. The first
 /// recorded settlement is the one the owner receives, so both writers stamp
