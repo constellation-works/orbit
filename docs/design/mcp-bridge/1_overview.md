@@ -2,9 +2,9 @@
 title: Orbit MCP — Overview
 owner: codex
 created_date: 2026-07-16
-updated_date: 2026-11-17
+updated_date: 2026-12-16
 last_validated: 2026-11-17
-status: Implemented
+status: Accepted
 stage: shipped
 next: "—"
 feature: mcp-bridge
@@ -125,7 +125,7 @@ authorization decision [ORB-12564]. `caller_ip` is likewise observational.
 | Server composition and server-local runtime selection | `orbit-cli` | [ORB-17094] made local server modes honor the selected Orbit root |
 | Domain validation, capability enforcement, sandboxing, audit persistence, and runtime authorization | `orbit-core` (with the session envelope composed by `orbit-mcp`) | [ORB-12564] replaced destination caller policy with argv authority |
 | Canonical builtin tool definitions | `orbit-tools` | [ORB-18559] added policy-filtered recovery hints without aliases |
-| MCP role and toolset surface selection | `orbit-mcp` and `orbit-cli` | [ORB-20234] added opt-in toolsets; [ORB-21263] grouped toolsets into roles |
+| MCP role and toolset surface selection | `orbit-mcp` and `orbit-cli` | [ORB-20234] added opt-in toolsets; [ORB-21263] grouped toolsets into roles; [ORB-26910] moved six rarely used operator tools into opt-in toolsets |
 | HTTP UI and its own local-forward SSH connection | `orbit-web` | Separate from MCP |
 
 `orbit-web` is a separate application surface. Its HTTP tunnel is not an MCP
@@ -183,5 +183,6 @@ request flow is in [`2_design.md`](./2_design.md), future work in
 - [ORB-20234] moved selected MCP tools into opt-in toolsets.
 - [ORB-21263] grouped MCP toolsets into selectable roles.
 - [ORB-23052] made the TCP listener admit only a peer whose uid is the server's, refusing differing, missing, ambiguous or unreadable uids before any read.
+- [ORB-26910] moved the automation, codebase, task-triage, pipeline-invoke and UI tools out of the operator default into opt-in toolsets.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -2,9 +2,9 @@
 title: Orbit MCP — Design
 owner: codex
 created_date: 2026-07-16
-updated_date: 2026-11-05
+updated_date: 2026-12-16
 last_validated: 2026-11-05
-status: Implemented
+status: Accepted
 feature: mcp-bridge
 doc_role: design
 type: design
@@ -235,8 +235,10 @@ caller capability, placement, or authorization.
 
 Role and toolset selection filters the surface before listing and dispatch.
 `--role` or `machine.mcp.role` selects the base toolsets; `--toolset` or
-`machine.mcp.toolsets` adds to that selection. A local server with neither a
-role nor extra toolsets serves the core profile; a direct SSH route
+`machine.mcp.toolsets` adds to that selection, and an explicit `--toolset`
+replaces `machine.mcp.toolsets` for that server. A managed run uses its
+dispatch selection instead and consults neither host key [ORB-26959]. A local
+server with neither a role nor extra toolsets serves the core profile; a direct SSH route
 with no selection still serves every toolset for caller-side filtering
 [ORB-20234] [ORB-21263]. Direct `tools/list` also hides governed tools
 the session's caller authority cannot use, while Core continues to authorize
@@ -336,5 +338,6 @@ contract to source and focused tests. The important behavioral gates are:
 - [ORB-21263] added named MCP roles over toolset selections.
 - [ORB-21371] closed non-pollable stdio sessions on oversized input lines.
 - [ORB-21937] added next-step guidance to MCP task and run not-found refusals.
+- [ORB-26959] clarified that an explicit `--toolset` replaces the host toolset default and a managed run uses its dispatch selection.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
