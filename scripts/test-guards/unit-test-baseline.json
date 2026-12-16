@@ -743,6 +743,7 @@
         "driver/file/task_bundle/bundle_io/tests/write.rs::interrupted_bundle_publish_never_exposes_partial_final_directory",
         "driver/sqlite/authority/schema/tests/schema.rs::newer_authority_schemas_keep_safe_writers_or_hold_reads_or_refuse",
         "driver/sqlite/authority/schema/tests/schema.rs::shipped_authority_shapes_adopt_without_reshaping_or_losing_old_writes",
+        "driver/sqlite/host/read_pool.rs::a_retiring_reader_still_counts_against_the_ceiling",
         "driver/sqlite/host/schema/tests/feature_ledgers.rs::a_binary_without_absorption_keeps_writing_and_decides_features_from_their_records",
         "driver/sqlite/host/schema/tests/feature_ledgers.rs::absorbed_repair_releases_members_shelved_at_a_source_the_branch_left",
         "driver/sqlite/host/schema/tests/feature_ledgers.rs::absorbed_repair_releases_pilot_failures_settled_from_another_steps_checkpoint",
