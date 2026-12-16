@@ -77,20 +77,33 @@ task's `candidate_held` history entry to tell which kind you have:
 - **Pushed.** `durable_ref` names the ref on `origin`, and the note ends with
   `durable at <ref>`.
 - **Host-local.** `durable_ref` is absent, `carry_failure` holds the push
-  diagnostic, `machine_id` names the holding machine, and the note ends with
-  `host-local: <diagnostic>`.
+  diagnostic, and the note ends with `host-local: <diagnostic>`. `machine_id`
+  names the holding machine when the host has a machine identity. When it is
+  absent, the candidate is on the host that ran the run.
 
-`orbit task show "$TASK_ID" --json` gives those fields in the entry's `decision`;
-the plain output prints the note. The baseline-red hold comment does not say
-where the candidate is, so check the entry for that hold. To confirm that origin
-holds a pushed candidate, run:
+The plain `orbit task show "$TASK_ID"` line is a one-line summary capped at 75
+characters. The marker and the run and branch names fill that budget before the
+location, so the plain line does not show `durable at` or `host-local:`. For the
+full push result, read the entry's `decision` in the JSON output. It carries
+`durable_ref`, `carry_failure` and `machine_id` when they are recorded:
+
+```bash
+orbit task show "$TASK_ID" --json
+```
+
+The baseline-red hold comment does not say where the candidate is, so check the
+entry for that hold. To confirm that origin holds a pushed candidate, run:
 
 ```bash
 git ls-remote --exit-code origin "refs/orbit/candidates/$TASK_ID/$RUN_ID"
 ```
 
-Exit status 0 means origin has the ref. Exit status 2 means it does not, so a
-run on another host implements the task afresh.
+Exit status 0 means origin has the ref. Exit status 2 means origin does not, and
+that settles only one thing: a host whose object store lacks the candidate
+commit cannot fetch it, so a run there implements the task afresh. It does not
+mean the candidate is gone. The machine that holds the commit still resumes it
+from its own object store, and a host-local hold has no ref on `origin`, so this
+check reads 2 for it too.
 
 ## If a provider refused the task
 
