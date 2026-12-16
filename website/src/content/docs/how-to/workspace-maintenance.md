@@ -116,11 +116,13 @@ orbit migrate --confirm    # apply them
 ```
 
 ```text
+COMPONENT         CURRENT  SUPPORTED
+workspace layout  10       10
+store schema      107      107
+
 workspace: /path/to/repo/.orbit (orbit 0.60.0)
 
 Workspace is up to date.
-workspace layout  12  12
-store schema      113 113
 ```
 
 ### If a newer Orbit migrated the workspace
