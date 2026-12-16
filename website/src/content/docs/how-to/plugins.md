@@ -18,12 +18,14 @@ To add Orbit itself to Claude Code or Codex, see
 
 ## Install and enable
 
-The examples use a local source, `./my-plugin`. Its manifest names the namespace
-`notes` and requests the `fs` and `network` permissions.
+Run these examples from your workspace checkout. They use a local source outside
+the checkout, `../my-plugin`: Orbit refuses to install a plugin source inside a
+repository. Its manifest names the namespace `notes` and requests the `fs` and
+`network` permissions.
 
 ```bash
-orbit plugin validate ./my-plugin               # check the manifest, install nothing
-orbit plugin add ./my-plugin                    # install for this machine, disabled
+orbit plugin validate ../my-plugin               # check the manifest, install nothing
+orbit plugin add ../my-plugin                    # install for this machine, disabled
 orbit plugin show notes                         # tools, requested and granted permissions
 orbit plugin enable notes --grant fs,network    # grant and enable
 ```
@@ -39,10 +41,10 @@ after a restart.
 To install and enable in one step:
 
 ```bash
-orbit plugin add ./my-plugin --enable --grant fs,network
+orbit plugin add ../my-plugin --enable --grant fs,network
 ```
 
-`orbit plugin validate ./my-plugin --render` also prints the sandbox profile and
+`orbit plugin validate ../my-plugin --render` also prints the sandbox profile and
 child environment the backend would receive, without running it.
 
 ### Seeded routines and auto-tasks
@@ -208,7 +210,7 @@ this workspace only.
 ## Upgrade
 
 ```bash
-orbit plugin upgrade notes ./my-plugin-v0.2
+orbit plugin upgrade notes ../my-plugin-v0.2
 ```
 
 - Name the replacement source on the command. Orbit does not reuse the recorded
@@ -220,7 +222,7 @@ orbit plugin upgrade notes ./my-plugin-v0.2
   the complete set you reviewed:
 
   ```bash
-  orbit plugin upgrade notes ./my-plugin-v0.2 --grant fs,network
+  orbit plugin upgrade notes ../my-plugin-v0.2 --grant fs,network
   ```
 
 - An unchanged or narrower request keeps the grants and enable state.
