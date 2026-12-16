@@ -151,10 +151,6 @@
         "wait_grant": {
           "type": "boolean",
           "description": "Mint `orbit attention wait` token."
-        },
-        "candidate_read": {
-          "type": "boolean",
-          "description": "Internal aggregator flag; omit."
         }
       },
       "additionalProperties": true

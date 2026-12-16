@@ -163,7 +163,8 @@ impl RoutedSession for Route {
     }
 
     fn supports_tool_argument(&mut self, name: &str, argument: &str) -> Result<bool, OrbitError> {
-        Ok(name == "orbit.attention" && argument == "candidate_read")
+        let _ = (name, argument);
+        Ok(false)
     }
 
     fn call_tool(
@@ -290,6 +291,36 @@ fn kinds(response: &Value) -> Vec<&str> {
         .iter()
         .map(|item| item["kind"].as_str().unwrap())
         .collect()
+}
+
+#[test]
+fn older_destination_retries_unknown_candidate_field() {
+    let fleet = Fleet::default();
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::ScriptedCalls {
+            workspaces: vec!["ws_orbit".into()],
+            handler: Arc::new(|input| {
+                if input.get("candidate_read").is_some() {
+                    Err(OrbitError::InvalidInput(
+                        "unknown field 'candidate_read'".into(),
+                    ))
+                } else {
+                    Ok(json!({"items": [], "counts": {"returned": 0, "truncated": false}}))
+                }
+            }),
+        },
+    );
+    let response = attention(&mux(&fleet, Duration::from_secs(20)), json!({"all": true}));
+    let hops = fleet.hops.lock().unwrap();
+    let calls: Vec<_> = hops
+        .iter()
+        .filter(|(host, _)| host == OWNER_MACHINE)
+        .collect();
+    assert_eq!(calls.len(), 2, "{response}");
+    assert_eq!(calls[0].1["candidate_read"], true);
+    assert!(calls[1].1.get("candidate_read").is_none());
 }
 
 /// A host that goes unreachable and comes back must not re-inject what the

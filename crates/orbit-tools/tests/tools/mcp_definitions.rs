@@ -737,10 +737,22 @@ fn attention_advertises_extra_fields_but_refuses_them_at_runtime() {
         ))
     });
     assert_eq!(schema["additionalProperties"], true);
+    assert!(schema["properties"].get("candidate_read").is_none());
+    assert!(schema["properties"].get("wait_grant").is_some());
     let operation = orbit_common::governance::attention::ATTENTION_OPERATIONS
         .iter()
         .find(|operation| operation.tool_name == "orbit.attention")
         .expect("attention operation");
+    assert!(
+        operation
+            .parse_input(serde_json::json!({"candidate_read": true}))
+            .is_ok()
+    );
+    assert!(
+        operation
+            .parse_input(serde_json::json!({"candidate_read": "yes"}))
+            .is_err()
+    );
     assert!(
         operation
             .parse_input_fields(serde_json::json!({"unexpected_extra": true}))

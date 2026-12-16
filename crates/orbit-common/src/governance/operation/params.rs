@@ -178,7 +178,8 @@ pub struct ParamSpec {
     /// How the tool host redacts this parameter before it is persisted.
     pub redact: Redaction,
     /// MCP tool-schema description. `None` keeps the parameter off the MCP
-    /// schema entirely.
+    /// schema entirely. With no CLI binding, the parameter remains an
+    /// accepted, unadvertised wire field.
     pub mcp_description: Option<Description>,
     /// Command-line binding. `None` keeps the parameter off the CLI entirely.
     ///

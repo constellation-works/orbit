@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use super::attention_aggregate::{ATTENTION_TOOL, in_scope};
 use super::config::Destination;
-use super::host::{confirm_pinned_identity, tool_on_surface, unsupported_arguments};
+use super::host::{confirm_pinned_identity, tool_on_surface};
 use super::probe::{DestinationProbe, DestinationSnapshot, RoutedSession};
 
 /// Routing identity of a destination that did not answer, timed out, or
@@ -163,10 +163,7 @@ impl BatchReader<'_> {
         if let Some(object) = call.as_object_mut() {
             object.insert("workspace".into(), json!(batch));
         }
-        match self
-            .session
-            .call_tool(ATTENTION_TOOL, call, self.context.clone())
-        {
+        match call_attention(self.session, call, self.context) {
             Ok(body) => {
                 let listening = (self.report)(HopProgress::Read {
                     body: body.clone(),
@@ -400,7 +397,7 @@ fn fan_out_with_clock_opt(
 }
 
 /// One destination: identity against its pin, the workspaces it lists, the
-/// tool and the `candidate_read` argument on its live surface, then one
+/// tool on its live surface, then one
 /// candidate read per batch of in-scope workspaces, each reported as it lands.
 ///
 /// With no workspace named, the scope is every active workspace the
@@ -458,16 +455,6 @@ fn read_destination(
         }
         Err(error) => return failed(UNREACHABLE, &error, Some(snapshot), Vec::new()),
     }
-    // A destination whose schema predates the candidate read gets the public
-    // arguments; completeness then judges its body.
-    let mut hop = hop;
-    if !matches!(
-        unsupported_arguments(session.as_mut(), ATTENTION_TOOL, ["candidate_read"]),
-        Ok(unsupported) if unsupported.is_empty()
-    ) && let Some(object) = hop.as_object_mut()
-    {
-        object.remove("candidate_read");
-    }
     let listening = report(HopProgress::Planned {
         snapshot: snapshot.clone(),
         workspaces: workspaces.clone(),
@@ -481,7 +468,7 @@ fn read_destination(
         if let Some(object) = call.as_object_mut() {
             object.insert("all".into(), json!(true));
         }
-        return match session.call_tool(ATTENTION_TOOL, call, context) {
+        return match call_attention(session.as_mut(), call, &context) {
             Ok(body) => {
                 report(HopProgress::Read {
                     body: body.clone(),
@@ -546,6 +533,33 @@ fn read_destination(
     HopOutcome::Answered {
         snapshot,
         bodies: state.bodies,
+    }
+}
+
+// Older destinations reject this field. Retry only that specific refusal;
+// their public response is still subject to the completeness check.
+fn call_attention(
+    session: &mut dyn RoutedSession,
+    mut call: Value,
+    context: &ToolSessionContext,
+) -> Result<Value, OrbitError> {
+    match session.call_tool(ATTENTION_TOOL, call.clone(), context.clone()) {
+        Err(error)
+            if matches!(
+                &error,
+                OrbitError::InvalidInput(_)
+                    | OrbitError::RemoteTool {
+                        code: RemoteToolCode::InvalidInput,
+                        ..
+                    }
+            ) && error.to_string().contains("unknown field 'candidate_read'") =>
+        {
+            if let Some(object) = call.as_object_mut() {
+                object.remove("candidate_read");
+            }
+            session.call_tool(ATTENTION_TOOL, call, context.clone())
+        }
+        result => result,
     }
 }
 

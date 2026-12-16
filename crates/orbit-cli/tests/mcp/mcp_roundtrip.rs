@@ -1322,6 +1322,38 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
 }
 
 #[test]
+fn attention_reserved_input_is_hidden_on_default_and_all_toolsets() {
+    let workspace = McpWorkspace::init();
+    for args in [&[][..], &["--toolset", "all"][..]] {
+        let mut client = workspace.serve_with_args(args);
+        let tools = client.listed_tools();
+        let attention = tools
+            .iter()
+            .find(|tool| tool["name"] == "orbit_attention")
+            .expect("attention listed");
+        assert!(
+            attention["inputSchema"]["properties"]
+                .get("candidate_read")
+                .is_none()
+        );
+        assert!(
+            attention["inputSchema"]["properties"]
+                .get("wait_grant")
+                .is_some()
+        );
+        let refusal = client.assert_tool_error(
+            "orbit_attention",
+            json!({"candidate_read": true}),
+            "candidate_read_not_permitted",
+        );
+        assert!(
+            refusal.to_string().contains("Omit candidate_read"),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
 fn mcp_serve_tools_list_matches_production_snapshot() {
     let (_workspace, mut client) = McpWorkspace::served();
 

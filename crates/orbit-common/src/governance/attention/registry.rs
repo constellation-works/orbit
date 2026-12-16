@@ -175,11 +175,11 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             ParamType::Boolean,
             "Mint `orbit attention wait` token.",
         ),
-        mcp_only(
-            "candidate_read",
-            ParamType::Boolean,
-            "Internal aggregator flag; omit.",
-        ),
+        {
+            let mut param = mcp_only("candidate_read", ParamType::Boolean, "");
+            param.mcp_description = None;
+            param
+        },
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
