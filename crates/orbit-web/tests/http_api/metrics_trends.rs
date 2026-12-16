@@ -11,7 +11,7 @@ use orbit_core::test_support::fixture_store::contract::InvocationInsertParams;
 use orbit_types::task::{
     TaskComplexity, TaskEventRowV2, TaskRelation, TaskRelationType, TaskStatus, TaskType,
 };
-use orbit_types::telemetry::{InvocationTrace, ToolCallTrace};
+use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
 use orbit_types::workflow::PipelineState;
 use orbit_types::workflow::{JobRunState, JobRunStep, JobTargetType};
 use serde_json::{Value, json};
@@ -1189,6 +1189,106 @@ fn delivery_friction_withholds_rates_over_partial_cost_and_token_coverage() {
             assert_eq!(cost["excluded_invocations"], 0, "{cost}");
             assert_eq!(cost["rate_withheld"], false, "{cost}");
             assert_f64(&cost["rate"], 2.0);
+        },
+    );
+}
+
+/// One invocation linked to `task` that names a priced model and measured
+/// token usage but recorded no provider cost, so the price table derives it.
+fn record_priced_spend(fixture: &Fixture, run: &str, task: &str, model: &str) {
+    fixture
+        .runtime
+        .stored()
+        .insert_invocation_trace_record(&InvocationInsertParams {
+            agent_execution_id: None,
+            job_run_id: run.into(),
+            account: None,
+            activity_id: "implement_one".into(),
+            agent: "codex".into(),
+            provider: None,
+            model: Some(model.into()),
+            task_ids: vec![task.to_string()],
+            trace: InvocationTrace {
+                usage: TokenUsage {
+                    input: 100_000,
+                    output: 10_000,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        })
+        .unwrap();
+}
+
+/// A cost cell counts an invocation with no provider cost at its table-derived
+/// cost, so a cohort whose invocations are all priced keeps its rate; only an
+/// invocation with neither cost stays out and withholds the rate [ORB-37796].
+#[test]
+fn delivery_friction_prices_cost_from_the_table_when_no_provider_cost() {
+    isolated(
+        "metrics_trends::delivery_friction_prices_cost_from_the_table_when_no_provider_cost",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            let mut luna = Vec::new();
+            for hours in 1..=2 {
+                let task = add_crewed_task(&fixture, "luna");
+                close_at(
+                    &fixture,
+                    &task,
+                    TaskStatus::Done,
+                    now - Duration::hours(hours),
+                );
+                luna.push(task);
+            }
+            let unpriced = add_crewed_task(&fixture, "sol");
+            close_at(
+                &fixture,
+                &unpriced,
+                TaskStatus::Done,
+                now - Duration::hours(3),
+            );
+            record_priced_spend(&fixture, "luna-a", &luna[0], "gpt-6-luna");
+            record_priced_spend(&fixture, "luna-b", &luna[1], "gpt-6-luna");
+            record_spend(&fixture, "sol-a", &unpriced, None);
+
+            let server = fixture.server(false);
+            let cost = |crew: &str| {
+                let response = json_ok(server.get(&format!(
+                    "/api/diagnostics/delivery_friction?since=24h&families=cost{crew}&{WS}"
+                )));
+                response["families"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|family| family["family"] == "cost")
+                    .unwrap_or_else(|| panic!("cost in {response}"))["total"]
+                    .clone()
+            };
+
+            // Every invocation in the luna cohort is priced: the cell is complete
+            // and its per-task rate is populated.
+            let luna = cost("&crew=luna");
+            assert_eq!(luna["denominator"], 2, "{luna}");
+            assert_eq!(luna["covered_invocations"], 2, "{luna}");
+            assert_eq!(luna["excluded_invocations"], 0, "{luna}");
+            assert_eq!(luna["rate_withheld"], false, "{luna}");
+            assert!(luna["count"].as_f64().unwrap() > 0.0, "{luna}");
+            assert!(luna["rate"].as_f64().unwrap() > 0.0, "{luna}");
+
+            // The unpriced invocation is left out, so the all-crew cell is partial
+            // and its rate stays withheld.
+            let all = cost("");
+            assert_eq!(all["denominator"], 3, "{all}");
+            assert_eq!(all["covered_invocations"], 2, "{all}");
+            assert_eq!(all["excluded_invocations"], 1, "{all}");
+            assert_eq!(all["rate_withheld"], true, "{all}");
+            assert!(all["rate"].is_null(), "{all}");
+
+            let sol = cost("&crew=sol");
+            assert_eq!(sol["covered_invocations"], 0, "{sol}");
+            assert_eq!(sol["excluded_invocations"], 1, "{sol}");
+            assert!(sol["rate"].is_null(), "{sol}");
         },
     );
 }
