@@ -326,3 +326,30 @@ pub(super) fn installation(env: &Env, rejected: Option<&str>) -> Result<Installa
         .ok_or_else(|| credential("no App configured"))?;
     acquire(env, app, rejected, false, || mint(env, app))
 }
+
+/// Seed a warm installation-token cache for `app`, so a test exercises the
+/// paths that follow a minted credential without reaching GitHub.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seed_installation_cache(app: &GithubApp, token: &str) -> Result<(), OrbitError> {
+    let dir = create_private_dir_chain(&app.global_dir, Path::new("state/github-app"))
+        .map_err(credential)?;
+    let now = Utc::now();
+    let record = Installation {
+        schema: SCHEMA.into(),
+        client_id: app.client_id.clone(),
+        installation_id: app.installation_id,
+        token: token.into(),
+        expires_at: now + chrono::Duration::hours(1),
+        minted_at: now,
+        clock_offset_seconds: 0,
+        permissions: BTreeMap::new(),
+        repository_selection: "all".into(),
+        bot_login: "orbit-test[bot]".into(),
+    };
+    let data = serde_json::to_string(&record).map_err(credential)?;
+    atomic_write_private_text_no_follow(
+        &dir.join(format!("installation-{}.json", app.installation_id)),
+        &data,
+    )?;
+    Ok(())
+}

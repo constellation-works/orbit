@@ -133,10 +133,31 @@ pub(super) fn auth_status(
                 redact_all(result.stderr.trim())
             ),
         },
-        Err(error) => AuthStatus {
-            available: false,
-            authenticated: false,
-            detail: format!("{unavailable_prefix}{}", redact_all(&error.to_string())),
-        },
+        // Only a spawn failure says the CLI is absent. A refused App
+        // credential or a local quota hold leaves an installed CLI, and the
+        // reason stays in the detail; neither retries as a personal login.
+        Err(error) => {
+            let fault = github_cli::classify_probe_error(&error);
+            let message = redact_all(&error.to_string());
+            let detail = match fault {
+                github_cli::AuthProbeFault::CliAbsent => format!("{unavailable_prefix}{message}"),
+                github_cli::AuthProbeFault::CredentialRefused => {
+                    format!(
+                        "GitHub CLI is present but its GitHub App credential was refused: {message}"
+                    )
+                }
+                github_cli::AuthProbeFault::QuotaHold => format!(
+                    "GitHub CLI is present but the local quota guard held the credential check: {message}"
+                ),
+                _ => format!(
+                    "GitHub CLI is present but could not be checked on this host: {message}"
+                ),
+            };
+            AuthStatus {
+                available: fault.available(),
+                authenticated: false,
+                detail,
+            }
+        }
     }
 }

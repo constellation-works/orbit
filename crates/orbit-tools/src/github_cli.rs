@@ -19,6 +19,7 @@
 //! [`crate::github_auth::gh_environment`].
 
 pub use crate::builtin::github::auth::build_exec_request as auth_status_request;
+pub use crate::builtin::github::auth::{AuthProbeFault, classify_probe_error};
 pub use crate::builtin::github::dependabot_alerts::{
     build_code_scanning_request as code_scanning_alerts_request,
     build_exec_request as dependabot_alerts_request,

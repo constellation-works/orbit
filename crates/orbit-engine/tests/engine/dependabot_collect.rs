@@ -83,6 +83,8 @@ esac
 
 struct RootHost {
     root: String,
+    /// The host's environment snapshot; the captured process one when `None`.
+    env: Option<orbit_common::Env>,
 }
 
 impl_test_host! {
@@ -94,7 +96,9 @@ impl_test_host! {
     impl RuntimeHostRunSettings for RootHost {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
-                execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                execution: orbit_engine::ExecutionSettings::resolve(
+                    &self.env.clone().unwrap_or_else(orbit_common::Env::capture),
+                ),
                 repo_root: Some(self.root.clone()),
                 ..orbit_engine::RunSettings::default()
             })
@@ -129,6 +133,7 @@ fn explicit_repository_reaches_alert_queries() {
     let root = tempfile::tempdir().expect("repo root");
     let host = RootHost {
         root: root.path().to_string_lossy().into_owned(),
+        env: None,
     };
     let outcome = collect_alerts(&host, &json!({"repo": "acme/orbit"}))
         .expect("explicit repo collection reaches the alert queries");
@@ -181,6 +186,7 @@ fn zero_alert_limit_clamps_to_one_and_empty_responses_are_fully_collected() {
     let root = tempfile::tempdir().expect("repo root");
     let host = RootHost {
         root: root.path().to_string_lossy().into_owned(),
+        env: None,
     };
     let outcome = collect_alerts(&host, &json!({"repo": "acme/orbit", "max_alerts": 0}))
         .expect("zero alert limit should be clamped before building the query");
@@ -221,6 +227,7 @@ fn repo_view_failure_degrades_without_losing_alert_families() {
     let root = tempfile::tempdir().expect("repo root");
     let host = RootHost {
         root: root.path().to_string_lossy().into_owned(),
+        env: None,
     };
     let outcome = collect_alerts(&host, &json!({"repo": "acme/orbit"}))
         .expect("repo view failure should not abort alert collection");
@@ -277,6 +284,7 @@ fn repo_view_credential_shaped_stderr_is_redacted() {
     let root = tempfile::tempdir().expect("repo root");
     let host = RootHost {
         root: root.path().to_string_lossy().into_owned(),
+        env: None,
     };
     let outcome = collect_alerts(&host, &json!({"repo": "acme/orbit"}))
         .expect("repo view failure should not abort alert collection");
@@ -318,6 +326,135 @@ fn repo_view_credential_shaped_stderr_is_redacted() {
         !encoded.contains(&marker),
         "the marker must not appear anywhere in the outcome"
     );
+}
+
+/// An App-mode host whose `gh` is the fixture and whose key file is absent.
+fn app_host(scratch: &std::path::Path) -> (RootHost, orbit_common::env::GithubApp) {
+    let app = orbit_common::env::GithubApp {
+        client_id: "Iv1.test".to_string(),
+        installation_id: 99,
+        private_key: scratch.join("missing.pem"),
+        global_dir: scratch.join("global"),
+    };
+    fs::create_dir_all(&app.global_dir).expect("global dir");
+    let env = orbit_common::Env::from_vars([
+        ("PATH", format!("{}:/usr/bin:/bin", scratch.display())),
+        ("HOME", scratch.display().to_string()),
+    ])
+    .with_github(Some(app.clone()), Some("test"));
+    let host = RootHost {
+        root: scratch.to_string_lossy().into_owned(),
+        env: Some(env),
+    };
+    (host, app)
+}
+
+fn write_fixture_gh(scratch: &std::path::Path) -> std::path::PathBuf {
+    let calls = scratch.join("gh-calls");
+    let gh = scratch.join("gh");
+    fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
+            calls.display()
+        ),
+    )
+    .expect("write fixture gh");
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("chmod fixture gh");
+    calls
+}
+
+fn capability(outcome: &Value) -> &Value {
+    assert_eq!(
+        outcome["dependabot_snapshot"]["collected"], false,
+        "{outcome}"
+    );
+    &outcome["dependabot_snapshot"]["capability"]
+}
+
+#[test]
+fn missing_app_key_is_not_an_absent_gh() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let calls = write_fixture_gh(scratch.path());
+    let (host, _app) = app_host(scratch.path());
+    let outcome = collect_alerts(&host, &json!({"repo": "acme/orbit"})).expect("outcome");
+    let capability = capability(&outcome);
+    assert_eq!(capability["available"], true, "{outcome}");
+    assert_eq!(capability["authenticated"], false, "{outcome}");
+    assert!(
+        capability["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("GitHub App credential was refused")),
+        "{outcome}"
+    );
+    // No personal-login fallback: gh never ran.
+    assert!(!calls.exists(), "gh must not run: {outcome}");
+}
+
+#[test]
+fn gh_that_cannot_start_is_absent() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let host = RootHost {
+        root: scratch.path().to_string_lossy().into_owned(),
+        env: Some(orbit_common::Env::from_vars([(
+            "PATH",
+            scratch.path().display().to_string(),
+        )])),
+    };
+    let outcome = collect_alerts(&host, &json!({"repo": "acme/orbit"})).expect("outcome");
+    let capability = capability(&outcome);
+    assert_eq!(capability["available"], false, "{outcome}");
+    assert_eq!(capability["authenticated"], false, "{outcome}");
+    assert!(
+        capability["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.starts_with("GitHub CLI is unavailable on this host: ")),
+        "{outcome}"
+    );
+}
+
+#[test]
+fn local_quota_hold_keeps_its_reason_and_runs_nothing() {
+    use orbit_tools::github_quota::{
+        self, GithubQuotaPolicy, GithubQuotaStore, ObservedQuota, RateLimitAnswer,
+    };
+    let scratch = tempfile::tempdir().expect("scratch");
+    let records = tempfile::tempdir().expect("records");
+    let calls = write_fixture_gh(scratch.path());
+    let (host, app) = app_host(scratch.path());
+    orbit_tools::github_auth::app::seed_installation_cache(&app, "installation-token")
+        .expect("seed cache");
+    let store = GithubQuotaStore::new(records.path().to_path_buf());
+    let policy = GithubQuotaPolicy::default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    store.refresh_if_due(
+        &policy,
+        &format!("github.com-installation-{}", app.installation_id),
+        now,
+        &|| {
+            RateLimitAnswer::Known(std::collections::BTreeMap::from([(
+                github_quota::RESOURCE_CORE.to_string(),
+                ObservedQuota {
+                    limit: 5000,
+                    remaining: 0,
+                    reset_epoch_seconds: now + 1200,
+                },
+            )]))
+        },
+    );
+    let outcome = github_quota::with_scoped_guard(store, policy, || {
+        collect_alerts(&host, &json!({"repo": "acme/orbit"})).expect("outcome")
+    });
+    let capability = capability(&outcome);
+    assert_eq!(capability["available"], true, "{outcome}");
+    assert_eq!(capability["authenticated"], false, "{outcome}");
+    let detail = capability["detail"].as_str().expect("detail");
+    assert!(detail.contains("quota guard held"), "{outcome}");
+    assert!(detail.contains("exhausted"), "{outcome}");
+    assert!(!calls.exists(), "the held read must not run: {outcome}");
 }
 
 /// Collects alerts through the production deterministic dispatcher under the
