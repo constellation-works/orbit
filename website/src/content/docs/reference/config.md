@@ -253,7 +253,7 @@ The rules for these keys are in
 | `workflow.ci_infrastructure_signatures` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Log-line prefixes a failed CI job prints when infrastructure, not the change, failed; a match reruns the failed jobs. |
 | `workflow.ci_infrastructure_retry.max_attempts` | **Advanced.** integer · **Default:** `3`<br>Total failed-job reruns on one PR head for infrastructure failures (0–10; `0` disables). |
 | `workflow.ci_infrastructure_retry.backoff_seconds` | **Advanced.** integer · **Default:** `60`<br>Initial delay between infrastructure reruns (1–3600), doubled after each. |
-| `workflow.ci_infrastructure_retry.handoff_steps` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Names of CI steps that await another job's output, whose failure is retried as infrastructure without reading logs. |
+| `workflow.ci_infrastructure_retry.handoff_steps` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Names of CI steps that await another job's output, whose failure is retried as infrastructure without reading logs only when every failed job belongs to one workflow run and each failed in a single matching step; any other shape falls back to per-job log classification. |
 | `workflow.ci_sweep_resolution_runs` | **Advanced.** integer · **Default:** `2`<br>Consecutive passing runs (0–10; `0` disables) before admission archives a CI-sweep repair as resolved elsewhere. |
 
 ### Host pressure throttle
