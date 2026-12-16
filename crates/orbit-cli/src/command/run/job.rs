@@ -26,20 +26,15 @@ use crate::command::{CommandOut, CommandOutput, ExecuteCore, Payload};
         "ew=luna --json",
     ),
     after_long_help = concat!(
-        "Examples:\n  orbit run job task_auto_pipeline\n",
-        "  orbit run job task_auto_pipeline --input mo",
-        "de=local\n  orbit run job task_pilot_pipeline ",
-        "--wait\n  orbit run job task_pilot_pipeline --",
-        "input crew=luna --json\n\nThere is no `--crew` ",
-        "flag: crew selection is a run input, `--input",
-        " crew=<name>`.\nThat picks this run's resolved",
-        " crew; an activity with an explicit `crew` or",
-        "\n`crew_config_key` pool still routes there in",
-        "stead. Check `activity_provenance` in\n`orbit ",
-        "run show <RUN_ID> --json` for what actually d",
-        "ispatched.\n\nBy default the run is submitted to a detached worker and the command ret",
-        "urns as soon as it is durable.\n`--wait` blocks until the run reaches a terminal ",
-        "outcome or the wait deadline (`--timeout-seconds`, 3600 seconds by default).\n",
+        "Examples:\n  orbit run job task_auto_pipeline\n  orbit run job task_auto_pipeline --input mode=local\n",
+        "  orbit run job task_pilot_pipeline --wait\n  orbit run job task_pilot_pipeline --input crew=luna --json\n\n",
+        "There is no `--crew` flag: crew selection is a run input, `--input crew=<name>`. ",
+        "That picks this run's resolved crew; an activity with an explicit `crew` or ",
+        "`crew_config_key` pool still routes there instead. ",
+        "Check `activity_provenance` in `orbit run show <RUN_ID> --json` for what actually dispatched.\n\n",
+        "By default the run is submitted to a detached worker and the command returns as soon as it is durable. ",
+        "`--wait` blocks until the run reaches a terminal outcome or the wait deadline ",
+        "(`--timeout-seconds`, 3600 seconds by default). ",
         "Inspect it with `orbit run history -j <JOB_ID>` and `orbit run show <RUN_ID>`.\n\n",
         "Details: the installed orbit skill reference `cli-command-details.md`.",
     )
@@ -137,13 +132,10 @@ impl ExecuteCore for JobReplayArgs {
 #[derive(Args)]
 #[command(
     after_help = concat!(
-        "Examples:\n  orbit job resume jrun-20260704-07",
-        "10\n  orbit job resume jrun-20260704-0710 --wa",
-        "it\n\nSubmits a new linked run to a detached wo",
-        "rker and returns its run ID.\nCompleted top-le",
-        "vel checkpoints are reused. Use `orbit run sh",
-        "ow <RUN_ID>`\nto inspect it, or `--wait` to bl",
-        "ock and exit with its terminal outcome.",
+        "Examples:\n  orbit job resume jrun-20260704-0710\n  orbit job resume jrun-20260704-0710 --wait\n\n",
+        "Submits a new linked run to a detached worker and returns its run ID. ",
+        "Completed top-level checkpoints are reused. ",
+        "Use `orbit run show <RUN_ID>` to inspect it, or `--wait` to block and exit with its terminal outcome.",
     )
 )]
 pub struct JobResumeArgs {

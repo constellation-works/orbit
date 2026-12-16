@@ -51,7 +51,7 @@ const EXPLAIN: OperationSpec<AutomationVerb> = OperationSpec {
     cli_about: "Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps",
     cli_help: CliHelp {
         long_about: Some(
-            "Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps.\n\nExplain reads the task store, the drain's eligibility view, open runs and the\ncondition's stored state, and writes nothing. A task-scope condition is matched against\nan aggregate sample of tasks selected by its status or tag prefilter, capped at 200 per\nexplain. `--subject` separately evaluates the requested task's clause tree; that task\nmay be outside the aggregate sample or the prefilter. Tracking shows arm states and\nholds, any stall, recent fires with their upstream chain, and `self`.\njob:<name> shows a job's auto-task steps as checked at load, with each named auto-task\nresolved; it evaluates no wait.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
+            "Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps.\n\nExplain reads the task store, the drain's eligibility view, open runs and the condition's stored state, and writes nothing. A task-scope condition is matched against an aggregate sample of tasks selected by its status or tag prefilter, capped at 200 per explain. `--subject` separately evaluates the requested task's clause tree; that task may be outside the aggregate sample or the prefilter. Tracking shows arm states and holds, any stall, recent fires with their upstream chain, and `self`. job:<name> shows a job's auto-task steps as checked at load, with each named auto-task resolved; it evaluates no wait.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
         ),
         after_help: Some(
             "Read-only; job:<name> evaluates no wait.\n\nExamples:\n  orbit automation explain release-prep\n  orbit automation explain routine:release-on-prep-done --subject <task-id> --json\n  orbit automation explain job:release-readiness",
@@ -95,7 +95,7 @@ const CLEAR_STALL: OperationSpec<AutomationVerb> = OperationSpec {
     cli_help: CliHelp {
         long_about: None,
         after_help: Some(
-            "Operator only. The stall is cleared under the condition state's generation fence\nand the audit record is written in the same transaction. Nothing fires here: the next\nclock pass evaluates the condition, and a cause that persists stalls it again.\nExamples:\n  orbit automation clear-stall release-prep --reason \"storm was a bulk import\"",
+            "Operator only. The stall is cleared under the condition state's generation fence and the audit record is written in the same transaction. Nothing fires here: the next clock pass evaluates the condition, and a cause that persists stalls it again.\n\nExamples:\n  orbit automation clear-stall release-prep --reason \"storm was a bulk import\"",
         ),
         flag_order: &[],
         constraints: &[],

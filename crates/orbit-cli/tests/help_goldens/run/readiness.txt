@@ -30,10 +30,7 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-This is a read-only snapshot: it does not reserve work, reconcile stale runs,
-submit a run, or mutate tasks. Eligible tasks are not guaranteed to start.
-An explicit --concurrency overrides the live drain's ceiling; --allow-crew
-previews a crew restriction without changing the drain.
+This is a read-only snapshot: it does not reserve work, reconcile stale runs, submit a run, or mutate tasks. Eligible tasks are not guaranteed to start. An explicit --concurrency overrides the live drain's ceiling; --allow-crew previews a crew restriction without changing the drain.
 
 Examples:
   orbit run readiness

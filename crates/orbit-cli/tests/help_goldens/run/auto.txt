@@ -85,6 +85,4 @@ Examples:
   orbit run auto --pull hm_owner/ws_orbit --for 8h --concurrency 3
   orbit run auto --pull hm_owner/ws_orbit --for 8h --allow-crew sol,luna
 
-Prints the run ID and returns; follow it with `orbit run show <RUN_ID>`.
-Run-wide flags cover every task the window admits, even ones filed later.
-Details: the orbit-orchestrate skill, references/orchestration-dispatch.md.
+Prints the run ID and returns; follow it with `orbit run show <RUN_ID>`. Run-wide flags cover every task the window admits, even ones filed later. Details: the orbit-orchestrate skill, references/orchestration-dispatch.md.
