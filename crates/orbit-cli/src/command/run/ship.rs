@@ -94,10 +94,6 @@ pub struct ShipCommand {
     /// Treats machine.worker_containment as strict for this invocation.
     #[arg(long)]
     pub strict_worker_containment: bool,
-    /// Accepted for compatibility and has no effect: shipping named tasks
-    /// always starts them, even before their scheduled time.
-    #[arg(long, hide = true, requires = "task_ids")]
-    pub ignore_schedule: bool,
     /// Token for this workspace's exclusive claim, when another operator holds
     /// one. Falls back to `ORBIT_WORKSPACE_CLAIM_TOKEN`.
     #[arg(long)]
