@@ -375,7 +375,7 @@ function frictionFamilyCard(payload) {
   return summaryCard("Friction by family", "", payload,
     ["Family", hasPrevious ? "Current" : "Total", ...(hasPrevious ? ["Prior"] : []), ...(hasCoverage ? ["Coverage"] : [])],
     hasFriction ? rows : [], "No occurrences or recorded usage for the selected families.",
-    "These are window totals for the selected families. Recoveries and merge conflicts are workspace-wide when crew or complexity is selected. Coverage counts cost and token invocations left out of a total because they recorded no provider cost or no covered tokens; the per-task rate is withheld while any are left out.");
+    "These are window totals for the selected families. Recoveries and merge conflicts are workspace-wide when crew or complexity is selected. Coverage counts cost and token invocations left out of a total because they have neither a provider-reported nor a priced cost, or no covered tokens; the per-task rate is withheld while any are left out.");
 }
 
 const durationPanelState = { allActors: false, complexity: null };

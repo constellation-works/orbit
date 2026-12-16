@@ -102,11 +102,10 @@ export function hasMeasuredAmount(cell) {
 
 /// What an excluded invocation lacks, per unit.
 function missingWhat(unit) {
-  return unit === "usd" ? "no provider cost" : "uncovered tokens";
+  return unit === "usd" ? "unpriced" : "uncovered tokens";
 }
 
-/// "3 of 10 invocations have no provider cost": the coverage a withheld rate
-/// is judged by.
+/// "3 of 10 invocations: unpriced": the coverage a withheld rate is judged by.
 export function coverageText(unit, cell) {
   const excluded = cell && cell.excluded_invocations;
   if (!(excluded > 0)) return "";
