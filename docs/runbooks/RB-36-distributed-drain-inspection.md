@@ -154,9 +154,9 @@ The owner's readiness (`tasks[].host_fleet`) and `orbit run show` report each re
 | Fleet note in readiness or `orbit run show` | Meaning |
 |---|---|
 | `registered macos host(s): mac-mini pulling (claimed here within 7 days)` | Host registered with that OS and claimed here within 7 days |
-| `not pulling (no claim here within 7 days)` | Readable claim store shows no claim from that host in 7 days |
+| `<machine-id> not pulling (no claim here within 7 days)` | Readable claim store shows no claim from that host in 7 days |
 | `no registered host runs macos` | No registered host matches the required OS |
-| `claim records unreadable` | Claim inspection failed; pulling status unknown, and creation-time crew draws use only the owner's OS |
+| `<machine-id> (claim records unreadable)` | Claim inspection failed; pulling status unknown, and creation-time crew draws use only the owner's OS |
 
 A task whose dependency is still open also shows its OS wait in readiness (`tasks[].host_os_wait`) after its dependency. Retag with `orbit.task.update` to reroute a backlog task; running or claimed work is not moved.
 
