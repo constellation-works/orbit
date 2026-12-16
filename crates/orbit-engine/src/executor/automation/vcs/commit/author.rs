@@ -61,6 +61,25 @@ pub(super) fn reviewer_author(reviewer_model: &str) -> GitAuthor {
     role_author(CommitRole::Reviewer, Some(reviewer_model))
 }
 
+/// The identities a reviewer repair commit of `reviewer_model` may carry:
+/// the current one first, then the one written before the single scheme,
+/// so a repair committed by an older binary on an in-flight branch is still
+/// recognised as the reviewer's own.
+pub(super) fn reviewer_authors_accepted(reviewer_model: &str) -> Vec<GitAuthor> {
+    vec![
+        reviewer_author(reviewer_model),
+        legacy_reviewer_author(reviewer_model),
+    ]
+}
+
+/// The committer identities accepted beside [`reviewer_authors_accepted`].
+pub(super) fn orbit_committers_accepted() -> Vec<GitAuthor> {
+    vec![
+        GitAuthor::orbit(),
+        GitAuthor::new("orbit", "orbit@orbit.local"),
+    ]
+}
+
 /// The author of a step recovery's working-tree repair, which Orbit commits
 /// for the agent: the recovery sandbox keeps Git metadata read-only. The
 /// name carries the recovery activity's resolved crew model [ORB-16768].
@@ -88,5 +107,70 @@ pub(super) fn commit_author_for_tasks(tasks: &[Task]) -> (Option<GitAuthor>, Vec
         [] => (None, Vec::new()),
         [author] => (Some(author.clone()), Vec::new()),
         _ => (Some(GitAuthor::orbit()), authors),
+    }
+}
+
+/// The reviewer identity written before the single scheme (ORB-16768):
+/// `orbit[<model>] <<family>-reviewer@orbit.local>`. Recognised only, never
+/// written.
+fn legacy_reviewer_author(reviewer_model: &str) -> GitAuthor {
+    let family = legacy_family(reviewer_model).unwrap_or_else(|| author_slug(reviewer_model));
+    let model = reviewer_model
+        .rsplit(" / ")
+        .next()
+        .map(str::trim)
+        .unwrap_or("");
+    let email = format!("{family}-reviewer@orbit.local");
+    if model.is_empty() {
+        GitAuthor::new(format!("{family}-reviewer"), email)
+    } else {
+        GitAuthor::new(format!("orbit[{model}]"), email)
+    }
+}
+
+/// The agent family the legacy reviewer address was named after.
+fn legacy_family(label: &str) -> Option<String> {
+    let lower = label.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    let model_hint = lower
+        .rsplit_once(" / ")
+        .map(|(_, model)| model.trim())
+        .unwrap_or(lower.as_str());
+    orbit_types::identity::infer_agent_family_from_model(model_hint)
+        .or_else(|| model_hint.starts_with("o4").then(|| "codex".to_string()))
+        .or_else(|| {
+            if lower.starts_with("codex") || lower.starts_with("openai") {
+                Some("codex".to_string())
+            } else if lower.starts_with("claude") || lower.contains("/claude") {
+                Some("claude".to_string())
+            } else if lower.starts_with("gemini") || lower.contains("/gemini") {
+                Some("gemini".to_string())
+            } else {
+                None
+            }
+        })
+}
+
+fn author_slug(label: &str) -> String {
+    let mut slug = String::new();
+    let mut last_was_dash = false;
+
+    for ch in label.trim().chars().flat_map(char::to_lowercase) {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch);
+            last_was_dash = false;
+        } else if !last_was_dash {
+            slug.push('-');
+            last_was_dash = true;
+        }
+    }
+
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        "agent".to_string()
+    } else {
+        slug
     }
 }
