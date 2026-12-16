@@ -611,12 +611,14 @@ spec:
 
     Claimed mode
 
-    When `input.claimed` is true, the injected task is authoritative;
-    `orbit.task.update` and owner artifact writes are unavailable. Before
-    step 1, read the Claimed mode entry in Step 5 of the Orbit skill's
-    `references/task-execution-steps.md`: it gives the brokered read routes,
-    the conditions and file rules of each artifact field, and the relations
-    of a task you file. Return writes as output fields instead:
+    When `input.claimed` is true, the injected task is authoritative and
+    `orbit.task.update` is denied. Before step 1, read the Claimed mode entry
+    in Step 5 of the Orbit skill's `references/task-execution-steps.md`: it
+    gives the brokered read routes, the conditions and file rules of each
+    artifact field, and the relations of a task you file. Return writes as
+    output fields instead. Artifact references go back through
+    `task_artifacts` or `no_diff_artifacts`, which the handoff attaches; a
+    direct artifact put is not the handoff path:
     - `execution_summary` (REQUIRED): the Handoff summary.
     - `context_files_added`: selectors you would have declared in step 4.
     - `comment`: any task comment or leftovers. A real blocker is still
