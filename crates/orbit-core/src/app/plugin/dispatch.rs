@@ -1,4 +1,13 @@
-use super::*;
+use super::{
+    App, BTreeMap, Caller, Command, Core, DASHBOARD_PLUGIN_PAGE_ACTION, DashboardRow, LoadedPlugin,
+    Operation, OrbitError, OsStr, Outcome, PanelRead, PathBuf, PluginGrantSet, PluginProvenance,
+    ToolInvocationPort, Value, add_plugin, dashboard, disable_plugin, disable_plugin_in_workspace,
+    enable_plugin, enable_plugin_in_workspace, ensure_plugin_state_visible, list_plugin_secrets,
+    list_plugins, migrate_plugin_sidecars, page, plugin_doctor, remove_plugin,
+    remove_plugin_secret, resolve_declared_programs, runtime, scaffold, set_plugin_secret,
+    show_plugin, stale_plugin_callback_session_count, sync_plugins, test_plugin_dir,
+    upgrade_plugin, validate_plugin_dir, validate_plugin_dir_for_workspace,
+};
 
 pub(super) struct PluginApp<'a>(std::marker::PhantomData<&'a ()>);
 

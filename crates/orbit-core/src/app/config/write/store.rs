@@ -1,4 +1,13 @@
-use super::*;
+#[cfg(feature = "test-support")]
+use super::write_gate;
+use super::{
+    ActorIdentity, Base, ConfigRoots, ConfigScope, ConfigStore, ConfigWriteInit,
+    ConfigWriteOutcome, DecisionRequest, DefaultRightsCommit, DefaultRightsPlanInput,
+    DefaultRightsWritePlan, Env, Host, JsonValue, OrbitError, PathBuf, RESIDENT_DEFAULT_RIGHTS_KEY,
+    ResidentGrantCaller, ResidentRight, WorkspaceInitMode, config_roots, crew_rows, effective_row,
+    global_config_path, json, plan_default_rights_change, save_default_rights_record,
+    workspace_config_path,
+};
 
 pub(super) enum ConditionalEdit<T, R> {
     Save {
