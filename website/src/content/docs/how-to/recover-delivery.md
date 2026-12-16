@@ -38,8 +38,8 @@ Once the cause is fixed, retry one of two ways:
   (`orbit job resume <run-id>`) to continue from its first unsuccessful step.
 - Move the task back to `backlog` in **Tasks**
   (`orbit task update "$TASK_ID" --status backlog`) so a later window runs it
-  again and resumes any saved candidate it can reach (see
-  [Where a held candidate is](#where-a-held-candidate-is)).
+  again and resumes a saved candidate when the hold is still eligible (see
+  [Whether a held candidate resumes](#whether-a-held-candidate-resumes)).
 
 A task that you cancelled with `--block` also needs the move back to
 `backlog`.
@@ -67,7 +67,8 @@ a run on another host continue the candidate, since that run fetches the ref
 from `origin`. When origin refuses the push, the candidate stays on the machine
 that held it:
 
-- A run on that machine resumes the candidate.
+- A run on that machine resumes the candidate when the hold is still eligible
+  (see [Whether a held candidate resumes](#whether-a-held-candidate-resumes)).
 - A run on any other host implements the task afresh. The task history records
   the choice as `fresh:` with `reason=not_durable`.
 
@@ -81,11 +82,15 @@ task's `candidate_held` history entry to tell which kind you have:
   names the holding machine when the host has a machine identity. When it is
   absent, the candidate is on the host that ran the run.
 
-The plain `orbit task show "$TASK_ID"` line is a one-line summary capped at 75
-characters. The marker and the run and branch names fill that budget before the
-location, so the plain line does not show `durable at` or `host-local:`. For the
-full push result, read the entry's `decision` in the JSON output. It carries
-`durable_ref`, `carry_failure` and `machine_id` when they are recorded:
+The history row that `orbit task show "$TASK_ID"` prints for the hold is a
+shortened preview. Its summary keeps the first 75 characters and appends an
+ellipsis when the summary is longer, so the summary in the row can be 76
+characters. The timestamp, writer, provenance and event come before that
+summary and are not counted in the limit. The marker, the run and the branch
+fill the preview before the location, so the row often ends before `durable at`
+or `host-local:`. For the full push result, read the entry's `decision` in the
+JSON output. It carries `durable_ref`, `carry_failure` and `machine_id` when
+they are recorded:
 
 ```bash
 orbit task show "$TASK_ID" --json
@@ -98,12 +103,33 @@ entry for that hold. To confirm that origin holds a pushed candidate, run:
 git ls-remote --exit-code origin "refs/orbit/candidates/$TASK_ID/$RUN_ID"
 ```
 
-Exit status 0 means origin has the ref. Exit status 2 means origin does not, and
-that settles only one thing: a host whose object store lacks the candidate
-commit cannot fetch it, so a run there implements the task afresh. It does not
-mean the candidate is gone. The machine that holds the commit still resumes it
-from its own object store, and a host-local hold has no ref on `origin`, so this
-check reads 2 for it too.
+Exit status 0 means origin has the ref, so a host whose object store lacks the
+candidate commit can fetch it from there. Exit status 2 means origin does not
+have the ref. That is all the check verifies: it does not show whether the
+commit is still on any machine, or whether the hold can still be resumed. A
+host without the commit cannot fetch it from `origin` without that ref, so a
+run there implements the task afresh. A host-local hold has no ref on `origin`,
+so this check reads 2 for it too. Any other exit status means origin gave no
+answer, so the check says nothing about the ref.
+
+### Whether a held candidate resumes
+
+A run on the machine that holds the commit resumes the candidate only when both
+of these are true:
+
+- **The commit is available.** That machine's object store has it, or Orbit can
+  fetch it from `origin` by the candidate's durable ref or its branch. Exit
+  status 2 does not by itself mean the commit is gone.
+- **The hold is still eligible.** Orbit refuses the candidate, and the run
+  implements the task afresh, when an operator discarded it since the hold, when
+  the task's description or acceptance criteria changed since the run recorded
+  them, or when the hold does not record the spec it was made against. Orbit
+  makes this check before it looks for the commit, so a refused candidate is not
+  reused even when its commit is present. A later run on any host also
+  supersedes the hold.
+
+A run on another host resumes the candidate only when the push to `origin`
+reached it, as described above.
 
 ## If a provider refused the task
 
@@ -191,7 +217,8 @@ branch, opens no `[BLOCKED]` pull request, and pushes the candidate to
 on another host continue the candidate; a refused push keeps it on this host.
 [Where a held candidate is](#where-a-held-candidate-is) explains how to tell
 which. The next run resumes it: on any host after a successful push, and only on
-this host otherwise. Do not unblock the task or resume the held run.
+this host otherwise, and only while the hold is still eligible. Do not unblock
+the task or resume the held run.
 
 Until `not_before`, admission draws the task's crew from the crews the hold
 does not exclude. When none is left, `orbit run readiness --json` reports
@@ -290,9 +317,10 @@ refusal, and suggested next step.
   candidate is committed and pushed to its candidate ref when origin accepts the
   push, and no pull request is opened. `orbit job resume` refuses the run. Record
   the approval on the task, move it back to `backlog`, and start a new delivery
-  run. That run resumes the held candidate on any host after a successful push.
-  After a refused push, only a run on the holding machine resumes it; a run
-  elsewhere implements the task afresh. See
+  run. That run resumes the held candidate on any host after a successful push,
+  if the hold is still eligible. After a refused push, only a run on the holding
+  machine resumes it, and only if the hold is still eligible; a run elsewhere
+  implements the task afresh. See
   [Where a held candidate is](#where-a-held-candidate-is).
 
 ### Delivery refusals
