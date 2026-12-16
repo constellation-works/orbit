@@ -1316,6 +1316,60 @@ fn config_reference_documents_default_rights_pin_authority_gate() {
     }
 }
 
+/// `workflow.ci_infrastructure_retry.handoff_steps` qualifies its log-free
+/// shortcut: the registry `detail` (`orbit config keys --json`) and the
+/// website reference row must both state the single-run and single-step
+/// rules with log-based fallback, so an unqualified summary cannot drift
+/// back in.
+#[test]
+fn config_reference_qualifies_handoff_steps_log_free_shortcut() {
+    let fixture = Fixture::new();
+    let listed = parse_json_stdout(
+        &fixture.run(&["config", "keys", "--json"], &[]),
+        "config keys",
+    );
+    let entry = listed["keys"]
+        .as_array()
+        .expect("keys array")
+        .iter()
+        .find(|entry| {
+            entry["key"].as_str() == Some("workflow.ci_infrastructure_retry.handoff_steps")
+        })
+        .expect("handoff_steps key is registered");
+    let detail = entry["detail"].as_str().expect("handoff_steps detail");
+    for required_text in [
+        "one workflow run",
+        "single matching step",
+        "falls back",
+        "log-based classification",
+    ] {
+        assert!(
+            detail.contains(required_text),
+            "handoff_steps detail is missing {required_text:?}: {detail}"
+        );
+    }
+
+    let page = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../website/src/content/docs/reference/config.md");
+    let page = std::fs::read_to_string(&page)
+        .unwrap_or_else(|error| panic!("read {}: {error}", page.display()));
+    let row = page
+        .lines()
+        .find(|line| line.contains("`workflow.ci_infrastructure_retry.handoff_steps`"))
+        .expect("config.md documents handoff_steps");
+    for required_text in [
+        "one workflow run",
+        "single matching step",
+        "falls back",
+        "log classification",
+    ] {
+        assert!(
+            row.contains(required_text),
+            "config.md handoff_steps row is missing {required_text:?}: {row}"
+        );
+    }
+}
+
 /// Inventory of record-output conversions in this change, and the remaining
 /// separately owned bypass that must not be treated as an omission here:
 /// `orbit doctor --fix-*` ([ORB-11597]). `orbit workspace init` now returns a
