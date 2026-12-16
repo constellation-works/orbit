@@ -2,6 +2,7 @@
 
 Version history of [STD-02](STD-02.md). Adopting repos pin the `version:` in its frontmatter as `STD-02@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **Editorial (2026-12-16, version unchanged):** The Rust subgroup's `rules.md` records `created_date: 2026-12-07`, the date it was first added, so adopters' STD-09 §R29 frontmatter check passes on the vendored copy. No rule changed (ORB-34414).
 - **16** (2026-12-13): Added R56 (complete stored errors, logs and audit records) in the common part, moved from STD-08 §R11 on STD-08 dissolution (canon-structure step 8, ORB-33298; owner sign-off 2026-12-10; internal cross-references updated to STD-01 §R39 and STD-01 §R40). Receiving side: 19 adopter-standard pairs across STD-01, STD-02, STD-06 and STD-11 gain rules (ORB-28599).
   - Retired STD-08 Economy into STD-06@7 (§R17), STD-11@7 (§R29–§R30), STD-01@7 (§R39–§R40) and STD-02@16 (§R56), with R2 and R9 giving way to CP-4, R12 to CP-8, and R6–R8 relocated to Orbit's design rules (and R8 also to DM-01); forwarding map in canon.toml and last text preserved under docs/standards/retired/ (ORB-33298).
 - **15** (2026-12-12): New rule, a MUST: core codebases (declared `tier: core` in `about.md`) MUST keep another custom system's specific logic outside the core and integrate only through generic extension points, plugins or external configuration; `tertiary` codebases whose purpose includes integration (such as Scribe) are exempt (scribe standard-50, ORB-35927)

@@ -2,6 +2,7 @@
 subgroup: rust
 title: Rust
 status: active
+created_date: 2026-12-07
 tags: [rust]
 binds:
   globs: ["**/*.rs"]
