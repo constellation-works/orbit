@@ -58,4 +58,6 @@ pub(super) use route::{request_shutdown, router};
 pub(crate) use write_caller::AuthenticatedForward;
 
 #[cfg(test)]
+mod bounded_child;
+#[cfg(test)]
 pub(crate) mod tests;

@@ -4,7 +4,7 @@ use axum::body::to_bytes;
 use axum::response::Response;
 use serde_json::Value;
 
-use super::bounded_child::{ChildLimits, is_truncated, run_bounded};
+use crate::api::bounded_child::{ChildLimits, is_truncated, run_bounded};
 
 const ISOLATED_TEST_ENV: &str = "ORBIT_TEST_WEB_FIXTURE_CHILD";
 
