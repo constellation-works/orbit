@@ -38,7 +38,8 @@ Once the cause is fixed, retry one of two ways:
   (`orbit job resume <run-id>`) to continue from its first unsuccessful step.
 - Move the task back to `backlog` in **Tasks**
   (`orbit task update "$TASK_ID" --status backlog`) so a later window runs it
-  again and resumes any saved candidate.
+  again and resumes any saved candidate it can reach (see
+  [Where a held candidate is](#where-a-held-candidate-is)).
 
 A task that you cancelled with `--block` also needs the move back to
 `backlog`.
@@ -57,6 +58,39 @@ A task blocked by its own failure stays blocked. Each published candidate is
 requeued this way at most twice; after that, use `orbit task requeue`. A host
 or environment failure that keeps recurring needs the host fixed, not another
 attempt.
+
+## Where a held candidate is
+
+A held run keeps its candidate as a commit on the run's branch, then pushes it to
+`refs/orbit/candidates/<task>/<run>` on `origin`. A successful push is what lets
+a run on another host continue the candidate, since that run fetches the ref
+from `origin`. When origin refuses the push, the candidate stays on the machine
+that held it:
+
+- A run on that machine resumes the candidate.
+- A run on any other host implements the task afresh. The task history records
+  the choice as `fresh:` with `reason=not_durable`.
+
+This holds for provider, red-base and owner sign-off holds alike. Read the
+task's `candidate_held` history entry to tell which kind you have:
+
+- **Pushed.** `durable_ref` names the ref on `origin`, and the note ends with
+  `durable at <ref>`.
+- **Host-local.** `durable_ref` is absent, `carry_failure` holds the push
+  diagnostic, `machine_id` names the holding machine, and the note ends with
+  `host-local: <diagnostic>`.
+
+`orbit task show "$TASK_ID" --json` gives those fields in the entry's `decision`;
+the plain output prints the note. The baseline-red hold comment does not say
+where the candidate is, so check the entry for that hold. To confirm that origin
+holds a pushed candidate, run:
+
+```bash
+git ls-remote --exit-code origin "refs/orbit/candidates/$TASK_ID/$RUN_ID"
+```
+
+Exit status 0 means origin has the ref. Exit status 2 means it does not, so a
+run on another host implements the task afresh.
 
 ## If a provider refused the task
 
@@ -88,6 +122,10 @@ Respond by letting another provider's crew take the task, or — when the
 refusal is about the task's content — editing the content and letting admission
 retry. Sending the same content to the same provider before the hold lapses is
 refused again.
+
+The held run's candidate follows the push rule in
+[Where a held candidate is](#where-a-held-candidate-is): a crew on another host
+continues it only when the push reached `origin`.
 
 ## If a provider failed the run
 
@@ -136,9 +174,11 @@ Read the hold on the task (`orbit task show "$TASK_ID"`): the `provider_failure_
 note names the class, provider, excluded crews, `not_before`, and the run. The
 held run reads `held`, not failed. Orbit commits the candidate on the run's
 branch, opens no `[BLOCKED]` pull request, and pushes the candidate to
-`refs/orbit/candidates/<task>/<run>` on `origin` so a claim on another host can
-continue it. The next run resumes it. Do not unblock the task or resume the
-held run.
+`refs/orbit/candidates/<task>/<run>` on `origin`. A successful push lets a claim
+on another host continue the candidate; a refused push keeps it on this host.
+[Where a held candidate is](#where-a-held-candidate-is) explains how to tell
+which. The next run resumes it: on any host after a successful push, and only on
+this host otherwise. Do not unblock the task or resume the held run.
 
 Until `not_before`, admission draws the task's crew from the crews the hold
 does not exclude. When none is left, `orbit run readiness --json` reports
@@ -211,8 +251,10 @@ refusal, and suggested next step.
 - **A red base (`baseline_red`).** A command that still fails is rerun on the
   base. When it fails there the same way, the run ends `held` with
   `[baseline_red]` and the task returns to `backlog` under `baseline_red_hold`,
-  not `blocked`; the candidate is kept and carried to
-  `refs/orbit/candidates/<task>/<run>`. When every failure is a test that also
+  not `blocked`; the candidate is kept and pushed to
+  `refs/orbit/candidates/<task>/<run>`. A refused push leaves it on the machine
+  that ran the run; [Where a held candidate is](#where-a-held-candidate-is)
+  explains how to tell. When every failure is a test that also
   fails on the base, the candidate proceeds as known red instead. Do not resume
   the run. `orbit run readiness --json` reports `reason: "baseline_red_hold"`
   with the failing tests, and the owner files a `baseline-red-repair` task
@@ -232,10 +274,13 @@ refusal, and suggested next step.
 - **Owner sign-off (`owner_signoff_required`).** The implementer needs approval
   it cannot record, such as a stable-tier breaking change with none on the task.
   The run ends `held` and the task is blocked under `workflow run held:`. The
-  candidate is committed and pushed to its candidate ref, and no pull request is
-  opened. `orbit job resume` refuses the run. Record the approval on the task,
-  move it back to `backlog`, and start a new delivery run; it resumes the held
-  candidate.
+  candidate is committed and pushed to its candidate ref when origin accepts the
+  push, and no pull request is opened. `orbit job resume` refuses the run. Record
+  the approval on the task, move it back to `backlog`, and start a new delivery
+  run. That run resumes the held candidate on any host after a successful push.
+  After a refused push, only a run on the holding machine resumes it; a run
+  elsewhere implements the task afresh. See
+  [Where a held candidate is](#where-a-held-candidate-is).
 
 ### Delivery refusals
 
