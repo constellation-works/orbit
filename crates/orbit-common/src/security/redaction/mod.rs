@@ -24,6 +24,7 @@ mod error;
 mod pattern;
 mod values;
 
+pub(crate) use env::{age_issued_secrets, issued_secret_count};
 pub use env::{
     init_process_redaction, is_sensitive_env_name, redact_sensitive_env_bytes,
     redact_sensitive_env_json, redact_sensitive_env_text, register_process_secret,

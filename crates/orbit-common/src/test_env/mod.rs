@@ -38,6 +38,7 @@ mod fifo;
 mod orphan_watchdog;
 mod process;
 mod process_scrub;
+mod process_secret;
 mod temp_dir;
 
 /// Supervision seams for tests of a supervisor's callers in other crates.
@@ -63,6 +64,7 @@ pub use process::{
 #[cfg(unix)]
 pub use process::{UnrelatedProcess, spawn_unrelated_process};
 pub use process_scrub::{SCRUBBED_MARKER_ENV, scrub_inherited_authority};
+pub use process_secret::{age_process_secrets, process_secret_count};
 pub use temp_dir::{
     bulk_write_temp_dir, canonical_temp_dir, short_socket_temp_dir, unenclosed_temp_dir,
 };
