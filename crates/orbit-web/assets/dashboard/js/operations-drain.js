@@ -845,6 +845,10 @@ registerOperationsReset(() => {
   clearStartCard("auto-drain-quick-start");
 });
 
+// How long the all-workspaces panel waits for every host before it paints the
+// hosts that answered.
+const AGGREGATE_FLEET_SETTLE_MS = 3000;
+
 function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) {
   const generation = drainScopeGeneration;
   const workspace = selectedWorkspace();
@@ -856,7 +860,7 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
     // default host/workspace, so resolving defaults on the first paint does
     // not look like a scope change and blank the card on the next 30 s poll.
     return requestPanel("auto-drain-body", `aggregate:${generation}`, async () => {
-      const fleet = await loadFleetSnapshot({ refreshWhenStale: true });
+      const fleet = await loadFleetSnapshot({ refreshWhenStale: true, settleMs: AGGREGATE_FLEET_SETTLE_MS });
       if (!guard()) return null;
       const options = aggregateWorkspaceOptions(fleet);
       const rememberedWorkspace = rememberedAggregateWorkspace();
@@ -941,7 +945,12 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
   // forecast must not delay dashboard refresh or release of action controls.
   // The Tasks page's 30 s tick leaves it to the page's slow reads.
   if (forecast) void refreshBacklogForecast();
-  return Promise.all([readiness, fleet]).then(() => {});
+  // The fleet read covers every registered host, so one that does not answer
+  // would hold the dashboard status on "fetching…" for its whole timeout. The
+  // panel needs only its own readiness; the host select and Fleet views paint
+  // from the snapshot as it lands, and an unreachable host shows there.
+  fleet.catch(error => console.error(error));
+  return readiness.then(() => {});
 }
 
 
