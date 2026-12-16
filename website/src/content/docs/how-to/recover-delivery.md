@@ -317,12 +317,50 @@ Resolve the named refusal before you start a new delivery attempt. Generic
 `base_chase_exhausted`, and a local `review_budget_exhausted` after a
 review reset; the other holds do not enable it. An `--auto-fix` drain pass or
 the dashboard's **Fix PR** hands several of these back to completion on its own
-once a fresh read clears them. For a stopped owner landing, the owner sweep
-retries automatically up to three times, and **Retry landing** or
-`orbit task retry-handoff` retries sooner.
+once a fresh read clears them. A stopped owner landing follows its own rules;
+see [Stopped owner landings](#stopped-owner-landings).
 
 For the full detail and the codes not listed here, see
 [validation holds and failure handling](https://github.com/constellation-works/orbit/blob/main/docs/config/30-validation-holds.md).
+
+### Stopped owner landings
+
+The owner sweep retries a stopped owner landing without an operator only when
+the stop records a typed `waiting_gate` and that gate has cleared. Any other
+stop waits for an operator, even when the forge is green now. A stop recorded
+before the gate field existed has none, so it waits too.
+
+The sweep retries a stop only when all of these hold:
+
+- **The stop names a waiting gate.** Its evidence carries `waiting_gate` with
+  one of four values: `base_checks_pending`, `required_checks_pending`,
+  `job_logs_unavailable` or `forge_observation_unavailable`.
+- **The stop is not repairable or a requeue.** The owner's automatic repair
+  handles a repairable stop instead.
+- **The handoff is still authorized.** A revoked or merged handoff is never
+  retried, and no landing job for it may still be running.
+- **Retries remain.** The first landing attempt is attempt 1, and the sweep
+  opens attempts 2 to 4: at most three retries. Each retry waits at least 60
+  seconds after attempt 1 stops, 120 seconds after attempt 2 stops, and 240
+  seconds after attempt 3 stops.
+- **A fresh forge read clears the gate.** The read only observes and changes
+  nothing on the forge. It checks the gate the stop recorded, so a green forge
+  alone releases no other stop. Once the gate clears, the landing job still
+  rechecks the candidate and every gate before it merges.
+
+Explicit retries count toward the same three. **Retry landing** and
+`orbit task retry-handoff` each open the next attempt, and the sweep stops once
+attempt 4 exists. An explicit retry from attempt 1 therefore leaves the sweep
+two retries. An explicit retry stays available after the sweep's retries are
+spent.
+
+For any other stop, such as a conflict, a candidate failure or a review refusal,
+the sweep does not retry. Resolve the cause the stop names, then retry with
+**Retry landing** or `orbit task retry-handoff`. The retry names the attempt,
+candidate and base it expects and is refused when any of them has changed. It
+runs every landing check again, so it lands only once the cause is gone. A
+changed candidate needs its own repair and a fresh handoff. Use the same route
+for a waiting stop once its retries are spent, or to run it sooner.
 
 ## If the blocked task offers Approve and land
 
