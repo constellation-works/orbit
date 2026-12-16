@@ -292,8 +292,8 @@ The operator settled these with the design on 2026-11-27 [ORB-29230].
 ## Task References
 
 - [ORB-29230] recorded the phone and mid-width findings, wrote this spec and carried its approval.
-- [ORB-29233] builds phase 1, the small shell.
-- [ORB-29234] builds phase 2, the small Tasks view.
-- [ORB-29235] builds phase 3, the medium tier.
+- [ORB-29233] built phase 1, the small shell.
+- [ORB-29234] built phase 2, the small Tasks view.
+- [ORB-29235] built phase 3, the medium tier.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

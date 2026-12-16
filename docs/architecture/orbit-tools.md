@@ -40,7 +40,7 @@ crate-root exports and the documented `github_cli` re-exports. The
 ## Dependencies
 
 - Depends on (internal, production): `orbit-common`, `orbit-exec`, `orbit-policy`, `orbit-types`.
-- Dev-only: itself, so its integration tests enable the `test-support` feature.
+- Dev-only: itself and `orbit-common`, both with the `test-support` feature, so its integration tests enable it.
 - Depended on by: `orbit-cmd`, `orbit-core`, `orbit-engine`, `orbit-mcp`, `orbit-runtime`.
 
 Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.

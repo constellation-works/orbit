@@ -4,7 +4,7 @@ type: design
 title: "Agent Families — Design"
 owner: human
 created_date: 2026-05-15
-updated_date: 2026-11-27
+updated_date: 2026-12-16
 last_validated: 2026-10-29
 status: Draft
 feature: agent-families
@@ -31,7 +31,7 @@ Workspace config defines one concrete agent assignment under each agent `[crews.
 
 `crates/orbit-config/src/raw.rs` owns the TOML shape, and `crates/orbit-config/src/resolved/crew.rs` materializes it into `Crew` values from `orbit-types`. Runtime loading rejects incomplete crews, retired `planner`/`implementer`/`reviewer` role sub-tables ([ORB-10620]) with guidance to write flat `model` and `provider` fields, and `[workflow].default_crew` values that do not name a defined crew. A retired `backend` key is accepted only as inert `cli` or rejected with migration guidance.
 
-The built-in crew registry includes model-named crews for Claude (`opus`, `sonnet`, `haiku`, and `fable`) and Codex (`astra`, `sol`, `terra`, and `luna`), plus Antigravity (`neon`, `hydrogen`, and `carbon`), Grok (`grok`), Copilot (`copilot`), and Muse (`muse-spark`, `muse-wonder`, and `muse-wonder-full`). Built-in `argon` and `gemini-flash` crews were retired: explicit user `[crews.argon]` / `[crews.gemini-flash]` tables with `provider` and `model` keep working as custom crews, while bare references fail with typed migration guidance naming `neon`/`hydrogen`/`carbon`. The legacy Gemini CLI remains a recognized executor family but has no built-in crew; an operator must define a crew for it manually. Fresh `orbit init` config writes every built-in crew (seeding began as detected-provider-only in [ORB-10315]), sets `enabled = true` on crews whose provider CLI it detected and `enabled = false` on the rest, and chooses the first enabled crew as `[workflow].default_crew` (`opus`, `astra`, `neon`, `grok`, `copilot`, or `muse-spark`); interactive init lets the operator pick any enabled seeded crew by name instead, and never writes a `custom` crew.
+The built-in crew registry includes model-named crews for Claude (`opus`, `sonnet`, `haiku`, and `fable`) and Codex (`astra`, `sol`, `terra`, and `luna`), plus Antigravity (`neon`, `hydrogen`, and `carbon`; [ORB-25944] added `carbon` and seeds it into the xhard pool when `agy` is detected), Grok (`grok`), Copilot (`copilot`), and Muse (`muse-spark`, `muse-wonder`, and `muse-wonder-full`). Built-in `argon` and `gemini-flash` crews were retired: explicit user `[crews.argon]` / `[crews.gemini-flash]` tables with `provider` and `model` keep working as custom crews, while bare references fail with typed migration guidance naming `neon`/`hydrogen`/`carbon`. The legacy Gemini CLI remains a recognized executor family but has no built-in crew; an operator must define a crew for it manually. Fresh `orbit init` config writes every built-in crew (seeding began as detected-provider-only in [ORB-10315]), sets `enabled = true` on crews whose provider CLI it detected and `enabled = false` on the rest, and chooses the first enabled crew as `[workflow].default_crew` (`opus`, `astra`, `neon`, `grok`, `copilot`, or `muse-spark`); interactive init lets the operator pick any enabled seeded crew by name instead, and never writes a `custom` crew.
 
 [ORB-23821] pinned the built-in `fable` model to `claude-fable-5-2` and seeded it
 in the xhard pool. Existing workspace crews and pools are not rewritten.
@@ -87,5 +87,6 @@ An activity-specific crew is carried in rendered input rather than persisted as 
 - [ORB-23821] — pinned the built-in Fable crew and seeded it in the xhard pool.
 - [ORB-24589] — shared the model-prefix inference table without changing public behavior.
 - [ORB-24739] — corrected the current family API description after dead-helper removal.
+- [ORB-25944] — added the built-in `carbon` Antigravity crew and seeded it into the xhard pool.
 
 Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

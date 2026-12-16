@@ -93,7 +93,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Task Publication](./task-publication/1_overview.md) | Shim retirement waits on a fleet inventory [ORB-31851] | codex |
 | [Terminal Interface](./terminal-interface/1_overview.md) | — | claude |
 | [Usage Pressure](./usage-pressure/1_overview.md) | — | claude |
-| [User Interface](./user-interface/1_overview.md) | Build compact viewports phase 1, the small shell [ORB-29233] | gemini |
+| [User Interface](./user-interface/1_overview.md) | File compact viewports phase 4, scope selects in the header at wide (no task yet) | gemini |
 | [Workspace Rename](./workspace-rename/1_overview.md) | — | daniel |
 
 ### Parked (3)
