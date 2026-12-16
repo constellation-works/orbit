@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod cwd;
+pub mod descriptor;
 pub mod directory_lock;
 pub mod file_lock;
 pub mod generation;

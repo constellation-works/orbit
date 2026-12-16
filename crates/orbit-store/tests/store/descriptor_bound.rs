@@ -18,6 +18,17 @@ const READS_PER_HANDLE: usize = 8;
 /// handles: the store's reader bound.
 const READER_BOUND: usize = 16;
 
+/// Readers one process may hold on one database file however long a burst
+/// of reads keeps them busy: the store's reader ceiling.
+const READER_CEILING: usize = 32;
+
+/// Reads in the sustained burst: more than the ceiling, so some must wait.
+const SLOW_READS: usize = READER_CEILING + 8;
+
+/// How long each slow read holds its reader: past the two seconds a checkout
+/// waits before it opens a reader beyond the pool bound.
+const SLOW_READ_HOLD: Duration = Duration::from_millis(2_500);
+
 fn descriptors_on(database: &Path) -> usize {
     let database = std::fs::canonicalize(database).expect("resolve the database path");
     std::fs::read_dir("/proc/self/fd")
@@ -60,4 +71,53 @@ fn a_read_burst_across_store_handles_keeps_descriptors_bounded() {
         HANDLES * READS_PER_HANDLE
     );
     drop(stores);
+}
+
+#[test]
+// The case opens one handle, as composition does for a runtime.
+#[allow(clippy::disallowed_methods)]
+fn a_sustained_burst_of_slow_reads_stays_under_the_reader_ceiling() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let database = temp.path().join("orbit.db");
+    let store = Store::open(&database).expect("open a store handle");
+    let writers = descriptors_on(&database);
+    let done = AtomicBool::new(false);
+    let peak = AtomicUsize::new(0);
+
+    std::thread::scope(|scope| {
+        let sampler = scope.spawn(|| {
+            while !done.load(Ordering::Acquire) {
+                peak.fetch_max(descriptors_on(&database), Ordering::AcqRel);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let reads: Vec<_> = (0..SLOW_READS)
+            .map(|_| {
+                scope.spawn(|| {
+                    let snapshot = store.read().expect("open a read");
+                    snapshot.plugin().get("absent").expect("read a row");
+                    std::thread::sleep(SLOW_READ_HOLD);
+                })
+            })
+            .collect();
+        for read in reads {
+            read.join().expect("a slow read finishes");
+        }
+        done.store(true, Ordering::Release);
+        sampler.join().expect("the sampler stops");
+    });
+
+    let peak = peak.load(Ordering::Acquire);
+    assert!(
+        peak <= writers + READER_CEILING,
+        "{peak} descriptors were open on the database during {SLOW_READS} concurrent slow \
+         reads; the ceiling is the {writers} the handle opened plus {READER_CEILING} readers"
+    );
+    assert!(
+        peak > writers + READER_BOUND,
+        "{peak} descriptors at peak: the burst never pushed the pool past its \
+         {READER_BOUND}-reader bound, so it did not test the ceiling"
+    );
 }

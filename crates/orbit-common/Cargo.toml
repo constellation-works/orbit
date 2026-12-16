@@ -42,7 +42,8 @@ url.workspace = true
 wait-timeout.workspace = true
 
 # Unix-only: resolve the OS login name (getpwuid_r) to backfill USER/LOGNAME
-# in provider subprocess environments. See `redaction::backfill_login_identity`.
+# in provider subprocess environments (see `redaction::backfill_login_identity`),
+# and tell an exhausted descriptor table apart (`fs::descriptor`).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
