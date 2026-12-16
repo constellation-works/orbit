@@ -91,7 +91,7 @@ pub(in crate::app::agent) fn implementer_ledger(
                             runs.into_iter().try_fold(0.0, |total, id| {
                                 facts
                                     .run_costs
-                                    .get(id)
+                                    .get(&(id.to_owned(), row.model.clone()))
                                     .copied()
                                     .flatten()
                                     .map(|cost| total + cost)

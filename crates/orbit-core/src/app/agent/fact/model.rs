@@ -366,7 +366,8 @@ pub struct AgentFacts {
     pub(in crate::app::agent) tasks_scanned: usize,
     pub(in crate::app::agent) tasks: Vec<TaskFacts>,
     pub(in crate::app::agent) charges: Vec<Charge>,
-    pub(in crate::app::agent) run_costs: BTreeMap<String, Option<f64>>,
+    pub(in crate::app::agent) run_costs: BTreeMap<(String, String), Option<f64>>,
+    pub(in crate::app::agent) pilot_run_costs: BTreeMap<String, Option<f64>>,
     pub(in crate::app::agent) credits: Vec<Credit>,
     /// Every typed `regression_from` link in the workspace, each observed
     /// when its regressing task was created.

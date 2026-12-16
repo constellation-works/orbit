@@ -644,7 +644,7 @@ function costUnavailableNote(row) {
     return "Cost per landed task is unavailable: cost coverage is not reported for this row, so priced and unpriced work cannot be told apart. It is shown only when every counted attempt is priced.";
   }
   const reasons = [];
-  if (missing > 0) reasons.push(`${plural(missing, "counted attempt")} ${missing === 1 ? "has" : "have"} no run`);
+  if (missing > 0) reasons.push(`${plural(missing, "counted attempt")} ${missing === 1 ? "has" : "have"} no local implementation telemetry or run`);
   if (unpriced > 0) reasons.push(`${plural(unpriced, "counted attempt")} ${unpriced === 1 ? "has" : "have"} no priced cost`);
   const landed = row.counts && row.counts.weighted_landed;
   if (!reasons.length && !(typeof landed === "number" && landed > 0)) reasons.push("there is no landed task to divide by");

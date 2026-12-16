@@ -443,15 +443,20 @@ fn implementation_cost(facts: &AgentFacts, task: &TaskFacts) -> Option<f64> {
     if task.attempts.is_empty() {
         return None;
     }
-    let runs: BTreeSet<&str> = task
+    let runs: BTreeSet<(String, String)> = task
         .attempts
         .iter()
-        .map(|attempt| attempt.runner.run_id.as_deref())
+        .map(|attempt| {
+            Some((
+                attempt.runner.run_id.clone()?,
+                attempt.runner.model.clone()?,
+            ))
+        })
         .collect::<Option<_>>()?;
     runs.iter().try_fold(0.0, |total, id| {
         facts
             .run_costs
-            .get(*id)
+            .get(id)
             .copied()
             .flatten()
             .map(|cost| total + cost)
@@ -633,7 +638,7 @@ fn row_input<'a>(
     } else {
         runs.keys().try_fold(0.0, |total, id| {
             facts
-                .run_costs
+                .pilot_run_costs
                 .get(id)
                 .copied()
                 .flatten()
