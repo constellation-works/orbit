@@ -28,27 +28,40 @@ impl AsRawFd for StdinFd {
     }
 }
 
-pub(super) struct NonBlockingStdin(AsyncFd<StdinFd>);
+pub(super) struct NonBlockingStdin(AsyncFd<StdinFd>, bool);
 
 impl NonBlockingStdin {
     /// `None` when stdin cannot be polled (a regular file, `/dev/null`).
     pub(super) fn new() -> Option<Self> {
-        set_nonblocking(true)?;
-        let fd = match StdinFd::duplicate() {
-            Ok(fd) => fd,
-            Err(_) => {
-                set_nonblocking(false);
-                return None;
-            }
-        };
-        // SAFETY: `fd` owns its duplicated descriptor. This module keeps
-        // it open and unchanged for the lifetime of the registration.
-        match unsafe { AsyncFd::register(fd) } {
-            Ok(fd) => Some(Self(fd)),
-            Err(_) => {
-                set_nonblocking(false);
-                None
-            }
+        Self::from_fd(StdinFd::duplicate().ok()?)
+    }
+
+    fn from_fd(fd: StdinFd) -> Option<Self> {
+        // SAFETY: the registered descriptor is owned for the registration's lifetime.
+        let fd = unsafe { AsyncFd::register(fd) }.ok()?;
+        let raw = fd.get_ref().as_raw_fd();
+        // SAFETY: fcntl operates on our owned descriptor without pointers.
+        let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+        if flags < 0 || unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+            return None;
+        }
+        Some(Self(fd, flags & libc::O_NONBLOCK != 0))
+    }
+}
+
+impl Drop for NonBlockingStdin {
+    fn drop(&mut self) {
+        let fd = self.0.get_ref().as_raw_fd();
+        // Preserve any other flags changed during the session.
+        // SAFETY: the descriptor is still owned by self and fcntl takes no pointers.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if flags >= 0 {
+            let restored = if self.1 {
+                flags | libc::O_NONBLOCK
+            } else {
+                flags & !libc::O_NONBLOCK
+            };
+            let _ = unsafe { libc::fcntl(fd, libc::F_SETFL, restored) };
         }
     }
 }
@@ -87,27 +100,6 @@ pub(super) fn stdin_is_pollable() -> bool {
     // SAFETY: `fd` owns its duplicated descriptor and remains open and
     // unchanged until the temporary registration is dropped below.
     unsafe { AsyncFd::register(fd) }.is_ok()
-}
-
-fn set_nonblocking(enabled: bool) -> Option<()> {
-    // SAFETY: fcntl on the process's own stdin descriptor with integer
-    // flag arguments; no memory is passed.
-    let flags = unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_GETFL) };
-    if flags < 0 {
-        return None;
-    }
-    let flags = if enabled {
-        flags | libc::O_NONBLOCK
-    } else {
-        flags & !libc::O_NONBLOCK
-    };
-    // SAFETY: as above.
-    (unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_SETFL, flags) } >= 0).then_some(())
-}
-
-/// Hand stdin to the next image the way this one received it.
-pub(super) fn restore_blocking_stdin() {
-    let _ = set_nonblocking(false);
 }
 
 /// Forward complete lines from stdin until stopped or closed.

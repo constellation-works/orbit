@@ -1083,7 +1083,11 @@ pub(super) fn read_bounded_line(
     let mut line: Vec<u8> = Vec::new();
     loop {
         let limit = cap.load(Ordering::Acquire);
-        let chunk = reader.fill_buf()?;
+        let chunk = match reader.fill_buf() {
+            Ok(chunk) => chunk,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
         if chunk.is_empty() {
             if line.is_empty() {
                 return Ok(BoundedLine::Eof);
