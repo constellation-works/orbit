@@ -80,6 +80,7 @@ impl ContextCreationGrant {
     }
 
     /// Parse a history note; `None` for a note of another shape.
+    // compat-until: 2027-01-06 (874f78eb1)
     pub fn from_note(note: &str) -> Option<Self> {
         serde_json::from_str(note).ok()
     }

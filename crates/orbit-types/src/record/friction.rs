@@ -35,6 +35,7 @@ impl FrictionDedupeKey {
     ///
     /// Legacy rows recorded before `automatic_dedupe_key` existed are matched
     /// on this full line so a longer key sharing this prefix stays distinct.
+    // compat-until: 2027-01-03 (9fdb3160c)
     pub fn legacy_body_marker_line(&self) -> String {
         format!("dedupe-key: {}\n", self.0)
     }
