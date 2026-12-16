@@ -121,7 +121,10 @@ pub(super) fn guarded_log_read<T>(
         }
         retry.timeout_ms = Some(u64::try_from(left).unwrap_or(u64::MAX));
     }
-    execute(&guard(&retry).map_err(JobLogFailure::Admission)?).map_err(JobLogFailure::Read)
+    let admitted = guard(&retry).map_err(JobLogFailure::Admission)?;
+    let (result, data) = execute(&admitted).map_err(JobLogFailure::Read)?;
+    crate::github_auth::invalidate_rejected(env, &admitted, &result)?;
+    Ok((result, data))
 }
 
 /// Bound the source read and optionally retain bytes for the completed-log cache.

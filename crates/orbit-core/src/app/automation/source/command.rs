@@ -388,6 +388,14 @@ impl<'a> Source<'a> {
                     &failure,
                     quota_deadline,
                 );
+                if !retry {
+                    orbit_tools::github_auth::invalidate_diagnostic(&self.env, request, &failure)
+                        .map_err(|e| {
+                        AutomationError::Deferred(DeferredReason::EvidenceUnavailable(
+                            e.to_string(),
+                        ))
+                    })?;
+                }
                 if retry
                     && orbit_tools::github_auth::retry_diagnostic(&self.env, request, &failure)
                         .map_err(|e| {

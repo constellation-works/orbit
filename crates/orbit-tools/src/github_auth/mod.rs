@@ -139,13 +139,7 @@ pub fn retry_diagnostic(
     request: &ExecRequest,
     diagnostic: &str,
 ) -> Result<Option<ExecRequest>, OrbitError> {
-    if env.github_app().is_none()
-        || !diagnostic.lines().any(|line| {
-            let line = line.trim().to_ascii_lowercase();
-            line.starts_with("gh: ") && line.ends_with("(http 401)")
-                || line.starts_with("http 401:")
-        })
-    {
+    if env.github_app().is_none() || !confirmed_401(diagnostic) {
         return Ok(None);
     }
     let mut retry = request.clone();
@@ -158,6 +152,40 @@ pub fn retry_diagnostic(
         return Ok(Some(retry));
     }
     Ok(None)
+}
+
+fn confirmed_401(diagnostic: &str) -> bool {
+    diagnostic.lines().any(|line| {
+        let line = line.trim().to_ascii_lowercase();
+        line.starts_with("gh: ") && line.ends_with("(http 401)") || line.starts_with("http 401:")
+    })
+}
+
+/// Invalidate the credential used by a final confirmed authentication refusal.
+pub fn invalidate_diagnostic(
+    env: &Env,
+    request: &ExecRequest,
+    diagnostic: &str,
+) -> Result<(), OrbitError> {
+    if confirmed_401(diagnostic)
+        && let EnvironmentMode::ClearAndSet(pairs) = &request.environment_mode
+        && let Some((_, token)) = pairs.iter().find(|(name, _)| name == env_vars::GH_TOKEN)
+    {
+        app::invalidate(env, token)?;
+    }
+    Ok(())
+}
+
+/// Invalidate a failed replacement without retrying it.
+pub fn invalidate_rejected(
+    env: &Env,
+    request: &ExecRequest,
+    result: &orbit_exec::ExecutionResult,
+) -> Result<(), OrbitError> {
+    if !result.success && !result.timed_out {
+        invalidate_diagnostic(env, request, &result.stderr)?;
+    }
+    Ok(())
 }
 
 fn needs_gh_environment(request: &ExecRequest) -> bool {
