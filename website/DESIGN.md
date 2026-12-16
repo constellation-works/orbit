@@ -96,7 +96,7 @@ site loads no fonts from other domains. One scale:
 |---|---|---|
 | `--orbit-text-xs` | 12px | Eyebrows (sidebar group labels, "On this page"), badges, state pills. |
 | `--orbit-text-sm` | 13px | Captions and metadata. |
-| `--orbit-text-ui` | 14px | Navigation, code, tables, secondary copy. |
+| `--orbit-text-ui` | 14px | Navigation, code, code-block frame titles, tables, secondary copy. |
 | `--orbit-text-body` | 16px | Prose (line-height 1.65). |
 | `--orbit-text-lede` | 18px | `h3` and the homepage lede. |
 | `--orbit-text-h2` | 22px | `h2`. |

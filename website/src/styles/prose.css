@@ -245,6 +245,18 @@ starlight-toc h2 {
 }
 
 /* ------------------------------------------------------------------------
+   Code blocks
+   ------------------------------------------------------------------------ */
+/* The frame title (and the block's other UI text) uses the UI text size,
+   DESIGN.md §3.2. Expressive Code defaults to 0.9rem (14.4px), off the scale.
+   Set here rather than in astro.config.mjs styleOverrides: with a var() value
+   there, the title rendered at 16px and the code blocks overflowed the phone
+   width. Code keeps its own --ec-codeFontSize. */
+.expressive-code {
+  --ec-uiFontSize: var(--orbit-text-ui);
+}
+
+/* ------------------------------------------------------------------------
    Inline code and tables
    ------------------------------------------------------------------------ */
 :not(pre) > code {

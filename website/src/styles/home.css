@@ -39,13 +39,15 @@
   outline-offset: 2px;
 }
 
+/* Inline code is the UI text size (DESIGN.md §3.2). A relative size would
+   follow the parent, so chips in 14px copy rendered at 12.25px. */
 .orbit-landing code {
   background: var(--orbit-surface);
   border: 1px solid var(--orbit-line);
   border-radius: var(--orbit-radius-sm);
   color: var(--orbit-text);
   font-family: var(--sl-font-mono);
-  font-size: 0.875em;
+  font-size: var(--orbit-text-ui);
   padding: 0.05em 0.3em;
 }
 
