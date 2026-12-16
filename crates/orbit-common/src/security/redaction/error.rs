@@ -27,7 +27,16 @@ pub fn redact_home_dir(text: &str) -> String {
     }
 }
 
+/// Replace `prefix` with `~` wherever it ends a path component.
+///
+/// A trailing separator on `prefix` is ignored. The match must not run on into
+/// a longer name, so `/home/alice` leaves `/home/alice2` alone, while quotes,
+/// brackets, `:`, whitespace and either path separator end it.
 fn redact_path_prefix(text: &str, prefix: &str) -> String {
+    let prefix = prefix.trim_end_matches(['/', '\\']);
+    if prefix.is_empty() {
+        return text.to_string();
+    }
     let mut redacted = String::with_capacity(text.len());
     let mut remaining = text;
 
@@ -36,7 +45,7 @@ fn redact_path_prefix(text: &str, prefix: &str) -> String {
         let after_match = &match_and_after[prefix.len()..];
 
         redacted.push_str(before_match);
-        if after_match.is_empty() || after_match.starts_with('/') {
+        if after_match.chars().next().is_none_or(ends_path_component) {
             redacted.push('~');
         } else {
             redacted.push_str(prefix);
@@ -46,6 +55,11 @@ fn redact_path_prefix(text: &str, prefix: &str) -> String {
 
     redacted.push_str(remaining);
     redacted
+}
+
+/// Whether `next` can follow a directory name without continuing it.
+fn ends_path_component(next: char) -> bool {
+    !(next.is_alphanumeric() || matches!(next, '_' | '-' | '.'))
 }
 
 /// Scrub an [`OrbitError`]'s string payloads with the full [`redact_all`]
