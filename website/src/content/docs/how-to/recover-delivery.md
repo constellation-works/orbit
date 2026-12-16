@@ -370,9 +370,14 @@ spent.
 For any other stop, such as a conflict, a candidate failure or a review refusal,
 the sweep does not retry. Resolve the cause the stop names, then retry with
 **Retry landing** or `orbit task retry-handoff`. The retry names the attempt,
-candidate and base it expects and is refused when any of them has changed. It
-runs every landing check again, so it lands only once the cause is gone. A
-changed candidate needs its own repair and a fresh handoff. Use the same route
+candidate and base commits accepted for that handoff. The request must match
+that exact stopped attempt and those immutable commit pins. Before reserving the
+retry, Orbit reads the pull request's current forge head again. That head may
+have advanced through provider-only base merges: when Orbit independently
+verifies that each merge is clean and contains no source changes, it can resume
+the same accepted handoff with the original pins. The landing attempt still
+runs every check again. If the current head includes unreviewed source changes,
+repair and validate them, then create a fresh handoff. Use the same retry route
 for a waiting stop once its retries are spent, or to run it sooner.
 
 ## If the blocked task offers Approve and land
