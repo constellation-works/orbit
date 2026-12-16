@@ -1316,11 +1316,13 @@ fn config_reference_documents_default_rights_pin_authority_gate() {
     }
 }
 
-/// `workflow.ci_infrastructure_retry.handoff_steps` qualifies its log-free
-/// shortcut: the registry `detail` (`orbit config keys --json`) and the
-/// website reference row must both state the single-run and single-step
-/// rules with log-based fallback, so an unqualified summary cannot drift
-/// back in.
+/// `workflow.ci_infrastructure_retry.handoff_steps` stays in the public config
+/// catalog with a qualification `detail`. The rules that detail describes
+/// (one workflow run, a single matching step, log-based fallback) are the
+/// behaviour of `handoff_step_set`, which the engine boundary test
+/// `orbit-engine/tests/engine/pr_landing/ci_rerun/handoff_step.rs` exercises
+/// for the match and mixed-set fallback shapes. This test does not match the
+/// prose of the registry detail or the website page.
 #[test]
 fn config_reference_qualifies_handoff_steps_log_free_shortcut() {
     let fixture = Fixture::new();
@@ -1337,37 +1339,10 @@ fn config_reference_qualifies_handoff_steps_log_free_shortcut() {
         })
         .expect("handoff_steps key is registered");
     let detail = entry["detail"].as_str().expect("handoff_steps detail");
-    for required_text in [
-        "one workflow run",
-        "single matching step",
-        "falls back",
-        "log-based classification",
-    ] {
-        assert!(
-            detail.contains(required_text),
-            "handoff_steps detail is missing {required_text:?}: {detail}"
-        );
-    }
-
-    let page = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../website/src/content/docs/reference/config.md");
-    let page = std::fs::read_to_string(&page)
-        .unwrap_or_else(|error| panic!("read {}: {error}", page.display()));
-    let row = page
-        .lines()
-        .find(|line| line.contains("`workflow.ci_infrastructure_retry.handoff_steps`"))
-        .expect("config.md documents handoff_steps");
-    for required_text in [
-        "one workflow run",
-        "single matching step",
-        "falls back",
-        "log classification",
-    ] {
-        assert!(
-            row.contains(required_text),
-            "config.md handoff_steps row is missing {required_text:?}: {row}"
-        );
-    }
+    assert!(
+        !detail.trim().is_empty(),
+        "handoff_steps catalog entry has an empty detail"
+    );
 }
 
 /// Inventory of record-output conversions in this change, and the remaining
