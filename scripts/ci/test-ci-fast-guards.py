@@ -218,7 +218,7 @@ else:
         workflow.write_text(workflow.read_text().replace(
             "cargo test -p orbit-types fixture_test", command))
 
-    def run_guard(self, name, *arguments, env_overrides=None, bash32_timeouts=False):
+    def run_guard(self, name, *arguments, env_overrides=None, bash32_timeouts=False, grace=None):
         for call in self.guard_calls.iterdir():
             call.unlink()
         for call in self.guard_counts.iterdir():
@@ -235,6 +235,19 @@ read() {
     builtin read -r "${@:4}"
     return
   fi
+  # The first grace read follows the first wait timeout, so the log holds just
+  # that line. `grace` fixes how it ends, with no dependence on the 1 s clock:
+  # "completes" lets the read outlast a peer released by the wait timeout, which
+  # signals inside it; "expires" ends it at once as a timeout, as when a peer
+  # resumes only after grace, and the test then releases that peer.
+  if [[ -n "${GUARD_TEST_GRACE:-}" && "${2:-}" == -t && "${3:-}" == 1 && -f "$GUARD_TEST_TIMEOUTS" &&
+        "$(<"$GUARD_TEST_TIMEOUTS")" == "timeout 2" ]]; then
+    if [[ "$GUARD_TEST_GRACE" == expires ]]; then
+      printf 'timeout 1\n' >> "$GUARD_TEST_TIMEOUTS"
+      return 1
+    fi
+    set -- "$1" "$2" 30 "${@:4}"
+  fi
   builtin read "$@" || result=$?
   if [[ "${2:-}" == -t ]] && ((result > 128 || result == 1)); then
     printf 'timeout %s\\n' "${3:-}" >> "$GUARD_TEST_TIMEOUTS"
@@ -248,6 +261,8 @@ read() {
         overrides = dict(env_overrides or {})
         if bash32_timeouts:
             overrides["GUARD_TEST_TIMEOUTS"] = str(self.root / "timeouts")
+            if grace:
+                overrides["GUARD_TEST_GRACE"] = grace
         return subprocess.run([interpreter, str(self.scripts / script_path(name)), *arguments],
                               env=dict(self.env, **overrides),
                               text=True, capture_output=True)
@@ -1042,7 +1057,10 @@ log("gave up {name}")
 sys.exit(3)
 ''')
 
-    def test_pool_with_only_normal_guards_passes_and_waits_out_a_long_guard(self):
+    def run_grace_pool(self, grace):
+        """Run a healthy two-guard pool whose first grace read ends as `grace` says.
+
+        Returns the timed-read log after the pool passes."""
         self.prepare_ci()
         events = self.root / "events"
         timeouts = self.root / "timeouts"
@@ -1053,21 +1071,39 @@ sys.exit(3)
         # The slow guard stays alive until the parent has timed out on both
         # reads, so the parent keeps waiting and never reports it lost.
         self.write_rendezvous_member(slow, events, timeouts, (wait_phase, grace_phase))
-        # The fast guard is released by the first wait's timeout, so its signal
-        # lands in the first grace read. The pool then waits again, and that wait
-        # and the grace read both time out before the slow guard is released.
-        self.write_rendezvous_member(fast, events, timeouts, (wait_phase,))
+        # The fast guard is released by the first wait's timeout when its signal
+        # must land in the first grace read, and by the first grace timeout when
+        # it must land after it. The shim ends that read either way, so neither
+        # outcome rests on how soon the member's process runs.
+        self.write_rendezvous_member(fast, events, timeouts,
+                                     (wait_phase,) if grace == "completes" else (wait_phase, grace_phase))
         result = self.run_guard("ci-guardrails.sh", "--fast",
                                 env_overrides={"CI_TEST_BASE": "missing-delivery-base",
                                                "ORBIT_GUARD_POOL_WAIT_SECONDS": "2"},
-                                bash32_timeouts=True)
+                                bash32_timeouts=True, grace=grace)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("exited without signaling completion", result.stderr)
+        self.assertNotIn("lost a completion signal", result.stderr)
         self.assertNotIn("FAILED", result.stderr)
-        self.assertNotIn("gave up", events.read_text())
-        self.assertIn(f"end {slow}", events.read_text().splitlines())
-        self.assertEqual(timeouts.read_text().splitlines()[:3],
-                         [wait_phase, wait_phase, grace_phase])
+        logged = events.read_text().splitlines()
+        self.assertNotIn(f"gave up {slow}", logged)
+        self.assertNotIn(f"gave up {fast}", logged)
+        self.assertIn(f"end {slow}", logged)
+        self.assertIn(f"end {fast}", logged)
+        return timeouts.read_text().splitlines()
+
+    def test_pool_with_only_normal_guards_passes_and_waits_out_a_long_guard(self):
+        # The fast peer signals inside the first grace read, so the pool takes
+        # its completion, waits again, and times out on both reads before the
+        # slow guard is released.
+        seen = self.run_grace_pool("completes")
+        self.assertEqual(seen[:3], ["timeout 2", "timeout 2", "timeout 1"])
+
+    def test_pool_passes_when_a_peer_completes_after_the_first_grace_expires(self):
+        # The first grace read times out before the fast peer is released. Its
+        # signal then arrives in a later wait, or a dead-guard check finds it.
+        seen = self.run_grace_pool("expires")
+        self.assertEqual(seen[:2], ["timeout 2", "timeout 1"])
 
     def test_completion_after_timeout_before_dead_pid_check(self):
         self.prepare_ci()
@@ -6604,6 +6640,7 @@ SERIAL_CASES = {
     "test_exclusive_self_tests_run_one_at_a_time_beside_a_lowered_pool",
     "test_pool_width_is_the_build_budget_cargo_jobs",
     "test_pool_with_only_normal_guards_passes_and_waits_out_a_long_guard",
+    "test_pool_passes_when_a_peer_completes_after_the_first_grace_expires",
     "test_slow_oldest_guard_does_not_hold_a_finished_slot",
 }
 
