@@ -127,6 +127,8 @@ pub use validation_env::{
     program_on_path,
 };
 
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub use linux_sandbox::{compile_linux_bwrap_golden_argv, render_test_host_entries};
 #[cfg(feature = "test-support")]
 pub use macos_sandbox::force_seatbelt_refusal_for_test;
 
