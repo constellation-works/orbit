@@ -331,3 +331,6 @@ impl App for ResidentApp {
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     exec::run::<ResidentApp>(core, command)
 }
+
+#[cfg(test)]
+mod tests;
