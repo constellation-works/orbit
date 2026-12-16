@@ -133,10 +133,8 @@ The caller's item filters are included: `kind`, `exclude_kind`, `severity`, `sta
 outer call named workspaces, `workspace` replaces `all` and `candidate_read` stays `true`.
 
 `candidate_read` is a reserved input, not a filter. The CLI has no flag for it, and the
-public filter table does not list it. The MCP text tells agents and other user sessions not
-to send it. The federation slice adds it to the tool schema so the mux can check the field
-against the destination's advertised input before dispatch. A schema that does not advertise
-`candidate_read` cannot take a candidate read. The aggregator then issues the public
+public filter table and MCP schema do not list it. The aggregator sends it directly; if an
+older destination specifically rejects the unknown field, the aggregator retries with public
 arguments without `since` and without `limit`, and judges that body by the no-echo rule
 in [Completeness](#completeness). A truncated public page becomes `response_truncated`.
 It is not merged as the destination's full candidate set.

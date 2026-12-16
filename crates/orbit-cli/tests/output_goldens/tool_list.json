@@ -647,12 +647,6 @@
         "description": "Mint `orbit attention wait` token.",
         "param_type": "boolean",
         "required": false
-      },
-      {
-        "name": "candidate_read",
-        "description": "Internal aggregator flag; omit.",
-        "param_type": "boolean",
-        "required": false
       }
     ],
     "mcp_toolset": "tasks-read"

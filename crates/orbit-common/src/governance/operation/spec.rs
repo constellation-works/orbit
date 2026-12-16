@@ -84,6 +84,7 @@ impl<V: 'static> OperationSpec<V> {
         self.params().filter_map(|param| {
             param
                 .mcp_description
+                .filter(|description| !matches!(description, Description::Unadvertised))
                 .map(|description| (param, description))
         })
     }

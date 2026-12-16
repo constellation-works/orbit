@@ -1,7 +1,7 @@
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
-    CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
+    CliArgKind, CliHelp, Description, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, mcp_only, operation_registry,
 };
 
@@ -175,11 +175,11 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             ParamType::Boolean,
             "Mint `orbit attention wait` token.",
         ),
-        mcp_only(
-            "candidate_read",
-            ParamType::Boolean,
-            "Internal aggregator flag; omit.",
-        ),
+        {
+            let mut param = mcp_only("candidate_read", ParamType::Boolean, "");
+            param.mcp_description = Some(Description::Unadvertised);
+            param
+        },
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
