@@ -211,6 +211,7 @@ fn skip_legacy_provenance(value: &Option<RunCancellationProvenance>) -> bool {
 }
 
 /// Decode the pre-provenance policy shape at its storage boundary.
+// compat-until: 2026-11-28 (25266df53, ORB-19993)
 fn decode_legacy_cancellation_note(note: &str) -> Option<RunCancellationProvenance> {
     let rest = note.trim().strip_prefix("run cancelled by ")?;
     let (actor, reason) = rest

@@ -290,6 +290,7 @@ pub struct CiCheckRerunJob {
 }
 
 impl CiCheckRerunJob {
+    // compat-until: 2026-12-04 (afa09ab4a, ORB-22136)
     fn from_legacy(job: &Value) -> Self {
         Self {
             job_id: job["job_id"].as_u64(),
@@ -397,6 +398,7 @@ impl CiCheckRerunRecord {
 /// producers project already wrote); an unreadable value round-trips its
 /// original bytes instead of being silently defaulted.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+// compat-until: 2026-12-13 (4fb3a5c06, ORB-24355)
 pub enum CiBaseSuspectLegacy<T> {
     /// The note omitted the key, or the job carried no such field.
     #[default]

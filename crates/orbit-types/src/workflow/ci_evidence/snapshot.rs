@@ -356,6 +356,7 @@ pub struct CiEvidenceSnapshot {
     pub extra: Map<String, Value>,
 }
 
+// compat-until: 2027-01-09 (09e0514476, ORB-35375)
 fn legacy_schema_version() -> u64 {
     1
 }
