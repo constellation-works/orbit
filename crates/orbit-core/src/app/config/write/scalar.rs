@@ -1,4 +1,14 @@
-use super::*;
+#[cfg(feature = "test-support")]
+use super::Run;
+use super::{
+    ConditionalEdit, ConditionalWrite, ConfigRoots, ConfigScope, ConfigStore,
+    ConfigValueSourceKind, Core, DecisionRequest, DefaultRightsEditArgs, FallbackLock, JsonValue,
+    OrbitError, PathBuf, RESIDENT_SEATS_KEY, ResidentGrantCaller, ResidentSeats, WorkspaceInitMode,
+    admit_config_key, config_roots, default_rights_fallback_lock, default_rights_layer_before,
+    effective_value, fallback_preserves_effective, finish_default_rights_edit,
+    raise_default_rights_grant_request, scope_config_path, sync_default_rights_holder_after_commit,
+    validate_store, write_outcome, write_store_conditional,
+};
 
 /// How a write initializes a workspace `config.toml` that does not exist yet.
 ///

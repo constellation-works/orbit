@@ -8,7 +8,10 @@ use orbit_engine::activity_job::load_job_asset;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use super::finding::*;
+use super::finding::{
+    auto_task_fork_finding, is_managed_artifact_location, is_primary_shipped_asset,
+    kept_reference_finding, same_catalog_file,
+};
 use super::health::{
     ArtifactCondition, ArtifactFinding, ArtifactHealth, ArtifactKind, ArtifactProvenance,
     ManagedCatalog, catalog_auto_task_base_branch, init_command, provenance, read_artifact,
