@@ -535,8 +535,9 @@ fn start_process_tree_sampler(
 }
 
 /// [`start_resource_sampler`] for the scope this worker resolved.
-/// Linux tests inject a fixture scope. A missing scope records nothing,
-/// including on macOS, where production uses the process tree instead.
+/// Linux tests inject a fixture scope. A missing scope, or one generated
+/// for another run, records nothing, including on macOS, where production
+/// uses the process tree instead.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn start_resource_sampler_in(
     rt: &Stored,
@@ -544,7 +545,7 @@ pub(crate) fn start_resource_sampler_in(
     run: &JobRun,
     adopted: bool,
 ) -> Option<ResourceSamplerThread> {
-    let scope = scope?;
+    let scope = scope.filter(|scope| scope.belongs_to_run(&run.run_id))?;
     let class = crate::app::run::pipeline::worker::class_capture::delivery_resource_class(
         rt, run, adopted,
     )?;
