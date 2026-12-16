@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use orbit_types::telemetry::{
-    LONG_PROMPT_CAPTURE_FLOOR_TOKENS, PriceRow, PromptTierRow, TokenUsage, cost_from_rows,
-    normalize_token_usage_from_rows,
+    InputTokenBasis, LONG_PROMPT_CAPTURE_FLOOR_TOKENS, PriceRow, PromptTierRow, TokenUsage,
+    cost_from_rows, normalize_token_usage_from_rows,
 };
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -53,6 +53,42 @@ pub fn derive_cost_usd(
     let table = price_table();
     cost_from_rows(
         &table.prices,
+        &table.prompt_tiers,
+        model,
+        at,
+        usage,
+        long_prompt_requests,
+    )
+}
+
+/// Derive cost using the provider's input reporting convention when known.
+/// Antigravity reports cache-exclusive input independently of the model's
+/// API-equivalent price row; other providers retain the row's convention.
+pub fn derive_provider_cost_usd(
+    provider: Option<&str>,
+    model: &str,
+    at: DateTime<Utc>,
+    usage: &TokenUsage,
+    long_prompt_requests: Option<&[TokenUsage]>,
+) -> Option<f64> {
+    if provider != Some("antigravity") {
+        return derive_cost_usd(model, at, usage, long_prompt_requests);
+    }
+    static EXCLUSIVE_PRICES: OnceLock<Vec<PriceRow>> = OnceLock::new();
+    let table = price_table();
+    let prices = EXCLUSIVE_PRICES.get_or_init(|| {
+        table
+            .prices
+            .iter()
+            .cloned()
+            .map(|mut row| {
+                row.input_token_basis = InputTokenBasis::Exclusive;
+                row
+            })
+            .collect()
+    });
+    cost_from_rows(
+        prices,
         &table.prompt_tiers,
         model,
         at,

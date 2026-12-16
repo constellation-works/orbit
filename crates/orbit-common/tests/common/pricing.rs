@@ -846,6 +846,35 @@ fn audit_price_rows_cover_boundaries_and_rates() {
             + 5_000.0 * output)
             / 1_000_000.0;
         assert_cost(derive_cost_usd(model, at, &usage, None), expected, model);
+        if model.starts_with("gemini-") {
+            let exclusive = TokenUsage {
+                input: 10_000,
+                ..usage.clone()
+            };
+            assert_cost(
+                orbit_common::model::pricing::derive_provider_cost_usd(
+                    Some("antigravity"),
+                    model,
+                    at,
+                    &exclusive,
+                    None,
+                ),
+                expected,
+                model,
+            );
+            assert_cost(
+                orbit_common::model::pricing::derive_provider_cost_usd(
+                    Some("google"),
+                    model,
+                    at,
+                    &usage,
+                    None,
+                ),
+                expected,
+                model,
+            );
+        }
+
         let before = at - chrono::Duration::nanoseconds(1);
         if model == "gpt-5.6-luna" {
             assert_cost(
