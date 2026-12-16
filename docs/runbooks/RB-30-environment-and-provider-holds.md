@@ -44,7 +44,17 @@ A hold that recorded output but no failure identity shows up to five trailing ou
 
 The hold also carries the candidate to `refs/orbit/candidates/<task>/<run>` on `origin`, so a claim on any host can resume it. A claim is a follower host taking a task from its owner.
 
-The one-line hold comment names the run, not the candidate's location. Read the task's `candidate_held` history entry with `orbit task show <task>`. `durable_ref` names the remote ref if the push succeeded; `carry_failure` holds the push error if it was refused. A refused push leaves the candidate on the host that ran it, and a claim elsewhere implements fresh.
+The one-line hold comment names the run, not the candidate's location. Read the typed record with `orbit task show <task> --json`, not the plain output: the plain history line summarizes the note, which drops the structured fields and may truncate the location. Take the `decision` of the last `candidate_held` entry in `history` (its `kind` is `candidate_held`); a task has one such entry per hold.
+
+```sh
+orbit task show <task> --json | jq '[.history[] | select(.event == "candidate_held")] | last | .decision | {run_id, head_sha, branch, machine_id, durable_ref, carry_failure}'
+```
+
+- `durable_ref` is set when the push succeeded. The candidate is on `origin` at that ref, so a run of the task on any host can fetch it.
+- `carry_failure` is set when the push was refused and holds the push error. The candidate stays on the host that ran it, and a claim elsewhere implements fresh.
+- `machine_id` names the machine whose object store has the commit. It is absent when the host has no machine identity.
+
+An entry written before typed decisions has no `decision`; its note carries the same JSON after `[candidate_held]`.
 
 Fix the base instead: land a repair for the failing command on the integration branch. When a hold records failures, the owner's periodic clock tick has already filed one `baseline-red-repair` task for it. That task names the failing tests—or, for an output-only hold, their output tail—the first red base, and every task held by the same failures.
 
