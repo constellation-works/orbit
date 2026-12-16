@@ -807,6 +807,7 @@
         "builtin/proc/tests/git_config.rs::config_writes_are_refused_in_flag_and_subcommand_form",
         "github_auth/tests/mod.rs::gh_environment_is_the_baseline_and_allowlist_without_provider_keys",
         "github_auth/tests/mod.rs::github_refusals_classify_as_credential_or_permission",
+        "github_auth/tests/mod.rs::rejected_replacement_is_evicted_without_removing_another_credential",
         "github_auth/tests/mod.rs::the_request_builder_never_inherits_and_its_spawn_binds_the_gh_environment",
         "plugin/tests/callback/credential.rs::a_forged_record_on_the_callback_descriptor_is_not_a_credential",
         "plugin/tests/callback/mod.rs::a_failed_credential_open_removes_the_minted_record",

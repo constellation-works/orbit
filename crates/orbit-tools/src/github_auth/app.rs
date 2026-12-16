@@ -221,6 +221,22 @@ fn cached(env: &Env, app: &GithubApp, path: &Path) -> Option<Installation> {
     Some(record)
 }
 
+// Clear only the credential used by the failed request, under the refresh lock.
+pub(super) fn invalidate(env: &Env, rejected: &str) -> Result<(), OrbitError> {
+    let Some(app) = env.github_app() else {
+        return Ok(());
+    };
+    let dir = create_private_dir_chain(&app.global_dir, Path::new("state/github-app"))
+        .map_err(credential)?;
+    let path = dir.join(format!("installation-{}.json", app.installation_id));
+    with_exclusive_file_lock(&path, "GitHub App token refresh", || {
+        if cached(env, app, &path).is_some_and(|entry| entry.token == rejected) {
+            atomic_write_private_text_no_follow(&path, "{}")?;
+        }
+        Ok(())
+    })
+}
+
 fn acquire(
     env: &Env,
     app: &GithubApp,

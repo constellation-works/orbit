@@ -266,7 +266,9 @@ pub fn run_gh_request(
     let request = &crate::github_auth::bind_gh_environment(env, request)?;
     let result = run_bound(env, caller, request, started, deadline)?;
     if let Some(retry) = crate::github_auth::retry_rejected(env, request, &result)? {
-        return run_bound(env, caller, &retry, started, deadline);
+        let result = run_bound(env, caller, &retry, started, deadline)?;
+        crate::github_auth::invalidate_rejected(env, &retry, &result)?;
+        return Ok(result);
     }
     Ok(result)
 }
@@ -279,13 +281,15 @@ pub fn run_bound_retry(
 ) -> Result<ExecutionResult, OrbitError> {
     let start = store::monotonic_now();
     let request = crate::github_auth::bind_gh_environment(env, request)?;
-    run_bound(
+    let result = run_bound(
         env,
         caller,
         &request,
         start,
         gh_request_deadline(&request, start),
-    )
+    )?;
+    crate::github_auth::invalidate_rejected(env, &request, &result)?;
+    Ok(result)
 }
 
 fn run_bound(
