@@ -109,9 +109,19 @@ its note lists them as selected.
 
 ### How long a hold lasts
 
-- **Capacity, unavailability and refusal.** The first backoff in
-  [the table](#the-four-kinds-of-provider-failure) doubles for each other hold the task
-  got in the last 24 hours, up to 24 hours.
+- **Capacity.** The first backoff is 15 minutes. It doubles for each earlier
+  provider-failure hold on the task in the last 24 hours, with the exponent
+  capped at six: six earlier holds give `15 minutes × 2^6 = 960 minutes`
+  (16 hours), and seven give the same 16 hours. Capacity's effective maximum
+  is therefore 16 hours.
+- **Unavailability.** The first backoff is 30 minutes; the same doubling reaches
+  the 24-hour cap.
+- **Refusal.** The backoff is 24 hours.
+- **An overlapping hold.** A new hold carries forward the exclusions of a
+  still-standing earlier hold and keeps the later `not_before`. A capacity
+  failure can therefore leave the task held longer than its 16-hour backoff
+  when an earlier hold, such as a usage-limit hold with a later reset, is
+  still in effect.
 - **Usage limit with a readable reset.** The hold lasts until the provider's reset,
   clamped to between 5 minutes and 7 days after the failure, unless a newer usage reading
   on this host ends its exclusions sooner.

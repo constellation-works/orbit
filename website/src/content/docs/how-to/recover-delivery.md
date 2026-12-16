@@ -113,8 +113,19 @@ failing one.
 
 How long the hold lasts:
 
-- **Capacity, unavailable, refusal.** The first backoff doubles for each other
-  hold the task got in the last 24 hours, up to 24 hours.
+- **Capacity.** The first backoff is 15 minutes. It doubles for each earlier
+  provider-failure hold on the task in the last 24 hours, with the exponent
+  capped at six: six earlier holds give `15 minutes × 2^6 = 960 minutes`
+  (16 hours), and seven give the same 16 hours. Capacity's effective maximum
+  is therefore 16 hours.
+- **Unavailable.** The first backoff is 30 minutes. The same doubling reaches
+  the 24-hour cap.
+- **Refusal.** The backoff is 24 hours.
+- **An overlapping hold.** A new hold carries forward the exclusions of a
+  still-standing earlier hold and keeps the later `not_before`. A capacity
+  failure can therefore leave the task held longer than its 16-hour backoff
+  when an earlier hold, such as a usage-limit hold with a later reset, is
+  still in effect.
 - **Usage limit with a reset time.** Until that reset, never less than 5 minutes
   or more than 7 days after the failure. A newer usage reading below 100% for
   the same account on this host can release the crews sooner.
