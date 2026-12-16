@@ -263,7 +263,12 @@ function gapsSentence() {
     const withheld = withheldTotalsSentence(forecast);
     if (withheld) return [withheld, approvedClause].filter(Boolean).join(" ");
   }
-  if (approvedClause) return `The current backlog's totals stand. ${approvedClause}`;
+  if (approvedClause) {
+    const primaryTotals = forecastView.scenario === "arrivals"
+      ? "The primary totals include arrivals."
+      : "The current backlog's totals stand.";
+    return `${primaryTotals} ${approvedClause}`;
+  }
   if (!open) return gapsClearNote();
   return `The totals stand, with ${open} coverage check${open === 1 ? "" : "s"} reporting gaps.`;
 }
