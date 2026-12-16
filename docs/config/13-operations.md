@@ -213,6 +213,8 @@ With `machine_approval = "on"` and `acts.free_form = "quorum"`, `echo "$HOME"` g
 
 `council_runs = "host"` is the bypass mode. A council-approved line then runs unconfined, as your own press runs it, and can edit this table, the store and the grants. With `sandbox`, the default, it runs in the script sandbox at `[acts.council_ceiling]`, which by default can write nowhere and reach no network.
 
+The sandbox masks registered workspaces' Orbit state. If the host's workspace registry exists but cannot be read or validated, the line is refused and nothing runs. A host without a registry can still run sandboxed lines.
+
 ### The act council
 
 The council is the shipped `act_council_pipeline` job, started by the `act-council` routine. `orbit workspace init` seeds the routine disabled, pinned to this host. Turning the council on takes three steps, in this order:

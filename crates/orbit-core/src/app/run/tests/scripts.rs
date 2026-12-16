@@ -313,6 +313,20 @@ fn a_council_line_masks_and_refuses_every_registered_workspaces_state() {
     let base = runtime.base();
 
     let registry_path = orbit_registry::workspace_registry::registry_path_for(&base.global_root());
+    // With no registry yet, the holding workspace and cwd ancestors remain masked.
+    let nested = repo.join("nested/work");
+    let ancestor_state = repo.join("nested/.orbit");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(&ancestor_state).unwrap();
+    assert!(!registry_path.exists());
+    let masked = council_masked_trees(base, &nested).unwrap();
+    assert!(masked.contains(&repo.join(".orbit")));
+    assert!(masked.contains(&ancestor_state));
+
+    // A registry that exists but cannot be parsed must refuse the mask.
+    std::fs::write(&registry_path, "this is not a registry").unwrap();
+    assert!(council_masked_trees(base, &nested).is_err());
+
     let mut registry = WorkspaceRegistry::default();
     let now = chrono::Utc::now();
     registry.workspaces.push(Workspace {
@@ -337,7 +351,7 @@ fn a_council_line_masks_and_refuses_every_registered_workspaces_state() {
     // Held in `repo`, a line at the other checkout's `src/`, and one at `repo`.
     let other_state = other.join(".orbit");
     for cwd in [other.join("src"), repo.clone()] {
-        let masked = council_masked_trees(base, &cwd);
+        let masked = council_masked_trees(base, &cwd).unwrap();
         assert!(
             masked.contains(&other_state),
             "another registered workspace's state is unmasked at {}: {masked:?}",
@@ -349,7 +363,7 @@ fn a_council_line_masks_and_refuses_every_registered_workspaces_state() {
             cwd.display()
         );
     }
-    let masked = council_masked_trees(base, &other.join("src"));
+    let masked = council_masked_trees(base, &other.join("src")).unwrap();
 
     // A write root inside any registered workspace's state is refused; the
     // checkout around it is not.

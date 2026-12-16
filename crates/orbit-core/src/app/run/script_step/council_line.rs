@@ -92,7 +92,15 @@ pub(super) fn run_council_line(
 ) -> Result<ScriptSandboxRun, Refusal> {
     let env = rt.env();
     let home = env.home();
-    let masked = council_masked_trees(rt, line.cwd);
+    let masked = council_masked_trees(rt, line.cwd).map_err(|error| {
+        refuse(
+            script_refusal::ACT_UNAVAILABLE,
+            format!(
+                "the host's workspace registry could not be read or validated: {error}; \
+                 nothing was run"
+            ),
+        )
+    })?;
     let write_roots = ceiling_write_roots(env, ceiling, &masked, home)?;
     let cwd_writable = write_roots.iter().any(|root| line.cwd.starts_with(root));
     record.capabilities = Vec::new();
@@ -217,14 +225,17 @@ pub(super) fn run_council_line(
 /// The trees a council-approved line at `cwd` must not see: the script
 /// profile's own, and the `.orbit/` state of every checkout registered on
 /// this host and of every directory enclosing `cwd`.
-pub(crate) fn council_masked_trees(rt: &Base, cwd: &Path) -> Vec<PathBuf> {
+pub(crate) fn council_masked_trees(
+    rt: &Base,
+    cwd: &Path,
+) -> Result<Vec<PathBuf>, orbit_common::OrbitError> {
     let mut masked = script_masked_trees(rt, cwd);
-    for tree in registered_state_trees(rt, cwd) {
+    for tree in registered_state_trees(rt, cwd)? {
         if !masked.contains(&tree) {
             masked.push(tree);
         }
     }
-    masked
+    Ok(masked)
 }
 
 /// The ceiling's write roots on their physical paths. A root that does not
