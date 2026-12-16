@@ -258,38 +258,21 @@ fn evaluate_pass(
         // never certifies coverage and the real source range is replayed when
         // the debt has been examined. Keep unresolved identities in the probe
         // so ordinary provider lookup delays do not create low-risk reviews.
-        let mut probe = state.clone();
-        probe.observed = state.security_lookahead.as_ref().map_or_else(
-            || state.observed.clone(),
-            |lookahead| lookahead.through.clone(),
-        );
-        probe.pending.clear();
-        probe.pending_commits.clear();
-        probe.waived.clear();
-        probe.excluded.clear();
-        probe.unresolved.clear();
-        probe.associations.clear();
-        probe.lookup_retries.clear();
-        probe.risk_classifications.clear();
-        probe.security_lookahead = None;
-        if let Some(lookahead) = &state.security_lookahead {
-            probe.pending.clone_from(&lookahead.pending);
-            probe.pending_commits.clone_from(&lookahead.pending_commits);
-            probe.unresolved.clone_from(&lookahead.unresolved);
-            probe.associations.clone_from(&lookahead.associations);
-            probe.lookup_retries.clone_from(&lookahead.lookup_retries);
+        let probe = lookahead_probe(&state);
+        let observed = if probe.pending_commits.len() > 4800 {
+            // No room for another page: the retained tail alone is the
+            // incomplete capacity the risk rule below fails closed on.
             probe
-                .risk_classifications
-                .clone_from(&lookahead.risk_classifications);
-        }
-        let page = host.observe(&trigger.branch, &probe)?;
-        let observed = observe::apply(
-            &probe,
-            page,
-            trigger.coverage,
-            trigger.security_policy.as_ref(),
-            now,
-        )?;
+        } else {
+            let page = host.observe(&trigger.branch, &probe)?;
+            observe::apply(
+                &probe,
+                page,
+                trigger.coverage,
+                trigger.security_policy.as_ref(),
+                now,
+            )?
+        };
         let incomplete = !observed.unresolved.is_empty()
             || observed.pending_commits.iter().any(|sha| {
                 !observed
@@ -513,6 +496,70 @@ fn evaluate_pass(
     };
 
     diagnostic(store, consumer, due_reason, Some(state))
+}
+
+/// The state a scoped-security lookahead observes from: the retained debt's
+/// unexamined tail plus whatever an earlier probe kept. The tail is every
+/// retained commit no delivery covers (unresolved identities and the leading
+/// commits of a delivery whose anchor has not landed). Without it the probe
+/// would neither retry those commits nor group a delivery straddling the
+/// observed cursor with its full commit span.
+fn lookahead_probe(state: &AutomationState) -> AutomationState {
+    let covered = state
+        .pending
+        .iter()
+        .chain(&state.waived)
+        .chain(state.excluded.iter().map(|item| &item.delivery))
+        .flat_map(|delivery| &delivery.commits)
+        .collect::<std::collections::HashSet<_>>();
+    let tail = state
+        .pending_commits
+        .iter()
+        .filter(|sha| !covered.contains(sha))
+        .cloned()
+        .collect::<Vec<_>>();
+
+    let mut probe = state.clone();
+    probe.observed = state.security_lookahead.as_ref().map_or_else(
+        || state.observed.clone(),
+        |lookahead| lookahead.through.clone(),
+    );
+    probe.pending.clear();
+    probe.waived.clear();
+    probe.excluded.clear();
+    probe.risk_classifications.clear();
+    probe.security_lookahead = None;
+    let retained = tail.iter().collect::<std::collections::HashSet<_>>();
+    probe.unresolved.retain(|sha, _| retained.contains(sha));
+    probe.associations.retain(|sha, _| retained.contains(sha));
+    probe.lookup_retries.retain(|sha, _| retained.contains(sha));
+    probe.pending_commits = tail;
+
+    if let Some(lookahead) = &state.security_lookahead {
+        for sha in &lookahead.pending_commits {
+            if !probe.pending_commits.contains(sha) {
+                probe.pending_commits.push(sha.clone());
+            }
+        }
+        probe.pending.clone_from(&lookahead.pending);
+        // A tail commit the earlier probe already grouped is not unresolved.
+        probe.unresolved.retain(|sha, _| {
+            !lookahead
+                .pending
+                .iter()
+                .any(|delivery| delivery.commits.contains(sha))
+        });
+        probe.unresolved.extend(lookahead.unresolved.clone());
+        probe.associations.extend(lookahead.associations.clone());
+        probe
+            .lookup_retries
+            .extend(lookahead.lookup_retries.clone());
+        probe
+            .risk_classifications
+            .clone_from(&lookahead.risk_classifications);
+    }
+
+    probe
 }
 
 /// Highest security risk level among still-pending deliveries; missing
