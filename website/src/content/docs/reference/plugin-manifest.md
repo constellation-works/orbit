@@ -27,9 +27,9 @@ orbit plugin test ./demo
   a temporary workspace.
 
 Validate and test again after each change, before you install the source.
-Plugins install once per machine, so `orbit plugin add` refuses a source inside
-a repository checkout. Scaffold the plugin outside any checkout, or move it out
-before you add it.
+Plugins install once per machine. `orbit plugin add` refuses a source inside
+the current workspace checkout, but accepts valid sources in other checkouts,
+including sibling Git checkouts.
 
 ## Manifest shape
 
