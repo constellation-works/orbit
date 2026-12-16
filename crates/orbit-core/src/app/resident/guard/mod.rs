@@ -19,8 +19,12 @@
 //! write gets the next
 //! `resident:<mandate>:<cycle>:<n>` key and a `started` row before it runs,
 //! then one result row. In a recovery cycle, a call identical (tool and
-//! canonical input) to one the dead cycle completed returns `already_done`
-//! without running, and one the dead cycle left in doubt is refused.
+//! canonical input) to one the dead cycle completed under a canonical
+//! (`sha256:v2:`) digest returns `already_done` without running, and one the
+//! dead cycle left in doubt is refused. A legacy row stores only the old
+//! order-sensitive digest, so it replays only on a byte-identical repeat: a
+//! reordered retry with the same canonical input is refused with
+//! `resident_action_in_doubt` instead of returning `already_done`.
 
 mod action;
 mod grant;
