@@ -304,9 +304,9 @@ fn all_zero_token_invocation_is_unmeasured_not_free() {
 }
 
 #[test]
-fn antigravity_usage_reaches_cost_task_and_forecast_inputs_without_price() {
+fn antigravity_usage_reaches_cost_task_and_forecast_inputs_with_price() {
     if !isolated(
-        "invocation_metrics::antigravity_usage_reaches_cost_task_and_forecast_inputs_without_price",
+        "invocation_metrics::antigravity_usage_reaches_cost_task_and_forecast_inputs_with_price",
     ) {
         return;
     }
@@ -365,11 +365,11 @@ fn antigravity_usage_reaches_cost_task_and_forecast_inputs_without_price() {
     assert_eq!(metrics.normalized_tokens.normalized_token_total, 115);
     let bucket = &metrics.buckets[0];
     assert_eq!(bucket.models[0].model, "gemini-4-neon-high");
-    assert_eq!(bucket.unpriced_derived_count, 1);
+    assert_eq!(bucket.unpriced_derived_count, 0);
     let totals = runtime.stored().task_token_totals(None).unwrap();
     assert_eq!(totals[&task].all.normalized_token_total, 115);
     assert_eq!(totals[&task].all.uncovered_invocation_count, 0);
     let spend = runtime.stored().invocation_spend(None).unwrap();
     assert_eq!(spend[0].normalized_tokens, Some(115));
-    assert_eq!(spend[0].derived_cost_usd, None);
+    assert!((spend[0].derived_cost_usd.unwrap() - 0.000120).abs() < 1e-12);
 }

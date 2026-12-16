@@ -1,7 +1,7 @@
 //! Invocation and accounting row mapping, and grouped task-id/tool-call hydration.
 
 use orbit_common::OrbitError;
-use orbit_common::model::pricing::derive_cost_usd;
+use orbit_common::model::pricing::derive_provider_cost_usd;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::TokenUsage;
 use rusqlite::Connection;
@@ -87,7 +87,9 @@ pub(super) fn map_invocation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result
         cache_create_1h: cache_create_1h_tokens,
         output: output_tokens,
     };
+    let provider: Option<String> = row.get(17)?;
     let derived_cost_usd = derived_cost(
+        provider.as_deref(),
         model.as_deref(),
         ts,
         &usage,
@@ -101,7 +103,7 @@ pub(super) fn map_invocation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result
         job_run_id: row.get(2)?,
         activity_id: row.get(3)?,
         agent: row.get(4)?,
-        provider: row.get(17)?,
+        provider,
         model,
         duration_ms: row.get::<_, i64>(6)? as u64,
         input_tokens,
@@ -140,7 +142,9 @@ pub(super) fn map_invocation_accounting_fact(
         cache_create_1h: cache_create_1h_tokens,
         output: output_tokens,
     };
+    let provider: Option<String> = row.get(14)?;
     let derived_cost_usd = derived_cost(
+        provider.as_deref(),
         model.as_deref(),
         ts,
         &usage,
@@ -153,7 +157,7 @@ pub(super) fn map_invocation_accounting_fact(
         job_run_id: row.get(11)?,
         ts,
         model,
-        provider: row.get(14)?,
+        provider,
         input_tokens,
         cache_read_tokens,
         cache_create_tokens,
@@ -267,6 +271,7 @@ fn execution_identity(
 /// Derived cost of one invocation. An all-zero usage is unmeasured, not free,
 /// so it gets no derived cost even when the model has a price row.
 fn derived_cost(
+    provider: Option<&str>,
     model: Option<&str>,
     ts: chrono::DateTime<chrono::Utc>,
     usage: &TokenUsage,
@@ -275,5 +280,5 @@ fn derived_cost(
     if usage.is_unmeasured() {
         return None;
     }
-    derive_cost_usd(model?, ts, usage, long_prompt_requests)
+    derive_provider_cost_usd(provider, model?, ts, usage, long_prompt_requests)
 }
