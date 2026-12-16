@@ -48,15 +48,26 @@ task-pilot assessment holds promotion on warning findings.
 
 `candidates` lists each held assessment that is not yet triaged and has no
 operator decision, quoting its holding findings. `propose` opens a decision card
-(a summary, two or three options with their consequences, and a recommendation;
-an option approves the task, re-pilots it or rewrites a field) and records one
-comment quoting those findings plus a `pilot_warning_triaged` history marker,
+on the new `DecisionRequest`: a summary, two or three options with their
+consequences, and a recommendation (an option approves the task, re-pilots it
+or rewrites a field).
+
+It records one concise system comment headed `pilot_warning_triage`
+(`disposition`, `outcome`, `by`, a `summary:` line, and a `decision: <id>` line,
+or a notice that no pilot decision request was opened because a plugin decision
+is already open on the task) plus a `pilot_warning_triaged` history marker,
 which excludes that assessment afterwards.
 
-`report` records the human action the
-same way. Both refuse a task that no longer qualifies. `requeue`, `resume_run`,
-`rerun_ci` and `friction_reported` are refused. A pilot-warning triage never
-approves, promotes, clears the hold or edits any other task field.
+The comment does not quote the holding findings and does not restate the
+options, recommendation, or human action: the holding findings stay on the
+assessment, and the options, recommendation, and human action live on the
+`DecisionRequest`.
+
+`report` records the human action on the `DecisionRequest`
+and the same concise comment. Both refuse a task that no longer qualifies.
+`requeue`, `resume_run`, `rerun_ci` and `friction_reported` are refused. A
+pilot-warning triage never approves, promotes, clears the hold or edits any
+other task field.
 
 Inspection proof: a decision on a task that a live escalation triage run holds
 must carry that run's proof, in three fields:

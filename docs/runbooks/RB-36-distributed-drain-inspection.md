@@ -243,7 +243,7 @@ When a registered foreign prerequisite reaches `done`, the typed hold re-evaluat
 
 A holding warning finding waits in `proposed` until an operator decides it. The dashboard's **Triage** action runs `escalation_triage_pipeline` on the owner (the scheduled `pilot-warning-triage` routine and its `pilot_warnings_held` trigger were removed [ORB-22844]).
 
-It reads the held assessment with a crew from `workflow.purpose_crews.pilot_warning_triage`, else the hard tier, other than the author crew. It writes one system comment headed `pilot_warning_triage` (quoting holding findings and giving two or three options plus a recommendation, or the settling human action) and a `pilot_warning_triaged` history marker naming the assessment's operation id.
+It reads the held assessment with a crew from `workflow.purpose_crews.pilot_warning_triage`, else the hard tier, other than the author crew. It writes one concise system comment headed `pilot_warning_triage` (a `disposition`, `outcome`, `by`, and `summary:` line plus a `decision: <id>` line, or a notice that no pilot decision request was opened because a plugin decision is already open on the task) and a `pilot_warning_triaged` history marker naming the assessment's operation id. The comment does not quote the holding findings and does not restate the options, recommendation, or human action: the holding findings stay on the assessment and the options, recommendation, and human action live on the `DecisionRequest`.
 
 Nothing else changes: the lane never approves, promotes, clears the hold or edits the task, and an agent's `task-pilot-admission:` comment decides nothing. Inspect before acting:
 
