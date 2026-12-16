@@ -5,8 +5,8 @@
 //! and also reads tasks for poster authority and linked-task status, so a
 //! direct call from here would close a cycle. This port is the way in:
 //! `notice` implements it on `TaskPort` in
-//! `notice/close.rs`, delegating to the existing materializer, so composing
-//! the runtime binds it. Authorization, dedupe, revision checks, owner
+//! `notice/close/operation.rs`, delegating to the existing materializer, so
+//! composing the runtime binds it. Authorization, dedupe, revision checks, owner
 //! fencing and closure timing stay in `notice`.
 
 /// The notice closure task code calls, implemented by `app::notice`.
