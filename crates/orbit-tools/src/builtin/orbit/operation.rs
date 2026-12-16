@@ -151,7 +151,11 @@ where
 
     fn check_input(&self, input: &Value) -> Result<Vec<String>, OrbitError> {
         if let Some(fields) = input.as_object() {
-            for param in self.0.params().filter(|param| param.is_cli_only()) {
+            for param in self
+                .0
+                .params()
+                .filter(|param| param.mcp_description.is_none())
+            {
                 if fields.contains_key(param.name)
                     || param
                         .aliases

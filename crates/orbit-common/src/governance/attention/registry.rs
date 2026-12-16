@@ -1,7 +1,7 @@
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
-    CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
+    CliArgKind, CliHelp, Description, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, mcp_only, operation_registry,
 };
 
@@ -177,7 +177,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
         ),
         {
             let mut param = mcp_only("candidate_read", ParamType::Boolean, "");
-            param.mcp_description = None;
+            param.mcp_description = Some(Description::Unadvertised);
             param
         },
     ]],

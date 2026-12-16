@@ -127,6 +127,8 @@ pub enum Description {
     Static(&'static str),
     /// Computed on demand, for text that interpolates live data.
     Computed(fn() -> String),
+    /// Accepted on the wire but deliberately omitted from the public MCP schema.
+    Unadvertised,
 }
 
 impl Description {
@@ -135,6 +137,7 @@ impl Description {
         match self {
             Description::Static(text) => (*text).to_string(),
             Description::Computed(resolve) => resolve(),
+            Description::Unadvertised => String::new(),
         }
     }
 }
@@ -177,9 +180,9 @@ pub struct ParamSpec {
     pub default: Option<&'static str>,
     /// How the tool host redacts this parameter before it is persisted.
     pub redact: Redaction,
-    /// MCP tool-schema description. `None` keeps the parameter off the MCP
-    /// schema entirely. With no CLI binding, the parameter remains an
-    /// accepted, unadvertised wire field.
+    /// MCP tool-schema description. `None` keeps the parameter off the schema
+    /// and rejects it as tool input. Use [`Description::Unadvertised`] for an
+    /// accepted wire field that must not appear in the public schema.
     pub mcp_description: Option<Description>,
     /// Command-line binding. `None` keeps the parameter off the CLI entirely.
     ///
