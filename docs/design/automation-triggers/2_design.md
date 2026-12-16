@@ -612,11 +612,17 @@ once:
 - **Decision.** The triager calls `orbit.task.block_triage` with
   `subject: "pilot_warning"`. `candidates` lists the qualifying holds and why
   each other held task is excluded. `propose` records two or three options with
-  a recommendation; `report` records the human action that settles the hold.
-  Each decision writes one system comment quoting the holding findings and one
-  `pilot_warning_triaged` marker, and changes no other field. `requeue`, a
-  `blocker` argument, a task with no hold awaiting triage and an assessment
-  already triaged are refused, and nothing is recorded.
+  a recommendation on the new `DecisionRequest`; `report` records the human
+  action that settles the hold on the `DecisionRequest`. Each decision writes
+  one concise system comment headed `pilot_warning_triage` (a `disposition`,
+  `outcome`, `by`, and `summary:` line plus a `decision: <id>` line, or a
+  notice that no pilot decision request was opened because a plugin decision is
+  already open on the task) and one `pilot_warning_triaged` marker, and changes
+  no other field. The comment does not quote the holding findings and does not
+  restate the options, recommendation, or human action: the holding findings
+  stay on the assessment. `requeue`, a `blocker` argument, a task with no hold
+  awaiting triage and an assessment already triaged are refused, and nothing is
+  recorded.
 - **Trust boundary.** The lane only proposes. It cannot approve, promote, clear
   a hold or edit task material, and an automation-authored admission comment
   does not count as an operator decision. Drain approval and no-diff
