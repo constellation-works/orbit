@@ -6,6 +6,7 @@
 
 use orbit_store::Store;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Handles open on the file at once, as one per dashboard workspace runtime.
@@ -28,6 +29,32 @@ const SLOW_READS: usize = READER_CEILING + 8;
 /// How long each slow read holds its reader: past the two seconds a checkout
 /// waits before it opens a reader beyond the pool bound.
 const SLOW_READ_HOLD: Duration = Duration::from_millis(2_500);
+
+// The guard lives inside the scope, so unwinding signals the sampler before
+// the scope waits for its threads, including if spawning a reader fails.
+struct StopSampler<'a>(&'a AtomicBool);
+
+impl Drop for StopSampler<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+fn sampled_reads(sample: impl Fn(&AtomicBool) + Sync, read: impl Fn() + Sync, count: usize) {
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let sampler = scope.spawn(|| sample(&done));
+        let stop = StopSampler(&done);
+        let reads: Vec<_> = (0..count).map(|_| scope.spawn(&read)).collect();
+        for read in reads {
+            if let Err(panic) = read.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        drop(stop);
+        sampler.join().expect("the sampler stops");
+    });
+}
 
 fn descriptors_on(database: &Path) -> usize {
     let database = std::fs::canonicalize(database).expect("resolve the database path");
@@ -77,37 +104,52 @@ fn a_read_burst_across_store_handles_keeps_descriptors_bounded() {
 // The case opens one handle, as composition does for a runtime.
 #[allow(clippy::disallowed_methods)]
 fn a_sustained_burst_of_slow_reads_stays_under_the_reader_ceiling() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
+
+    // Exercise the same scoped sampler on a deterministic reader failure.
+    let stopped = AtomicBool::new(false);
+    let failure = std::panic::catch_unwind(|| {
+        sampled_reads(
+            |done| {
+                while !done.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                stopped.store(true, Ordering::Release);
+            },
+            || panic!("injected reader failure"),
+            1,
+        );
+    })
+    .expect_err("the reader failure must propagate");
+    assert_eq!(
+        failure.downcast_ref::<&str>(),
+        Some(&"injected reader failure")
+    );
+    assert!(
+        stopped.load(Ordering::Acquire),
+        "sampler must stop on failure"
+    );
 
     let temp = tempfile::tempdir().expect("tempdir");
     let database = temp.path().join("orbit.db");
     let store = Store::open(&database).expect("open a store handle");
     let writers = descriptors_on(&database);
-    let done = AtomicBool::new(false);
     let peak = AtomicUsize::new(0);
 
-    std::thread::scope(|scope| {
-        let sampler = scope.spawn(|| {
+    sampled_reads(
+        |done| {
             while !done.load(Ordering::Acquire) {
                 peak.fetch_max(descriptors_on(&database), Ordering::AcqRel);
                 std::thread::sleep(Duration::from_millis(10));
             }
-        });
-        let reads: Vec<_> = (0..SLOW_READS)
-            .map(|_| {
-                scope.spawn(|| {
-                    let snapshot = store.read().expect("open a read");
-                    snapshot.plugin().get("absent").expect("read a row");
-                    std::thread::sleep(SLOW_READ_HOLD);
-                })
-            })
-            .collect();
-        for read in reads {
-            read.join().expect("a slow read finishes");
-        }
-        done.store(true, Ordering::Release);
-        sampler.join().expect("the sampler stops");
-    });
+        },
+        || {
+            let snapshot = store.read().expect("open a read");
+            snapshot.plugin().get("absent").expect("read a row");
+            std::thread::sleep(SLOW_READ_HOLD);
+        },
+        SLOW_READS,
+    );
 
     let peak = peak.load(Ordering::Acquire);
     assert!(
