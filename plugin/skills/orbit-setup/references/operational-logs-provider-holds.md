@@ -24,11 +24,19 @@ the owner-local task hold.
 | `[provider_refusal]` | Content policy refused the task. | `held` (`provider_refusal`) | Every crew of the refusing provider. | 24 hours |
 | `[provider_limit]` | Account hit a usage limit. | `held` (`provider_limit`) | The failing account's crews on that provider; if the failure names a model and some of them run a model containing it (case-insensitive), only those. | Until the reported reset (below) |
 
-Capacity, unavailability and refusal backoffs double per earlier hold on the
-task in the last 24 hours, up to 24 hours. A usage-limit hold lasts until the
-provider's reset, clamped to 5 minutes–7 days; with no readable reset it
-starts at 30 minutes and doubles per earlier usage-limit hold on that
-provider account in the last 24 hours, up to 6 hours.
+Capacity starts at 15 minutes and doubles per earlier provider-failure hold on
+the task in the last 24 hours, with the exponent capped at six. Six earlier
+holds give `15 minutes × 2^6 = 960 minutes` (16 hours); seven give the same
+16-hour capacity maximum. Unavailability starts at 30 minutes and the same
+doubling reaches the 24-hour cap. Refusal lasts 24 hours.
+
+A new hold keeps exclusions from a still-standing earlier hold and uses the
+later `not_before`. A usage-limit reset later than 16 hours can therefore keep
+a task held beyond a capacity failure's calculated backoff.
+
+A usage-limit hold lasts until the provider's reset, clamped to 5 minutes–7
+days; with no readable reset it starts at 30 minutes and doubles per earlier
+usage-limit hold on that provider account in the last 24 hours, up to 6 hours.
 
 On a host where a newer gating reading below 100% of the same provider account
 is stored after the hold (with no live exhausted window covering those crews),
