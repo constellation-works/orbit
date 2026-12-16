@@ -243,9 +243,17 @@ When a registered foreign prerequisite reaches `done`, the typed hold re-evaluat
 
 A holding warning finding waits in `proposed` until an operator decides it. The dashboard's **Triage** action runs `escalation_triage_pipeline` on the owner (the scheduled `pilot-warning-triage` routine and its `pilot_warnings_held` trigger were removed [ORB-22844]).
 
-It reads the held assessment with a crew from
-`workflow.purpose_crews.pilot_warning_triage`, else the hard tier, other than
-the author crew. It writes one concise system comment headed
+It reads the held assessment with an inspection-capable crew from
+`workflow.purpose_crews.pilot_warning_triage`. An unset pool, or one with no
+inspection-capable member, falls back to the hard tier, or the first higher tier
+with one. The crew that wrote the assessment (its pilot run's draw) is passed
+over while another inspection-capable crew remains in that pool or tier, so that
+alternative displaces the author. The author is drawn only when it is the sole
+inspection-capable member of the pool or tier the draw comes from. The triage
+then reads its own assessment, which is a valid selection, not a breach of the
+rule. The inspection-capable default crew takes the triage only when no pool or
+tier offers one, and it does not pass over the author. It writes one concise
+system comment headed
 `pilot_warning_triage` (a `disposition`, `outcome`, `by`, and `summary:` line
 plus a `decision: <id>` line, or a notice that no pilot decision request was
 opened because a plugin decision is already open on the task) and a
