@@ -375,11 +375,10 @@ spec:
        `kind` is a short token (an ASCII letter, then letters, digits, `_`,
        `.`, `:` or `-`, at most 64 bytes) and `evidence` is the reason. Add
        `requires_os` (`linux`, `macos` or `windows`) when the blocker is a
-       required check that runs only on another OS. The run stops and keeps
-       the candidate. Never set `blocked` with `orbit.task.update`; that
-       write is refused. A criterion that contradicts the workspace guide is
-       not a blocker: the guide wins; skip it and record the deviation and
-       its source in the execution summary.
+       required check that runs only on another OS. Never set `blocked` with
+       `orbit.task.update`; that write is refused. A criterion that
+       contradicts the workspace guide is not a blocker: the guide wins; skip
+       it and record the deviation and its source in the execution summary.
     8. File `orbit.friction` action `add`, with evidence, only for a
        contradicted assumption, a recurring failure, an incident root cause,
        or a non-obvious gotcha that cost over 10 minutes.
@@ -512,9 +511,7 @@ spec:
       "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"`. For
       `bubblewrap_tests`, also give `bubblewrap_tests` as the exact nextest
       identities ("`binary-id test`") whose only gap is a verified
-      Bubblewrap deferral in `deferred_sandbox_validation`. Completion records it met when
-      observed on the landed head, and keeps the task in `review` while any
-      criterion stays unmet or unobserved.
+      Bubblewrap deferral in `deferred_sandbox_validation`.
     - Return a short result `summary`; include `diff` only when cheap and
       accurate.
     - `no-diff-expected`: hand off the brief's outputs and execution summary
@@ -614,10 +611,9 @@ spec:
 
     Claimed mode
 
-    When `input.claimed` is true, the pipeline delivers your output to the
-    owning machine. The injected task is authoritative; `orbit.task.update`
-    and owner artifact writes are unavailable. Before step 1, read the
-    Claimed mode entry in Step 5 of the Orbit skill's
+    When `input.claimed` is true, the injected task is authoritative;
+    `orbit.task.update` and owner artifact writes are unavailable. Before
+    step 1, read the Claimed mode entry in Step 5 of the Orbit skill's
     `references/task-execution-steps.md`: it gives the brokered read routes,
     the conditions and file rules of each artifact field, and the relations
     of a task you file. Return writes as output fields instead:
