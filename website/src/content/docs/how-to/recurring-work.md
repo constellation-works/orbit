@@ -525,11 +525,6 @@ owner host's local clock.
   against current behavior and fixing verified drift. It files a proposed
   task and attaches `doc-duties-ledger.json`; an accurate batch is a successful
   no-diff result.
-- `run-failure-patterns` runs Mondays at 07:20. It measures pipeline failure
-  rates and recurring causes, then reports dispositions and fix effectiveness.
-  It runs only on the workspace owner host and reads run state without changing
-  it. The task carries `run-failure-report.json` and
-  `run-failure-cursor.json`; a pass with no new issues still succeeds.
 - `code-review` runs every six hours at minute 40, rotating through the two
   least recently reviewed modules so it covers the whole tree over time. It
   files confirmed findings as tasks and attaches `reviewed-modules.json` and
