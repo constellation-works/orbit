@@ -1,4 +1,4 @@
-//! A hook run inside [`TaskV2Store::listing_status_index`], after candidate
+//! A hook run inside [`crate::task::TaskV2Store::listing_status_index`], after candidate
 //! selection and before the dependency status lookup, so a test can publish
 //! the archive index row in between and prove the listing still projects the
 //! completed dependency as done without waiting.
