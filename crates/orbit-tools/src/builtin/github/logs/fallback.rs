@@ -214,6 +214,9 @@ pub(super) fn recover_from_job_logs(
                 ));
             }
             Err(JobLogFailure::Read(error)) => {
+                if matches!(error, OrbitError::ProcessTimeout { .. }) {
+                    return Err(error);
+                }
                 throttle = throttle.or_else(|| throttle_of(&error));
                 attempts.push(format!("{}: {error}", job.label()));
             }

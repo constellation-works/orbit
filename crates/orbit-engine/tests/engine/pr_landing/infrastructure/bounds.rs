@@ -1222,6 +1222,80 @@ fn slow_quota_probe_exhausting_budget_prevents_spawn_and_preserves_deadline() {
     );
 }
 
+/// A timed-out per-job fallback log remains a typed process timeout through
+/// `ci.job_log`, even when its completion budget still has time left.
+#[cfg(unix)]
+#[test]
+fn ci_job_log_preserves_timed_out_fallback_job_log() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = tempfile::TempDir::new().unwrap();
+    let bin = scratch.path().join("bin");
+    let home = scratch.path().join("home");
+    let workspace = scratch.path().join("workspace");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&workspace).unwrap();
+    let calls = scratch.path().join("calls");
+    let gh = bin.join("gh");
+    fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$*\" >> '{}'\n\
+             case \"$*\" in\n\
+               *--log-failed*) exit 0 ;;\n\
+               *--json*) printf '%s\\n' '{{\"databaseId\":700,\"url\":\"https://github.com/orbit/test/actions/runs/700\",\"jobs\":[{{\"databaseId\":9,\"name\":\"first\",\"status\":\"completed\",\"conclusion\":\"failure\",\"steps\":[]}},{{\"databaseId\":10,\"name\":\"second\",\"status\":\"completed\",\"conclusion\":\"failure\",\"steps\":[]}}]}}'; exit 0 ;;\n\
+               *actions/jobs/9/logs*) sleep 30; exit 0 ;;\n\
+               *actions/jobs/10/logs*) echo 'later job log'; exit 0 ;;\n\
+               *) echo '{{}}'; exit 0 ;;\n\
+             esac\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    let env = orbit_common::Env::from_vars([
+        ("HOME", home.to_string_lossy().into_owned()),
+        ("PATH", format!("{}:/usr/bin:/bin", bin.to_string_lossy())),
+        ("GH_TOKEN", "fixture-token".to_string()),
+    ]);
+
+    let result = orbit_engine::test_support::with_prerequisite_clock(
+        || 1_000,
+        |_, _| {},
+        || {
+            orbit_engine::run_private_vcs_operation(
+                &env,
+                "ci.job_log",
+                &json!({
+                    "workspace_path": workspace,
+                    "run_id": "700",
+                    "job_id": "9",
+                    "deadline_ms": 16_000_u64,
+                }),
+            )
+        },
+    );
+    assert!(
+        matches!(
+            &result,
+            Err(orbit_common::OrbitError::ProcessTimeout { .. })
+        ),
+        "ci.job_log must preserve the timed-out fallback read: {result:?}"
+    );
+    let calls = fs::read_to_string(calls).unwrap();
+    let job_log_calls: Vec<_> = calls
+        .lines()
+        .filter(|call| call.contains("actions/jobs/") && call.ends_with("/logs"))
+        .collect();
+    assert_eq!(
+        job_log_calls,
+        ["api --method GET repos/{owner}/{repo}/actions/jobs/9/logs"],
+        "a timed-out fallback must not spawn another job-log child"
+    );
+}
+
 /// Delivery completion (`pr.status` via `Deadline::execute` -> `run_vcs_process_within`
 /// and `ci.job_log` via `read_run_log_guarded`) bounds GitHub App lock acquisition,
 /// both mint requests and 401 refresh to the remaining completion deadline, returning
