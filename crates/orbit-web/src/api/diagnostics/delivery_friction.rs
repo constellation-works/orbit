@@ -460,11 +460,14 @@ fn delivery_friction_trend(
         }
     }
 
-    // `all` windows open at the oldest sample any source read.
+    // `all` windows open at the oldest sample any source read, excluded
+    // invocations included: an exclusion that no counted row anchors still
+    // belongs in the buckets, the coverage counts and the withheld rate.
     let earliest = done
         .iter()
         .map(|row| row.terminal_at)
         .chain(occurrences.iter().map(|occurrence| occurrence.at))
+        .chain(excluded.iter().map(|(_, at, _)| *at))
         .min();
     let window = TrendWindow::new(range, earliest);
     let bucket_count = window.bucket_count();
