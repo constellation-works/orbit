@@ -1047,13 +1047,16 @@ sys.exit(3)
         events = self.root / "events"
         timeouts = self.root / "timeouts"
         slow, fast = "check-orphan-modules.sh", "check-doc-links.py"
-        # The shim logs each timed read's seconds. The pool's wait is 2 s and its
-        # grace read 1 s, so the log names the phase that timed out.
+        # The shim logs each timed read that times out, with its seconds. The
+        # pool's wait is 2 s and its grace read 1 s, so the log names the phase.
         wait_phase, grace_phase = "timeout 2", "timeout 1"
         # The slow guard stays alive until the parent has timed out on both
         # reads, so the parent keeps waiting and never reports it lost.
         self.write_rendezvous_member(slow, events, timeouts, (wait_phase, grace_phase))
-        self.write_event_stub(fast, events)
+        # The fast guard is released by the first wait's timeout, so its signal
+        # lands in the first grace read. The pool then waits again, and that wait
+        # and the grace read both time out before the slow guard is released.
+        self.write_rendezvous_member(fast, events, timeouts, (wait_phase,))
         result = self.run_guard("ci-guardrails.sh", "--fast",
                                 env_overrides={"CI_TEST_BASE": "missing-delivery-base",
                                                "ORBIT_GUARD_POOL_WAIT_SECONDS": "2"},
@@ -1063,7 +1066,8 @@ sys.exit(3)
         self.assertNotIn("FAILED", result.stderr)
         self.assertNotIn("gave up", events.read_text())
         self.assertIn(f"end {slow}", events.read_text().splitlines())
-        self.assertEqual(timeouts.read_text().splitlines()[:2], [wait_phase, grace_phase])
+        self.assertEqual(timeouts.read_text().splitlines()[:3],
+                         [wait_phase, wait_phase, grace_phase])
 
     def test_completion_after_timeout_before_dead_pid_check(self):
         self.prepare_ci()
@@ -6599,6 +6603,7 @@ SERIAL_CASES = {
     "test_parallel_guards_rendezvous_and_all_failures_are_named",
     "test_exclusive_self_tests_run_one_at_a_time_beside_a_lowered_pool",
     "test_pool_width_is_the_build_budget_cargo_jobs",
+    "test_pool_with_only_normal_guards_passes_and_waits_out_a_long_guard",
     "test_slow_oldest_guard_does_not_hold_a_finished_slot",
 }
 
