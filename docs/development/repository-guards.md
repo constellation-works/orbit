@@ -427,7 +427,7 @@ The shared scanner tracks these loading contexts separately, inline descendants 
 
 ## CodeQL production paths
 
-[check-codeql-production-paths.py](../../scripts/codeql/check-codeql-production-paths.py) runs in `make ci-fast`. It rejects Rust source names matched by the `paths-ignore` of `.github/codeql/codeql-config.yml`, and reports the file and pattern. It checks tracked and non-ignored untracked sources.
+[check-codeql-production-paths.py](../../scripts/codeql/check-codeql-production-paths.py) runs in `make ci-fast`. It rejects production Rust sources matched by the `paths-ignore` of `.github/codeql/codeql-config.yml` unless they meet one of the exceptions below, and reports the file and pattern. It checks tracked and non-ignored untracked sources.
 
 The behavioral fixtures run in [test-codeql-production-paths.py](../../scripts/codeql/test-codeql-production-paths.py).
 
@@ -436,6 +436,10 @@ The behavioral fixtures run in [test-codeql-production-paths.py](../../scripts/c
 A source is exempt as a Cargo test target only when it is under `tests/`, `examples/` or `benches/`, directly beneath a directory containing `Cargo.toml`. A directory with one of those names elsewhere, such as `src/tests/`, is not exempt by name alone.
 
 Other matches need a test-only proof for every declaration that leads to the source. A direct `#[cfg(test)]` or `#[cfg(feature = "test-support")]` gate qualifies. The latter is the existing feature for helpers enabled from dev-dependencies.
+
+There is one named production-source exception: `crates/orbit-common/src/process/identity/darwin.rs` may be excluded only when that exact path is the sole `paths-ignore` pattern matching it, and every `mod darwin;` declaration in `crates/orbit-common/src/process/identity/mod.rs` carries `#[cfg(target_os = "macos")]`. A glob or any additional matching pattern does not qualify.
+
+No other excluded production source gets this exception; it still needs the test-only proof above.
 
 #### Composite gates
 
