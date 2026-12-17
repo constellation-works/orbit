@@ -32,7 +32,7 @@ spec:
 |---|---|---|
 | `entry` | Required | Workspace-relative program file. After symlinks, must be a regular file inside the workspace, outside `.git/` and `.orbit/state/`. |
 | `description` | Empty | What the script does. |
-| `interpreter` | Entry's `#!` line | Launcher argv, such as `[bash]` or `[uv, run, --offline, --script]`. Inline-code flags (`-c`, `-e`, `--eval`) are refused. |
+| `interpreter` | Entry's `#!` line | One direct interpreter, such as `[bash]` or `[python3]`. Orbit refuses launchers and interpreter arguments, including inline code. |
 | `args` | None | One argv element each. `{{ … }}` templates render against the step input and are never split or globbed. |
 | `input_schema_json`, `output_schema_json` | None | JSON Schema for the step input and the script's JSON output. |
 | `files.inputs` | None | Read-only inputs. See [Input files](#input-files). |
@@ -46,7 +46,7 @@ Unknown fields are refused, so the manifest cannot hold inline code. Entries und
 
 ## Grant a script
 
-A script runs only under an operator grant bound to the digests of the manifest and the entry file. Editing either file makes the grant stale. Agent sessions cannot grant or revoke scripts.
+A script runs only under an operator grant bound to the digests of the manifest and the entry file. Editing either file makes the grant stale. Use a system interpreter. Orbit accepts sh, bash, dash, zsh, ksh, fish, node, nodejs, Python, Perl, Ruby, Lua and PHP. The last five may include a numeric version. A shebang such as `#!/usr/bin/env python3` is resolved to Python at grant time. Replace launcher lists with the direct interpreter. For a shebang such as `#!/bin/bash -eu`, move `set -eu` into the script. Grant the script again after editing. At grant and execution time, Orbit requires root ownership of the resolved interpreter and every parent directory, with no group or other write permission. Inside Orbit’s single-user Linux sandbox, the private root must be read-only and owned by the mapped worker. The resolved interpreter must be in a system binary directory under `/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`. Every host component in that path must be read-only and have an unmapped owner. Replace user-managed interpreters and grant again. Agent sessions cannot grant or revoke scripts.
 
 ```bash
 orbit script grant package

@@ -525,8 +525,8 @@ fn runs_as_follower(runtime: &Run) -> bool {
         || runtime.claim_owner().is_some_and(|owner| owner.is_remote())
 }
 
-/// The launcher argv the grant recorded, as long as it still names the same
-/// program. The caller's `PATH` never decides what runs.
+/// Recheck the recorded direct interpreter before use. The caller's `PATH`
+/// never decides what runs.
 pub(super) fn admitted_interpreter(
     snapshot: &ScriptSnapshot,
     grant: &ScriptGrant,
@@ -551,7 +551,17 @@ pub(super) fn admitted_interpreter(
         return Err(changed("no longer matches the grant".to_string()));
     }
     match program.canonicalize() {
-        Ok(current) if current == *program && current.is_file() => {}
+        Ok(current) if current == *program => {
+            if grant.interpreter_paths.len() != 1
+                || !orbit_engine::activity_job::script_catalog::direct_script_interpreter(&current)
+                || !orbit_engine::activity_job::script_catalog::trusted_script_interpreter(&current)
+            {
+                return Err(changed(format!(
+                    "{} requires a single protected direct interpreter without launcher arguments",
+                    current.display()
+                )));
+            }
+        }
         Ok(current) => {
             return Err(changed(format!(
                 "{} now resolves to {}",

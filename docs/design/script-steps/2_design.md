@@ -119,29 +119,24 @@ The rules:
   `entry` must resolve physically (after symlinks) to a regular file beneath the
   workspace root, outside `.git/` and `.orbit/state/`. A path that escapes is a load
   error naming the manifest.
-- **argv, never a shell.** Orbit `execve`s `[launcher…, <entry snapshot>, args…]`
+- **argv, never a shell.** Orbit `execve`s `[<optional interpreter>, <entry snapshot>, args…]`
   directly. No string is ever handed to `sh -c`.
 - **Templated arguments render to exactly one argv element each.** `{{ … }}` takes the
   step's input, the same template context as other steps, and must render to a
   scalar. A value is never split on whitespace and never globbed. A rendered value
   that starts with `-` is refused unless the template has a literal prefix
   (`--label={{ input.label }}`), so input can't become an option.
-- **Interpreters.** Three forms, all resolved to canonical paths at grant time,
-  as plugin `requires.programs` are:
-  - an `interpreter:` list in the manifest (`[bash]`, `[python3]`, or a launcher with
-    fixed arguments such as `[uv, run, --offline, --locked, --no-config, --no-project,
-    --python, "3.12", --script]`);
-  - a `#!` line, honored only as `#!/abs/path [one-arg]` or
-    `#!/usr/bin/env <name>`, and treated as if written in `interpreter:`;
-  - neither, for a native executable.
-
-  The first element is searched on the granting operator's `PATH` and recorded in the
-  grant. At run time Orbit execs that recorded path itself; the kernel's `#!`
-  handling and the caller's `PATH` are never used. Interpreter arguments are literal.
-  The known inline-code flags (`-c` for `sh`, `bash`, `zsh`, `dash` and `python*`, `-e`
-  for `perl`, `ruby` and `node`, `-E` for `perl`, and `-p`, `--eval` and `--print` for
-  `node`), including bundled spellings such as `bash -ec`, are refused, so an
-  interpreter list can't smuggle code past the digest.
+- **Interpreters.** A manifest may name one direct system interpreter such as
+  `[bash]` or `[python3]`. Otherwise Orbit reads `#!/abs/path` or
+  `#!/usr/bin/env <name>` from the entry. A native executable needs neither.
+  Orbit resolves the program at grant time using the granting operator's
+  `PATH` for a bare name and records its canonical path. The special
+  `env` shebang resolves the named program directly.
+  Grant and execution both require a supported interpreter with protected
+  ownership and a protected parent chain. Orbit refuses launcher lists and
+  interpreter arguments, including a shebang option such as `#!/bin/bash -eu`.
+  Put `set -eu` inside the script instead. At execution Orbit uses the
+  recorded path without searching the caller's `PATH`.
 - **Routines don't name scripts.** A routine `target: script:<name>` is rejected at
   parse time with guidance to wrap the script in a one-step job, the treatment
   `activity:<name>` already gets.
@@ -815,14 +810,15 @@ The orbit-office orchestration ([ORB-19206]) asked for five decisions so that
    question 2. What is missing is a contract for a plugin to contribute manifests whose
    entry lives in its own state, and for Orbit to read those bytes without the plugin's
    say-so.
-3. **A launcher and a fetch-at-grant cache.** *Decided for the launcher and the
-   read-only cache; deferred for the fetch.*
-   - **Launcher.** An `interpreter:` list with fixed arguments (§1) takes the office's
-     `uv run --offline --locked … --script` line as written. `uv` is resolved and
-     recorded at grant.
-   - **Cache.** The dependency cache is a grant `read_root` (for example
-     `plugin_state/uv-cache`), mounted read-only, and `--offline --locked` keeps the
-     run from touching the network.
+3. **Direct interpreters and a dependency cache.** *Launcher support withdrawn.
+   Read-only cache decided. Fetch at grant time deferred.*
+   - **Interpreter.** The office must replace the former `uv run` launcher list
+     with a direct system interpreter such as `[python3]` (§1), prepare dependencies
+     separately and grant the updated script again. Orbit does not run `uv` or
+     resolve dependencies during the step.
+   - **Cache.** A prepared dependency directory may be granted as a read-only
+     `read_root`. The entry must work with those files under the granted interpreter.
+     The sandbox enforces the network policy independently of any cache.
    - **Fetch at grant time.** This would be a grant-time `prepare` phase under the
      build profile's fetch mode, Linux only, because macOS refuses the networked phase
      for the reason in §3. Office installs are usually a single Mac, so until open

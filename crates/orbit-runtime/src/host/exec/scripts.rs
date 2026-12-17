@@ -765,10 +765,8 @@ fn decode_hex(hex: &str) -> Result<Vec<u8>, OrbitError> {
         .collect()
 }
 
-/// The interpreter argv a grant records: the first element resolved to
-/// its canonical path on the granting operator's `PATH`, the rest
-/// literal. An interpreter that does not resolve refuses the grant —
-/// recording nothing would let a later caller's `PATH` decide what runs.
+/// Record one direct interpreter resolved on the granting operator's PATH.
+/// Additional launcher arguments are not identities and cannot be witnessed.
 fn resolve_grant_interpreter_paths(
     asset: &ScriptAsset,
     path: Option<&std::ffi::OsStr>,
@@ -792,7 +790,20 @@ fn resolve_grant_interpreter_paths(
             asset.name
         ))
     })?;
-    let mut paths = vec![canonical];
-    paths.extend(rest.iter().map(PathBuf::from));
-    Ok(paths)
+    if !orbit_engine::activity_job::script_catalog::trusted_script_interpreter(&canonical) {
+        return Err(OrbitError::InvalidInput(format!(
+            "script `{}` needs a root-owned interpreter and parent directories without group or other write access",
+            asset.name
+        )));
+    }
+    if !rest.is_empty()
+        || !orbit_engine::activity_job::script_catalog::direct_script_interpreter(&canonical)
+    {
+        return Err(OrbitError::InvalidInput(format!(
+            "script `{}` needs a single direct interpreter without launcher arguments, such as [sh] or [python3]. Resolved {}",
+            asset.name,
+            canonical.display()
+        )));
+    }
+    Ok(vec![canonical])
 }
