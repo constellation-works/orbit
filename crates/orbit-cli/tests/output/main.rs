@@ -9,6 +9,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod browser_kit;
+mod completion;
 mod config_show_width;
 #[cfg(unix)]
 mod detail_recovery;

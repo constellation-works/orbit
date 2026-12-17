@@ -9,6 +9,19 @@ impl Commands {
     /// that keeps new CLI commands from silently inheriting policy defaults.
     pub fn operation(&self, env: &Env) -> CommandOperation {
         match self {
+            Commands::Completions(_) => {
+                let mut operation = CommandOperation::new(
+                    RuntimeNeed::Forbidden,
+                    None,
+                    None,
+                    |command, _context| match command {
+                        Commands::Completions(command) => command.execute(),
+                        _ => dispatch_mismatch("Completions"),
+                    },
+                );
+                operation.skip_generation_pin = true;
+                operation
+            }
             // A host read: the check reads the global `[[acts.allow]]` and
             // needs no workspace.
             Commands::Act(command) => CommandOperation::new(
