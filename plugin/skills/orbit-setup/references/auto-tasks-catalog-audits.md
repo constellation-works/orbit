@@ -37,8 +37,6 @@
     subsequent run reads the previous artifact, re-verifies its recorded
     classifications by reading the links back, and resumes from
     `pending_classification`.
-  - A capped run is a successful partial pass: it continues through the
-    remaining sections and writes and attaches `escape-to-guard.json`.
   - Clusters regressions classified so far by nature × escape × layer plus a
     one-line mechanism (labelling clusters partial while links remain pending),
     and files at most 3 `proposed` remedy tasks for clusters of 3 or more
@@ -68,13 +66,15 @@
   instructions get deduplicated retirement proposals, at most 3 separately per
   run, with a higher-reliability replacement where possible.
 
-  Each run that starts classification (including a capped partial pass, which is
-  a successful partial pass) or finds zero regression links attaches
+  Each run that starts classification (including a capped run, which is a
+  successful partial pass that continues through the remaining sections) or
+  finds zero regression links writes and attaches
   schema-version-3 `escape-to-guard.json` (`pending_classification`, cluster
   partial status, rungs and higher-rung rejections, classification counts,
-  landing dates, filing/post-landing counts, verdicts, retirement IDs);
-  version-1 and version-2 artifacts remain comparable (marking missing fields
-  unavailable, never zero).
+  landing dates, filing/post-landing counts, verdicts, retirement IDs).
+
+  The version-1 and version-2 artifacts remain comparable (marking missing
+  fields unavailable, never zero).
 
   Legacy review-instruction remedies are included. A workspace with no
   regression links is a successful no-op.
