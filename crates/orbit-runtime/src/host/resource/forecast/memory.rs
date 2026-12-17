@@ -18,9 +18,17 @@
 use crate::host::resource::profile::ProfileMinute;
 
 /// The normal quantile of the summed memory: its 95th percentile, above the
-/// 90th each delivery is read at. Chosen by replaying recorded forecasts
-/// against the host's measured minutes: it under-forecast no more often at
-/// +5m than the sum of percentiles did.
+/// 90th each delivery is read at.
+///
+/// The target is that the covered cohort's measured memory exceeds the
+/// forecast in at most 5% of minutes, as a 95th-percentile bound promises (the
+/// dashboard marks an under-rate above 10%). It is not met today: over the newest
+/// 5,000 recorded forecasts the covered cohort measured above the forecast
+/// 13.5% of minutes at +5m, 15.5% at +10m, 18.0% at +20m and 22.2% at +30m,
+/// because concurrent deliveries share build and test phases and are not
+/// independent. Recorded forecasts keep only their summed bytes, not these
+/// terms, so a different `z` or aggregation cannot be replayed against that
+/// history; change it only with a replay that meets the target at every offset.
 pub(crate) const MEMORY_SUM_Z: f64 = 1.645;
 
 /// What the forecast holds of memory at one minute.
@@ -60,5 +68,48 @@ impl MemoryTerms {
         self.mean_sum += mean * alive;
         self.variance_sum +=
             alive * minute.memory_stddev_bytes.powi(2) + alive * (1.0 - alive) * mean.powi(2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minute(p90: f64, mean: f64, stddev: f64) -> ProfileMinute {
+        ProfileMinute {
+            minute: 0,
+            alive: 1.0,
+            cpu_cores: 0.0,
+            cpu_stddev: 0.0,
+            memory_bytes: p90 as u64,
+            memory_mean_bytes: mean,
+            memory_stddev_bytes: stddev,
+        }
+    }
+
+    #[test]
+    fn one_delivery_forecasts_at_its_p90() {
+        let terms = MemoryTerms::default().with_profiled(&minute(10e9, 6e9, 2e9), 1.0);
+        assert_eq!(terms.bytes(), 10e9);
+    }
+
+    #[test]
+    fn summed_forecast_stays_between_the_largest_p90_and_their_sum() {
+        let mut terms = MemoryTerms::default();
+        for _ in 0..8 {
+            terms.add_profiled(&minute(10e9, 6e9, 2e9), 1.0);
+        }
+        // mean 48 GB + 1.645 * sqrt(8 * 4e18) lands under the 80 GB sum.
+        let expected = 48e9 + MEMORY_SUM_Z * (8.0 * 4e18_f64).sqrt();
+        assert_eq!(terms.bytes(), expected.round());
+        assert!(terms.bytes() < 80e9);
+    }
+
+    #[test]
+    fn flat_bytes_are_added_without_spread() {
+        let mut terms = MemoryTerms::default();
+        terms.add_flat(3e9);
+        terms.add_profiled(&minute(10e9, 6e9, 2e9), 1.0);
+        assert_eq!(terms.bytes(), 13e9);
     }
 }

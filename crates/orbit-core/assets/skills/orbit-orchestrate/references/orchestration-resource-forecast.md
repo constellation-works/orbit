@@ -32,7 +32,8 @@ Three tabs, each with its own address:
 
   - Each shows paired minutes, mean and absolute CPU and memory error, and the
     share forecast under the measured load; only covered-cohort shares above
-    60% are marked. The whole host table adds unmeasured minutes. Each
+    their threshold are marked: CPU (a mean forecast) above 60%, memory (a
+    95th-percentile bound targeting 5%) above 10%. The whole host table adds unmeasured minutes. Each
     population lists its worst CPU and memory misses with their runs.
 - **Decisions** (`#analytics/forecast/resources/decisions`): per drain run,
   newest first — mode, passes and admissions, tasks enforce held, and tasks
