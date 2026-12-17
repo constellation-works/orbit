@@ -12,11 +12,16 @@ use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::Run;
+use orbit_core::runtime::run::task_coupling::resumed_task_run_id;
 use orbit_engine::Recovery;
 use orbit_engine::ReviewGate;
 use orbit_engine::RunLifecycle;
+use orbit_store::TaskReservationReleaseReason;
 use orbit_types::task::ExecutionLocation;
-use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
+use orbit_types::task::{
+    TASK_ARTIFACT_SCHEMA_VERSION, TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus,
+    TaskType,
+};
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
 use std::process::Command;
@@ -804,6 +809,19 @@ fn resume_handoff_admission_cases() {
             assert_eq!(restored.to_status, Some(expected));
             assert!(restored.note.as_ref().unwrap().contains(&resumed.run_id));
             assert_eq!(
+                restored.decision,
+                Some(TaskDecision::ResumeCoupling {
+                    owner_run_id: source.clone(),
+                    resumed_run_id: resumed.run_id.clone(),
+                }),
+                "{event}/{promoted}: both resume events persist ResumeCoupling"
+            );
+            assert_eq!(
+                resumed_task_run_id(&after_history, &source),
+                Some(resumed.run_id.as_str()),
+                "{event}/{promoted}: typed lookup resolves the resumed run"
+            );
+            assert_eq!(
                 after_history.len(),
                 history.len() + 1,
                 "one admission transition"
@@ -872,4 +890,476 @@ fn a_run_that_does_not_own_the_task_cannot_attach_validation_evidence() {
     assert_eq!(artifacts.len(), 1);
     assert_eq!(artifacts[0].path, path);
     assert_eq!(artifacts[0].content, br#"{"ok":true}"#);
+}
+
+fn find_task_events_log(root: &std::path::Path, task_id: &str) -> std::path::PathBuf {
+    fn walk(dir: &std::path::Path, task_id: &str) -> Option<std::path::PathBuf> {
+        for entry in std::fs::read_dir(dir).ok()?.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().and_then(|name| name.to_str()) == Some(task_id) {
+                    let candidate = path.join("events.jsonl");
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+                if let Some(found) = walk(&path, task_id) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+    walk(root, task_id).unwrap_or_else(|| panic!("events.jsonl for {task_id} under {root:?}"))
+}
+
+fn append_raw_event_row(root: &std::path::Path, task_id: &str, row: &Value) {
+    use std::io::Write;
+
+    let path = find_task_events_log(root, task_id);
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    writeln!(file, "{}", serde_json::to_string(row).unwrap()).unwrap();
+}
+
+#[test]
+fn resume_coupling_decodes_typed_and_legacy_history_and_governs_cleanup_ownership() {
+    if run_isolated_test(
+        "resume_ownership::resume_coupling_decodes_typed_and_legacy_history_and_governs_cleanup_ownership",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let local_jobs = fx.located(fx.local.clone());
+
+    // 1. Load actual decisionless old history fixtures from disk (events.jsonl)
+    // for both event names with and without the exact auto-fix suffix.
+    for (event, stage, reused_promotion) in [
+        ("resume_readmitted", "in-progress", false),
+        ("resume_review_restored", "review", true),
+    ] {
+        for suffix in ["", "; out_of_run_auto_fix=true"] {
+            let task = fx.task();
+            let note = format!(
+                "resume lineage reconciliation: run 'retry' resumes 'batch'; stage={stage}; \
+                 blocking_run=batch; reused_promotion={reused_promotion}; owner_run_id=batch{suffix}"
+            );
+            append_raw_event_row(
+                fx._root.path(),
+                &task,
+                &json!({
+                    "schema_version": TASK_ARTIFACT_SCHEMA_VERSION,
+                    "event_id": "E-9001",
+                    "at": "2026-12-17T00:00:00Z",
+                    "by": "system",
+                    "type": event,
+                    "note": note,
+                }),
+            );
+            let history = task::get_task_history(fx.runtime.stored(), &task).unwrap();
+            assert_eq!(history.last().unwrap().decision, None, "{event}{suffix}");
+            assert_eq!(
+                resumed_task_run_id(&history, "batch"),
+                Some("retry"),
+                "{event}{suffix}: old decisionless fixture returns retry for batch"
+            );
+            assert_eq!(
+                resumed_task_run_id(&history, "other-batch"),
+                None,
+                "{event}{suffix}: different owner cannot match"
+            );
+        }
+    }
+
+    // 2. Negative cases and typed-over-note precedence.
+    let entry_of = |by: &str, event: &str, note: Option<&str>, decision: Option<TaskDecision>| {
+        TaskHistoryEntry::new(Utc::now(), by, event)
+            .with_note(note.map(str::to_string))
+            .with_decision(decision)
+    };
+    let valid_note = "resume lineage reconciliation: run 'retry' resumes 'batch'; \
+                      stage=in-progress; blocking_run=batch; reused_promotion=false; \
+                      owner_run_id=batch";
+    for (case, history) in [
+        (
+            "foreign actor legacy",
+            vec![entry_of(
+                "human:operator",
+                "resume_readmitted",
+                Some(valid_note),
+                None,
+            )],
+        ),
+        (
+            "foreign actor typed",
+            vec![entry_of(
+                "human:operator",
+                "resume_readmitted",
+                Some(valid_note),
+                Some(TaskDecision::ResumeCoupling {
+                    owner_run_id: "batch".into(),
+                    resumed_run_id: "retry".into(),
+                }),
+            )],
+        ),
+        (
+            "unknown suffix",
+            vec![entry_of(
+                "system",
+                "resume_readmitted",
+                Some(&format!("{valid_note}; extra=true")),
+                None,
+            )],
+        ),
+        (
+            "auto_fix=false suffix",
+            vec![entry_of(
+                "system",
+                "resume_readmitted",
+                Some(&format!("{valid_note}; out_of_run_auto_fix=false")),
+                None,
+            )],
+        ),
+        (
+            "trailing data after exact auto-fix suffix",
+            vec![entry_of(
+                "system",
+                "resume_review_restored",
+                Some(&format!("{valid_note}; out_of_run_auto_fix=true; extra=1")),
+                None,
+            )],
+        ),
+        (
+            "duplicated auto-fix suffix",
+            vec![entry_of(
+                "system",
+                "resume_review_restored",
+                Some(&format!(
+                    "{valid_note}; out_of_run_auto_fix=true; out_of_run_auto_fix=true"
+                )),
+                None,
+            )],
+        ),
+        (
+            "trailing whitespace after exact auto-fix suffix",
+            vec![entry_of(
+                "system",
+                "resume_review_restored",
+                Some(&format!("{valid_note}; out_of_run_auto_fix=true ")),
+                None,
+            )],
+        ),
+        (
+            "mismatched decision variant does not fall back to note",
+            vec![entry_of(
+                "system",
+                "resume_readmitted",
+                Some(valid_note),
+                Some(TaskDecision::RunTransition {
+                    run_id: "retry".into(),
+                }),
+            )],
+        ),
+        (
+            "newer mismatched binding invalidates older coupling",
+            vec![
+                entry_of(
+                    "system",
+                    "resume_readmitted",
+                    Some(valid_note),
+                    Some(TaskDecision::ResumeCoupling {
+                        owner_run_id: "batch".into(),
+                        resumed_run_id: "retry".into(),
+                    }),
+                ),
+                entry_of(
+                    "system",
+                    "resume_readmitted",
+                    Some(
+                        "resume lineage reconciliation: run 'later' resumes 'other'; \
+                         stage=in-progress; blocking_run=other; reused_promotion=false; \
+                         owner_run_id=other",
+                    ),
+                    Some(TaskDecision::ResumeCoupling {
+                        owner_run_id: "other".into(),
+                        resumed_run_id: "later".into(),
+                    }),
+                ),
+            ],
+        ),
+        (
+            "typed owner mismatch wins over matching legacy note",
+            vec![entry_of(
+                "system",
+                "resume_readmitted",
+                Some(valid_note),
+                Some(TaskDecision::ResumeCoupling {
+                    owner_run_id: "other".into(),
+                    resumed_run_id: "typed-retry".into(),
+                }),
+            )],
+        ),
+    ] {
+        assert_eq!(
+            resumed_task_run_id(&history, "batch"),
+            None,
+            "{case}: must not authorize cleanup"
+        );
+    }
+
+    // Typed ownership wins over a conflicting note (and works without a note).
+    let conflicting_note = "resume lineage reconciliation: run 'note-retry' resumes 'other'; \
+                            stage=in-progress; blocking_run=other; reused_promotion=false; \
+                            owner_run_id=other";
+    let typed_override = vec![entry_of(
+        "system",
+        "resume_readmitted",
+        Some(conflicting_note),
+        Some(TaskDecision::ResumeCoupling {
+            owner_run_id: "batch".into(),
+            resumed_run_id: "typed-retry".into(),
+        }),
+    )];
+    assert_eq!(
+        resumed_task_run_id(&typed_override, "batch"),
+        Some("typed-retry")
+    );
+    assert_eq!(resumed_task_run_id(&typed_override, "other"), None);
+    let typed_noteless = vec![entry_of(
+        "system",
+        "resume_review_restored",
+        None,
+        Some(TaskDecision::ResumeCoupling {
+            owner_run_id: "batch".into(),
+            resumed_run_id: "typed-retry".into(),
+        }),
+    )];
+    assert_eq!(
+        resumed_task_run_id(&typed_noteless, "batch"),
+        Some("typed-retry")
+    );
+
+    // 3. Recoupling and failure cleanup ownership for eligible tasks vs Review.
+    let start_running_run = |task: &str, parent: Option<&str>| -> String {
+        let run = local_jobs
+            .insert_job_run(
+                JOB,
+                1,
+                Utc::now(),
+                Some(json!({"task_ids": [task]})),
+                parent.map(str::to_string),
+            )
+            .unwrap();
+        local_jobs
+            .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
+            .unwrap();
+        run.run_id
+    };
+    let finalize_failed = |run_id: &str| {
+        orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+            &fx.runtime,
+            run_id,
+            JobRunState::Failed,
+            Utc::now(),
+            Some(1),
+            TaskReservationReleaseReason::RunTerminal,
+        )
+        .unwrap();
+    };
+
+    // 3a. Legacy decisionless auto-fix coupling on disk: retry owns failure
+    // cleanup while batch does not.
+    let legacy_task = fx.task();
+    let legacy_batch = start_running_run(&legacy_task, None);
+    let legacy_retry = start_running_run(&legacy_task, Some(&legacy_batch));
+    fx.bind(&legacy_task, &legacy_batch);
+    append_raw_event_row(
+        fx._root.path(),
+        &legacy_task,
+        &json!({
+            "schema_version": TASK_ARTIFACT_SCHEMA_VERSION,
+            "event_id": "E-9002",
+            "at": "2026-12-17T00:00:00Z",
+            "by": "system",
+            "type": "resume_readmitted",
+            "note": format!(
+                "resume lineage reconciliation: run '{legacy_retry}' resumes '{legacy_batch}'; \
+                 stage=in-progress; blocking_run={legacy_batch}; reused_promotion=false; \
+                 owner_run_id={legacy_batch}; out_of_run_auto_fix=true"
+            ),
+        }),
+    );
+    finalize_failed(&legacy_batch);
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &legacy_task)
+            .unwrap()
+            .status,
+        TaskStatus::InProgress,
+        "failing the batch run cannot block a task coupled to the resumed run"
+    );
+    finalize_failed(&legacy_retry);
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &legacy_task)
+            .unwrap()
+            .status,
+        TaskStatus::Blocked,
+        "failing the resumed run blocks the eligible in-progress task"
+    );
+
+    // 3b. Real recoupling chain: resuming source binds retry_1 via typed
+    // ResumeCoupling; failing retry_1 blocks the task; resuming retry_1
+    // recouples to retry_2 and old retry_1 no longer owns cleanup.
+    let recouple_task = fx.task();
+    let source = fx.failed_run(&fx.jobs, &recouple_task, "placeholder", None);
+    let source_input = json!({
+        "task_ids": [recouple_task],
+        "job_run_id": source,
+        "completion": "done",
+    });
+    fx.stamp_input(&source, &source_input);
+    let mut source_state = PipelineState::new(source.clone(), JOB.into(), source_input);
+    let worktree = json!({
+        "job_run_id": source,
+        "batch_id": source,
+        "task_ids": [recouple_task],
+    });
+    source_state.record_step(0, JobRunState::Success, Some(worktree.clone()), None);
+    source_state.record_pipeline_output("worktree", worktree);
+    fx.jobs.write_run_state(&source, &source_state).unwrap();
+    fx.bind(&recouple_task, &source);
+    let retry_1 =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+            .unwrap();
+    let history_after_1 = task::get_task_history(fx.runtime.stored(), &recouple_task).unwrap();
+    assert_eq!(
+        history_after_1.last().unwrap().decision,
+        Some(TaskDecision::ResumeCoupling {
+            owner_run_id: source.clone(),
+            resumed_run_id: retry_1.run_id.clone(),
+        })
+    );
+    fx.jobs
+        .mark_job_run_running(&retry_1.run_id, Utc::now(), std::process::id())
+        .unwrap();
+    finalize_failed(&retry_1.run_id);
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &recouple_task)
+            .unwrap()
+            .status,
+        TaskStatus::Blocked
+    );
+    let retry_2 = orbit_core::app::run::submit_resume_run(
+        &fx.runtime,
+        &retry_1.run_id,
+        Some("operator"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &recouple_task)
+            .unwrap()
+            .status,
+        TaskStatus::InProgress
+    );
+    let history_after_2 = task::get_task_history(fx.runtime.stored(), &recouple_task).unwrap();
+    assert_eq!(
+        history_after_2.last().unwrap().decision,
+        Some(TaskDecision::ResumeCoupling {
+            owner_run_id: source.clone(),
+            resumed_run_id: retry_2.run_id.clone(),
+        })
+    );
+    assert_eq!(
+        resumed_task_run_id(&history_after_2, &source),
+        Some(retry_2.run_id.as_str())
+    );
+    // Keep batch binding intact and verify failing retry_2 blocks the task.
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &recouple_task)
+            .unwrap()
+            .job_run_id
+            .as_deref(),
+        Some(source.as_str())
+    );
+    fx.jobs
+        .mark_job_run_running(&retry_2.run_id, Utc::now(), std::process::id())
+        .unwrap();
+    finalize_failed(&retry_2.run_id);
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &recouple_task)
+            .unwrap()
+            .status,
+        TaskStatus::Blocked
+    );
+
+    // 3c. Negative authorization on failure cleanup: unknown suffix / foreign
+    // actor cannot authorize cleanup for retry.
+    let denied_task = fx.task();
+    let denied_batch = start_running_run(&denied_task, None);
+    let denied_retry = start_running_run(&denied_task, Some(&denied_batch));
+    fx.bind(&denied_task, &denied_batch);
+    append_raw_event_row(
+        fx._root.path(),
+        &denied_task,
+        &json!({
+            "schema_version": TASK_ARTIFACT_SCHEMA_VERSION,
+            "event_id": "E-9003",
+            "at": "2026-12-17T00:00:00Z",
+            "by": "system",
+            "type": "resume_readmitted",
+            "note": format!(
+                "resume lineage reconciliation: run '{denied_retry}' resumes '{denied_batch}'; \
+                 stage=in-progress; blocking_run={denied_batch}; reused_promotion=false; \
+                 owner_run_id={denied_batch}; unknown_suffix=true"
+            ),
+        }),
+    );
+    finalize_failed(&denied_retry);
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &denied_task)
+            .unwrap()
+            .status,
+        TaskStatus::InProgress,
+        "unknown suffix cannot authorize cleanup for retry"
+    );
+
+    // 3d. Review exemption stays intact even with typed ResumeCoupling.
+    let review_task = fx.task();
+    let review_batch = start_running_run(&review_task, None);
+    let review_retry = start_running_run(&review_task, Some(&review_batch));
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &review_task,
+            orbit_engine::TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                job_run_id: Some(review_batch.clone()),
+                status_event: Some("resume_review_restored".into()),
+                status_note: Some(format!(
+                    "resume lineage reconciliation: run '{review_retry}' resumes '{review_batch}'; \
+                     stage=review; blocking_run={review_batch}; reused_promotion=true; \
+                     owner_run_id={review_batch}; out_of_run_auto_fix=true"
+                )),
+                status_decision: Some(TaskDecision::ResumeCoupling {
+                    owner_run_id: review_batch.clone(),
+                    resumed_run_id: review_retry.clone(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let review_history = task::get_task_history(fx.runtime.stored(), &review_task).unwrap();
+    assert_eq!(
+        resumed_task_run_id(&review_history, &review_batch),
+        Some(review_retry.as_str())
+    );
+    finalize_failed(&review_retry);
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &review_task)
+            .unwrap()
+            .status,
+        TaskStatus::Review,
+        "review tasks remain untouched on resumed run failure"
+    );
 }

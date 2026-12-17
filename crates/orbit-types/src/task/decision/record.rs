@@ -236,6 +236,17 @@ pub enum TaskDecision {
     /// [`PostDeployResult::from_entry`](crate::workflow::PostDeployResult::from_entry),
     /// which decodes legacy notes only when no decision is recorded.
     PostDeployResult(PostDeployResult),
+    /// Cleanup ownership coupling a task's current batch binding to a resumed
+    /// run, recorded on `resume_readmitted` and `resume_review_restored`
+    /// history events.
+    ResumeCoupling {
+        /// The batch run id stored on the task that this resume coupling binds
+        /// to.
+        owner_run_id: String,
+        /// The resumed run that owns cleanup while the task's batch binding
+        /// still matches `owner_run_id`.
+        resumed_run_id: String,
+    },
 }
 
 /// Creation receipt of a task an auto-task job step minted.

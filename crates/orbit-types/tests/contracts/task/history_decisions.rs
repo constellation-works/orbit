@@ -1547,3 +1547,103 @@ fn a_script_act_row_is_settled_by_its_run_in_either_write_order() {
     assert_eq!(rows[1].state, DecisionActState::Applied);
     assert!(rows[1].code.is_none());
 }
+
+/// `TaskDecision::ResumeCoupling` serializes as snake_case `resume_coupling` on
+/// both `resume_readmitted` and `resume_review_restored` entries and event
+/// rows, changes only the raw `decision` field, and leaves decisionless legacy
+/// JSON entries with and without the exact auto-fix suffix loadable.
+#[test]
+fn resume_coupling_decision_roundtrips_and_legacy_rows_load_without_decision() {
+    use orbit_types::task::{TASK_ARTIFACT_SCHEMA_VERSION, TaskEventRowV2, TaskStatus};
+
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-17T00:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let decision = TaskDecision::ResumeCoupling {
+        owner_run_id: "batch".into(),
+        resumed_run_id: "retry".into(),
+    };
+    let expected_decision = json!({
+        "kind": "resume_coupling",
+        "owner_run_id": "batch",
+        "resumed_run_id": "retry",
+    });
+    assert_eq!(serde_json::to_value(&decision).unwrap(), expected_decision);
+
+    for (event, to_status, stage, reused_promotion) in [
+        (
+            "resume_readmitted",
+            TaskStatus::InProgress,
+            "in-progress",
+            false,
+        ),
+        ("resume_review_restored", TaskStatus::Review, "review", true),
+    ] {
+        for suffix in ["", "; out_of_run_auto_fix=true"] {
+            let note = format!(
+                "resume lineage reconciliation: run 'retry' resumes 'batch'; stage={stage}; \
+                 blocking_run=batch; reused_promotion={reused_promotion}; owner_run_id=batch{suffix}"
+            );
+            let typed = TaskHistoryEntry {
+                at,
+                from_status: Some(TaskStatus::Blocked),
+                to_status: Some(to_status),
+                ..entry(event, note.clone(), Some(decision.clone()))
+            };
+            let legacy = TaskHistoryEntry {
+                decision: None,
+                ..typed.clone()
+            };
+
+            let mut typed_json = serde_json::to_value(&typed).unwrap();
+            let legacy_json = serde_json::to_value(&legacy).unwrap();
+            assert_eq!(typed_json["decision"], expected_decision, "{event}{suffix}");
+            assert_eq!(typed_json["note"], json!(note), "{event}{suffix}");
+            let restored: TaskHistoryEntry = serde_json::from_value(typed_json.clone()).unwrap();
+            assert_eq!(restored, typed, "{event}{suffix}");
+
+            // Only the new `decision` field differs from the pre-change history shape.
+            typed_json.as_object_mut().unwrap().remove("decision");
+            assert_eq!(typed_json, legacy_json, "{event}{suffix}");
+
+            // Actual pre-change raw JSON without a `decision` key loads cleanly.
+            let old_history_raw = json!({
+                "at": "2026-12-17T00:00:00Z",
+                "by": "system",
+                "event": event,
+                "note": note,
+                "from_status": "blocked",
+                "to_status": to_status,
+            });
+            let loaded_legacy: TaskHistoryEntry = serde_json::from_value(old_history_raw).unwrap();
+            assert_eq!(loaded_legacy, legacy, "{event}{suffix}");
+
+            let event_row = TaskEventRowV2 {
+                actor: None,
+                schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
+                event_id: "E-0001".into(),
+                at,
+                by: "system".into(),
+                event_type: event.into(),
+                note: Some(note.clone()),
+                from_status: Some(TaskStatus::Blocked),
+                to_status: Some(to_status),
+                operation_id: None,
+                decision: Some(decision.clone()),
+                surface: None,
+                caller: None,
+            };
+            event_row.validate().unwrap();
+            let mut row_json = serde_json::to_value(&event_row).unwrap();
+            assert_eq!(row_json["decision"], expected_decision, "{event}{suffix}");
+            let restored_row: TaskEventRowV2 = serde_json::from_value(row_json.clone()).unwrap();
+            assert_eq!(restored_row, event_row, "{event}{suffix}");
+
+            row_json.as_object_mut().unwrap().remove("decision");
+            let legacy_row: TaskEventRowV2 = serde_json::from_value(row_json).unwrap();
+            legacy_row.validate().unwrap();
+            assert_eq!(legacy_row.decision, None, "{event}{suffix}");
+            assert_eq!(legacy_row.note.as_deref(), Some(note.as_str()));
+        }
+    }
+}
