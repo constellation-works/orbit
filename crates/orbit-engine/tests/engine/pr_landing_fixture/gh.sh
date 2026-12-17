@@ -762,6 +762,7 @@ case "$1 ${2:-}" in
                 status "$draft_field" ;;
             *headRefName,headRefOid,baseRefName,url,autoMergeRequest,mergedAt*)
                 state=OPEN
+                if [ -f "$forge/identity-closed" ]; then state=CLOSED; fi
                 if [ -f "$forge/merged" ]; then state=MERGED; fi
                 printf '{"number":42,"state":"%s","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","url":"%s","autoMergeRequest":null}\n' \
                     "$state" "$(cat "$forge/pr-head")" "$(head_sha)" "$(cat "$forge/pr-base")" "$url" ;;
@@ -847,6 +848,11 @@ PYVIEW
             echo '[]'
         fi ;;
     "api repos/{owner}/{repo}/commits/"*"/check-runs"*)
+        if [ -f "$forge/stale-check-runs-pending" ]; then
+            reported_head=$(cat "$forge/stale-check-runs-head")
+            printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"in_progress","conclusion":null}]}\n' "$reported_head"
+            exit
+        fi
         if [ -s "$forge/status-faults" ] && [ "$(cat "$forge/status-faults")" -gt 0 ]; then
             printf '%s\n' "$(( $(cat "$forge/status-faults") - 1 ))" > "$forge/status-faults"
             cat "$forge/status-fault-stderr" >&2

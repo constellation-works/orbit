@@ -46,7 +46,7 @@ use crate::executor::automation::vcs::checks::{
 use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::freshness::resolve_pr_base;
 use crate::executor::automation::vcs::pr_answers::answer::{
-    CheckState, PullRequestStatus, read_pr_status_before,
+    CheckState, PullRequestStatus, read_pr_status_before, read_pr_wait_identity,
 };
 use crate::executor::automation::vcs::pr_answers::{
     PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
@@ -107,6 +107,28 @@ impl<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> WatchState<'_, H> 
         let max_wait_seconds = self.max_wait_seconds;
         let deadline_ms = self.deadline_ms;
         if let Some((target, last_status)) = self.pending_check_wait.clone() {
+            // Commit check runs cannot establish that this is still the PR's
+            // head, or that the PR is still open. Refresh those facts first.
+            match read_pr_wait_identity(host, workspace, pr_number, deadline_ms) {
+                Ok(identity)
+                    if identity.state.as_deref() == Some("MERGED")
+                        || identity.merged_at.is_some() =>
+                {
+                    return Ok(WatchStep::Completed(ended(task_id, pr_number, "merged")));
+                }
+                Ok(identity) if identity.state.as_deref() == Some("CLOSED") => {
+                    return Ok(WatchStep::Completed(ended(task_id, pr_number, "closed")));
+                }
+                Ok(identity)
+                    if identity.state.as_deref() == Some("OPEN")
+                        && identity.head_sha.as_deref() == Some(target.head_sha.as_str()) => {}
+                _ => {
+                    // The full reader handles changed or unreadable identity,
+                    // including its normal transient and deadline handling.
+                    self.pending_check_wait = None;
+                    return Ok(WatchStep::FallThrough(()));
+                }
+            }
             match read_commit_check_runs(host, workspace, &target.head_sha, Some(deadline_ms)) {
                 Ok(runs) if matches!(target.assess(&runs), PendingChecksVerdict::Pending) => {
                     if max_wait_seconds == 0 || now_ms()? >= deadline_ms {
