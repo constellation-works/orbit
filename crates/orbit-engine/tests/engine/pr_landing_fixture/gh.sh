@@ -764,8 +764,11 @@ case "$1 ${2:-}" in
                 state=OPEN
                 if [ -f "$forge/identity-closed" ]; then state=CLOSED; fi
                 if [ -f "$forge/merged" ]; then state=MERGED; fi
-                printf '{"number":42,"state":"%s","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","url":"%s","autoMergeRequest":null}\n' \
-                    "$state" "$(cat "$forge/pr-head")" "$(head_sha)" "$(cat "$forge/pr-base")" "$url" ;;
+                merged_at=null
+                if [ -f "$forge/merged" ]; then merged_at='"2026-10-03T00:00:00Z"'; fi
+                if [ -f "$forge/identity-merged-at" ]; then merged_at="\"$(cat "$forge/identity-merged-at")\""; fi
+                printf '{"number":42,"state":"%s","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","url":"%s","autoMergeRequest":null,"mergedAt":%s}\n' \
+                    "$state" "$(cat "$forge/pr-head")" "$(head_sha)" "$(cat "$forge/pr-base")" "$url" "$merged_at" ;;
             *)
                 python3 - "$forge" "$number_json" "$url" <<'PYVIEW'
 import json, pathlib, sys

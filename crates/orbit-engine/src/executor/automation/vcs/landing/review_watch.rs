@@ -110,17 +110,23 @@ impl<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> WatchState<'_, H> 
             // Commit check runs cannot establish that this is still the PR's
             // head, or that the PR is still open. Refresh those facts first.
             match read_pr_wait_identity(host, workspace, pr_number, deadline_ms) {
-                Ok(identity)
-                    if identity.state.as_deref() == Some("MERGED")
-                        || identity.merged_at.is_some() =>
-                {
+                // [ORB-38356] Only the authoritative state ends the watch
+                // here. A merge timestamp on any other state disagrees with
+                // the provider's own state, so the full status read below
+                // records it as a blocked contradiction instead of ending as
+                // merged.
+                Ok(identity) if identity.state.as_deref() == Some("MERGED") => {
                     return Ok(WatchStep::Completed(ended(task_id, pr_number, "merged")));
                 }
-                Ok(identity) if identity.state.as_deref() == Some("CLOSED") => {
+                Ok(identity)
+                    if identity.state.as_deref() == Some("CLOSED")
+                        && identity.merged_at.is_none() =>
+                {
                     return Ok(WatchStep::Completed(ended(task_id, pr_number, "closed")));
                 }
                 Ok(identity)
                     if identity.state.as_deref() == Some("OPEN")
+                        && identity.merged_at.is_none()
                         && identity.head_sha.as_deref() == Some(target.head_sha.as_str()) => {}
                 _ => {
                     // The full reader handles changed or unreadable identity,
