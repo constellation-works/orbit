@@ -79,6 +79,373 @@ enum NextPoll {
     TaskLeftReview(Value),
 }
 
+enum WatchStep<T> {
+    Continue,
+    FallThrough(T),
+    Completed(Value),
+}
+
+struct WatchState<'a, H: ?Sized> {
+    host: &'a H,
+    input: &'a Value,
+    task_id: &'a str,
+    pr_number: &'a str,
+    workspace: &'a Path,
+    max_wait_seconds: u64,
+    deadline_ms: u64,
+    saw_transient_failure: bool,
+    pending_check_wait: Option<(PendingCheckTarget, PullRequestStatus)>,
+    cadence: PendingPollCadence,
+}
+
+impl<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> WatchState<'_, H> {
+    fn poll_pending_checks(&mut self) -> Result<WatchStep<()>, OrbitError> {
+        let host = self.host;
+        let task_id = self.task_id;
+        let pr_number = self.pr_number;
+        let workspace = self.workspace;
+        let max_wait_seconds = self.max_wait_seconds;
+        let deadline_ms = self.deadline_ms;
+        if let Some((target, last_status)) = self.pending_check_wait.clone() {
+            match read_commit_check_runs(host, workspace, &target.head_sha, Some(deadline_ms)) {
+                Ok(runs) if matches!(target.assess(&runs), PendingChecksVerdict::Pending) => {
+                    if max_wait_seconds == 0 || now_ms()? >= deadline_ms {
+                        return finish(
+                            host,
+                            task_id,
+                            pr_number,
+                            &pending_observation(&last_status, pr_number, max_wait_seconds),
+                        )
+                        .map(WatchStep::Completed);
+                    }
+                    let observation =
+                        PendingPollObservation::from_check_runs(&target.head_sha, &runs);
+                    match await_next_poll(
+                        host,
+                        &mut self.cadence,
+                        task_id,
+                        pr_number,
+                        deadline_ms,
+                        Some(&observation),
+                    )? {
+                        NextPoll::Continue => return Ok(WatchStep::Continue),
+                        NextPoll::TaskLeftReview(ended) => return Ok(WatchStep::Completed(ended)),
+                        NextPoll::Expired => {
+                            return finish(
+                                host,
+                                task_id,
+                                pr_number,
+                                &pending_observation(&last_status, pr_number, max_wait_seconds),
+                            )
+                            .map(WatchStep::Completed);
+                        }
+                    }
+                }
+                Ok(_) => {
+                    self.pending_check_wait = None;
+                }
+                Err(error) if transport_failure(&error) => {
+                    self.saw_transient_failure = true;
+                    tracing::warn!(
+                        pr_number,
+                        "the pull request check-runs read failed transiently; the watch keeps polling"
+                    );
+                    if max_wait_seconds == 0 {
+                        if !in_review(host, task_id)? {
+                            return Ok(WatchStep::Completed(ended(
+                                task_id,
+                                pr_number,
+                                "task_left_review",
+                            )));
+                        }
+                        return finish(
+                            host,
+                            task_id,
+                            pr_number,
+                            &unreadable(pr_number, TRANSIENT_OUTAGE_HOLD),
+                        )
+                        .map(WatchStep::Completed);
+                    }
+                    match await_next_poll(
+                        host,
+                        &mut self.cadence,
+                        task_id,
+                        pr_number,
+                        deadline_ms,
+                        None,
+                    )? {
+                        NextPoll::Continue => return Ok(WatchStep::Continue),
+                        NextPoll::TaskLeftReview(ended) => return Ok(WatchStep::Completed(ended)),
+                        NextPoll::Expired => {
+                            return finish(
+                                host,
+                                task_id,
+                                pr_number,
+                                &unreadable(pr_number, TRANSIENT_OUTAGE_HOLD),
+                            )
+                            .map(WatchStep::Completed);
+                        }
+                    }
+                }
+                Err(error) if deadline_expired(&error) => {
+                    if !in_review(host, task_id)? {
+                        return Ok(WatchStep::Completed(ended(
+                            task_id,
+                            pr_number,
+                            "task_left_review",
+                        )));
+                    }
+                    let hold_reason = if self.saw_transient_failure {
+                        TRANSIENT_OUTAGE_HOLD
+                    } else {
+                        DEADLINE_EXPIRED_HOLD
+                    };
+                    return finish(
+                        host,
+                        task_id,
+                        pr_number,
+                        &unreadable(pr_number, hold_reason),
+                    )
+                    .map(WatchStep::Completed);
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        pr_number,
+                        head = %target.head_sha,
+                        %error,
+                        "pr_checks_watch: pending check-runs read fell back to full PR status"
+                    );
+                    self.pending_check_wait = None;
+                }
+            }
+        }
+        Ok(WatchStep::FallThrough(()))
+    }
+
+    fn read_status(&mut self) -> Result<WatchStep<PullRequestStatus>, OrbitError> {
+        let host = self.host;
+        let task_id = self.task_id;
+        let pr_number = self.pr_number;
+        let workspace = self.workspace;
+        let max_wait_seconds = self.max_wait_seconds;
+        let deadline_ms = self.deadline_ms;
+        let status = match read_pr_status_before(host, workspace, pr_number, deadline_ms) {
+            Ok(status) => status,
+            // An unknown observation: nothing is classified and nothing is
+            // acted on until a read answers.
+            Err(error) if transport_failure(&error) => {
+                self.saw_transient_failure = true;
+                tracing::warn!(
+                    pr_number,
+                    "the pull request status read failed transiently; the watch keeps polling"
+                );
+                if max_wait_seconds == 0 {
+                    if !in_review(host, task_id)? {
+                        return Ok(WatchStep::Completed(ended(
+                            task_id,
+                            pr_number,
+                            "task_left_review",
+                        )));
+                    }
+                    return finish(
+                        host,
+                        task_id,
+                        pr_number,
+                        &unreadable(pr_number, TRANSIENT_OUTAGE_HOLD),
+                    )
+                    .map(WatchStep::Completed);
+                }
+                match await_next_poll(
+                    host,
+                    &mut self.cadence,
+                    task_id,
+                    pr_number,
+                    deadline_ms,
+                    None,
+                )? {
+                    NextPoll::Continue => return Ok(WatchStep::Continue),
+                    NextPoll::TaskLeftReview(ended) => return Ok(WatchStep::Completed(ended)),
+                    NextPoll::Expired => {
+                        return finish(
+                            host,
+                            task_id,
+                            pr_number,
+                            &unreadable(pr_number, TRANSIENT_OUTAGE_HOLD),
+                        )
+                        .map(WatchStep::Completed);
+                    }
+                }
+            }
+            Err(error) if deadline_expired(&error) => {
+                if !in_review(host, task_id)? {
+                    return Ok(WatchStep::Completed(ended(
+                        task_id,
+                        pr_number,
+                        "task_left_review",
+                    )));
+                }
+                let hold_reason = if self.saw_transient_failure {
+                    TRANSIENT_OUTAGE_HOLD
+                } else {
+                    DEADLINE_EXPIRED_HOLD
+                };
+                return finish(
+                    host,
+                    task_id,
+                    pr_number,
+                    &unreadable(pr_number, hold_reason),
+                )
+                .map(WatchStep::Completed);
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(WatchStep::FallThrough(status))
+    }
+
+    fn classify_status(
+        &mut self,
+        status: PullRequestStatus,
+    ) -> Result<WatchStep<std::convert::Infallible>, OrbitError> {
+        let host = self.host;
+        let task_id = self.task_id;
+        let pr_number = self.pr_number;
+        let workspace = self.workspace;
+        let max_wait_seconds = self.max_wait_seconds;
+        let deadline_ms = self.deadline_ms;
+        let input = self.input;
+        let expired = max_wait_seconds == 0 || now_ms()? >= deadline_ms;
+        let observed = match classify_pr_state(&status) {
+            PrMergeState::Merged => {
+                return Ok(WatchStep::Completed(ended(task_id, pr_number, "merged")));
+            }
+            PrMergeState::Closed => {
+                return Ok(WatchStep::Completed(ended(task_id, pr_number, "closed")));
+            }
+            PrMergeState::Contradictory(why) => {
+                observation(&status, pr_number, ObservedState::Blocked, Some(why))
+            }
+            PrMergeState::Conflict => observation(
+                &status,
+                pr_number,
+                ObservedState::Conflicting,
+                Some("the pull request conflicts with its base".to_string()),
+            ),
+            PrMergeState::Mergeable => observation(&status, pr_number, ObservedState::Passed, None),
+            PrMergeState::Pending if !expired => {
+                self.pending_check_wait =
+                    watch_pending_target(&status).map(|target| (target, status.clone()));
+                let observation = PendingPollObservation::from_status(&status, None, &[]);
+                match await_next_poll(
+                    host,
+                    &mut self.cadence,
+                    task_id,
+                    pr_number,
+                    deadline_ms,
+                    Some(&observation),
+                )? {
+                    NextPoll::Continue => return Ok(WatchStep::Continue),
+                    NextPoll::TaskLeftReview(ended) => return Ok(WatchStep::Completed(ended)),
+                    NextPoll::Expired => pending_observation(&status, pr_number, max_wait_seconds),
+                }
+            }
+            PrMergeState::Pending => pending_observation(&status, pr_number, max_wait_seconds),
+            PrMergeState::Blocked(block) => {
+                let failed = failed_checks(&status);
+                let running = checks_running(&status);
+                let mut now_expired = expired;
+                if running && !now_expired {
+                    self.pending_check_wait = failed
+                        .is_empty()
+                        .then(|| watch_pending_target(&status))
+                        .flatten()
+                        .map(|target| (target, status.clone()));
+                    let observation = PendingPollObservation::from_status(&status, None, &[]);
+                    match await_next_poll(
+                        host,
+                        &mut self.cadence,
+                        task_id,
+                        pr_number,
+                        deadline_ms,
+                        Some(&observation),
+                    )? {
+                        NextPoll::Continue => return Ok(WatchStep::Continue),
+                        NextPoll::TaskLeftReview(ended) => return Ok(WatchStep::Completed(ended)),
+                        NextPoll::Expired => now_expired = true,
+                    }
+                }
+                if failed.is_empty() {
+                    observation(
+                        &status,
+                        pr_number,
+                        ObservedState::Blocked,
+                        Some(block.to_string()),
+                    )
+                } else {
+                    let mut retry_input = input.clone();
+                    retry_input["workspace_path"] = json!(workspace);
+                    let hold = if now_expired {
+                        None
+                    } else {
+                        match crate::executor::automation::vcs::pr::recover_review_ci(
+                            host,
+                            &retry_input,
+                            task_id,
+                            pr_number,
+                            &status,
+                            deadline_ms,
+                        )? {
+                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::PollAgain => {
+                                match await_next_poll(
+                                    host,
+                                    &mut self.cadence,
+                                    task_id,
+                                    pr_number,
+                                    deadline_ms,
+                                    None,
+                                )? {
+                                    NextPoll::Continue => return Ok(WatchStep::Continue),
+                                    NextPoll::TaskLeftReview(ended) => {
+                                        return Ok(WatchStep::Completed(ended));
+                                    }
+                                    NextPoll::Expired => {
+                                        return finish(
+                                            host,
+                                            task_id,
+                                            pr_number,
+                                            &unreadable(pr_number, DEADLINE_EXPIRED_HOLD),
+                                        )
+                                        .map(WatchStep::Completed);
+                                    }
+                                }
+                            }
+                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::Hold(
+                                reason,
+                            ) => Some(reason),
+                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::Observe => {
+                                None
+                            }
+                        }
+                    };
+                    let observed = failed_observation(
+                        host,
+                        input,
+                        workspace,
+                        &status,
+                        pr_number,
+                        &failed,
+                        deadline_ms,
+                    );
+                    match hold {
+                        Some(reason) => observed.held(reason),
+                        None => observed,
+                    }
+                }
+            }
+        };
+        finish(host, task_id, pr_number, &observed).map(WatchStep::Completed)
+    }
+}
+
 pub(in crate::executor::automation) fn pr_checks_watch<
     H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
@@ -114,292 +481,37 @@ pub(in crate::executor::automation) fn pr_checks_watch<
     )?
     .max(MIN_POLL_INTERVAL_SECONDS);
     let deadline_ms = now_ms()?.saturating_add(max_wait_seconds.saturating_mul(1000).max(60_000));
-    let mut saw_transient_failure = false;
-    let mut pending_check_wait: Option<(PendingCheckTarget, PullRequestStatus)> = None;
-    let mut cadence = PendingPollCadence::new(poll_interval_seconds);
-
+    let mut watch = WatchState {
+        host,
+        input,
+        task_id: &task_id,
+        pr_number: &pr_number,
+        workspace: &workspace,
+        max_wait_seconds,
+        deadline_ms,
+        saw_transient_failure: false,
+        pending_check_wait: None,
+        cadence: PendingPollCadence::new(poll_interval_seconds),
+    };
     loop {
         if !in_review(host, &task_id)? {
             return Ok(ended(&task_id, &pr_number, "task_left_review"));
         }
-        if let Some((target, last_status)) = pending_check_wait.clone() {
-            match read_commit_check_runs(host, &workspace, &target.head_sha, Some(deadline_ms)) {
-                Ok(runs) if matches!(target.assess(&runs), PendingChecksVerdict::Pending) => {
-                    if max_wait_seconds == 0 || now_ms()? >= deadline_ms {
-                        return finish(
-                            host,
-                            &task_id,
-                            &pr_number,
-                            &pending_observation(&last_status, &pr_number, max_wait_seconds),
-                        );
-                    }
-                    let observation =
-                        PendingPollObservation::from_check_runs(&target.head_sha, &runs);
-                    match await_next_poll(
-                        host,
-                        &mut cadence,
-                        &task_id,
-                        &pr_number,
-                        deadline_ms,
-                        Some(&observation),
-                    )? {
-                        NextPoll::Continue => continue,
-                        NextPoll::TaskLeftReview(ended) => return Ok(ended),
-                        NextPoll::Expired => {
-                            return finish(
-                                host,
-                                &task_id,
-                                &pr_number,
-                                &pending_observation(&last_status, &pr_number, max_wait_seconds),
-                            );
-                        }
-                    }
-                }
-                Ok(_) => {
-                    pending_check_wait = None;
-                }
-                Err(error) if transport_failure(&error) => {
-                    saw_transient_failure = true;
-                    tracing::warn!(
-                        pr_number,
-                        "the pull request check-runs read failed transiently; the watch keeps polling"
-                    );
-                    if max_wait_seconds == 0 {
-                        if !in_review(host, &task_id)? {
-                            return Ok(ended(&task_id, &pr_number, "task_left_review"));
-                        }
-                        return finish(
-                            host,
-                            &task_id,
-                            &pr_number,
-                            &unreadable(&pr_number, TRANSIENT_OUTAGE_HOLD),
-                        );
-                    }
-                    match await_next_poll(
-                        host,
-                        &mut cadence,
-                        &task_id,
-                        &pr_number,
-                        deadline_ms,
-                        None,
-                    )? {
-                        NextPoll::Continue => continue,
-                        NextPoll::TaskLeftReview(ended) => return Ok(ended),
-                        NextPoll::Expired => {
-                            return finish(
-                                host,
-                                &task_id,
-                                &pr_number,
-                                &unreadable(&pr_number, TRANSIENT_OUTAGE_HOLD),
-                            );
-                        }
-                    }
-                }
-                Err(error) if deadline_expired(&error) => {
-                    if !in_review(host, &task_id)? {
-                        return Ok(ended(&task_id, &pr_number, "task_left_review"));
-                    }
-                    let hold_reason = if saw_transient_failure {
-                        TRANSIENT_OUTAGE_HOLD
-                    } else {
-                        DEADLINE_EXPIRED_HOLD
-                    };
-                    return finish(
-                        host,
-                        &task_id,
-                        &pr_number,
-                        &unreadable(&pr_number, hold_reason),
-                    );
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        pr_number,
-                        head = %target.head_sha,
-                        %error,
-                        "pr_checks_watch: pending check-runs read fell back to full PR status"
-                    );
-                    pending_check_wait = None;
-                }
-            }
+        match watch.poll_pending_checks()? {
+            WatchStep::Continue => continue,
+            WatchStep::Completed(value) => return Ok(value),
+            WatchStep::FallThrough(()) => {}
         }
-        let status = match read_pr_status_before(host, &workspace, &pr_number, deadline_ms) {
-            Ok(status) => status,
-            // An unknown observation: nothing is classified and nothing is
-            // acted on until a read answers.
-            Err(error) if transport_failure(&error) => {
-                saw_transient_failure = true;
-                tracing::warn!(
-                    pr_number,
-                    "the pull request status read failed transiently; the watch keeps polling"
-                );
-                if max_wait_seconds == 0 {
-                    if !in_review(host, &task_id)? {
-                        return Ok(ended(&task_id, &pr_number, "task_left_review"));
-                    }
-                    return finish(
-                        host,
-                        &task_id,
-                        &pr_number,
-                        &unreadable(&pr_number, TRANSIENT_OUTAGE_HOLD),
-                    );
-                }
-                match await_next_poll(host, &mut cadence, &task_id, &pr_number, deadline_ms, None)?
-                {
-                    NextPoll::Continue => continue,
-                    NextPoll::TaskLeftReview(ended) => return Ok(ended),
-                    NextPoll::Expired => {
-                        return finish(
-                            host,
-                            &task_id,
-                            &pr_number,
-                            &unreadable(&pr_number, TRANSIENT_OUTAGE_HOLD),
-                        );
-                    }
-                }
-            }
-            Err(error) if deadline_expired(&error) => {
-                if !in_review(host, &task_id)? {
-                    return Ok(ended(&task_id, &pr_number, "task_left_review"));
-                }
-                let hold_reason = if saw_transient_failure {
-                    TRANSIENT_OUTAGE_HOLD
-                } else {
-                    DEADLINE_EXPIRED_HOLD
-                };
-                return finish(
-                    host,
-                    &task_id,
-                    &pr_number,
-                    &unreadable(&pr_number, hold_reason),
-                );
-            }
-            Err(error) => return Err(error),
+        let status = match watch.read_status()? {
+            WatchStep::Continue => continue,
+            WatchStep::Completed(value) => return Ok(value),
+            WatchStep::FallThrough(status) => status,
         };
-        let expired = max_wait_seconds == 0 || now_ms()? >= deadline_ms;
-        let observed = match classify_pr_state(&status) {
-            PrMergeState::Merged => return Ok(ended(&task_id, &pr_number, "merged")),
-            PrMergeState::Closed => return Ok(ended(&task_id, &pr_number, "closed")),
-            PrMergeState::Contradictory(why) => {
-                observation(&status, &pr_number, ObservedState::Blocked, Some(why))
-            }
-            PrMergeState::Conflict => observation(
-                &status,
-                &pr_number,
-                ObservedState::Conflicting,
-                Some("the pull request conflicts with its base".to_string()),
-            ),
-            PrMergeState::Mergeable => {
-                observation(&status, &pr_number, ObservedState::Passed, None)
-            }
-            PrMergeState::Pending if !expired => {
-                pending_check_wait =
-                    watch_pending_target(&status).map(|target| (target, status.clone()));
-                let observation = PendingPollObservation::from_status(&status, None, &[]);
-                match await_next_poll(
-                    host,
-                    &mut cadence,
-                    &task_id,
-                    &pr_number,
-                    deadline_ms,
-                    Some(&observation),
-                )? {
-                    NextPoll::Continue => continue,
-                    NextPoll::TaskLeftReview(ended) => return Ok(ended),
-                    NextPoll::Expired => pending_observation(&status, &pr_number, max_wait_seconds),
-                }
-            }
-            PrMergeState::Pending => pending_observation(&status, &pr_number, max_wait_seconds),
-            PrMergeState::Blocked(block) => {
-                let failed = failed_checks(&status);
-                let running = checks_running(&status);
-                let mut now_expired = expired;
-                if running && !now_expired {
-                    pending_check_wait = failed
-                        .is_empty()
-                        .then(|| watch_pending_target(&status))
-                        .flatten()
-                        .map(|target| (target, status.clone()));
-                    let observation = PendingPollObservation::from_status(&status, None, &[]);
-                    match await_next_poll(
-                        host,
-                        &mut cadence,
-                        &task_id,
-                        &pr_number,
-                        deadline_ms,
-                        Some(&observation),
-                    )? {
-                        NextPoll::Continue => continue,
-                        NextPoll::TaskLeftReview(ended) => return Ok(ended),
-                        NextPoll::Expired => now_expired = true,
-                    }
-                }
-                if failed.is_empty() {
-                    observation(
-                        &status,
-                        &pr_number,
-                        ObservedState::Blocked,
-                        Some(block.to_string()),
-                    )
-                } else {
-                    let mut retry_input = input.clone();
-                    retry_input["workspace_path"] = json!(workspace);
-                    let hold = if now_expired {
-                        None
-                    } else {
-                        match crate::executor::automation::vcs::pr::recover_review_ci(
-                            host,
-                            &retry_input,
-                            &task_id,
-                            &pr_number,
-                            &status,
-                            deadline_ms,
-                        )? {
-                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::PollAgain => {
-                                match await_next_poll(
-                                    host,
-                                    &mut cadence,
-                                    &task_id,
-                                    &pr_number,
-                                    deadline_ms,
-                                    None,
-                                )? {
-                                    NextPoll::Continue => continue,
-                                    NextPoll::TaskLeftReview(ended) => return Ok(ended),
-                                    NextPoll::Expired => {
-                                        return finish(
-                                            host,
-                                            &task_id,
-                                            &pr_number,
-                                            &unreadable(&pr_number, DEADLINE_EXPIRED_HOLD),
-                                        );
-                                    }
-                                }
-                            }
-                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::Hold(
-                                reason,
-                            ) => Some(reason),
-                            crate::executor::automation::vcs::pr::ReviewCiRetryStep::Observe => {
-                                None
-                            }
-                        }
-                    };
-                    let observed = failed_observation(
-                        host,
-                        input,
-                        &workspace,
-                        &status,
-                        &pr_number,
-                        &failed,
-                        deadline_ms,
-                    );
-                    match hold {
-                        Some(reason) => observed.held(reason),
-                        None => observed,
-                    }
-                }
-            }
-        };
-        return finish(host, &task_id, &pr_number, &observed);
+        match watch.classify_status(status)? {
+            WatchStep::Continue => continue,
+            WatchStep::Completed(value) => return Ok(value),
+            WatchStep::FallThrough(never) => match never {},
+        }
     }
 }
 
