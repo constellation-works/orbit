@@ -59,8 +59,12 @@ state supplies the task board pill and detail banner. It clears when repair
 starts, the PR closes or merges, or the task leaves review.
 
 `merge_settlement_refused` lists a `review` task whose delivery PR has already
-merged, but the external-merge sweep refused to settle it (recorded once per
-distinct reason and merged head as a `merge_settlement_refused` history entry).
+merged, but the external-merge sweep refused to settle it. Within the current
+review episode, consecutive refusals with the same reason and merged head are
+deduplicated. If a different refusal intervenes, a previously seen refusal can
+be recorded again and becomes current: A → B → A produces three history
+entries, while an immediate repeated A adds none.
+
 `refs` carries `task_id` and `pr_number`; `detail` carries `code`
 (`unmet_criteria_held`, `unverified_merged_head` or `settlement_refused`),
 `pr_number`, `head_sha` and optional `merge_commit`.
