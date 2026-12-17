@@ -194,6 +194,15 @@ settings. Existing publication bindings must be removed explicitly before moving
    to verify. Rebind also reconciles the task-registry source pairing; repeat it to repair a
    transfer made with an older Orbit version. Equivalent SSH and HTTPS URLs identify the same
    repository.
-4. Use `workspace publication rebind` with a new publication ID and an empty publication branch,
-   then verify with `workspace publication show --json`. Orbit never rewrites old snapshots.
+4. If publication was configured, after the source rebind run `workspace publication bind` with
+   the reviewed publication remote, a new publication ID and an unused publication branch:
+   ```sh
+   workspace publication bind \
+     --remote <reviewed-publication-remote> \
+     --publication-id <new-publication-id> \
+     --branch <unused-publication-branch>
+   workspace publication show --json
+   ```
+   `bind` creates the missing binding; `rebind` requires an existing binding and replaces its
+   lineage. Orbit never rewrites old snapshots.
 5. To roll back, remove any new publication binding and rebind to the saved old source remote.

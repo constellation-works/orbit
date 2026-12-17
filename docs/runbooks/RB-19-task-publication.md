@@ -324,7 +324,17 @@ When the source repository itself moves, do not edit the binding fingerprint or 
 1. Capture the `workspace publication show --json` output.
 2. Remove the binding explicitly.
 3. Perform and verify the source rebind.
-4. Run `workspace publication rebind` with the reviewed captured remote, a new publication ID, and an empty publication branch.
+4. If publication was configured, after the source rebind run `workspace publication bind` with the reviewed captured remote, a new publication ID, and a branch absent from that publication repository:
+
+   ```sh
+   orbit --workspace "$ORBIT_WORKSPACE" workspace publication bind \
+     --remote "$ORBIT_PUBLICATION_REMOTE" \
+     --publication-id <new-publication-id> \
+     --branch <unused-publication-branch> --json
+   orbit --workspace "$ORBIT_WORKSPACE" workspace publication show --json
+   ```
+
+   `bind` creates the missing binding; `rebind` requires an existing binding and replaces its lineage.
 
 The new local binding starts without last-success metadata. The operation does not migrate or rewrite any existing publication snapshot. See [Rebind the source remote after a repository move](./RB-17-state-and-backup.md#rebind-the-source-remote-after-a-repository-move) for the full inspection, dry-run, verification, and rollback sequence.
 

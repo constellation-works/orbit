@@ -325,9 +325,20 @@ see [Rebind a moved checkout](#rebind-a-moved-checkout) above.
 If the workspace uses [task publication](/how-to/task-publication/), the
 rebind refuses, even with `--dry-run`, while a publication binding exists.
 Save the output of `orbit workspace publication show --json`, then run
-`orbit workspace publication remove --confirm`. After the source rebind, run
-`orbit workspace publication rebind` with a new publication ID and an empty
-branch. Orbit never rewrites old snapshots.
+`orbit workspace publication remove --confirm`. After the source rebind and
+Git-origin update, restore publication with the reviewed remote, a new
+publication ID and a branch absent from that publication repository:
+
+```bash
+orbit workspace publication bind \
+  --remote <reviewed-publication-remote> \
+  --publication-id <new-publication-id> \
+  --branch <unused-publication-branch>
+orbit workspace publication show --json
+```
+
+`bind` creates the missing binding; `rebind` requires an existing binding and
+replaces its lineage. Orbit never rewrites old snapshots.
 :::
 
 ```bash
