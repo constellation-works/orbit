@@ -5722,6 +5722,32 @@
         "## Pin the commit",
         "## Rules and command surfaces"
       ],
+      "digest": "bb1ec0f8b153f8b2aa9b5d2bb15e6b14438eff0bd4401f59909518b0e8fb1523",
+      "revision": "ac2652f1face16955b674966756eec46476f2a51",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
       "digest": "cfacb818c65443f0f2de36c9f981e58538be814b93e6f1ed41e7a372ce4816e4",
       "revision": "7b5cdf5dcd838e1655d85e7888c9e92b7d818f96",
       "settings": {
