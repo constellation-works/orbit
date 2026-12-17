@@ -137,19 +137,23 @@ impl ResidentSeats<'_> {
     /// Whether the shift keeper opened this mandate. The mandate row carries
     /// the keeper until a deadline narrowing rewrites it under that writer,
     /// so the opening row the keeper wrote alongside it is read too.
-    pub(super) fn keeper_opened(&self, task_id: &str, mandate: &TaskArtifact) -> bool {
+    pub(super) fn keeper_opened(
+        &self,
+        task_id: &str,
+        mandate: &TaskArtifact,
+    ) -> Result<bool, OrbitError> {
         let by_keeper = |artifact: &TaskArtifact| {
             artifact.created_by.as_deref() == Some(keeper::RESIDENT_SHIFT_KEEPER)
         };
-        by_keeper(mandate)
+        Ok(by_keeper(mandate)
             || matches!(
                 task::get_task_artifact(
                     self.0.stored(),
                     task_id,
                     keeper::RESIDENT_KEEPER_OPENING_ARTIFACT,
-                ),
-                Ok(Some(opening)) if by_keeper(&opening)
-            )
+                )?,
+                Some(opening) if by_keeper(&opening)
+            ))
     }
 }
 

@@ -201,8 +201,8 @@ impl ResidentSeats<'_> {
         &self,
         task_id: &str,
     ) -> Result<(), OrbitError> {
-        let Ok(Some(artifact)) =
-            task::get_task_artifact(self.0.stored(), task_id, RESIDENT_MANDATE_ARTIFACT)
+        let Some(artifact) =
+            task::get_task_artifact(self.0.stored(), task_id, RESIDENT_MANDATE_ARTIFACT)?
         else {
             return Ok(());
         };
@@ -463,8 +463,8 @@ impl ResidentSeats<'_> {
             if exclude_task_id.is_some_and(|exclude| exclude == metadata.id) {
                 continue;
             }
-            let Ok(Some(artifact)) =
-                task::get_task_artifact(self.0.stored(), &metadata.id, RESIDENT_MANDATE_ARTIFACT)
+            let Some(artifact) =
+                task::get_task_artifact(self.0.stored(), &metadata.id, RESIDENT_MANDATE_ARTIFACT)?
             else {
                 continue;
             };
@@ -474,7 +474,7 @@ impl ResidentSeats<'_> {
             if mandate.seat.as_deref().map(str::trim) != Some(seat.trim()) {
                 continue;
             }
-            let keeper_opened = self.keeper_opened(&metadata.id, &artifact);
+            let keeper_opened = self.keeper_opened(&metadata.id, &artifact)?;
             let history = task::get_task_history(self.0.stored(), &metadata.id)?;
             let view = crate::app::resident::read::resident_view(self.0, metadata, &history)?;
             let state = view.state().0;
