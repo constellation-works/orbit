@@ -157,6 +157,7 @@ pub fn resident_metrics(
             &inputs,
             MetricsReportKind::Mandate,
         ));
+        totals.reversed_subjects.extend(inputs.reversed_subjects);
         totals.warning_actions += inputs.warning_actions;
         totals.warning_keys.extend(inputs.warning_keys);
         totals.cycles.extend(inputs.cycles);
@@ -552,14 +553,24 @@ fn measure_reversals(
             continue;
         }
         let window_end = at + Duration::days(window::REVERSAL_WINDOW_DAYS);
-        for decision in &checkpoint.decisions {
+        for id in checkpoint
+            .decisions
+            .iter()
+            .map(|decision| &decision.id)
+            .chain(
+                checkpoint
+                    .consensus_decisions
+                    .iter()
+                    .map(|decision| &decision.id),
+            )
+        {
             reversal_total += 1;
             let undone = answers.iter().any(|(answer_at, reverses)| {
-                reverses == &decision.id && *answer_at > at && *answer_at <= window_end
+                reverses == id && *answer_at > at && *answer_at <= window_end
             });
             if undone {
                 reversed += 1;
-                reversed_subjects.push(decision.id.clone());
+                reversed_subjects.push(id.clone());
             }
         }
         for action in &checkpoint.actions {
