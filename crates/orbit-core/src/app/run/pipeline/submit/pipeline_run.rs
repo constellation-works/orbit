@@ -181,7 +181,14 @@ pub fn submit_no_input_catalog_job_run(
     actor: Option<&str>,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
-    let entry = crate::app::run::show_job_catalog_entry(rt.host(), job_id)?;
+    // Judge the definition execution loads, not the display catalog's
+    // workspace-first pick: `submit_catalog_job_run` runs that definition.
+    let (path, spec) = crate::app::run::load_v2_job_asset_by_name(rt.host(), job_id)?;
+    let entry = crate::app::run::JobCatalogEntry {
+        job_id: job_id.to_string(),
+        path,
+        spec,
+    };
     if entry.kind() != orbit_types::workflow::JobKind::Subroutine
         && !entry.supports_no_input_submission()
     {
