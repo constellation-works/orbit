@@ -611,6 +611,29 @@ spec:
     `reversible` for an Orbit operation the workspace seat can perform
     under an existing right, or `authority` for an act outside Orbit,
     such as changing credentials, a host or billing.
+    A reviewed or pinned publication keeps its published lease. The recorded
+    PR head is the repair identity: never tell the operator to push a
+    repaired head onto the PR and then answer requeue. Source repair refuses
+    a moved head (`published branch lease drifted or disappeared`), and the
+    narrow base-only merge proof cannot authorize an edited head. Preserve
+    the recorded head, report the retained repair, and name only the route
+    the actual stop allows:
+    - PR still open at its recorded head with eligible retained edits: name
+      explicit source-repair inspection with adoption and a fresh review-only
+      successor under the original lease. Not every refusal qualifies:
+      inspection still refuses a clean checkout, an untracked or gitlink
+      path, a changed head, or a stale patch, and submit re-reads the lease
+      before any reservation.
+    - PR head replaced outside the lease: the move refuses; do not offer
+      requeue on the replaced head. Escalate with the recorded head, the
+      observed head, and the refusal, naming only the stop's allowed route
+      (for example discard the candidate for a fresh run, or an
+      operator-owned manual reconcile), never push plus requeue.
+    - No repair route remains: escalate with the diagnosis and retained
+      evidence, naming only what the stop allows. The separately
+      authenticated base-only merge (a clean two-parent merge of the
+      recorded head and an advancing base commit) is the only accepted head
+      move; it never covers an edited head.
 
     Post-deploy criteria:
     When the implementation is otherwise complete and its only unmet criterion
