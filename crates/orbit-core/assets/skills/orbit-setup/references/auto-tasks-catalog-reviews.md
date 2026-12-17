@@ -127,10 +127,17 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   so preparation records `required_machine` and only the owning machine runs
   it. Area tasks stay portable: no crew, no `os:` tag.
 
-  The coordinator sets those dependencies with `orbit.task.update` on the owner
-  and finishes only when the roll-up's `dependencies` field lists every area.
-  If that write is unavailable it returns a `qa_rollup_dependencies_unwired`
+  If open area tasks or roll-ups belong to another coordinator, even at the
+  same SHA, the coordinator records their IDs and finishes without filing or
+  rewiring tasks. A resumed coordinator reuses its own roll-up at the pinned
+  SHA, identified by its `spawned_from` relation to that coordinator.
+
+  For a new or resumed sweep, the coordinator sets any missing dependencies
+  with `orbit.task.update` on the owner and finishes only when the roll-up's
+  `dependencies` field lists every area.
+  If a needed write is unavailable it returns a `qa_rollup_dependencies_unwired`
   blocker for the owner to apply; a comment naming the IDs is not the wiring.
+
   The roll-up carries `auto-task:qa-full-sweep`, so the schedule mints no new
   sweep until it is done, and records the swept commit as the
   `skip_if_unchanged` cursor.

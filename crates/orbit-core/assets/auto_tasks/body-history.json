@@ -5870,6 +5870,32 @@
           "no-diff-expected"
         ]
       }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "fe12f73e9aa100464ea62e3ec488089c28410b5ff24158ad9375d2ad982afb7e",
+      "revision": "9315f74172eb34ce2e38c9fdba4aceaf95be45cb",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
     }
   ],
   "qa-sweep": [
