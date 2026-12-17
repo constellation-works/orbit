@@ -17,9 +17,11 @@ spec:
     short summary, two or three options each with a consequence, an optional
     field rewrite and an optional action, and a recommendation: the decision
     card an operator answers with one click) or `report` (the specific human
-    action, only when it happens outside Orbit). Each decision is one comment
-    plus a `pilot_warning_triaged` history marker and a decision request. It
-    never approves, promotes, clears a hold, edits task material or status,
+    action, only when it happens outside Orbit). Each recorded decision writes
+    one comment and a `pilot_warning_triaged` history marker. A new pilot
+    decision request is created only when no plugin decision is already open
+    on the task. The triager never approves, promotes, clears a hold, edits task
+    material or status,
     rejects or archives, and holds no task-update, lifecycle or dispatch
     tool. Blocked tasks are not triaged here: final recovery decides them.
   tool_disallow_list:
