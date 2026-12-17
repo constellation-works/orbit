@@ -190,6 +190,11 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
 
     // A dashboard start spends the same ledger a drain pass reads.
     fx.finish(&retries[0].run_id, JobRunState::Failed);
+    assert_eq!(
+        fx.status(&leaf.task),
+        TaskStatus::Review,
+        "a failed auto-fix resume leaves a review task untouched"
+    );
     let drain = fx.drain();
     let pass = fx.pass(&drain, "review", true);
     assert_skip(&pass, &leaf.task, "already_started");
@@ -369,11 +374,30 @@ fn a_conflicting_pull_request_its_delivery_blocked_is_handed_back_for_an_auto_fi
         "the task returns to delivery"
     );
     let history = task::get_task_history(fx.runtime.stored(), &leaf.task).unwrap();
+    let restored = history
+        .iter()
+        .rev()
+        .find(|entry| entry.event == "resume_review_restored")
+        .unwrap_or_else(|| panic!("expected resume_review_restored in {history:?}"));
+    assert_eq!(
+        restored.decision,
+        Some(orbit_types::task::TaskDecision::ResumeCoupling {
+            owner_run_id: leaf.run.clone(),
+            resumed_run_id: resumed.run_id.clone(),
+        }),
+        "{restored:?}"
+    );
     assert!(
-        history
-            .iter()
-            .any(|entry| entry.event == "resume_review_restored"),
-        "{history:?}"
+        restored
+            .note
+            .as_deref()
+            .is_some_and(|note| note.ends_with("; out_of_run_auto_fix=true")),
+        "{restored:?}"
+    );
+    assert_eq!(
+        orbit_core::runtime::run::task_coupling::resumed_task_run_id(&history, &leaf.run),
+        Some(resumed.run_id.as_str()),
+        "auto-fix restoration binds cleanup lookup to the resumed run"
     );
 
     // Readiness names the repair while it runs.

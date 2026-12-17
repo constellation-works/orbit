@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::record::OrbitEvent;
-use orbit_types::task::{Task, TaskStatus};
+use orbit_types::task::{Task, TaskDecision, TaskStatus};
 use orbit_types::workflow::activity_job::run_input_declares_trusted_host;
 use orbit_types::workflow::{
     DeliveryRefusal, JobRun, JobRunState, JobV2, PipelineState, RunCompletion, is_operator_stopped,
@@ -755,6 +755,10 @@ fn reclaim_task_for_resumed_run(
                         "resume_review_restored"
                     } else { "resume_readmitted" }.to_string()),
                     status_note: Some(note.clone()),
+                    status_decision: Some(TaskDecision::ResumeCoupling {
+                        owner_run_id: owner.to_string(),
+                        resumed_run_id: resumed_run_id.to_string(),
+                    }),
                     expected_status: Some(vec![task.status]),
                     ..Default::default()
                 })?;
