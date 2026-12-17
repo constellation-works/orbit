@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.61.1 - 2026-12-17
+
+0.61.0 was tagged but never published: its GitHub Release failed and it never reached npm. 0.61.1 is the first installable release with the 0.61.0 changes. If you upgrade from 0.60.x, read the [0.61.0 section](https://github.com/constellation-works/orbit/blob/v0.61.1/CHANGELOG.md#0610---2026-12-17) first: it lists 20 breaking changes, the highlights and corrections.
+
+### Security
+
+- **0.61.0 advisories fixed in 0.61.1**: The three advisories from 0.61.0 ship in this release. Upgrade to 0.61.1 and follow each advisory's guidance in the 0.61.0 section. (GHSA-fcw5-w82g-24v9, GHSA-p355-56xx-hpqf, GHSA-xv36-wr2p-87wv)
+
+### Fixes
+
+- **Release notes**: A GitHub Release now takes its notes from the tagged CHANGELOG section for its version, and refuses a missing, empty or oversized section. Generated notes exceeded GitHub's size limit and stopped the 0.61.0 release. ([ORB-38116])
+
 ## 0.61.0 - 2026-12-17
 
 ### Breaking
