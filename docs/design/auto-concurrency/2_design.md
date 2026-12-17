@@ -530,10 +530,11 @@ For each minute `m` since admission, the profile holds:
 | `mem(m)` | 90th-percentile memory at `m`, over the deliveries alive at `m` |
 | `mem_mean(m)`, `mem_sd(m)` | mean and standard deviation of that memory |
 
-CPU uses the mean and memory a high percentile because the costs differ. Too
-much CPU only slows everyone down. Too much memory kills a process. The
-memory mean and spread let the forecast sum several deliveries' memory as a
-quantile of the sum (§4.1) rather than adding their percentiles.
+CPU uses the mean and memory uses a bounded estimate because the costs
+differ. Too much CPU only slows everyone down. Too much memory kills a
+process. The memory mean and spread give a normal-model estimate of summed
+memory, clamped between the maximum and sum of survival-weighted profile p90s
+(§4.1), rather than adding percentiles.
 
 `alive` gives the duration distribution. The candidate's **horizon** `H` is
 the minute at which `alive` falls below 0.1, the 90th-percentile duration,
@@ -655,9 +656,9 @@ F(t) = B + Σ over running deliveries i of P_i(a_i + t) · alive_i(a_i + t) / al
   it was written, and is priced like a running delivery of that age, so a
   reservation a pass keeps does not restart at minute 0. A task holds one
   reservation (§5.2).
-- **Memory sums as a quantile.** For memory, the sum over profiled
-  deliveries and reservations is a high quantile of their summed memory, not
-  the sum of their 90th percentiles (§4.1).
+- **Memory sums use a bounded estimate.** For memory, a normal-model estimate
+  of the profiled deliveries and reservations is clamped between the largest
+  and sum of their survival-weighted profile p90s (§4.1).
 
 Implemented in `runtime/host/resource/forecast/` (`build.rs`, `host_load.rs`,
 `memory.rs`) and built only under the host admission lock (§5.2):
@@ -746,26 +747,29 @@ deliveries' memory as independent, their sum is about normal, and
 F_mem(t) = B + held flat + clamp(Σ μ_i + z · sqrt(Σ v_i), max p_i, Σ p_i)
 ```
 
-with `z = 1.645`, the sum's 95th percentile, in whole bytes. The clamp keeps
-one delivery at exactly its 90th-percentile profile value, never puts `N`
-deliveries below the largest of them, and never forecasts more than the sum
-of percentiles did. The baseline and deliveries held at their measured use
-stay exact. A pending pull counts, at each minute, the alternative with the
-most `p_i` as one delivery (§5.2).
+with `z = 1.645`, the normal-model p95 estimate of the sum before clamping,
+in whole bytes. Each `p_i = mem_i · s_i` is a survival-weighted profile p90,
+so the clamp bounds the estimate by `max p_i` and `Σ p_i`. With one profiled
+delivery it returns `mem_i · s_i`, below the unweighted profile p90 whenever
+`s_i < 1`. The baseline and deliveries held at their measured use are flat
+bytes added after the clamp. A pending pull counts, at each minute, the
+alternative with the most `p_i` as one delivery (§5.2).
 
 **Why memory stays more conservative than CPU.** CPU sums each delivery's
-mean, `Σ cpu_i · s_i`: an over-forecast only slows everyone down. Memory sums
-to a high quantile, at least the largest single delivery's 90th percentile,
-because too much memory kills a process. The quantile sits `z` standard
-deviations of the sum above its mean, so wider profiles forecast more, and
-the term `s_i · (1 − s_i) · mem_mean_i²` adds the chance that a delivery
-expected to have finished is still running.
+mean, `Σ cpu_i · s_i`: an over-forecast only slows everyone down. Memory
+clamps its normal-model estimate between the largest survival-weighted profile
+p90 and the sum of those p90s because too much memory kills a process. Before
+the clamp, the estimate sits `z` standard deviations of the sum above its
+mean, so wider profiles forecast more, and the term
+`s_i · (1 − s_i) · mem_mean_i²` adds the chance that a delivery expected
+to have finished is still running.
 
 **Evaluation.** Chosen by replaying the recorded forecast/actual pairs of
 dk-server-1's store (`orbit run profiles --accuracy`) on 2026-10-17: each
 recorded point kept its baseline and other terms, and the sum of the
-replayed profiled deliveries' percentiles was swapped for the quantile. The
-replay rebuilt profiles from the deliveries finished before each forecast
+replayed profiled deliveries' percentiles was swapped for the clamped
+normal-model estimate. The replay rebuilt profiles from the deliveries
+finished before each forecast
 and reconstructed the recorded forecasts with a median residual of
 −0.09 GiB. In the enforce cohort, the only one with two or more profiled
 deliveries in a forecast, the +5m mean memory over-forecast fell from
@@ -791,7 +795,7 @@ from comparative replay.
 For the 23 preserved rows, the scratch replay rebuilt profiles using only
 deliveries finished **before** each forecast, with the existing 30-day,
 last-50 window, 10-delivery fallback threshold, minute aggregation,
-conditional survival and §4.1 memory quantile. It retained the saved
+conditional survival and §4.1 bounded memory estimate. It retained the saved
 baseline and flat terms. Median signed and absolute reconstruction
 residuals were **0 cores and 0 GiB at every offset** (maximum absolute
 CPU residual below `2e-15` cores; memory exactly equal). Reserved-task
@@ -981,10 +985,10 @@ every `t` in `0 … H_c`:
 
 ```
 F_cpu(t) + P_c.cpu(t) · alive_c(t) ≤ admit_cpu_percent    × host cores
-F_mem(t) with P_c in its summed quantile ≤ 75%                 × host memory
+F_mem(t) with P_c added under §4.1's bounded estimate ≤ 75%    × host memory
 ```
 
-The candidate joins the memory quantile of §4.1 as one more delivery with
+The candidate joins §4.1's bounded estimate as one more delivery with
 `s_c = alive_c(t)`; alone, it is `P_c.mem(t) · alive_c(t)`.
 
 When a candidate is admitted, its profile is added to `F` before the next
@@ -1104,7 +1108,7 @@ over `Tx::admission_load()`:
   in its final admissible set under one `pending:<request_id>` key. Its CPU
   contribution is the maximum at each minute across those alternatives, and
   its memory the alternative with the most 90th-percentile memory at that
-  minute, counted as one delivery in the quantile (§4.1), not their sum:
+  minute, counted as one delivery in §4.1's bounded estimate, not their sum:
   exactly one task can be granted. This covers different CPU and memory
   peaks without assuming one profile dominates both.
 - **One reservation per task.** Writing a decision's reservations replaces
@@ -1498,15 +1502,16 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
 - **Averaging blurs spikes.** Tasks of one class and complexity differ in
   length, so the validation build lands at different minutes. A per-minute average of
   misaligned spikes is a lower, wider hump. The forecast then underestimates
-  peaks and overestimates how long moderate load lasts. The high quantile
-  for memory and the throttle backstop absorb part of this. Profiles aligned
+  peaks and overestimates how long moderate load lasts. The bounded memory
+  estimate and throttle backstop absorb part of this. Profiles aligned
   to pipeline steps instead of minutes would fix it
   ([3_vision.md §1](./3_vision.md#1-open-questions), question 1). The
   profiles report in step 2 shows how bad it is before anything enforces.
-- **Summed memory assumes independence.** The quantile of §4.1 treats
-  deliveries' memory as independent. Deliveries that peak together, such as
+- **Summed memory assumes independence.** The normal-model estimate in §4.1
+  assumes deliveries' memory is independent. Deliveries that peak together, such as
   validation builds started in the same minute, can exceed it; the floor at
-  the largest single percentile and the throttle backstop bound the miss.
+  the largest survival-weighted profile p90 and the throttle backstop bound
+  the miss.
 - **Labels are coarse.** Complexity is set at filing or by the task pilot,
   and is sometimes wrong. A code change filed without its real size, or a
   task that writes code while tagged `no-diff-expected`, carries the wrong
