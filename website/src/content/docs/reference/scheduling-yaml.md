@@ -128,7 +128,11 @@ A `security_policy` on `landed_code_review_v1` also classifies each landing by r
   - `affected_boundaries` equal to the boundaries the batch touches;
   - exactly one `boundary_evidence` entry per affected boundary, with a status other than `gap`, a non-empty `property` and `supporting_evidence`, and `examined_paths` that cover every changed path classified to that boundary;
   - `commit_coverage` that matches the batch's commits and their classifications;
-  - no `unresolved_gaps`, and a `decision` of `clean` or `findings_recorded`.
+  - no `unresolved_gaps`;
+  - a `decision` of `clean` or `findings_recorded`, which must agree with the recorded findings:
+    - `clean` is allowed only when the review recorded no findings: no delivery examination with a findings verdict, no `boundary_evidence` entry with status `finding_filed`, and no top-level `findings`. Any of these under `clean` is refused with `security_decision_inconsistent`.
+    - `findings_recorded` requires at least one delivery examination with a findings verdict or one `finding_filed` boundary entry, and a `follow_up_owners` list that is nonempty with no blank entries. Each entry names the owner handle or private task ID that tracks the recorded findings. Without a finding, or with an empty list or a blank entry, the decision is refused with `security_decision_inconsistent`. Orbit's evidence template leaves `follow_up_owners` empty, so fill it in before you choose `findings_recorded`.
+    - `incomplete`, `skipped` and `failed` never advance coverage; they are refused with `security_decision_not_certified`.
 
   Settlement refuses evidence that lacks the `security` object with `missing_security_report`.
 
