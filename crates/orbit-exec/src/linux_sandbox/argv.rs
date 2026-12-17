@@ -440,5 +440,7 @@ fn apply_authority(
     if let Some(scope) = scope {
         super::mounts::pin_workspace_mounts(&mut plan, scope)?;
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = scope;
     Ok(plan)
 }

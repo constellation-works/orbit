@@ -19,11 +19,14 @@ use crate::state::run_read;
 /// approves, promotes, clears a hold or edits the task itself.
 ///
 /// Requires the operator session, like every dashboard run submission. A
-/// task that does not currently qualify (already triaged for this
-/// assessment or episode, decided or touched by an operator since, held by
-/// a live triage run, or not proposed) or a replica checkout is a `409`
-/// whose `code` names the reason; nothing is submitted. A blocked task is
-/// not triaged: final recovery decides it.
+/// task that does not currently qualify, or a replica checkout, is a `409`
+/// whose `code` names the reason; nothing is submitted. An unreadable
+/// pilot record is a runtime error, not a refusal. A task qualifies while
+/// it is `proposed` and its latest task-pilot assessment holds on a warning
+/// finding, unless that assessment already has its triage marker, an
+/// operator's task-pilot admission decision on it, or a live triage run
+/// holds the task. Ordinary operator comments and edits do not disqualify
+/// it. A blocked task is not triaged: final recovery decides it.
 pub(in crate::api) async fn triage_task_action(
     WsCore(runtime): WsCore,
     Path(id): Path<String>,
