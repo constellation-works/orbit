@@ -504,6 +504,43 @@ fn closed_stdout_pipe_in_ndjson_mode_exits_0_silently() {
     }
 }
 
+/// `completions` streams its raw script through the same stdout contract:
+/// a closed pipe is an early exit (spec §5), not a command failure.
+#[test]
+#[cfg(unix)]
+fn completions_with_closed_stdout_exits_0_silently() {
+    let fixture = Fixture::bare();
+    let args = ["completions", "bash"];
+    let output = fixture.run_closed_stdout(&args, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "completions must exit 0 when stdout pipe is closed early: {}",
+        describe(&args, &output)
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "stderr must stay empty (no Broken pipe diagnostic): {}",
+        describe(&args, &output)
+    );
+}
+
+/// A non-EPIPE stdout failure for `completions` still reports and exits 1.
+#[test]
+#[cfg(unix)]
+fn non_epipe_stdout_write_failure_for_completions_remains_a_failure() {
+    let fixture = Fixture::bare();
+    let args = ["completions", "bash"];
+    let output = fixture.run_unwritable_stdout(&args, &[]);
+    plain_failure(&args, &output, 1);
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        message.contains("could not write shell completion script"),
+        "the diagnostic must name the failed write: {}",
+        describe(&args, &output)
+    );
+}
+
 /// A command failure still reports its error and exits nonzero even when
 /// stdout is a closed pipe.
 #[test]
