@@ -29,7 +29,11 @@ pub(in crate::executor::automation::vcs) fn merge_remote_head_into_base(
         // Refuse a dirty checkout before switching it onto `base`: checkout
         // would carry the edits along and strand it on the wrong branch.
         ensure_base_checkout_ready(process_env, &checkout, None)?;
-        git_success(process_env, &checkout, &["checkout", base])?;
+        git_success(
+            process_env,
+            &checkout,
+            &["checkout", "--no-overwrite-ignore", base],
+        )?;
     }
     ensure_base_checkout_ready(process_env, &checkout, Some(remote_sha))?;
     let message = format!(

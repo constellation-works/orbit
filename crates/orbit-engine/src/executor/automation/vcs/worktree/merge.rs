@@ -148,7 +148,11 @@ fn checkout_base_branch(
         repo_root,
         &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
     )? {
-        git_success(process_env, repo_root, &["checkout", base])?;
+        git_success(
+            process_env,
+            repo_root,
+            &["checkout", "--no-overwrite-ignore", base],
+        )?;
         if base_sync_mode == BaseSyncMode::Remote {
             fast_forward_local_base_to_remote(process_env, repo_root, base, start_point)?;
         }
@@ -158,7 +162,7 @@ fn checkout_base_branch(
     git_success(
         process_env,
         repo_root,
-        &["checkout", "-B", base, start_point],
+        &["checkout", "--no-overwrite-ignore", "-B", base, start_point],
     )?;
     Ok(())
 }
