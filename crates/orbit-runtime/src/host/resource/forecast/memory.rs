@@ -1,19 +1,20 @@
-//! The forecast's memory at one minute: a high quantile of the deliveries'
-//! summed memory, not the sum of their 90th percentiles.
+//! A normal-model estimate of the profiled deliveries' summed memory, clamped
+//! between the maximum and sum of their survival-weighted profile p90s.
 //!
 //! Each profiled delivery `i` alive with chance `s_i` contributes its
 //! 90th-percentile memory `p_i · s_i`, its mean `μ_i · s_i` and the variance
 //! of "alive with chance `s_i`, then drawn from that minute's deliveries",
 //! `s_i · σ_i² + s_i · (1 − s_i) · μ_i²`. The deliveries' memory is
-//! treated as independent, so their sum is about normal:
+//! treated as independent, so their sum is approximated as normal:
 //!
 //! ```text
 //! M(t) = flat + clamp(Σ μ_i·s_i + z · sqrt(Σ var_i), max p_i·s_i, Σ p_i·s_i)
 //! ```
 //!
-//! The clamp keeps one delivery at exactly its 90th percentile and never
-//! forecasts more than the sum of percentiles did. `flat` is what is counted
-//! as measured: the baseline and deliveries held at their current use.
+//! With one profiled delivery, the clamp returns its profile p90 multiplied by
+//! survival, which is below the unweighted profile p90 when survival is below
+//! one. `flat` is measured baseline and deliveries held at current use, added
+//! after the clamp.
 
 use crate::host::resource::profile::ProfileMinute;
 
