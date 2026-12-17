@@ -657,7 +657,6 @@ STD-12 §R13	1	crates/orbit-mcp/src/adapter/dispatch.rs
 STD-12 §R13	3	crates/orbit-mcp/src/adapter/presentation.rs
 STD-12 §R13	1	crates/orbit-mcp/src/federated/attention_aggregate.rs
 STD-12 §R13	1	crates/orbit-mcp/src/federated/probe/diagnostics.rs
-STD-12 §R13	1	crates/orbit-mcp/src/federated/probe/session.rs
 STD-12 §R13	1	crates/orbit-mcp/src/federated/probe/tests/session.rs
 STD-12 §R13	1	crates/orbit-mcp/src/listener.rs
 STD-12 §R13	2	crates/orbit-mcp/src/remote/proxy.rs
@@ -1056,8 +1055,6 @@ STD-12 §R22	1	crates/orbit-exec/src/linux_sandbox/write_grants.rs
 STD-12 §R22	2	crates/orbit-exec/tests/sandbox_profile_goldens.rs
 STD-12 §R22	4	crates/orbit-mcp/src/adapter/dispatch.rs
 STD-12 §R22	3	crates/orbit-mcp/src/federated/descriptor.rs
-STD-12 §R22	6	crates/orbit-mcp/src/federated/host.rs
-STD-12 §R22	2	crates/orbit-mcp/src/federated/probe/session.rs
 STD-12 §R22	2	crates/orbit-mcp/src/federated/probe/ssh.rs
 STD-12 §R22	2	crates/orbit-mcp/src/listener.rs
 STD-12 §R22	1	crates/orbit-mcp/tests/boundary/scripted_destination.rs
