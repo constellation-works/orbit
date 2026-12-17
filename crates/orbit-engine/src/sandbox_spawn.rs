@@ -326,20 +326,21 @@ fn spawn_linux_bwrap(
     }
     let authority = linux_bwrap_mount_authority(sandbox);
     let mask = linux_bwrap_mask(sandbox);
-    let plan = compile_linux_bwrap_scoped_argv(
+    let command = LinuxBwrapCommand {
+        program,
+        args,
+        cwd,
+        managed_worktree: sandbox.managed_worktree,
+    };
+    let plan = compile_dispatch_linux_plan(
         process_env,
         &sandbox.fs_profile,
-        &LinuxBwrapCommand {
-            program,
-            args,
-            cwd,
-            managed_worktree: sandbox.managed_worktree,
-        },
+        &command,
         authority,
         mask.as_ref(),
         sandbox.workspace_write_scope.as_ref(),
-    )
-    .map_err(|error| SpawnError::permanent(error.to_string()))?;
+    );
+    let plan = plan.map_err(|error| SpawnError::permanent(error.to_string()))?;
     reject_unsatisfiable_managed_grants(sandbox.managed_worktree, &plan.dropped_grants)?;
     report_unsatisfied_grants(&plan.dropped_grants);
     // Test builds can keep this compiled guard and exec the provider bare
@@ -364,6 +365,25 @@ fn spawn_linux_bwrap(
         child: OwnedChild::from_spawned(child),
         _linux_mount_plan: Some(plan),
     })
+}
+
+pub(crate) fn compile_dispatch_linux_plan(
+    env: &orbit_common::Env,
+    profile: &orbit_types::policy::ResolvedFsProfile,
+    command: &LinuxBwrapCommand<'_>,
+    authority: Vec<LinuxBwrapMountAuthority>,
+    mask: Option<&LinuxBwrapMask>,
+    scope: Option<&orbit_types::policy::WorkspaceWriteScope>,
+) -> Result<LinuxBwrapPlan, orbit_common::OrbitError> {
+    // The guard-only seam never launches the render-only plan. Both audit
+    // and spawn must compile the same policy without inspecting the host root.
+    #[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
+    if post_run_guard_without_user_namespace() {
+        return orbit_exec::compile_linux_bwrap_golden_argv(
+            env, profile, command, authority, mask, scope,
+        );
+    }
+    compile_linux_bwrap_scoped_argv(env, profile, command, authority, mask, scope)
 }
 
 /// Borrow the runtime owner's exact descriptors for the mount plan. `File`
