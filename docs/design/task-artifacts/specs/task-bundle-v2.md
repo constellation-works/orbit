@@ -462,9 +462,12 @@ artifact integrity. A selected bundle with envelope, body, or event-log damage f
 the request and is never replaced with another row. Listing and search
 materialization use a locked lightweight bundle read: they still apply the
 canonical bundle lock and event/envelope status consistency, but they do not
-open or hash `artifacts/files/**` payload bytes. Direct `get` reads, explicit
-reindex, import, publication restore, and artifact retrieval remain strict
-full-bundle verification.
+open or hash `artifacts/files/**` payload bytes. Direct `get` reads, bulk
+artifact retrieval, explicit reindex, import, and publication restore remain
+strict full-bundle verification. Local single-artifact reads instead parse
+the manifest and verify only the named blob's containment, size, and SHA-256,
+so a healthy requested artifact stays readable when an unrelated payload on
+the same task is unreadable.
 
 Status, type, priority, parent, job run, tags and external-reference predicates
 use metadata. Readiness and context-path predicates currently use an explicit

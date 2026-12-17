@@ -138,6 +138,8 @@ pub(crate) fn observe_task_artifact(
 
 /// Read one exact artifact through the same task/path authority and inline
 /// bound as the public artifact tool. Missing evidence remains distinguishable.
+/// The task lookup is a strict full-bundle read; the blob itself is verified
+/// selectively, so an unrelated unreadable payload still fails this lookup.
 pub(crate) fn get_task_artifact_inline(
     rt: &Stored,
     id: &str,
