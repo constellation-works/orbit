@@ -241,3 +241,34 @@ fn failed_steps_without_errors_do_not_establish_agreement() {
         },
     );
 }
+
+#[test]
+fn manual_run_route_refuses_subroutine_jobs() {
+    isolated(
+        "job_failure_streaks::manual_run_route_refuses_subroutine_jobs",
+        || {
+            let fixture = Fixture::new();
+            let dir = fixture.global.join("resources/jobs");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("sub_fixture.yaml"),
+                "schemaVersion: 2\nkind: Job\nmetadata:\n  name: sub_fixture\nspec:\n  state: enabled\n  kind: subroutine\n  steps:\n    - id: nap\n      spec:\n        type: deterministic\n        action: sleep\n        config: {}\n",
+            )
+            .unwrap();
+            let server = fixture.server(true);
+            let refused = server.send(
+                "POST",
+                "/api/jobs/sub_fixture/run?workspace=ws_http_fixture",
+                json!({}),
+            );
+            let status = refused.status().as_u16();
+            let body: Value = refused.json().unwrap();
+            assert!(status >= 400, "{status} {body}");
+            assert!(
+                body.to_string()
+                    .contains("declares `kind: subroutine` and cannot be run directly"),
+                "{body}"
+            );
+        },
+    );
+}
