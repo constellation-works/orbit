@@ -86,6 +86,36 @@ def event_admits(job, event):
     return DISPATCH_ONLY not in job["if"] or event == "workflow_dispatch"
 
 
+@unittest.skipIf(yaml is None, "PyYAML is required to inspect workflow steps")
+class ReleasePreflightOrderingTests(unittest.TestCase):
+    def test_helper_checkouts_precede_candidate_release_preflight(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+        for job, helper_paths in (("docs", (".orbit/tmp/workflow-ci",)),
+                                  ("ci", (".orbit/tmp/workflow-ci", ".orbit/tmp/dependency-producer"))):
+            with self.subTest(job=job):
+                steps = jobs[job]["steps"]
+                preflights = [i for i, step in enumerate(steps)
+                              if step.get("name") == "Validate release preparation notes"]
+                self.assertEqual(len(preflights), 1)
+                preflight = preflights[0]
+                candidate = [i for i, step in enumerate(steps)
+                             if step.get("uses", "").startswith("actions/checkout@")
+                             and step.get("with", {}).get("ref") ==
+                             "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}"]
+                self.assertEqual(len(candidate), 1)
+                self.assertLess(candidate[0], preflight)
+                for path in helper_paths:
+                    helpers = [i for i, step in enumerate(steps)
+                               if step.get("uses", "").startswith("actions/checkout@")
+                               and step.get("with", {}).get("path") == path]
+                    self.assertEqual(len(helpers), 1, path)
+                    self.assertLess(candidate[0], helpers[0], path)
+                    self.assertLess(helpers[0], preflight, path)
+                    self.assertNotIn("if", steps[helpers[0]])
+                self.assertIn('./scripts/release/changelog-release-notes.sh "$version" --commit HEAD',
+                              steps[preflight]["run"])
+
+
 @unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
 class PrStateWorkflowTests(unittest.TestCase):
     def setUp(self):
