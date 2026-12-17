@@ -379,10 +379,11 @@ Installer trust overrides are explicit trust-boundary changes. Never set both ov
 - the server name, package identity, launch arguments and both version fields in `server.json`;
 - Cursor, Claude and Codex MCP launch pins (`npx -y @orbit-tools/cli@<version> mcp serve`, never `@latest`);
 - active distribution ownership (`constellation-works` / `https://github.com/constellation-works`) on plugin authors, Codex `developerName` and `.claude-plugin/marketplace.json`;
-- `npm view @orbit-tools/cli version`, when `npm` is available; and
-- the latest `gh release list -L 1` tag, when `gh` is available.
+- `npm view @orbit-tools/cli version`, when `npm` is available;
+- the latest `gh release list -L 1` tag, when `gh` is available; and
+- the candidate version's `CHANGELOG.md` section, which must exist, be non-empty, and stay under GitHub's 125,000-character release-body limit.
 
-Missing `npm` or `gh` skips that remote check with a stderr note. Local Cargo, npm, plugin or registry-metadata drift always fails. Cursor marketplace submission remains a manual post-publish step.
+Missing `npm` or `gh` skips that remote check with a stderr note. Local Cargo, npm, plugin or registry-metadata drift always fails. It also extracts the candidate version's `CHANGELOG.md` section with [`scripts/release/changelog-release-notes.sh`](../../scripts/release/changelog-release-notes.sh), the same routine `publish-release` uses for the release notes, and fails naming the cause when the section is missing, empty, or 125,000 characters or longer (GitHub refuses release bodies of 125,000 characters or more). Cursor marketplace submission remains a manual post-publish step.
 
 ### Plugin install channels
 

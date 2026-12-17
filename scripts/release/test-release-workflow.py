@@ -785,6 +785,13 @@ esac
                                    LOOKUP_STATUS=str(status), PATH=f"{gh.parent}:{self.env['PATH']}")
 
         changelog = self.root / "CHANGELOG.md"
+        # The publish step extracts notes through the shared
+        # changelog-release-notes.sh, so the offline checkout stages that
+        # script at its checked-in path (the step runs from dist/).
+        staged = self.root / "scripts/release/changelog-release-notes.sh"
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "scripts/release/changelog-release-notes.sh", staged)
+        staged.chmod(0o755)
         for existing, status in (("v1.2.3", 0), ("", 1)):
             self.assertNotEqual(run(existing, status).returncode, 0)
             self.assertFalse(writes.exists())
@@ -797,6 +804,14 @@ esac
                 changelog.write_text(text)
             self.assertNotEqual(run("v1.2.2", 0).returncode, 0)
             self.assertFalse(writes.exists())
+        # A section of 125,000 characters or more refuses, under the same
+        # limit release-check enforces before a tag exists.
+        changelog.write_text("# Changelog\n\n## 1.2.3 - 2026-01-02\n\n"
+                             + "x" * 125000 + "\n\n## 1.2.2 - 2026-01-01\n\n- Older.\n")
+        result = run("v1.2.2", 0)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("125000-character", result.stderr)
+        self.assertFalse(writes.exists())
         changelog.write_text("# Changelog\n\n## Unreleased\n\n## 1.2.3 - 2026-01-02\n\n"
                              "- New thing.\n\n## 1.2.2 - 2026-01-01\n\n- Older.\n")
         result = run("v1.2.2", 0)
