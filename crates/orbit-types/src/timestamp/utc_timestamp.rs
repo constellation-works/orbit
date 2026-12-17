@@ -131,6 +131,7 @@ impl<'de> Deserialize<'de> for UtcTimestamp {
     }
 }
 
+// compat-until: 2026-12-18 (c80b06f74, ORB-25632)
 pub(crate) fn deserialize_legacy_utc_timestamp<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,

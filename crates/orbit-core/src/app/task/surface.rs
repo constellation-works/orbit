@@ -6,7 +6,7 @@ use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
     DASHBOARD_TASK_CLOSE, DASHBOARD_TASK_NEXT_STEP_RUN, DASHBOARD_TASK_PILOT_ADMISSION,
     DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED,
-    GovernedOperation, agent_context_declared,
+    DESKTOP_TASK_EDIT, GovernedOperation, agent_context_declared,
 };
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
@@ -132,6 +132,7 @@ pub(super) fn dashboard_operation(operation: DashboardOperation) -> Operation {
         DashboardOperation::PilotAdmission => "pilot_admission",
         DashboardOperation::PostDeploy => "post_deploy",
         DashboardOperation::NextStepRun => "next_step_run",
+        DashboardOperation::Propose => "propose",
     };
     Operation::dashboard_read("task", subcommand).requires(governed_dashboard_operation(operation))
 }
@@ -146,6 +147,7 @@ pub(super) fn governed_dashboard_operation(
         DashboardOperation::PilotAdmission => &DASHBOARD_TASK_PILOT_ADMISSION,
         DashboardOperation::PostDeploy => &DASHBOARD_TASK_POST_DEPLOY,
         DashboardOperation::NextStepRun => &DASHBOARD_TASK_NEXT_STEP_RUN,
+        DashboardOperation::Propose => &DESKTOP_TASK_EDIT,
     }
 }
 
@@ -197,14 +199,18 @@ fn dashboard_governance(write: &DashboardWrite) -> Option<(DashboardOperation, S
             id.clone(),
             json!({ "step": step, "tool": tool }),
         )),
+        DashboardAction::Propose(input) => Some((
+            DashboardOperation::Propose,
+            input.request_id.clone(),
+            json!({ "request_id": input.request_id }),
+        )),
         DashboardAction::Add { .. }
         | DashboardAction::Update { .. }
         | DashboardAction::Comment { .. }
         | DashboardAction::Approve { .. }
         | DashboardAction::Reject { .. }
         | DashboardAction::AnswerDecision { .. }
-        | DashboardAction::Archive { .. }
-        | DashboardAction::Propose(_) => None,
+        | DashboardAction::Archive { .. } => None,
     }
 }
 

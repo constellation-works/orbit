@@ -4,20 +4,15 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
-use orbit_common::governance::authorization::{
-    AuthorizationDenial, CallerCapabilities, CallerEnvelope, DESKTOP_TASK_EDIT, authorize,
-};
 use orbit_common::security::release::sha256_hex;
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::task::ProposedTaskInput;
-use orbit_core::app::task::{DashboardAction, Outcome};
-use orbit_types::tool::{McpCapability, ToolSessionContext};
-use orbit_types::workspace::WorkspaceCheckoutRole;
+use orbit_core::app::task::{
+    self, DashboardAction, DashboardOperation, Outcome, ProposedTaskInput,
+};
 use serde_json::{Value, json};
 
+use crate::api::routines::dashboard_caller;
 use crate::api::write_caller::WebWriteCaller;
 use crate::api::{bad_request, blocking};
-use crate::state::run_read;
 use crate::state::{DashboardState, WsCore, WsEntry};
 
 /// Message and stable code for the environmental refusal when the frozen
@@ -46,29 +41,14 @@ pub(in crate::api) fn binding_token(entry: &WsEntry) -> Option<String> {
     Some(sha256_hex(&bytes))
 }
 
-fn authorize_creation(state: &DashboardState) -> Result<(), AuthorizationDenial> {
-    let mut session = ToolSessionContext::default();
-    if state.operator_session() {
-        session
-            .effective_capabilities
-            .insert(McpCapability::Operator);
-    }
-    // HTTP callers never inherit the hosting process's managed-agent identity,
-    // TTY, override or run capabilities.
-    authorize(
-        &DESKTOP_TASK_EDIT,
-        &CallerCapabilities::resolve(&CallerEnvelope::mcp_session(&session)),
-    )
-}
-
 pub(in crate::api) async fn create_proposal(
     State(state): State<DashboardState>,
     caller: WebWriteCaller,
     RawQuery(query): RawQuery,
     body: Result<Json<ProposedTaskInput>, JsonRejection>,
 ) -> Response {
-    if let Err(denial) = authorize_creation(&state) {
-        return crate::api::routines::authorization_denied(denial);
+    if let Err(error) = task::admit_dashboard(state.session(), DashboardOperation::Propose) {
+        return crate::api::map_runtime_error(error);
     }
     let Json(body) = match body {
         Ok(body) => body,
@@ -86,16 +66,15 @@ pub(in crate::api) async fn create_proposal(
         return bad_request("select exactly one explicit workspace".into());
     };
     let workspace = workspace.clone();
-    let meta = super::writes::WebTaskMutationMeta::new(
+    let mut meta = super::writes::WebTaskMutationMeta::new(
         caller,
         "create_proposal",
         None,
         json!({ "workspace": workspace }),
     );
+    meta.origin = dashboard_caller(&state, Some(workspace.as_str()), "");
     match blocking("create proposed task", move || {
         Ok((|| {
-            authorize_creation(&state)
-                .map_err(|denial| OrbitError::CapabilityDenied(denial.to_string()))?;
             let pinned = state.pin_for_write()?;
             let entry = pinned
                 .entries()
@@ -110,26 +89,9 @@ pub(in crate::api) async fn create_proposal(
             let runtime = pinned
                 .runtime_for(&workspace)
                 .map_err(|_| OrbitError::PolicyDenied("workspace unavailable".into()))?;
-            let binding = entry
-                .binding
-                .as_ref()
-                .ok_or_else(|| OrbitError::PolicyDenied("workspace binding unavailable".into()))?;
-            let automation_machine = run_read(&runtime, RunCommand::task_write_identity())?;
-            let machine =
-                orbit_registry::machine_identity::load_machine_identity(state.global_root())?;
-            if binding.checkout_role != Some(WorkspaceCheckoutRole::Owner)
-                || binding.owner_machine_id.is_none()
-                || binding.owner_machine_id.as_deref() != automation_machine.as_deref()
-                || binding.owner_machine_id.as_deref() != Some(machine.id.as_str())
-            {
-                return Err(OrbitError::CapabilityRefused(
-                    "task creation requires the workspace owner host".into(),
-                ));
-            }
             // A runtime build may have waited while the registry changed. Recheck
-            // current access and generation before any key lookup or allocation.
-            authorize_creation(&state)
-                .map_err(|denial| OrbitError::CapabilityDenied(denial.to_string()))?;
+            // generation before handing the write to the task app, which rechecks
+            // caller authority and owner-host admission before any lookup or write.
             if !pinned.same_generation(&state.pin_for_write()?) {
                 return Err(OrbitError::PolicyDenied(
                     "workspace generation changed; retry the frozen submission".into(),

@@ -121,6 +121,7 @@ mod terminal_dates;
 mod transient_infra;
 mod transition;
 mod update;
+mod update_input;
 mod upgrade_readmission;
 mod validation_tool;
 mod web;
@@ -348,8 +349,9 @@ pub(crate) use pr_closure::{
     live_task_run, unsettled_task_claim_with_claims,
 };
 pub use projection::stamp_human_crew;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use proposed::create_proposed_task;
+pub(crate) use proposed::{
+    ProposalCaptureCaller, create_desktop_proposed_task, create_proposed_task, validate_request_id,
+};
 pub(crate) use provider_hold::AdmissionProviderPass;
 pub(crate) use provider_hold::{
     admission_provider_hold, held_claimed_leaf_crew_candidates, held_crew_candidates,
@@ -505,6 +507,9 @@ pub(crate) use update::{
     force_update_task_with_identity, update_task_as_human, update_task_from_activity,
     update_task_with_identity,
 };
+pub(crate) use update_input::{
+    AssembledTaskUpdate, TaskToolUpdateCaller, TaskUpdateCaller, assemble_task_update_params,
+};
 pub(crate) use upgrade_readmission::{upgrade_readmission_deferral, upgrade_settled};
 pub(crate) use validation_tool::positive_validation_tools;
 pub(crate) use workspace_auto_port::TaskWorkspaceAutoPort;
@@ -544,6 +549,7 @@ pub use contract::{
 pub use create::TaskCreateInput;
 pub use dispatch::{admit, admit_dashboard, admit_malformed_dashboard, exec};
 pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
+pub use input::parse_task_hold;
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
 pub use params::{TaskAddParams, TaskUpdateParams};
 pub use post_deploy::{PostDeployOperatorRecord, PostDeployRecordRefusal};
@@ -551,6 +557,7 @@ pub use proposed::ProposedTaskInput;
 pub use riskiness_port::TaskRiskinessEstimator;
 pub use row::{TaskListFilter, TaskListQuery};
 pub use transient_infra::TransientInfraBlockedTask;
+pub use update_input::TaskUpdateInput;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -716,9 +723,6 @@ pub use pilot::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use post_deploy::record_post_deploy_as_human;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use proposed::create_proposed_task;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pull_request_links::PullRequestLinks;

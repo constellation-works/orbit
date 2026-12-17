@@ -5,6 +5,7 @@ use serde_json::Value;
 /// A parsed `orbit-dependency-evidence:` payload. The readers apply their own
 /// requirements to the observed fields, including which legacy omissions to accept.
 #[derive(Debug)]
+// compat-until: 2027-01-03 (614745173, ORB-31998)
 pub struct CiDependencyEvidenceRecord {
     pub schema_version: Option<u64>,
     pub kind: Option<String>,

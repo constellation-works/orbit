@@ -272,7 +272,7 @@ pub(crate) fn crew_window_from(
                     && record.settlement_phase
                         == Some(orbit_store::contract::ExecutionClaimPhase::Failed)
                     && failure.class.suppresses_host()))
-            && !is_stale_branch_release(evidence)
+            && !is_candidate_hold_release(evidence)
             && host_suppressed.is_none()
         {
             host_suppressed = Some(format!(
@@ -356,7 +356,7 @@ pub(crate) fn crew_window_from(
                             == Some(orbit_store::contract::ExecutionClaimPhase::Failed)
                         && failure.class.excludes_crew()))
                     && evidence.forge_hold.is_none()
-                    && !is_stale_branch_release(evidence) =>
+                    && !is_candidate_hold_release(evidence) =>
             {
                 (
                     failure
@@ -686,13 +686,14 @@ fn pressure_milli(pressure: f64) -> u64 {
 
 /// A stale-branch setup refusal protects one task's retained branch rather than
 /// indicting the host environment or the crew, so it suppresses neither.
-fn is_stale_branch_release(evidence: &orbit_store::contract::ClaimEvidence) -> bool {
+fn is_candidate_hold_release(evidence: &orbit_store::contract::ClaimEvidence) -> bool {
     evidence
         .leaf_run
         .as_ref()
         .and_then(|report| report.root_cause.as_ref())
         .and_then(|cause| cause.code.as_deref())
-        == Some(orbit_types::workflow::DeliveryRefusal::StaleBranch.error_code())
+        .and_then(orbit_types::workflow::DeliveryRefusal::from_error_code)
+        .is_some_and(orbit_types::workflow::DeliveryRefusal::is_claimed_candidate_hold)
 }
 
 /// Whether the owner answered a pull with a refusal, as opposed to a lost or

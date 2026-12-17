@@ -267,6 +267,7 @@ pub fn requested_images(input: &Value) -> Result<Option<Vec<String>>, WorkflowEr
 /// [`IMAGE_NOT_SEEN_MARKER`] in its message. The stored-step boundary,
 /// `JobRunStep::failure_code_with_legacy_markers`, is its only marker reader.
 #[must_use]
+// compat-until: 2027-01-03 (dcdd7df5d, ORB-31997)
 pub fn is_image_not_seen(error_code: Option<&str>, message: Option<&str>) -> bool {
     error_code == Some(IMAGE_NOT_SEEN_ERROR_CODE)
         || message.is_some_and(|message| message.contains(IMAGE_NOT_SEEN_MARKER))

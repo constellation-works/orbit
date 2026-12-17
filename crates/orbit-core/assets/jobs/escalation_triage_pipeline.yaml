@@ -12,9 +12,10 @@
 # Selection
 # - Explicit: `orbit run job escalation_triage_pipeline --input
 #   'task_ids=["<id>"]'` triages those tasks. A named task that no longer
-#   qualifies (its assessment holds nothing on warnings, an operator decided
-#   or touched it, it was already triaged, or another live run is triaging
-#   it) settles superseded with its reason.
+#   qualifies (its assessment holds nothing on warnings, an operator recorded
+#   a task-pilot admission decision on that assessment, it was already
+#   triaged, or another live run is triaging it) settles superseded with its
+#   reason. Ordinary operator comments and edits do not disqualify it.
 # - Automatic (no task_ids): every qualifying task, oldest task first, up to
 #   max_tasks.
 # - Manual: run from the dashboard's Triage action or via

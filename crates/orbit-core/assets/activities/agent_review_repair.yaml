@@ -184,9 +184,9 @@ spec:
        validation the workspace guide requires, needs a passing `required`
        record; at least one `required` record must pass. Choose further checks
        from the changed behavior; when the list is empty, they and the workspace
-       guide's required checks supply that passing record. Do not add
-       `cargo test --workspace`, `make ci` or another full-workspace suite as a
-       blanket gate, or invent a substitute suite for a required command. Pin any
+       guide's required checks supply that passing record. Do not add a
+       full-workspace suite as a blanket gate, or invent a substitute suite
+       for a required command. Pin any
        comparison base to `base.commit` with the workspace's mechanism.
        Formatting and focused filters do not replace a full affected-test gate
        the workspace requires.

@@ -16,7 +16,7 @@ use super::validation::{bounded_text, criteria, invalid};
 use crate::app::task;
 use crate::app::task::TaskRecords;
 use crate::app::task::{
-    SYSTEM_ACTOR_LABEL, TaskAddParams, TaskResidentPort, TaskUpdateParams, effective_actor_label,
+    SYSTEM_ACTOR_LABEL, TaskResidentPort, TaskUpdateParams, effective_actor_label,
     pending_resolves_history,
 };
 use crate::runtime::Host;
@@ -40,18 +40,13 @@ pub fn desktop_task_write(
     model: Option<String>,
     session: &ToolSessionContext,
 ) -> Result<DesktopTaskWriteResult, OrbitError> {
-    rt.stored().ensure_coordination_task_write_permitted()?;
-    if request.request_id.is_empty()
-        || request.request_id.len() > 128
-        || !request
-            .request_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-    {
-        return Err(invalid(
-            "request_id must contain 1 to 128 ASCII letters, digits, dots, underscores or hyphens",
-        ));
+    if matches!(&request.operation, DesktopTaskOperation::Create { .. }) {
+        let (task_id, replayed) =
+            task::create_desktop_proposed_task(rt, request, agent, model, session)?;
+        return desktop_write_result(rt, &task_id, replayed, None, session);
     }
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    task::validate_request_id(&request.request_id)?;
     if matches!(&request.operation, DesktopTaskOperation::Edit { .. }) {
         authorize(
             &DESKTOP_TASK_EDIT,
@@ -64,18 +59,7 @@ pub fn desktop_task_write(
     let mut resident_redaction_error = None;
     // Redact before digesting and durably writing; retries bind to the safe persisted payload.
     match &mut request.operation {
-        DesktopTaskOperation::Create {
-            title,
-            description,
-            acceptance_criteria,
-            ..
-        } => {
-            *title = redact_all(title);
-            *description = redact_all(description);
-            for c in acceptance_criteria {
-                *c = redact_all(c);
-            }
-        }
+        DesktopTaskOperation::Create { .. } => unreachable!(),
         DesktopTaskOperation::Edit { fields, .. } => sanitize(fields),
         DesktopTaskOperation::Comment { comment, .. } => {
             resident_redaction_error = crate::app::port::TaskResident(rt)
@@ -106,46 +90,6 @@ pub fn desktop_task_write(
         .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
     let actor =
         effective_actor_label(&rt.base().actor().label, agent.as_deref(), model.as_deref())?;
-    if let DesktopTaskOperation::Create {
-        title,
-        description,
-        acceptance_criteria,
-        priority,
-        crew,
-    } = request.operation
-    {
-        bounded_text(&title, true)?;
-        bounded_text(&description, false)?;
-        criteria(&acceptance_criteria)?;
-        let key = format!("desktop-create:{}", request.request_id);
-        if let Some(task) = rt
-            .stored()
-            .stores()
-            .tasks()
-            .lookup_desktop_creation(&key, &digest)?
-        {
-            return desktop_write_result(rt, &task.id, true, None, session);
-        }
-        let (task, _) = task::add_task_with_options(
-            rt,
-            TaskAddParams {
-                title,
-                description,
-                acceptance_criteria,
-                priority,
-                status: Some(TaskStatus::Proposed),
-                crew,
-                ..Default::default()
-            },
-            task::TaskAddOptions {
-                agent,
-                model,
-                action_key: Some(&key),
-                request_digest: Some(&digest),
-            },
-        )?;
-        return desktop_write_result(rt, &task.id, false, None, session);
-    }
     let (id, expected_revision) = match &request.operation {
         DesktopTaskOperation::Edit {
             id,

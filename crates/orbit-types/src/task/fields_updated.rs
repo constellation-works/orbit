@@ -49,6 +49,7 @@ pub enum TaskDocumentKind {
 impl TaskDocumentKind {
     /// Parse a pre-change note token into a [`TaskDocumentKind`], ignoring
     /// unknown legacy tokens without failing deserialization.
+    // compat-until: 2027-01-06 (451f06e2a, ORB-33729)
     fn from_legacy_token(token: &str) -> Option<Self> {
         match token {
             DESCRIPTION_DOCUMENT => Some(Self::Description),

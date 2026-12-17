@@ -56,6 +56,7 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
                 409,
                 "task_pilot_already_running",
             );
+            assert!(payload.get("reason").is_none(), "{payload}");
             assert!(
                 payload["error"]
                     .as_str()
@@ -119,6 +120,38 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
             assert!(submitted["run_id"].is_string(), "{submitted}");
             assert!(submitted["submitted_at"].is_string(), "{submitted}");
             assert_eq!(submitted["queue_position"], 1, "{submitted}");
+        },
+    );
+}
+
+#[test]
+fn triage_requires_session_and_preserves_refusal_body() {
+    isolated(
+        "task_pilot::triage_requires_session_and_preserves_refusal_body",
+        || {
+            let fixture = Fixture::new();
+            let task = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    title: "triage refusal".into(),
+                    description: "fixture".into(),
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let uri = format!("/api/tasks/{}/triage?workspace=ws_http_fixture", task.id);
+            let denied = error_code(
+                fixture.server(false).send("POST", &uri, json!({})),
+                403,
+                "authorization_denied",
+            );
+            assert_eq!(denied["operation"], "job.run");
+            let response = fixture.server(true).send("POST", &uri, json!({}));
+            assert_eq!(response.status().as_u16(), 409);
+            let body: serde_json::Value = response.json().unwrap();
+            assert!(body["code"].is_string(), "{body}");
+            assert!(body["reason"].is_string(), "{body}");
         },
     );
 }

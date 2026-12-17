@@ -23,8 +23,7 @@ use super::{
     ExternalMergeSettlement, InfraBlockedTask, LockContentionReport, PostDeployOperatorRecord,
     ProposedTaskInput, PublicationInspection, PublicationPublishOutcome, ScreenedTaskWrite,
     TaskCreateInput, TaskListFilter, TaskListQuery, TaskPage, TaskResidentTicket,
-    TaskRiskinessEstimator, TaskRow, TaskUpdateAuthority, TaskUpdateParams,
-    TransientInfraBlockedTask,
+    TaskRiskinessEstimator, TaskRow, TaskUpdateInput, TransientInfraBlockedTask,
 };
 use crate::app::exec::DashboardOrigin;
 use crate::migrate::task_bundle::{
@@ -327,6 +326,8 @@ pub enum DashboardOperation {
     PostDeploy,
     /// Run a blocked task's next step as the operator.
     NextStepRun,
+    /// Capture a proposed task from a frozen submission.
+    Propose,
 }
 
 /// What one dashboard write does.
@@ -351,12 +352,10 @@ pub enum DashboardAction {
     Update {
         /// The task.
         id: String,
-        /// The fields to change.
-        params: Box<TaskUpdateParams>,
+        /// The update fields to validate and apply.
+        input: Box<TaskUpdateInput>,
         /// Store context selectors whose targets do not exist yet.
         allow_missing_context: bool,
-        /// Whether a status change follows the lifecycle table.
-        authority: TaskUpdateAuthority,
         /// The note recorded with a status change.
         status_note: Option<String>,
     },

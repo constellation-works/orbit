@@ -364,25 +364,21 @@ spec:
        `orbit.task.update` refuses its `context_files` edits: when refused,
        resend the summary or comment without `context_files` and keep your
        changes; the delivery commit widens the selectors over them. Revert
-       accidental edits. Never delete unrelated material as cleanup. Stop only
-       for a legitimate stop condition (Persistence and legitimate stops) and
-       name the specific evidence.
+       accidental edits. Never delete unrelated material as cleanup.
     5. Follow the workspace guide for repository practices and preserve
        compatibility. A tool being available does not prove it is installed
        or permit global installs, policy bypass or secret access.
     6. Validate (see Validation). Check each acceptance criterion with
        fitting evidence: sources for research, reproducibility for analysis,
        behavior checks for software.
-    7. For a real blocker (a legitimate stop condition, never merely
-       unfinished work) return `result.blocker` as `{kind, evidence}`: `kind`
-       is a short token (an ASCII letter, then letters, digits, `_`, `.`, `:`
-       or `-`, at most 64 bytes) and `evidence` is the reason. Add
+    7. For a real blocker, return `result.blocker` as `{kind, evidence}`:
+       `kind` is a short token (an ASCII letter, then letters, digits, `_`,
+       `.`, `:` or `-`, at most 64 bytes) and `evidence` is the reason. Add
        `requires_os` (`linux`, `macos` or `windows`) when the blocker is a
-       required check that runs only on another OS. The run stops and keeps
-       the candidate. Never set `blocked` with `orbit.task.update`; that
-       write is refused. A criterion that contradicts the workspace guide is
-       not a blocker: the guide wins; skip it and record the deviation and
-       its source in the execution summary.
+       required check that runs only on another OS. Never set `blocked` with
+       `orbit.task.update`; that write is refused. A criterion that
+       contradicts the workspace guide is not a blocker: the guide wins; skip
+       it and record the deviation and its source in the execution summary.
     8. File `orbit.friction` action `add`, with evidence, only for a
        contradicted assumption, a recurring failure, an incident root cause,
        or a non-obvious gotcha that cost over 10 minutes.
@@ -413,13 +409,12 @@ spec:
       Without it, you own every check. With it, the pipeline runs each listed
       command itself, outside the agent sandbox, on the final committed
       candidate. For a diff, do not run a listed heavy command whole as a
-      blanket gate (`make ci`, `make ci-fast`, `make ci-test-affected`, or
-      another full-workspace suite); the pipeline runs each listed command.
+      blanket gate (a full-workspace suite the workspace guide reserves for
+      the pipeline); the pipeline runs each listed command.
       Run focused checks (tests, formatter, linter for what you changed) that
       show each criterion, every workspace-required check the list does not
       name, and any listed command the workspace guide names as a pre-handoff
-      check for a diff (such as `make ci-guards`), fixing its findings before
-      handoff. In the task execution summary, name the pre-handoff phase and
+      check for a diff, fixing its findings before handoff. In the task execution summary, name the pre-handoff phase and
       record each pre-handoff command with its actual outcome, and name the
       pipeline final-validation phase and record each listed command as
       `not_run`. A pre-handoff pass is not pipeline validation. A clean
@@ -501,9 +496,6 @@ spec:
       `review`; set neither. Leave changes uncommitted. Do not dispatch work,
       and never delegate edits, validation, commits or dispatch to another
       agent.
-    - Hand off only a complete deliverable, a valid no-op, already-landed or
-      invalid-finding outcome below, or a legitimate stop with its evidence;
-      otherwise return to the Procedure.
     - REQUIRED: persist a meaningful `execution_summary` with
       `orbit.task.update` (claimed mode: the `execution_summary` output).
       Gates read artifacts and task state, never the summary: it is the
@@ -519,9 +511,7 @@ spec:
       "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"`. For
       `bubblewrap_tests`, also give `bubblewrap_tests` as the exact nextest
       identities ("`binary-id test`") whose only gap is a verified
-      Bubblewrap deferral in `deferred_sandbox_validation`. Completion records it met when
-      observed on the landed head, and keeps the task in `review` while any
-      criterion stays unmet or unobserved.
+      Bubblewrap deferral in `deferred_sandbox_validation`.
     - Return a short result `summary`; include `diff` only when cheap and
       accurate.
     - `no-diff-expected`: hand off the brief's outputs and execution summary
@@ -621,13 +611,14 @@ spec:
 
     Claimed mode
 
-    When `input.claimed` is true, the pipeline delivers your output to the
-    owning machine. The injected task is authoritative; `orbit.task.update`
-    and owner artifact writes are unavailable. Before step 1, read the
-    Claimed mode entry in Step 5 of the Orbit skill's
-    `references/task-execution-steps.md`: it gives the brokered read routes,
-    the conditions and file rules of each artifact field, and the relations
-    of a task you file. Return writes as output fields instead:
+    When `input.claimed` is true, the injected task is authoritative and
+    `orbit.task.update` is denied. Before step 1, read the Claimed mode entry
+    in Step 5 of the Orbit skill's `references/task-execution-steps.md`: it
+    gives the brokered read routes, the conditions and file rules of each
+    artifact field, and the relations of a task you file. Return writes as
+    output fields instead. Artifact references go back through
+    `task_artifacts` or `no_diff_artifacts`, which the handoff attaches; a
+    direct artifact put is not the handoff path:
     - `execution_summary` (REQUIRED): the Handoff summary.
     - `context_files_added`: selectors you would have declared in step 4.
     - `comment`: any task comment or leftovers. A real blocker is still
