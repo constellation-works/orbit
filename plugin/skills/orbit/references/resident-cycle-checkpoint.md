@@ -4,6 +4,7 @@
 
 - [6. Status line and warns](#6-status-line-and-warns)
   - [Re-check each open warn](#re-check-each-open-warn)
+  - [Automatic closure for task evidence](#automatic-closure-for-task-evidence)
 - [7. Checkpoint](#7-checkpoint)
 
 Steps 6 and 7 of the resident cycle. Escalating and recording are in [resident-cycle-escalate.md](resident-cycle-escalate.md).
@@ -92,6 +93,51 @@ for an act that needs a right this cycle lacks:
   `reason`) in the cycle that sees the blocker cleared. You can close only
   notices this mandate's cycles posted. A warn whose `linked_task` reaches
   `done` closes itself.
+
+### Automatic closure for task evidence
+
+When one warn clears only after several local tasks finish, put one structured
+`task` evidence item in the notice for each task. Leave `linked_task` unset; it
+can name only one task and prevents this multi-task route from reconciling the
+warn. Keep the resident key stable across cycles by naming the mandate and the
+same blocker:
+
+```json
+{
+  "dedupe_key": "resident:mandate-id:warn:release-work",
+  "evidence": [
+    {"type": "task", "value": "task-id-1"},
+    {"type": "task", "value": "task-id-2"}
+  ]
+}
+```
+
+Replace `mandate-id` with the mandate task ID in lowercase, and replace the
+task placeholders with actual local task IDs. The task-only sweep reads the
+structured `evidence` list; task IDs mentioned only in the title or body are
+prose, not evidence, so they cannot trigger automatic closure.
+
+The sweep closes this kind of warn only when the evidence list is nonempty, has
+no `linked_task`, contains only `task` items, and every cited task is readable
+with status `done`. An empty list, an unreadable task, or any task that is still
+open or otherwise not `done` leaves the warn open.
+
+Keep this recipe for blockers proved by task completion alone. External
+conditions such as a pull request, tag or URL need their own current proof; the
+task-only sweep does not inspect them. Decision evidence follows a separate
+reconciliation path and must be proved by the stored decision outcome (and,
+for an executable decision, its applied-action record).
+
+When a warn mixes decision evidence with task evidence, the decision path does
+not check those task items. Do not rely on the multi-task recipe for a mixed
+warn; verify each part of a mixed blocker before closing it.
+
+The closure sweep runs independently of resident cycle admission. It can
+reconcile an open, unexpired warn after its mandate is paused, disabled or
+ended, once the relevant evidence is resolved; ending the mandate by itself
+does not close its warn. This system closure does not change manual close
+rights: a resident may still close only notices posted by its own mandate, so
+a successor gains no new manual close authority.
 
 Today a `warn` is read on the dashboard, in `orbit attention`, and in the
 decision digest's `notices` list. The operator reads that list with
