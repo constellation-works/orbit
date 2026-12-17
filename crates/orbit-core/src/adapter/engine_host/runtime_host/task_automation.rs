@@ -201,6 +201,11 @@ pub(super) fn apply_task_automation_update(
         crate::app::run::ensure_run_not_terminal(runtime.stored().stores().jobs(), run_id)?;
     }
     if let Some(owner) = runtime.claim_owner() {
+        if task_id != owner.binding().task_id {
+            return Err(OrbitError::PolicyDenied(
+                "worker task binding mismatch".into(),
+            ));
+        }
         if update
             .job_run_id
             .as_ref()

@@ -7,6 +7,9 @@
 //! cause bounding, and same-workspace vs mismatched-workspace `orbit.task.show`
 //! reads.
 
+#[path = "landing_repair_history_recovery.rs"]
+mod recovery;
+
 use orbit_core::app::task;
 use orbit_engine::HandoffLandingStep;
 use orbit_types::task::{
@@ -18,6 +21,10 @@ use orbit_types::task::{
 use orbit_types::workflow::handoff::LANDING_REPAIR_REQUEUED_EVENT;
 
 use super::*;
+use recovery::{
+    claimed_resume_recovers_after_transient_and_outcome_unknown_history_write_errors,
+    claimed_resume_recovery_refuses_stale_authority_and_dirty_checkout,
+};
 
 fn show_history_via_tool(runtime: &Run, task_id: &str) -> (Vec<Value>, Vec<TaskHistoryEntry>) {
     let shown = orbit_core::adapter::tool_execution::run_tool(
@@ -647,5 +654,7 @@ crate::scenario_table!(
     landing_repair_history_evidence_scenarios,
     owner_resume_redaction_and_workspace_checks,
     negative_cases_never_imply_completed_link,
-    pre_change_serialized_history_fixture_reads_without_invented_identifiers
+    pre_change_serialized_history_fixture_reads_without_invented_identifiers,
+    claimed_resume_recovers_after_transient_and_outcome_unknown_history_write_errors,
+    claimed_resume_recovery_refuses_stale_authority_and_dirty_checkout
 );

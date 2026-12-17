@@ -41,8 +41,14 @@ spec:
     an offer without a fresh reason reaches it, and the leaf records the
     proven outcome the same way, verified against the owner's bound claim
     and run, with the runtime stamping the bound run, claim and machine
-    ids before it is written. A claimed call carrying no candidate, or an
-    unbound invocation (such as a standalone harness), writes nothing. The
+    ids before it is written. Before that owner history write runs, the
+    applied working-tree snapshot, status and computed outcome are persisted
+    privately in the worktree's Git directory so a transient or
+    outcome-unknown owner write failure can retry without re-applying over
+    its own dirty checkout, while idempotent owner receipts record the
+    resume once and stale or mismatched claim authority remains refused. A
+    claimed call carrying no candidate, or an unbound invocation (such as a
+    standalone harness), writes nothing. The
     owner has already retired a discarded one (`candidate_discarded`/
     `discarded`), one whose spec changed (`spec_changed`) and a host-local
     one offered to another machine (`not_durable`), recording that typed
