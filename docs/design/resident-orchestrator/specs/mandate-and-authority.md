@@ -357,15 +357,18 @@ A binary older than this right refuses a mandate that holds it as an unknown rig
 - **Any other caller.** Writes nothing to the authority. It raises one decision request on the
   `resident_authority` gate, bound to the authority's current revision (the stale guard), with:
   - `question`: "Grant <newly effective scope> to the resident for <task>?", naming every newly
-    effective right/workspace combination (added rights across all resulting covered workspaces,
-    plus existing rights in newly added workspaces)
+    right/workspace combination the stored authority can permit (added rights across all resulting
+    stored workspaces, including those currently outside the mandate, plus existing rights in newly
+    added workspaces)
   - the `quote`, verbatim (required, at most 2000 characters), and the relaying session (crew,
     model, session id);
   - answers `grant` and `reject`.
 
   Answering `grant` as the human applies exactly the requested addition with `via: decision:<id>`.
   `reject`, expiry or an intervening authority change supersedes it, and nothing changes. An open
-  request for the same addition is reused, not duplicated. The request rides beside other decision
+  request for the same addition, authority revision and disclosed scope is reused, not duplicated.
+  A persisted request whose question does not disclose the full stored scope cannot be granted;
+  reject it and request approval again. The request rides beside other decision
   requests on the task (neither supersedes the other), and precedent and the decision model never
   answer it: both answers are authority-tier.
 - Refused: a right outside the enum, a workspace the mandate does not list, a workspace that is

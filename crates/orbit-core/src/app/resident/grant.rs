@@ -315,7 +315,6 @@ pub fn grant_resident_authority(
                         raise_resident_grant_request(
                             rt,
                             &task,
-                            &mandate,
                             authority,
                             ResidentGrantAsk {
                                 add,
@@ -479,7 +478,6 @@ pub(super) fn ensure_grantable_workspaces(
 fn raise_resident_grant_request(
     rt: &Run,
     task: &orbit_types::task::Task,
-    mandate: &ResidentMandate,
     authority: ResidentAuthority,
     ask: ResidentGrantAsk<'_>,
     caller: &ResidentGrantCaller,
@@ -503,11 +501,17 @@ fn raise_resident_grant_request(
             "`quote` must be at most {RESIDENT_MAX_QUOTE_CHARS} characters"
         )));
     }
+    let question = grant_request_question(&task.id, &authority, &add, &workspaces);
     let existing = task::get_task_decision_requests(rt, &task.id)?
         .into_iter()
         .find(|request| {
             request.gate == DecisionGate::ResidentAuthority
                 && request.state == DecisionRequestState::Open
+                && request.binding
+                    == (DecisionBinding::ResidentAuthority {
+                        revision: authority.revision,
+                    })
+                && request.summary.as_deref() == Some(question.as_str())
                 && request
                     .resident_grant
                     .as_ref()
@@ -521,7 +525,6 @@ fn raise_resident_grant_request(
             deduplicated: true,
         });
     }
-    let question = grant_request_question(&task.id, mandate, &authority, &add, &workspaces);
     let relay = ResidentRelay {
         by: writer.to_string(),
         crew: caller.orchestrator.clone(),
@@ -569,21 +572,16 @@ fn raise_resident_grant_request(
 }
 
 /// Build the approval question naming every newly effective right/workspace
-/// combination that approving `add` and `workspaces` produces under `mandate`.
+/// combination that approving `add` and `workspaces` can produce, including
+/// stored workspaces currently outside the mandate.
 fn grant_request_question(
     task_id: &str,
-    mandate: &ResidentMandate,
     authority: &ResidentAuthority,
     add: &[ResidentRight],
     workspaces: &[String],
 ) -> String {
     let existing_rights = &authority.rights;
-    let existing_workspaces: Vec<String> = authority
-        .workspaces
-        .iter()
-        .filter(|workspace| mandate.covers_workspace(workspace))
-        .cloned()
-        .collect();
+    let existing_workspaces = &authority.workspaces;
     let mut resulting_workspaces = existing_workspaces.clone();
     for workspace in workspaces {
         if !resulting_workspaces.contains(workspace) {
@@ -817,6 +815,13 @@ pub(crate) fn apply_resident_grant_answer(
         .map_err(|reason| not_applicable(format!("the mandate is not usable: {reason}")))?;
     ensure_grantable_workspaces(rt.stored(), &mandate, &grant.workspaces)
         .map_err(|error| not_applicable(error.to_string()))?;
+    let question = grant_request_question(task_id, &authority, &grant.rights, &grant.workspaces);
+    if request.summary.as_deref() != Some(question.as_str()) {
+        return Err(not_applicable(format!(
+            "decision request `{}` does not disclose the full stored authority scope; reject it and request approval again",
+            request.id
+        )));
+    }
     let entry = ResidentAuthorityEntry {
         revision: authority.revision + 1,
         at: Utc::now(),
