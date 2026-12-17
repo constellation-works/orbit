@@ -503,6 +503,61 @@ fn completion_stays_in_review_when_already_contained_publication_is_refused() {
 }
 
 #[test]
+fn remote_integration_protects_ignored_files_on_an_unheld_base() {
+    git_fixture::isolated(
+        module_path!(),
+        "remote_integration_protects_ignored_files_on_an_unheld_base",
+        || {
+            for collision in [true, false] {
+                let fx = Fixture::new("task.txt", "task\n");
+                std::fs::write(fx.repo.join("private.txt"), "tracked\n").unwrap();
+                git(&fx.repo, &["add", "private.txt"]);
+                git(&fx.repo, &["commit", "-m", "local private"]);
+                let local_main = fx.local("main");
+                git(&fx.repo, &["checkout", "-b", "side", "main^", "--"]);
+                let file = if collision {
+                    "private.txt"
+                } else {
+                    "unrelated.txt"
+                };
+                std::fs::create_dir_all(fx.repo.join(".git/info")).unwrap();
+                std::fs::write(fx.repo.join(".git/info/exclude"), format!("/{file}\n")).unwrap();
+                std::fs::write(fx.repo.join(file), "owner bytes\n").unwrap();
+                let moved = fx.push_from_another_host("other.txt", "other\n");
+                let result = orbit_engine::execute_deterministic_action(
+                    &fx.host,
+                    "git_push",
+                    &Value::Null,
+                    &json!({
+                        "workspace_path": fx.host.worktree,
+                        "branch": "main",
+                        "integrate_remote": true,
+                    }),
+                    false,
+                    &std::collections::HashMap::new(),
+                    None,
+                );
+                if collision {
+                    assert!(result.is_err(), "{result:?}");
+                    assert_eq!(git(&fx.repo, &["branch", "--show-current"]), "side");
+                    assert_eq!(fx.local("main"), local_main);
+                    assert_eq!(fx.remote("main"), moved);
+                    assert_eq!(fx.local("task-branch"), fx.task_commit);
+                } else {
+                    assert!(result.is_ok(), "{result:?}");
+                    assert_eq!(git(&fx.repo, &["branch", "--show-current"]), "main");
+                    assert_eq!(fx.remote("main"), fx.local("main"));
+                }
+                assert_eq!(
+                    std::fs::read_to_string(fx.repo.join(file)).unwrap(),
+                    "owner bytes\n"
+                );
+            }
+        },
+    );
+}
+
+#[test]
 fn remote_integration_refuses_a_dirty_checkout_on_another_branch_without_switching_it() {
     git_fixture::isolated(
         module_path!(),
