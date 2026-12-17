@@ -323,6 +323,124 @@ fn pending_watch_refreshes_identity_before_polling_old_commit() {
     );
 }
 
+/// [ORB-38356] An OPEN identity carrying a merge timestamp disagrees with
+/// the provider's own state, so the pending watch routes it through full
+/// status and records a blocked contradiction instead of ending as merged.
+#[test]
+fn pending_watch_with_open_merge_timestamp_records_blocked_contradiction() {
+    isolated(
+        "review_watch::pending_watch_with_open_merge_timestamp_records_blocked_contradiction",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = fx_host(row);
+                // The first status read is pending on A, so the watch enters
+                // its cheap poll. The next identity still names A as OPEN but
+                // carries a merge timestamp; the following full status does
+                // the same, so the shared classifier records Blocked.
+                fx.script_checks(&["pending", "contradictory"]);
+                open_review_delivery(&fx, &host);
+                fx.write_forge("stale-check-runs-head", &fx.candidate);
+                let clock = std::rc::Rc::new(std::cell::Cell::new(1_000_000_u64));
+                let now = std::rc::Rc::clone(&clock);
+                let waited = std::rc::Rc::clone(&clock);
+                let forge = fx.forge.clone();
+                let wait_count = std::cell::Cell::new(0);
+                let watched = orbit_engine::test_support::with_prerequisite_clock(
+                    move || now.get(),
+                    |_, _| {},
+                    || {
+                        orbit_engine::test_support::with_vcs_retry_wait(
+                            move |duration| {
+                                waited.set(
+                                    waited.get() + u64::try_from(duration.as_millis()).unwrap(),
+                                );
+                                wait_count.set(wait_count.get() + 1);
+                                if wait_count.get() == 2 {
+                                    fs::write(
+                                        forge.join("identity-merged-at"),
+                                        "2026-12-12T00:00:00Z",
+                                    )
+                                    .unwrap();
+                                }
+                            },
+                            || action(&host, "pr_checks_watch", &watch_input(&fx, 60)),
+                        )
+                    },
+                )
+                .expect("watch completes within its budget");
+                assert_eq!(watched["recorded"], true, "{watched}");
+                let observed = observations(&host);
+                assert_eq!(observed.len(), 1, "{observed:?}");
+                let note = observed[0].observation().expect("observation");
+                assert_eq!(
+                    note.state(),
+                    LandingChecksObservationState::Blocked,
+                    "{note:?}"
+                );
+                assert_eq!(note.head_sha(), Some(fx.candidate.as_str()), "{note:?}");
+                let reason = note.reason().unwrap_or_default();
+                assert!(
+                    reason.contains("merge timestamp"),
+                    "contradictory diagnostic: {note:?}"
+                );
+                assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+                assert_no_mutation(&fx);
+            });
+        },
+    );
+}
+
+/// [ORB-38356] An authoritative MERGED identity still ends the pending watch
+/// without an observation.
+#[test]
+fn pending_watch_with_authoritative_merged_identity_ends_merged() {
+    isolated(
+        "review_watch::pending_watch_with_authoritative_merged_identity_ends_merged",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = fx_host(row);
+                fx.script_checks(&["pending"]);
+                open_review_delivery(&fx, &host);
+                fx.write_forge("stale-check-runs-head", &fx.candidate);
+                let clock = std::rc::Rc::new(std::cell::Cell::new(1_000_000_u64));
+                let now = std::rc::Rc::clone(&clock);
+                let waited = std::rc::Rc::clone(&clock);
+                let forge = fx.forge.clone();
+                let candidate = fx.candidate.clone();
+                let wait_count = std::cell::Cell::new(0);
+                let watched = orbit_engine::test_support::with_prerequisite_clock(
+                    move || now.get(),
+                    |_, _| {},
+                    || {
+                        orbit_engine::test_support::with_vcs_retry_wait(
+                            move |duration| {
+                                waited.set(
+                                    waited.get() + u64::try_from(duration.as_millis()).unwrap(),
+                                );
+                                wait_count.set(wait_count.get() + 1);
+                                if wait_count.get() == 2 {
+                                    fs::write(forge.join("stale-check-runs-pending"), "").unwrap();
+                                    fs::write(forge.join("merged"), format!("{candidate}\n"))
+                                        .unwrap();
+                                    fs::write(forge.join("merged-head"), format!("{candidate}\n"))
+                                        .unwrap();
+                                }
+                            },
+                            || action(&host, "pr_checks_watch", &watch_input(&fx, 60)),
+                        )
+                    },
+                )
+                .expect("watch completes within its budget");
+                assert_eq!(watched["ended"], "merged", "{watched}");
+                assert_eq!(watched["recorded"], false, "{watched}");
+                assert!(observations(&host).is_empty());
+                assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+                assert_no_mutation(&fx);
+            });
+        },
+    );
+}
+
 /// An outage that outlasts the watch records a held `pending` observation
 /// naming nothing it did not see, and the run does not fail.
 #[test]
