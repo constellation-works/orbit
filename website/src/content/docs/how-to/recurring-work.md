@@ -277,6 +277,19 @@ action instead of cancelling it. Deleting the definition runs the same reset,
 so `delete` refuses whenever `reset` would. The trigger's fields are in
 [Scheduling YAML](/reference/scheduling-yaml/).
 
+#### Move to a new security policy
+
+`recover --adopt-settings` never adopts a changed `security_policy`: it
+refuses with `security_policy_changed`, because the new path rules would
+reclassify the retained debt. To move to a new policy without discarding
+old-policy debt, settle the debt first under the recorded definition:
+restore the recorded policy, let the consumer settle every pending landing
+and evidence obligation, then update the file to the new policy and preview
+the new baseline with `orbit auto-task reset <name> --json`. Apply the
+reasoned `orbit auto-task reset <name> --reason "<why>"` only after
+confirming the preview discards no outstanding obligation; the reset starts
+the new consumer at the branch head.
+
 ## 4. Watch it work
 
 A routine fire is an ordinary run, and a filed task is an ordinary task. The
