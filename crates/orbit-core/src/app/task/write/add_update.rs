@@ -11,21 +11,19 @@ use orbit_types::task::{ExternalRef, NOT_BEFORE_FIELD, Task, TaskStatus};
 use serde_json::{Map, Value};
 
 use super::artifact_param::{
-    allows_missing_context, parse_hold, screened_write_response, task_update_params_from_input,
-    update_object_fields, write_response_fields,
+    ToolUpdateExtras, allows_missing_context, assemble_task_update_from_input,
+    screened_write_response, update_object_fields, write_response_fields,
 };
 use crate::app::port::TaskJob;
 use crate::app::task::input::{
     parse_artifacts, parse_optional_task_origin, parse_relations, parse_task_complexity,
-    parse_task_type,
+    parse_task_hold, parse_task_type,
 };
 use crate::app::task::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
 use crate::app::task::{self, parse_task_create_status, parse_task_status};
 use crate::app::task::{TaskCreateCaller, TaskCreateInput};
 use crate::app::task::{TaskDispatchPort, TaskResidentPort, TaskResidentTicket, ToolCaller};
-use crate::app::task::{
-    TaskUpdateAuthority, TaskUpdateIdentity, TaskWriteScreen, is_operator_rescue_close,
-};
+use crate::app::task::{TaskUpdateIdentity, TaskWriteScreen, is_operator_rescue_close};
 use crate::app::tool_fields::{optional_bool_alias, parse_task_priority};
 use crate::runtime::Run;
 
@@ -154,7 +152,7 @@ pub(in crate::app::task) fn add(
             .unwrap_or_default(),
         relations: parse_relations(input)?.unwrap_or_default(),
         tags: optional_csv_or_string_list_alias(input, &["tags"])?.unwrap_or_default(),
-        hold: parse_hold(input)?,
+        hold: parse_task_hold(input.get("hold"))?,
         required_tools: optional_csv_or_string_list_alias(input, &["required_tools"])?
             .unwrap_or_default(),
         not_before: optional_raw_string(input, NOT_BEFORE_FIELD)?,
@@ -245,9 +243,17 @@ pub(in crate::app::task) fn update(
                 optional_string(input, "note")?.as_deref(),
             )?;
             let response_fields = write_response_fields(input)?;
-            let mut params = task_update_params_from_input(input, Some(TaskStatus::Archived))?;
-            params.trusted_artifact_origin =
-                runtime.stored().artifact_origin(caller.session_context);
+            let params = assemble_task_update_from_input(
+                input,
+                Some(TaskStatus::Archived),
+                ToolUpdateExtras {
+                    trusted_artifact_origin: runtime
+                        .stored()
+                        .artifact_origin(caller.session_context),
+                    ..Default::default()
+                },
+            )?
+            .params;
             let screen = write_screen(
                 runtime.base().env(),
                 false,
@@ -288,14 +294,22 @@ pub(in crate::app::task) fn update(
             // beside its comment.
             let response_fields = write_response_fields(input)?;
             let note = optional_string(input, "note")?;
-            let mut params = task_update_params_from_input(input, Some(TaskStatus::Done))?;
-            params.trusted_artifact_origin =
-                runtime.stored().artifact_origin(caller.session_context);
+            let mut params = assemble_task_update_from_input(
+                input,
+                Some(TaskStatus::Done),
+                ToolUpdateExtras {
+                    trusted_artifact_origin: runtime
+                        .stored()
+                        .artifact_origin(caller.session_context),
+                    shortfall_acceptance: Some(record.note),
+                    ..Default::default()
+                },
+            )?
+            .params;
             params.comment = Some(match params.comment.take() {
                 Some(comment) => format!("{comment}\n\n{}", record.comment),
                 None => record.comment,
             });
-            params.shortfall_acceptance = Some(record.note);
             let screen = write_screen(
                 runtime.base().env(),
                 false,
@@ -501,8 +515,15 @@ fn update_without_repilot(
                     model,
                 )?,
                 GuardedLifecycleWrite::Start => {
-                    let mut params = task_update_params_from_input(input, requested_status)?;
-                    params.trusted_artifact_origin = origin.clone();
+                    let params = assemble_task_update_from_input(
+                        input,
+                        requested_status,
+                        ToolUpdateExtras {
+                            trusted_artifact_origin: origin.clone(),
+                            ..Default::default()
+                        },
+                    )?
+                    .params;
                     task::start_task_screened(
                         runtime,
                         &id,
@@ -518,8 +539,15 @@ fn update_without_repilot(
         }
     }
     let note = optional_string(input, "note")?;
-    let mut params = task_update_params_from_input(input, requested_status)?;
-    params.trusted_artifact_origin = origin;
+    let params = assemble_task_update_from_input(
+        input,
+        requested_status,
+        ToolUpdateExtras {
+            trusted_artifact_origin: origin,
+            ..Default::default()
+        },
+    )?
+    .params;
     let written =
         task::update_task_screened_for_tool(runtime, &id, params, &screen, agent, model, note)?;
     screened_write_response(runtime, &written, response_fields.as_ref())
@@ -559,32 +587,28 @@ fn cli_update(
     let status = optional_string(input, "status")?
         .map(|value| parse_task_status("status", &value))
         .transpose()?;
-    let force = optional_bool_alias(options, &["force"])?.unwrap_or(false);
-    if force && status.is_none() {
-        return Err(OrbitError::InvalidInput(
-            "`force` applies a status change; pass it with `status`".to_string(),
-        ));
-    }
-    let mut params = task_update_params_from_input(input, status)?;
-    params.upsert_artifacts = parse_artifacts(options)?;
-    params.discard_candidate =
-        optional_bool_alias(options, &["discard_candidate"])?.unwrap_or(false);
-    let authority = if force {
-        TaskUpdateAuthority::Forced
-    } else {
-        TaskUpdateAuthority::Lifecycle
-    };
+    let assembled = assemble_task_update_from_input(
+        input,
+        status,
+        ToolUpdateExtras {
+            force: optional_bool_alias(options, &["force"])?.unwrap_or(false),
+            upsert_artifacts: parse_artifacts(options)?,
+            discard_candidate: optional_bool_alias(options, &["discard_candidate"])?
+                .unwrap_or(false),
+            ..Default::default()
+        },
+    )?;
     let written = task::update_task_screened_with_note(
         runtime,
         &id,
-        params,
+        assembled.params,
         &write_screen(
             runtime.base().env(),
             true,
             allows_missing_context(input)?,
             reservation_owner,
         ),
-        authority,
+        assembled.authority,
         TaskUpdateIdentity { agent, model },
         note,
     )?;

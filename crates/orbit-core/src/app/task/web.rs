@@ -126,19 +126,24 @@ fn apply(
         ),
         DashboardAction::Update {
             id,
-            params,
+            input,
             allow_missing_context,
-            authority,
             status_note,
-        } => screened(task::update_task_screened_with_note(
-            runtime,
-            &id,
-            *params,
-            &TaskWriteScreen::unbound(allow_missing_context),
-            authority,
-            TaskUpdateIdentity { agent: None, model },
-            status_note,
-        )),
+        } => screened(
+            task::assemble_task_update_params(*input, task::TaskUpdateCaller::Web).and_then(
+                |assembled| {
+                    task::update_task_screened_with_note(
+                        runtime,
+                        &id,
+                        assembled.params,
+                        &TaskWriteScreen::unbound(allow_missing_context),
+                        assembled.authority,
+                        TaskUpdateIdentity { agent: None, model },
+                        status_note,
+                    )
+                },
+            ),
+        ),
         DashboardAction::Comment {
             id,
             message,
