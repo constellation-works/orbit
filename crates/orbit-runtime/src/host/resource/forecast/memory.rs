@@ -18,9 +18,17 @@
 use crate::host::resource::profile::ProfileMinute;
 
 /// The normal quantile of the summed memory: its 95th percentile, above the
-/// 90th each delivery is read at. Chosen by replaying recorded forecasts
-/// against the host's measured minutes: it under-forecast no more often at
-/// +5m than the sum of percentiles did.
+/// 90th each delivery is read at.
+///
+/// The target is that the covered cohort's measured memory exceeds the
+/// forecast in at most 5% of minutes, as a 95th-percentile bound promises (the
+/// dashboard marks an under-rate above 10%). It is not met today: over the newest
+/// 5,000 recorded forecasts the covered cohort measured above the forecast
+/// 13.5% of minutes at +5m, 15.5% at +10m, 18.0% at +20m and 22.2% at +30m,
+/// because concurrent deliveries share build and test phases and are not
+/// independent. Recorded forecasts keep only their summed bytes, not these
+/// terms, so a different `z` or aggregation cannot be replayed against that
+/// history; change it only with a replay that meets the target at every offset.
 pub(crate) const MEMORY_SUM_Z: f64 = 1.645;
 
 /// What the forecast holds of memory at one minute.
