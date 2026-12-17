@@ -67,6 +67,7 @@ pub(super) fn write_plan(
                     TRANSIENT_INFRA_BLOCKED_EVENT,
                 )
                 .with_note(Some(note))
+                .with_decision(Some(TaskDecision::TransientInfraBlock(infra.clone())))
             })
         })
         .transpose()
