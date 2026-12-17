@@ -20,6 +20,7 @@ pub const RESERVED_CLI_COMMANDS: &[&str] = &[
     "init",
     "workspace",
     "config",
+    "completions",
     "plugin",
     "migrate",
     "update",

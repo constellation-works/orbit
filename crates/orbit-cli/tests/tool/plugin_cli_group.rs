@@ -22,6 +22,44 @@ use std::path::Path;
 
 use fixture::*;
 
+#[test]
+fn enabled_plugin_named_completions_is_refused_without_breaking_cli() {
+    let fixture = Fixture::new();
+    let source = fixture.source("completions");
+    write_status_plugin(&source, "completions", "");
+    let root = fixture.home.join(".orbit/plugins/completions/0.1.0");
+    copy_tree(&source.join(".orbit-plugin"), &root);
+    let manifest = std::fs::read(root.join("plugin.yaml")).expect("manifest");
+    let digest = orbit_tools::plugin::manifest_digest(&manifest);
+    let connection = Connection::open(fixture.home.join(".orbit/orbit.db")).expect("store");
+    connection.execute(
+        "INSERT INTO plugins(name, version, source, install_path, manifest_digest, enabled) VALUES (?1, '0.1.0', ?2, ?2, ?3, 1)",
+        rusqlite::params!["completions", root.to_str().expect("path"), digest],
+    ).expect("legacy enabled record");
+
+    let distinct = fixture.source("distinct");
+    write_status_plugin(&distinct, "distinct", "");
+    fixture.success([
+        "plugin",
+        "add",
+        distinct.to_str().expect("path"),
+        "--enable",
+    ]);
+
+    fixture
+        .run("plugin show completions")
+        .stdout(predicate::str::contains("`orbit completions` command"));
+    fixture
+        .run("--help")
+        .stdout(predicate::str::contains("distinct"));
+    fixture
+        .run("distinct --help")
+        .stdout(predicate::str::contains("status"));
+    fixture
+        .run("completions bash")
+        .stdout(predicate::str::contains("_orbit"));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn program_follow_refreshes_witness_links_and_audit() {
