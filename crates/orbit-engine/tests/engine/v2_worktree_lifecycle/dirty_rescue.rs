@@ -577,6 +577,43 @@ fn rescue_contracts_1() {
     });
 }
 
+/// A declared reclaim pattern matching an untracked, non-ignored directory
+/// must not delete it before removal: it is part of the candidate the rescue
+/// patch covers, and deleting it would make the unchanged-tree check refuse.
+fn declared_reclaim_never_deletes_untracked_candidate_content() {
+    isolated_in(
+        module_path!(),
+        "declared_reclaim_never_deletes_untracked_candidate_content",
+        || {
+            let fixture = Fixture::new();
+            let mut host = LifecycleHost::new(&fixture.repo);
+            host.reclaim_patterns = Some(vec!["target".into(), "scratch-output".into()]);
+            let dirty = DirtyCheckout::new(&host, "untracked-match", TaskStatus::Done);
+            // Matches a declared pattern but no ignore rule: candidate content.
+            let untracked = dirty.checkout.path.join("scratch-output");
+            fs::create_dir_all(&untracked).unwrap();
+            fs::write(untracked.join("result.txt"), "kept in the patch\n").unwrap();
+            let head = git(&dirty.checkout.path, &["rev-parse", "HEAD"]);
+
+            let report = dirty.sweep(&host);
+            assert_eq!(report["action"], "removed", "{report}");
+            assert_eq!(report["recovery"]["source"], "rescue_patch", "{report}");
+            assert!(!dirty.checkout.path.exists(), "{report}");
+            let patch = PathBuf::from(report["recovery"]["location"].as_str().unwrap());
+            let restored = fixture.root.path().join("restored-untracked");
+            git(
+                &fixture.repo,
+                &["worktree", "add", "--detach", path_str(&restored), &head],
+            );
+            git(&restored, &["apply", path_str(&patch)]);
+            assert_eq!(
+                fs::read_to_string(restored.join("scratch-output/result.txt")).unwrap(),
+                "kept in the patch\n"
+            );
+        },
+    );
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn rescue_contracts_2() {
@@ -593,6 +630,10 @@ fn rescue_contracts_2() {
             (
                 "a_live_or_too_recent_dirty_worktree_is_never_removed",
                 a_live_or_too_recent_dirty_worktree_is_never_removed,
+            ),
+            (
+                "declared_reclaim_never_deletes_untracked_candidate_content",
+                declared_reclaim_never_deletes_untracked_candidate_content,
             ),
         ]);
     });
