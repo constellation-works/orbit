@@ -4,6 +4,51 @@ use orbit_types::workflow::DeliveryRefusal;
 
 use super::*;
 
+/// Counts the launches made under it, so a test can see which environment a
+/// Git command ran under.
+struct CountingEnv {
+    inner: orbit_common::Env,
+    launches: std::sync::atomic::AtomicUsize,
+}
+
+impl CountingEnv {
+    fn new() -> Self {
+        Self {
+            inner: orbit_common::Env::capture(),
+            launches: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn launches(&self) -> usize {
+        self.launches.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl orbit_engine::VcsEnvironment for CountingEnv {
+    fn command_inputs(&self) -> &orbit_common::Env {
+        self.launches
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        &self.inner
+    }
+
+    fn git_common_dir(&self, workspace: &Path) -> Result<PathBuf, OrbitError> {
+        orbit_engine::VcsEnvironment::git_common_dir(&self.inner, workspace)
+    }
+
+    fn native_git_within(
+        &self,
+        workspace: &Path,
+        args: &[&str],
+        deadline: Duration,
+    ) -> Result<orbit_common::fs::git::GitCommandOutput, OrbitError> {
+        orbit_engine::VcsEnvironment::native_git_within(&self.inner, workspace, args, deadline)
+    }
+
+    fn delivery_settings(&self) -> orbit_engine::DeliverySettings {
+        orbit_engine::VcsEnvironment::delivery_settings(&self.inner)
+    }
+}
+
 #[test]
 fn worktree_setup_requires_owned_dependency_delivery_beneath_fixes_quotes() {
     isolated_in(
@@ -290,51 +335,6 @@ fn worktree_setup_holds_backlog_but_fails_in_progress_on_undelivered_dependency(
             }
         },
     );
-}
-
-/// Counts the launches made under it, so a test can see which environment a
-/// Git command ran under.
-struct CountingEnv {
-    inner: orbit_common::Env,
-    launches: std::sync::atomic::AtomicUsize,
-}
-
-impl CountingEnv {
-    fn new() -> Self {
-        Self {
-            inner: orbit_common::Env::capture(),
-            launches: std::sync::atomic::AtomicUsize::new(0),
-        }
-    }
-
-    fn launches(&self) -> usize {
-        self.launches.load(std::sync::atomic::Ordering::SeqCst)
-    }
-}
-
-impl orbit_engine::VcsEnvironment for CountingEnv {
-    fn command_inputs(&self) -> &orbit_common::Env {
-        self.launches
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        &self.inner
-    }
-
-    fn git_common_dir(&self, workspace: &Path) -> Result<PathBuf, OrbitError> {
-        orbit_engine::VcsEnvironment::git_common_dir(&self.inner, workspace)
-    }
-
-    fn native_git_within(
-        &self,
-        workspace: &Path,
-        args: &[&str],
-        deadline: Duration,
-    ) -> Result<orbit_common::fs::git::GitCommandOutput, OrbitError> {
-        orbit_engine::VcsEnvironment::native_git_within(&self.inner, workspace, args, deadline)
-    }
-
-    fn delivery_settings(&self) -> orbit_engine::DeliverySettings {
-        orbit_engine::VcsEnvironment::delivery_settings(&self.inner)
-    }
 }
 
 /// Backlog selection reads the base and the dependency's commits under the
