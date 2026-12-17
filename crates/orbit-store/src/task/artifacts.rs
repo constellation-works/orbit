@@ -82,37 +82,29 @@ impl TaskV2Store {
         self.observe_task_artifact(id, path)
     }
 
-    /// Read a pilot receipt's artifact from its canonical bundle without
-    /// coordinating or recovering the partition.
+    /// Read the requested artifact without recovering the partition or
+    /// requiring unrelated payloads to be readable.
     pub(crate) fn observe_task_artifact(
         &self,
         id: &str,
         path: &str,
     ) -> Result<Option<TaskArtifact>, OrbitError> {
         let path = normalize_v2_artifact_path(path)?;
-        let bundle = match self.bundle_store.read_bundle(id) {
-            Ok(bundle) => bundle,
+        let manifest = match self.bundle_store.read_artifact_manifest(id) {
+            Ok(manifest) => manifest,
             Err(OrbitError::NotFound {
                 kind: NotFoundKind::Task,
                 ..
             }) => return Ok(None),
             Err(err) => return Err(err),
         };
-        let Some(manifest) = bundle.artifact_manifest else {
+        let Some(manifest) = manifest else {
             return Ok(None);
         };
         let Some(file) = manifest.files.into_iter().find(|file| file.path == path) else {
             return Ok(None);
         };
-        let bundle_dir = self.bundle_store.bundle_path(id)?;
-        let Some(content) =
-            crate::driver::file::task_bundle::artifact_blob::read_contained_artifact_blob(
-                &bundle_dir.join(TASK_ARTIFACTS_DIR_NAME),
-                &file.blob,
-            )?
-        else {
-            return Ok(None);
-        };
+        let content = self.bundle_store.read_manifest_blob(id, &file)?;
         Ok(Some(TaskArtifact {
             path: file.path,
             media_type: file.media_type,

@@ -2367,6 +2367,44 @@ fn unreadable_keeper_opening_fails_closed() {
     assert!(attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z").is_err());
 }
 
+fn settled_shift_ignores_unrelated_artifacts() {
+    for path in ["notes/attachment.txt", "resident/keeper-opening.json"] {
+        let (_temp, runtime) = keeper_shift_fixture();
+        let core = core_of(&runtime);
+        let outgoing = open_shift(&runtime);
+        if path == "notes/attachment.txt" {
+            task::update_task_as_human(
+                &runtime,
+                &outgoing,
+                TaskUpdateParams {
+                    upsert_artifacts: vec![TaskArtifact::from_text(path, "attachment")],
+                    ..Default::default()
+                },
+                "human:daniel".into(),
+            )
+            .unwrap();
+        }
+        let next_day = at(6, 7, 5);
+        resident::expire_resident_mandates_past_deadline(&runtime, next_day).unwrap();
+        make_artifact_unreadable(&runtime, &outgoing, path);
+        let (_, successor, _) = opened(tick(&core, next_day).unwrap(), path);
+        assert_ne!(successor, outgoing);
+        assert!(
+            attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-08T07:30:00Z").is_err()
+        );
+    }
+}
+
+fn manual_admission_ignores_settled_opening() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let outgoing = open_shift(&runtime);
+    resident::expire_resident_mandates_past_deadline(&runtime, at(6, 7, 5)).unwrap();
+    make_artifact_unreadable(&runtime, &outgoing, "resident/keeper-opening.json");
+    let successor = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-08T07:30:00Z")
+        .expect("settled opening must not block manual admission");
+    assert_ne!(successor, outgoing);
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
@@ -2397,4 +2435,6 @@ crate::scenario_table!(
     deadline_stop_cause_and_legacy_fixture_classification,
     missing_and_unreadable_mandates_fail_closed,
     unreadable_keeper_opening_fails_closed,
+    settled_shift_ignores_unrelated_artifacts,
+    manual_admission_ignores_settled_opening,
 );
