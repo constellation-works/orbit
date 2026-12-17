@@ -507,7 +507,10 @@ fn consensus_decisions_count_in_public_reversal_metrics() {
         json!([{"key": key, "kind": "promote", "subject": watched,
         "result": "ok", "ref": null}]),
     );
-    mixed["consensus_decisions"] = json!([consensus("late"), consensus("boundary")]);
+    // The same authoritative ID can appear in both arrays on a valid
+    // checkpoint. `late` is distinct and deliberately remains unreversed.
+    mixed["consensus_decisions"] =
+        json!([consensus("d1"), consensus("late"), consensus("boundary")]);
     seed_comment(&runtime, &id, at, "system", &mixed.to_string());
     // Older checkpoint format omits the consensus field entirely.
     let legacy = checkpoint("rcy-legacy", json!([]), json!([]));

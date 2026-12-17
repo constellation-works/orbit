@@ -553,6 +553,7 @@ fn measure_reversals(
             continue;
         }
         let window_end = at + Duration::days(window::REVERSAL_WINDOW_DAYS);
+        let mut counted_decisions = BTreeSet::new();
         for id in checkpoint
             .decisions
             .iter()
@@ -564,6 +565,9 @@ fn measure_reversals(
                     .map(|decision| &decision.id),
             )
         {
+            if !counted_decisions.insert(id) {
+                continue;
+            }
             reversal_total += 1;
             let undone = answers.iter().any(|(answer_at, reverses)| {
                 reverses == id && *answer_at > at && *answer_at <= window_end
