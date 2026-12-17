@@ -481,11 +481,13 @@ impl Host<'_> {
     /// Settle a decision-request attempt from the request's effective
     /// state. A request that left `open` (answered, superseded or expired)
     /// releases its member as superseded, whether or not the run finished.
-    /// A run that completed while its request is still open has sent the
-    /// notification it was fired for, so its member is applied at the
-    /// request's fingerprint and the same request never fires again. A run
-    /// that stopped without completing has not notified anyone: its member
-    /// retries the batch under the routine's budget. On retry, admission
+    /// A successful run while its request is still open is the evidence Orbit
+    /// uses to mark the notification sent. Its member is applied at the
+    /// request's fingerprint, so the same request never fires again. A failed
+    /// run may have performed a notification side effect before a later step
+    /// failed; Orbit has no delivery receipt, so the still-open member retries
+    /// under the routine's budget. A transport that needs duplicate
+    /// suppression can use the stable request id. Before a retry, admission
     /// retires malformed members and requests that are no longer open.
     pub(super) fn decision_outcome(
         &self,

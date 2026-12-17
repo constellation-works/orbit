@@ -89,7 +89,7 @@ A state trigger watches for members of its `kind` (tasks, resident mandates or w
 |---|---|---|
 | `preparation_eligible` | `job:task_pilot_pipeline` | Proposed or backlog tasks that need a task-pilot assessment. |
 | `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` is optional; if set it must be 1, and omitted it admits one mandate per cycle. |
-| `decision_requested` | `job:decision_request_pipeline` (not shipped) | Tasks with an open decision request that has not been notified. |
+| `decision_requested` | `job:decision_request_pipeline` (not shipped) | Tasks with an open decision request Orbit has not recorded as notified. |
 | `act_requested` | `job:act_council_pipeline` | Open act requests the host's `[acts]` table lets a council approve. One member per request; none while `acts.machine_approval` is `off`. `batch_size` must be 1. |
 | `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for `decision_channel.notice_after`. One member per notice. |
 | `finding_unverified`, `pilot_warnings_held`, `block_escalated`, `execution_failed` | Retired | An old file still loads, and the routine is skipped as retired. |
@@ -99,6 +99,8 @@ A state trigger watches for members of its `kind` (tasks, resident mandates or w
 Until then, in a workspace whose job catalog has no job of that name, a routine with this kind fails to load with `no such job in its catalog`. It is not reported as retired, and it never runs.
 
 A workspace that defines a job with that name in its own catalog makes the routine load; the job's steps are then the workspace's own.
+
+Orbit treats a successful run as evidence that the request was notified. A failed run may have sent the notification before a later step failed; Orbit has no delivery receipt, so it retries the still-open request within the routine's budget. A workspace transport that needs duplicate suppression can use the request's stable ID. Before another attempt, Orbit checks the request state again and retires it if it is no longer open, such as when it has been answered, superseded or expired.
 
 `notice_standing` is implemented: a routine of this kind observes each warn notice that has stood for `decision_channel.notice_after` (default `60m`; `off` observes none). Its target, `job:notice_standing_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release.
 
