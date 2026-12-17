@@ -156,6 +156,8 @@ pub fn evaluate(
         return Err(AutomationError::Deferred(DeferredReason::SourcePageInvalid));
     }
 
+    host.prepare_members(members, &page)?;
+
     // A page that does not fit, or failed records that leave no room for a
     // full batch, first retire what departed members left behind; whatever
     // still does not fit waits for a later pass, while the scan and the
