@@ -7,7 +7,9 @@ pattern hides passes only when it is a Cargo test, example or bench target (a
 Cargo.toml), or when a `mod` declaration proves it test-only: a direct
 cfg(test) or cfg(feature = "test-support"), or a composite such as
 cfg(all(test, unix)) in which that predicate is a required conjunct. A module
-declared inside a test-only module inherits the proof. A directory named
+declared inside a test-only module inherits the proof. The one explicitly
+named macOS-only production module is allowed only with its direct cfg gate.
+A directory named
 `tests` inside `src/` proves nothing by its name. Any other gate must use a
 non-excluded filename instead.
 """
@@ -19,6 +21,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
+DARWIN_MODULE = Path("crates/orbit-common/src/process/identity/darwin.rs")
 
 
 def ignore_patterns(root):
@@ -212,6 +215,12 @@ def check(root):
         if not (root / path).is_file() or cargo_target(root, path):
             continue
         excluded = [pattern for pattern in patterns if matches(path, pattern)]
+        if path == DARWIN_MODULE and excluded == [path.as_posix()]:
+            owner = root / path.parent / "mod.rs"
+            gates = [attributes for name, attributes in declarations(owner.read_text()) if name == "darwin"]
+            macos = ["cfg", "(", "target_os", "=", '"macos"', ")"]
+            if gates and all(macos in attributes for attributes in gates):
+                continue
         if excluded and not test_only(root, path):
             errors.extend(f"{path}: production Rust source matches CodeQL paths-ignore pattern {pattern}" for pattern in excluded)
     return errors
@@ -223,7 +232,7 @@ def main():
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return 1
-        print("CodeQL production paths: no production Rust sources excluded")
+        print("CodeQL production paths: only the named macOS module may be excluded")
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"CodeQL production paths: {error}", file=sys.stderr)

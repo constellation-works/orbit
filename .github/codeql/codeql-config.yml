@@ -9,6 +9,8 @@ name: orbit-codeql
 # sources or generated code. scripts/codeql-rust-local.sh adds its scratch and
 # earlier run directories.
 paths-ignore:
+  # Linux cannot semantically extract this separate macOS-only module.
+  - "crates/orbit-common/src/process/identity/darwin.rs"
   - "**/tests/**"
   - "**/*_test.rs"
   - "**/*_tests.rs"
