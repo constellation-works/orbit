@@ -105,8 +105,8 @@ pub fn advance_deadline_clock_after_next_refusal_decision(by: Duration) {
     refusal_clock::arm_after_decision(by);
 }
 
-/// Freeze the admission clock during a deterministic probe fixture.
+/// Freeze the deadline clock for a scoped deterministic fixture.
 #[cfg(any(test, feature = "test-support"))]
-pub(in crate::github_quota) fn with_fixed_clock<T>(body: impl FnOnce() -> T) -> T {
+pub fn with_fixed_clock<T>(body: impl FnOnce() -> T) -> T {
     refusal_clock::with_fixed(body)
 }

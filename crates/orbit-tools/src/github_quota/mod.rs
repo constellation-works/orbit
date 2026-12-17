@@ -63,4 +63,5 @@ pub use store::{
 #[cfg(any(test, feature = "test-support"))]
 pub use store::{
     advance_deadline_clock_after_next_refusal_decision, advance_deadline_clock_at_next_refusal,
+    with_fixed_clock,
 };

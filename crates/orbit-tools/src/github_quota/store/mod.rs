@@ -25,7 +25,7 @@ mod types;
 #[cfg(any(test, feature = "test-support"))]
 pub(super) use clock::reach_deadline;
 #[cfg(any(test, feature = "test-support"))]
-pub(in crate::github_quota) use clock::with_fixed_clock;
+pub use clock::with_fixed_clock;
 #[cfg(any(test, feature = "test-support"))]
 pub use clock::{
     advance_deadline_clock_after_next_refusal_decision, advance_deadline_clock_at_next_refusal,
