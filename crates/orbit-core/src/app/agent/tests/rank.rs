@@ -124,6 +124,7 @@ fn facts(work: &[Work<'_>]) -> AgentFacts {
         tasks,
         charges,
         run_costs,
+        pilot_run_costs: BTreeMap::new(),
         credits,
         regressions,
         landed_lines: BTreeMap::new(),
@@ -873,5 +874,33 @@ fn rank_bands_do_not_chain_models_that_differ_at_the_band_probability() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn rank_omits_cost_when_implementation_telemetry_is_missing_or_unpriced() {
+    let mut facts = fleet();
+    let runs = |model: &str| -> Vec<String> {
+        facts
+            .tasks
+            .iter()
+            .flat_map(|task| &task.attempts)
+            .filter(|attempt| attempt.runner.model.as_deref() == Some(model))
+            .filter_map(|attempt| attempt.runner.run_id.clone())
+            .collect()
+    };
+    let (alpha, twin) = (runs("alpha"), runs("twin"));
+    assert!(!alpha.is_empty() && !twin.is_empty());
+    for run in alpha {
+        facts.run_costs.insert(run, None);
+    }
+    for run in twin {
+        facts.run_costs.remove(&run);
+    }
+    let payload = agent_rank(&facts, &settled(), &RankSeasons::default(), Duration::ZERO);
+    for model in ["alpha", "twin"] {
+        let cost = &row(&payload, model)["cost"];
+        assert!(cost["per_task"].is_null(), "{cost}");
+        assert_eq!(cost["coverage"], 0.0);
     }
 }

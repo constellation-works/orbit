@@ -437,8 +437,9 @@ fn tier_index(complexity: Option<TaskComplexity>) -> Option<usize> {
     complexity.and_then(|complexity| TIERS.iter().position(|tier| *tier == complexity))
 }
 
-/// A task's total implementation cost: every attempt's run, each priced.
-/// `None` when an attempt names no run or a run has no recorded cost.
+/// A task's total implementation cost: every attempt's run, each priced by
+/// its implementation invocations alone. `None` when an attempt names no run
+/// or its run has no priced implementation cost.
 fn implementation_cost(facts: &AgentFacts, task: &TaskFacts) -> Option<f64> {
     if task.attempts.is_empty() {
         return None;
@@ -633,7 +634,7 @@ fn row_input<'a>(
     } else {
         runs.keys().try_fold(0.0, |total, id| {
             facts
-                .run_costs
+                .pilot_run_costs
                 .get(id)
                 .copied()
                 .flatten()

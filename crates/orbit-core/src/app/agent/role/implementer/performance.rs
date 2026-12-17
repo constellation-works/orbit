@@ -686,10 +686,10 @@ fn row_input<'a>(
             match attempt.runner.run_id.as_deref() {
                 Some(id) => {
                     run_ids.insert(id);
-                    if facts.run_costs.get(id).copied().flatten().is_some() {
-                        cost_measured_attempts += 1;
-                    } else {
-                        cost_unpriced_attempts += 1;
+                    match facts.run_costs.get(id) {
+                        Some(Some(_)) => cost_measured_attempts += 1,
+                        Some(None) => cost_unpriced_attempts += 1,
+                        None => cost_missing_run_attempts += 1,
                     }
                 }
                 None => {
@@ -760,7 +760,7 @@ fn row_input<'a>(
                 "cost_coverage",
                 "Cost coverage (counted attempts)",
                 json!(format!(
-                    "{cost_measured_attempts} measured · {cost_unpriced_attempts} unpriced · {cost_missing_run_attempts} missing run of {cost_attempts} counted attempts"
+                    "{cost_measured_attempts} measured · {cost_unpriced_attempts} unpriced · {cost_missing_run_attempts} missing telemetry of {cost_attempts} counted attempts"
                 )),
             ),
             stat(
@@ -780,7 +780,7 @@ fn row_input<'a>(
             ),
             stat(
                 "cost_missing_run_attempts",
-                "Cost missing-run attempts",
+                "Cost missing-telemetry attempts",
                 json!(cost_missing_run_attempts),
             ),
             stat(

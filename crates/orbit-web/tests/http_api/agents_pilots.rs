@@ -704,12 +704,31 @@ fn pilots_grade_each_crew_against_landed_diffs() {
 }
 
 fn calibrated(fixture: &Fixture, repo: &std::path::Path, sample: CalibrationFixture<'_>) -> String {
+    let cost = sample.cost;
+    let (id, implementation) = assessed(fixture, repo, sample);
+    run_invocation(
+        fixture,
+        (&implementation, &id),
+        "implement_one",
+        "implement-model",
+        cost,
+    );
+    id
+}
+
+/// [`calibrated`]'s task and implementation run, with no invocation
+/// recorded: the task id and the implementation run id.
+fn assessed(
+    fixture: &Fixture,
+    repo: &std::path::Path,
+    sample: CalibrationFixture<'_>,
+) -> (String, String) {
     let CalibrationFixture {
         title,
         complexity,
         run,
         files,
-        cost,
+        cost: _,
         now,
     } = sample;
     let id = task::add_task(
@@ -754,26 +773,36 @@ fn calibrated(fixture: &Fixture, repo: &std::path::Path, sample: CalibrationFixt
         None,
         Some(TaskStatus::InProgress),
     );
+    land(fixture, repo, &id, files, now - Duration::hours(1));
+    (id, implementation)
+}
+
+/// One invocation of `activity` by `model` in a job run for a task.
+fn run_invocation(
+    fixture: &Fixture,
+    (run, task): (&str, &str),
+    activity: &str,
+    model: &str,
+    cost: Option<f64>,
+) {
     fixture
         .runtime
         .stored()
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
-            job_run_id: implementation,
+            job_run_id: run.into(),
             account: None,
-            activity_id: "implement_one".into(),
+            activity_id: activity.into(),
             agent: "codex".into(),
             provider: None,
-            model: Some("implement-model".into()),
-            task_ids: vec![id.clone()],
+            model: Some(model.into()),
+            task_ids: vec![task.into()],
             trace: InvocationTrace {
                 provider_cost_usd: cost,
                 ..Default::default()
             },
         })
         .unwrap();
-    land(fixture, repo, &id, files, now - Duration::hours(1));
-    id
 }
 
 /// A lock wait on a path the holder reserved only through a pilot selector
@@ -1215,6 +1244,99 @@ fn pilots_calibrate_only_placed_tasks() {
         assert_eq!(tool["rows"], card["rows"]);
         assert_eq!(tool["terms"], card["terms"]);
     });
+}
+
+/// Tier calibration prices each task by its implementation invocations
+/// alone: an unpriced review in the same run neither unprices a priced
+/// implementation nor drops it from placement, and a task whose run recorded
+/// only recovery spend, with no local implementation invocation, is not
+/// placed by that recovery cost.
+#[test]
+fn pilots_calibrate_by_implementation_cost_alone() {
+    isolated(
+        "agents_pilots::pilots_calibrate_by_implementation_cost_alone",
+        || {
+            let fixture = Fixture::new();
+            let repo = init_repo(&fixture);
+            let now = Utc::now();
+            seed_pilot_run(
+                &fixture,
+                "jrun-pilot-scoped",
+                "scoped",
+                "scoped-pilot-model",
+                now - Duration::hours(9),
+                now - Duration::hours(8),
+            );
+            let sample = |title, complexity, files, cost| CalibrationFixture {
+                title,
+                complexity,
+                run: "jrun-pilot-scoped",
+                files,
+                cost,
+                now,
+            };
+            // Priced low-tier implementation whose review ran unpriced.
+            let reviewed = calibrated(
+                &fixture,
+                &repo,
+                sample(
+                    "reviewed",
+                    TaskComplexity::Low,
+                    &["src/reviewed.rs"],
+                    Some(1.0),
+                ),
+            );
+            run_invocation(
+                &fixture,
+                ("jrun-implement-reviewed", &reviewed),
+                "landing_review",
+                "review-model",
+                None,
+            );
+            // Priced hard-tier implementation.
+            calibrated(
+                &fixture,
+                &repo,
+                sample("heavy", TaskComplexity::Hard, &["src/heavy.rs"], Some(5.0)),
+            );
+            // A low-tier task implemented elsewhere: its run recorded only
+            // priced recovery spend, dearer than either implementation.
+            let (recovered, run) = assessed(
+                &fixture,
+                &repo,
+                sample(
+                    "recovered",
+                    TaskComplexity::Low,
+                    &["src/recovered.rs"],
+                    None,
+                ),
+            );
+            run_invocation(
+                &fixture,
+                (&run, &recovered),
+                "final_recovery",
+                "recovery-model",
+                Some(9.0),
+            );
+
+            let card = scorecard(&fixture, "30d");
+            let scoped = row(&card, "scoped", "scoped-pilot-model");
+            assert_eq!(scoped["units"], 3);
+            assert_eq!(
+                scoped["term_units"]["tier_calibration"], 2,
+                "both priced implementations are placed: {scoped}"
+            );
+            assert_eq!(
+                stat(scoped, "tier_matrix")["not_placed"],
+                1,
+                "recovery spend never places the task"
+            );
+            assert_eq!(
+                scoped["counts"]["tier_calibration"], 2,
+                "placed by implementation cost, both tiers are on target"
+            );
+        },
+    );
 }
 
 /// Held assessments settle from task history alone, attributed to the pilot
