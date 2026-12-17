@@ -35,16 +35,23 @@ spec:
     candidate evidence never waives it. A conflict or a candidate the
     before-PR review refused is `resumed_repaired`: `implement` stays true
     and `repair` carries the trigger and output the implementer repairs from.
-    Every outcome with a candidate is written to the task history as a
-    `candidate_resume` event naming the source run and SHA.
-    A claimed leaf, PR or owner-local, sets `claimed` and passes
-    `candidate`, the reference the owner kept from the task's last claim;
-    the owner has already retired a discarded one, one whose spec changed
-    and one this host cannot fetch, recording why in the task's history, so
-    none of those checks runs here and nothing is written to the task's
-    history. A candidate missing from this object store is fetched from
-    `origin`: from its `durable_ref` when its leaf carried it to one, else
-    from its branch. A clean merge
+    Every owner-local outcome with a candidate is written to the task
+    history as a `candidate_resume` event naming the source run and SHA.
+    A bound claimed leaf evaluating the offered candidate records the same
+    way: its outcome is verified against the owner's bound claim and run,
+    and the runtime stamps the bound run, claim and machine ids before it
+    is written. A claimed call carrying no candidate, or an unbound
+    invocation (such as a standalone harness), writes nothing. The owner
+    has already retired a discarded one, one whose spec changed and one
+    this host cannot fetch, recording that typed `fresh` refusal at
+    claim-admission time with no run id, since no leaf run started, so
+    none of those checks runs here. A candidate the owner's landing
+    stopped resumes as `resumed_repaired` with trigger `landing` when it
+    applied cleanly (`conflict` with `conflicting_paths` when it did not),
+    and its history decision marks `landing_repair`. A candidate missing
+    from this object store is fetched from `origin`: from its
+    `durable_ref` when its leaf carried it to one, else from its branch.
+    A clean merge
     is `resumed_repaired` with trigger `continuation` (`review` when the
     before-PR review refused it): the claimed implementer runs and the
     leaf's own validation judges the result. That includes a candidate whose
