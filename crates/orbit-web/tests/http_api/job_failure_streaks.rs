@@ -6,7 +6,16 @@ use chrono::{Duration, Utc};
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
-use super::support::{Fixture, isolated, json_ok};
+use super::support::{Fixture, Server, isolated, json_ok};
+
+const RUNNABLE_WORKFLOW: &str = "  state: enabled\n  kind: workflow\n";
+
+const DISABLED_WORKFLOW: &str = "  state: disabled\n  kind: workflow\n";
+
+const SUBROUTINE: &str = "  state: enabled\n  kind: subroutine\n";
+
+const DELIVERY_WORKFLOW: &str =
+    "  state: enabled\n  kind: workflow\n  task_delivery:\n    modes: [local]\n";
 
 /// Seed `states` as `job`'s finished runs, oldest first, ending now.
 fn seed_runs(
@@ -269,6 +278,159 @@ fn manual_run_route_refuses_subroutine_jobs() {
                     .contains("declares `kind: subroutine` and cannot be run directly"),
                 "{body}"
             );
+        },
+    );
+}
+
+/// Write one layer's definition of `name` under `dir`: a single no-op step,
+/// with `spec` (two-space indented `spec:` keys) as the only layer difference.
+fn write_job_layer(dir: &std::path::Path, name: &str, spec: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(
+        dir.join(format!("{name}.yaml")),
+        format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {name}\nspec:\n{spec}  steps:\n    - id: nap\n      default_input:\n        seconds: 0\n      spec:\n        type: deterministic\n        action: sleep\n        config: {{}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// Post a no-input run of `job` through the manual run route.
+fn post_no_input_run(server: &Server, job: &str) -> (u16, Value) {
+    let response = server.send(
+        "POST",
+        &format!("/api/jobs/{job}/run?workspace=ws_http_fixture"),
+        json!({}),
+    );
+    let status = response.status().as_u16();
+    (status, response.json().unwrap())
+}
+
+fn assert_refused(status: u16, body: &Value, reason: &str) {
+    assert!(status >= 400, "{status} {body}");
+    assert!(body.to_string().contains(reason), "{body}");
+}
+
+fn assert_admitted(status: u16, body: &Value, job: &str) {
+    assert!((200..300).contains(&status), "{status} {body}");
+    assert_eq!(body["job_id"], job, "{body}");
+    assert!(body["run_id"].is_string(), "{body}");
+}
+
+// The no-input route judges the definition execution loads (global before
+// workspace), so a layer the display catalog prefers cannot decide admission.
+
+#[test]
+fn no_input_run_refuses_global_delivery_shadowed_by_workspace_subroutine() {
+    isolated(
+        "job_failure_streaks::no_input_run_refuses_global_delivery_shadowed_by_workspace_subroutine",
+        || {
+            let fixture = Fixture::new();
+            write_job_layer(
+                &fixture.global.join("resources/jobs"),
+                "shadowed_delivery",
+                DELIVERY_WORKFLOW,
+            );
+            write_job_layer(
+                &fixture.work.join("resources/jobs"),
+                "shadowed_delivery",
+                SUBROUTINE,
+            );
+            let server = fixture.server(true);
+            let (status, body) = post_no_input_run(&server, "shadowed_delivery");
+            assert_refused(status, &body, "requires task input or a delivery window");
+        },
+    );
+}
+
+#[test]
+fn no_input_run_refuses_global_delivery_shadowed_by_workspace_runnable_workflow() {
+    isolated(
+        "job_failure_streaks::no_input_run_refuses_global_delivery_shadowed_by_workspace_runnable_workflow",
+        || {
+            let fixture = Fixture::new();
+            write_job_layer(
+                &fixture.global.join("resources/jobs"),
+                "shadowed_delivery",
+                DELIVERY_WORKFLOW,
+            );
+            write_job_layer(
+                &fixture.work.join("resources/jobs"),
+                "shadowed_delivery",
+                RUNNABLE_WORKFLOW,
+            );
+            let server = fixture.server(true);
+            let (status, body) = post_no_input_run(&server, "shadowed_delivery");
+            assert_refused(status, &body, "requires task input or a delivery window");
+        },
+    );
+}
+
+#[test]
+fn no_input_run_refuses_global_disabled_shadowed_by_workspace_runnable_workflow() {
+    isolated(
+        "job_failure_streaks::no_input_run_refuses_global_disabled_shadowed_by_workspace_runnable_workflow",
+        || {
+            let fixture = Fixture::new();
+            write_job_layer(
+                &fixture.global.join("resources/jobs"),
+                "shadowed_disabled",
+                DISABLED_WORKFLOW,
+            );
+            write_job_layer(
+                &fixture.work.join("resources/jobs"),
+                "shadowed_disabled",
+                RUNNABLE_WORKFLOW,
+            );
+            let server = fixture.server(true);
+            let (status, body) = post_no_input_run(&server, "shadowed_disabled");
+            assert_refused(status, &body, "is disabled");
+        },
+    );
+}
+
+#[test]
+fn no_input_run_admits_global_runnable_shadowed_by_workspace_disabled_workflow() {
+    isolated(
+        "job_failure_streaks::no_input_run_admits_global_runnable_shadowed_by_workspace_disabled_workflow",
+        || {
+            let fixture = Fixture::new();
+            write_job_layer(
+                &fixture.global.join("resources/jobs"),
+                "shared_nap",
+                RUNNABLE_WORKFLOW,
+            );
+            write_job_layer(
+                &fixture.work.join("resources/jobs"),
+                "shared_nap",
+                DISABLED_WORKFLOW,
+            );
+            let server = fixture.server(true);
+            let (status, body) = post_no_input_run(&server, "shared_nap");
+            assert_admitted(status, &body, "shared_nap");
+        },
+    );
+}
+
+#[test]
+fn no_input_run_admits_global_runnable_shadowed_by_workspace_delivery_workflow() {
+    isolated(
+        "job_failure_streaks::no_input_run_admits_global_runnable_shadowed_by_workspace_delivery_workflow",
+        || {
+            let fixture = Fixture::new();
+            write_job_layer(
+                &fixture.global.join("resources/jobs"),
+                "shared_nap",
+                RUNNABLE_WORKFLOW,
+            );
+            write_job_layer(
+                &fixture.work.join("resources/jobs"),
+                "shared_nap",
+                DELIVERY_WORKFLOW,
+            );
+            let server = fixture.server(true);
+            let (status, body) = post_no_input_run(&server, "shared_nap");
+            assert_admitted(status, &body, "shared_nap");
         },
     );
 }
