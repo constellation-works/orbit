@@ -243,10 +243,19 @@ On Implementers, the **execution** control picks which tasks count:
 **Managed** (default, implemented by a delivery run), **Interactive** (worked
 in an interactive session, with no cost or run-time record), or **All**.
 
+On Reviewers, the **reviews** control picks which work counts: **Gate**
+(the dashboard default, PR review gate settlements), **Sweep** (review jobs
+that filed findings), or **All** (both together). Each scope has its own
+units, ranks, and fleet average: Gate ranks gate reviewers against gate work,
+Sweep ranks sweep jobs against sweep work, and All ranks both populations
+together against their combined fleet.
+
 From a terminal, `orbit agents scorecard --role <role>` ranks one role over
 its own `--window` (`30d` by default), and
 `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`
 lists that row's tasks, using its model and effort and the scorecard's window.
+The HTTP API defaults to **All** when `reviews=` is omitted, so it ranks
+gate and sweep work together unless narrowed to **Gate** or **Sweep**.
 
 ### Experiments
 
