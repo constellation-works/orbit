@@ -58,9 +58,10 @@ const TOGGLE_STATE_VALUES: &[EnumValue] = &[
 ];
 
 const DELIVERIES_LANDED_HELP: &str = concat!(
-    "Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage\n\n",
+    "Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage (landed_code_review_v1|scoped_security_review_v1)\n\n",
     "Optional: owner_machine (defaults to this workspace's registered owner machine), ",
-    "max_items, retries, security_policy (boundaries and low_risk_paths globs for scoped_security_review_v1)"
+    "max_items, retries, security_policy (boundaries and low_risk_paths globs extending the built-in path rules; ",
+    "accepted with either coverage, and with landed_code_review_v1 each batch also needs security evidence)"
 );
 
 /// `--granted-tools`: repeatable or comma-separated, as `orbit task` spells it.
@@ -114,7 +115,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
         required(mcp_only(
             "schedule",
             ParamType::Object,
-            "One of {cron}, {every_minutes}, {deliveries_landed: {branch, threshold, max_wait_minutes, coverage, owner_machine?, max_items?, retries?, security_policy?}}, or {condition}; optional `when` guards cron, every_minutes and deliveries_landed, and a condition takes no guard; `guard_miss` (`wait`|`skip`) requires `when` and applies to cron and every_minutes only.",
+            "One of {cron}, {every_minutes}, {deliveries_landed: {branch, threshold, max_wait_minutes, coverage, owner_machine?, max_items?, retries?, security_policy?}}, or {condition}; coverage is landed_code_review_v1 or scoped_security_review_v1, and security_policy is accepted with either; optional `when` guards cron, every_minutes and deliveries_landed, and a condition takes no guard; `guard_miss` (`wait`|`skip`) requires `when` and applies to cron and every_minutes only.",
         )),
         cli_only(
             "cron",

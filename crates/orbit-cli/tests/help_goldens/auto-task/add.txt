@@ -18,9 +18,9 @@ Options:
           Interval in minutes (mutually exclusive with `--cron`)
 
       --deliveries-landed <DELIVERIES_LANDED>
-          Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage
+          Delivery trigger JSON: branch, threshold, max_wait_minutes, coverage (landed_code_review_v1|scoped_security_review_v1)
           
-          Optional: owner_machine (defaults to this workspace's registered owner machine), max_items, retries, security_policy (boundaries and low_risk_paths globs for scoped_security_review_v1)
+          Optional: owner_machine (defaults to this workspace's registered owner machine), max_items, retries, security_policy (boundaries and low_risk_paths globs extending the built-in path rules; accepted with either coverage, and with landed_code_review_v1 each batch also needs security evidence)
 
       --title <TITLE>
           Title of each minted task
