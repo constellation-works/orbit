@@ -200,10 +200,13 @@ re-init does not overwrite a workspace-authored definition of the same name.
   `pinned_sha`, areas with their scenarios, exclusions with reasons) and files
   one surface-QA chore per area of at most 20 required scenarios, tagged
   `qa-full-sweep` + `no-diff-expected`, at `hard` complexity or below with no
-  pinned crew and the source or documentation selectors of the area; while an
-  earlier sweep's tasks are still open it files nothing and records their IDs
-  instead, and the pin, inventory, child, roll-up and wiring criteria below
-  apply to a new sweep. Area
+  pinned crew and the source or documentation selectors of the area; while
+  another coordinator's area tasks or roll-up are still open, including at the
+  same SHA, it files and rewires nothing and records their IDs instead. A
+  resumed coordinator reuses its own roll-up at the pinned SHA, identified by
+  its `spawned_from` relation, and completes the wiring described below. The
+  pin, inventory, child, roll-up and wiring criteria apply to a new or resumed
+  sweep. Area
   testers build the pinned commit and exercise every runnable scenario of
   the area through its real boundaries in isolated, disposable roots,
   reusing `qa-sweep`'s sandbox guidance. Each scenario is recorded as
@@ -236,8 +239,8 @@ re-init does not overwrite a workspace-authored definition of the same name.
   that contract as `required_machine`,
   so a follower is not offered the roll-up and the owner's drain may start
   it. The coordinator sets the roll-up's `dependencies` to every area task
-  with `orbit.task.update` on the owner, and finishes only when that field
-  lists every area. When the update is unavailable or refused, it returns a
+  with `orbit.task.update` on the owner when needed, and finishes only when
+  that field lists every area. When the update is unavailable or refused, it returns a
   `qa_rollup_dependencies_unwired` blocker for the owner to apply; a comment
   that names the area IDs is not the wiring. The roll-up is dispatched only
   once every area is `done`. It reads each area's `qa-progress.json` on the
