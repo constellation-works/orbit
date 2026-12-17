@@ -47,8 +47,16 @@ fn blob_in_object_store(fixture: &Fixture, path: &str) -> bool {
         .success()
 }
 
+fn write_fixture(repo: &std::path::Path, path: &str, contents: impl AsRef<[u8]>) {
+    std::fs::write(repo.join(path), contents).unwrap_or_else(|error| panic!("{path}: {error}"));
+}
+
 fn fixture() -> Fixture {
     fixture_with_command("true")
+}
+
+fn failing_fixture() -> Fixture {
+    fixture_with_command("test \"$(cat candidate.txt)\" != after")
 }
 
 fn fixture_with_command(command: &str) -> Fixture {
@@ -102,6 +110,11 @@ struct RepairPipeline<'a> {
     admissions: Mutex<Vec<Value>>,
     commits: Mutex<Vec<Value>>,
     validations: Mutex<Vec<Value>>,
+}
+
+fn use_head_as_base(fixture: &mut Fixture) {
+    git(fixture, &["branch", "-f", "main", "HEAD"]);
+    fixture.input["base_sha"] = json!(git(fixture, &["rev-parse", "HEAD"]));
 }
 
 impl_test_host! {
@@ -202,31 +215,22 @@ impl_test_host! {
                         let repo = &self.fixture.repo;
                         std::fs::remove_file(repo.join("to-dir")).unwrap();
                         std::fs::create_dir(repo.join("to-dir")).unwrap();
-                        std::fs::write(repo.join("to-dir/.env"), "new_protected_canary\n")
-                            .unwrap();
-                        std::fs::write(repo.join("to-dir/ordinary"), "new ordinary content\n")
-                            .unwrap();
+                        write_fixture(repo, "to-dir/.env", "new_protected_canary\n");
+                        write_fixture(repo, "to-dir/ordinary", "new ordinary content\n");
                         std::fs::remove_file(repo.join("to-file/.env")).unwrap();
                         std::fs::remove_dir(repo.join("to-file")).unwrap();
-                        std::fs::write(repo.join("to-file"), "replacement ordinary content\n")
-                            .unwrap();
+                        write_fixture(repo, "to-file", "replacement ordinary content\n");
                     }
                     "reviewed-binary" => {
-                        let repo = &self.fixture.repo;
-                        std::fs::write(
-                            repo.join("tracked.bin"),
-                            b"\x00\x89PNG\r\n\x1a\n\x00\xff\xfe\x04",
-                        )
-                        .unwrap();
-                        std::fs::write(repo.join("raw.dat"), b"hdr\x80\x81\xff\n").unwrap();
-                        std::fs::write(
-                            repo.join("trailing.txt"),
-                            b"first line\nfinal spaces   \n",
-                        )
-                        .unwrap();
-                        std::fs::write(repo.join("no_nl.txt"), b"no newline   ").unwrap();
-                        std::fs::write(repo.join("added.bin"), b"\x7fELF\x00\x01\x02\xff")
-                            .unwrap();
+                        for (path, contents) in [
+                            ("tracked.bin", &b"\x00\x89PNG\r\n\x1a\n\x00\xff\xfe\x04"[..]),
+                            ("raw.dat", &b"hdr\x80\x81\xff\n"[..]),
+                            ("trailing.txt", &b"first line\nfinal spaces   \n"[..]),
+                            ("no_nl.txt", &b"no newline   "[..]),
+                            ("added.bin", &b"\x7fELF\x00\x01\x02\xff"[..]),
+                        ] {
+                            std::fs::write(self.fixture.repo.join(path), contents).unwrap();
+                        }
                     }
                     #[cfg(unix)]
                     "symlink" => std::os::unix::fs::symlink(
@@ -257,7 +261,7 @@ impl_test_host! {
                             b"ENV_CANARY=non_utf8_dir_secret\n",
                         )
                         .unwrap();
-                        std::fs::write(repo.join(".env"), b"ENV_CANARY=top_secret\n").unwrap();
+                        write_fixture(repo, ".env", b"ENV_CANARY=top_secret\n");
                     }
                     #[cfg(unix)]
                     "worktree-rename" => {
@@ -277,31 +281,17 @@ impl_test_host! {
                     }
                     "staged-ignored" => {
                         let repo = &self.fixture.repo;
-                        std::fs::write(repo.join("notes.ignored"), "initial ignored\n")
-                            .unwrap();
+                        write_fixture(repo, "notes.ignored", "initial ignored\n");
                         std::fs::create_dir_all(repo.join("ignored-dir")).unwrap();
-                        std::fs::write(
-                            repo.join("ignored-dir/nested.txt"),
-                            "nested ignored content\n",
-                        )
-                        .unwrap();
-                        std::fs::write(
-                            repo.join("ignored-dir/untracked.txt"),
-                            "must not stage\n",
-                        )
-                        .unwrap();
-                        std::fs::write(repo.join("deleted.ignored"), "gone before capture\n")
-                            .unwrap();
-                        std::fs::write(
-                            repo.join(".env"),
-                            "ENV_CANARY=synthetic_ignored_env_canary\n",
-                        )
-                        .unwrap();
-                        std::fs::write(
-                            repo.join(".env.local"),
+                        write_fixture(repo, "ignored-dir/nested.txt", "nested ignored content\n");
+                        write_fixture(repo, "ignored-dir/untracked.txt", "must not stage\n");
+                        write_fixture(repo, "deleted.ignored", "gone before capture\n");
+                        write_fixture(repo, ".env", "ENV_CANARY=synthetic_ignored_env_canary\n");
+                        write_fixture(
+                            repo,
+                            ".env.local",
                             "ENV_LOCAL_CANARY=synthetic_force_added_env_canary\n",
-                        )
-                        .unwrap();
+                        );
                         git(
                             self.fixture,
                             &[
@@ -313,47 +303,36 @@ impl_test_host! {
                                 ".env.local",
                             ],
                         );
-                        std::fs::write(
-                            repo.join("notes.ignored"),
+                        write_fixture(
+                            repo,
+                            "notes.ignored",
                             "staged ignored content\nsk-syntheticignoredcanary0000\n",
-                        )
-                        .unwrap();
+                        );
                         std::fs::remove_file(repo.join("deleted.ignored")).unwrap();
                     }
                     "staged-only" => {
                         let repo = &self.fixture.repo;
-                        std::fs::write(
-                            repo.join("candidate.txt"),
-                            "staged repair\nsk-syntheticstagedcanary0000\n",
-                        )
-                        .unwrap();
-                        std::fs::write(repo.join("staged_deleted.txt"), "staged new file\n")
-                            .unwrap();
+                        write_fixture(
+                            repo, "candidate.txt", "staged repair\nsk-syntheticstagedcanary0000\n",
+                        );
+                        write_fixture(repo, "staged_deleted.txt", "staged new file\n");
                         git(
                             self.fixture,
                             &["add", "candidate.txt", "staged_deleted.txt"],
                         );
                         // Restore `candidate.txt` on disk to HEAD (`"after\n"`) and remove
                         // `staged_deleted.txt`, leaving both changes only in the live index.
-                        std::fs::write(repo.join("candidate.txt"), "after\n").unwrap();
+                        write_fixture(repo, "candidate.txt", "after\n");
                         std::fs::remove_file(repo.join("staged_deleted.txt")).unwrap();
-                        std::fs::write(
-                            repo.join(".env"),
-                            "ENV_CANARY=synthetic_staged_only_env_canary\n",
-                        )
-                        .unwrap();
+                        write_fixture(
+                            repo, ".env", "ENV_CANARY=synthetic_staged_only_env_canary\n",
+                        );
                     }
                     "staged-mixed" => {
                         let repo = &self.fixture.repo;
-                        std::fs::write(
-                            repo.join("tracked_reverted.txt"),
-                            "staged reverted edit\n",
-                        )
-                        .unwrap();
-                        std::fs::write(repo.join("staged_deleted.txt"), "staged deleted new\n")
-                            .unwrap();
-                        std::fs::write(repo.join("both_changed.txt"), "staged intermediate\n")
-                            .unwrap();
+                        write_fixture(repo, "tracked_reverted.txt", "staged reverted edit\n");
+                        write_fixture(repo, "staged_deleted.txt", "staged deleted new\n");
+                        write_fixture(repo, "both_changed.txt", "staged intermediate\n");
                         git(
                             self.fixture,
                             &[
@@ -363,24 +342,17 @@ impl_test_host! {
                                 "both_changed.txt",
                             ],
                         );
-                        std::fs::write(repo.join("tracked_reverted.txt"), "base\n").unwrap();
+                        write_fixture(repo, "tracked_reverted.txt", "base\n");
                         std::fs::remove_file(repo.join("staged_deleted.txt")).unwrap();
-                        std::fs::write(repo.join("both_changed.txt"), "worktree final\n")
-                            .unwrap();
-                        std::fs::write(
-                            repo.join(".env"),
-                            "ENV_CANARY=synthetic_staged_mixed_env_canary\n",
-                        )
-                        .unwrap();
+                        write_fixture(repo, "both_changed.txt", "worktree final\n");
+                        write_fixture(
+                            repo, ".env", "ENV_CANARY=synthetic_staged_mixed_env_canary\n",
+                        );
                     }
                     "staged-replaced-dir" => {
                         let repo = &self.fixture.repo;
                         std::fs::create_dir_all(repo.join("replaced-dir")).unwrap();
-                        std::fs::write(
-                            repo.join("replaced-dir/nested.txt"),
-                            "nested staged content\n",
-                        )
-                        .unwrap();
+                        write_fixture(repo, "replaced-dir/nested.txt", "nested staged content\n");
                         git(self.fixture, &["add", "replaced-dir/nested.txt"]);
                         // Replace the staged parent directory on disk with a
                         // regular file: status reports `AD
@@ -389,13 +361,10 @@ impl_test_host! {
                         // path fails with `ENOTDIR` (`NotADirectory`).
                         std::fs::remove_file(repo.join("replaced-dir/nested.txt")).unwrap();
                         std::fs::remove_dir(repo.join("replaced-dir")).unwrap();
-                        std::fs::write(repo.join("replaced-dir"), "replacement file content\n")
-                            .unwrap();
-                        std::fs::write(
-                            repo.join(".env"),
-                            "ENV_CANARY=synthetic_replaced_dir_env_canary\n",
-                        )
-                        .unwrap();
+                        write_fixture(repo, "replaced-dir", "replacement file content\n");
+                        write_fixture(
+                            repo, ".env", "ENV_CANARY=synthetic_replaced_dir_env_canary\n",
+                        );
                     }
                     "foreign-branch" => {
                         git(self.fixture, &["checkout", "-b", "foreign"]);
@@ -746,6 +715,27 @@ fn run_pipeline<'a>(
     (host, outcome)
 }
 
+fn recovery_checkpoint(
+    fixture: &Fixture,
+    run: &str,
+) -> orbit_types::workflow::FinalRecoveryCheckpoint {
+    orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
+        .unwrap()
+        .unwrap()
+        .final_recovery
+        .unwrap()
+}
+
+fn escalation_diagnosis(
+    checkpoint: &orbit_types::workflow::FinalRecoveryCheckpoint,
+    case: &str,
+) -> String {
+    let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) = &checkpoint.decision else {
+        panic!("{case}: expected escalation: {checkpoint:?}")
+    };
+    diagnosis.clone()
+}
+
 fn recover(fixture: &Fixture) {
     let run = fixture.input["job_run_id"].as_str().unwrap();
     let (host, outcome) = run_pipeline(fixture, "committed");
@@ -762,11 +752,7 @@ fn recover(fixture: &Fixture) {
         "the recovery repair requires a fresh before-PR review"
     );
     assert_ne!(admissions[0]["attempt_id"], admissions[1]["attempt_id"]);
-    let checkpoint = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-        .unwrap()
-        .unwrap()
-        .final_recovery
-        .unwrap();
+    let checkpoint = recovery_checkpoint(fixture, run);
     assert!(
         matches!(checkpoint.decision, Some(FinalRecoveryDecision::Resume { ref step_id, .. }) if step_id == "commit")
     );
@@ -811,7 +797,7 @@ fn final_recovery_repair_commit_gets_a_fresh_before_pr_review() {
     // The provider only edits files, as in the read-only Git sandbox. A real
     // required command fails on the implementation and passes on the base.
     // Recovery must adopt its repair before the real validator runs again.
-    let fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let fixture = failing_fixture();
     let (host, outcome) = run_pipeline(&fixture, "files");
     let outcome = outcome.unwrap();
     assert!(outcome.success, "{outcome:?}");
@@ -885,7 +871,7 @@ fn final_recovery_repair_commit_gets_a_fresh_before_pr_review() {
 }
 
 fn final_recovery_commits_a_landing_review_repair_with_unsettled_admission() {
-    let fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let fixture = failing_fixture();
     let (host, outcome) = run_pipeline(&fixture, "landing-review");
     let outcome = outcome.unwrap();
     assert!(outcome.success, "{outcome:?}");
@@ -912,7 +898,7 @@ fn final_recovery_commits_a_landing_review_repair_with_unsettled_admission() {
 }
 
 fn final_recovery_persists_repair_evidence_without_task_write_tools() {
-    let fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let fixture = failing_fixture();
     let (_, outcome) = run_pipeline(&fixture, "evidence");
     let outcome = outcome.unwrap();
     assert!(
@@ -939,53 +925,10 @@ fn final_recovery_persists_repair_evidence_without_task_write_tools() {
 /// before its evidence reaches the host, so the prior summary and artifacts
 /// stay as they were.
 fn final_recovery_refuses_unattributed_repair_evidence_before_persisting() {
-    let fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
-    let prior_summary = attach_prior_evidence(&fixture);
-    let (_, outcome) = run_pipeline(&fixture, "evidence-unattributed");
-    assert!(
-        !outcome.as_ref().is_ok_and(|outcome| outcome.success),
-        "a refused repair must not succeed: {outcome:?}"
-    );
-    let run = fixture.input["job_run_id"].as_str().unwrap();
-    let state = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-        .unwrap()
-        .unwrap();
-    let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) =
-        state.final_recovery.unwrap().decision
-    else {
-        panic!("a resume without its fault attribution escalates");
-    };
+    let diagnosis = refused_evidence_escalation("evidence-unattributed");
     assert!(
         diagnosis.contains("the original failure was step"),
         "the failed step's diagnostic is preserved: {diagnosis}"
-    );
-    assert_eq!(
-        task::get_task(fixture.runtime.stored(), &fixture.task_id)
-            .unwrap()
-            .execution_summary,
-        prior_summary,
-        "the refused evidence must not replace the task summary"
-    );
-    assert_eq!(
-        task::get_task_artifact(
-            fixture.runtime.stored(),
-            &fixture.task_id,
-            "recovery/prior.log"
-        )
-        .unwrap()
-        .expect("the prior artifact stays attached")
-        .content,
-        b"prior evidence\n"
-    );
-    assert!(
-        task::get_task_artifact(
-            fixture.runtime.stored(),
-            &fixture.task_id,
-            "recovery/repair.log"
-        )
-        .unwrap()
-        .is_none(),
-        "the refused evidence must not attach its artifacts"
     );
 }
 
@@ -1015,7 +958,7 @@ fn attach_prior_evidence(fixture: &Fixture) -> String {
 /// that it escalated and that the task kept its prior summary and artifacts,
 /// then returns the escalation's diagnosis.
 fn refused_evidence_escalation(repair: &'static str) -> String {
-    let fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let fixture = failing_fixture();
     let prior_summary = attach_prior_evidence(&fixture);
     let (_, outcome) = run_pipeline(&fixture, repair);
     assert!(
@@ -1023,11 +966,7 @@ fn refused_evidence_escalation(repair: &'static str) -> String {
         "{repair}: a refused resume must not succeed: {outcome:?}"
     );
     let run = fixture.input["job_run_id"].as_str().unwrap();
-    let checkpoint = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-        .unwrap()
-        .unwrap()
-        .final_recovery
-        .unwrap();
+    let checkpoint = recovery_checkpoint(&fixture, run);
     let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) = &checkpoint.decision else {
         panic!("{repair}: a refused resume escalates: {checkpoint:?}");
     };
@@ -1094,6 +1033,37 @@ fn final_recovery_refuses_evidence_the_host_rejects_after_admission() {
     );
 }
 
+// The artifact and scratch fallback must enforce the same redaction boundary.
+fn assert_redacted_patch(fixture: &Fixture, case: &str, text: &str) {
+    for expected in [
+        "repaired",
+        "ordinary safe line",
+        "[REDACTED_AUTH]",
+        "[REDACTED_SECRET]",
+    ] {
+        assert!(
+            text.contains(expected),
+            "{case}: missing {expected}: {text}"
+        );
+    }
+    for forbidden in [
+        ".env",
+        "synthetic_env_file_canary",
+        "synthetic_patch_api_canary",
+        "synthetic_patch_bearer_canary",
+        "sk-syntheticpatchcanary00000000",
+    ] {
+        assert!(
+            !text.contains(forbidden),
+            "{case}: leaked {forbidden}: {text}"
+        );
+    }
+    assert!(
+        !blob_in_object_store(fixture, ".env"),
+        "{case}: protected .env bytes must not enter the repository object store"
+    );
+}
+
 fn final_recovery_does_not_authorize_an_unrecorded_head_change() {
     for recorded in [false, true] {
         let fixture = fixture();
@@ -1132,7 +1102,7 @@ fn final_recovery_does_not_authorize_an_unrecorded_head_change() {
         ("foreign-head", "uncommittable"),
         ("unrelated-base", "uncommittable"),
     ] {
-        let fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+        let fixture = failing_fixture();
         let (host, outcome) = run_pipeline(&fixture, case);
         assert!(outcome.is_err(), "{case}: {outcome:?}");
         assert_eq!(
@@ -1179,11 +1149,7 @@ fn final_recovery_does_not_authorize_an_unrecorded_head_change() {
             );
         }
         let run = fixture.input["job_run_id"].as_str().unwrap();
-        let checkpoint = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-            .unwrap()
-            .unwrap()
-            .final_recovery
-            .unwrap();
+        let checkpoint = recovery_checkpoint(&fixture, run);
         assert!(
             checkpoint.repair_commit.is_none(),
             "{case}: no authority for a moved head"
@@ -1212,33 +1178,7 @@ fn final_recovery_does_not_authorize_an_unrecorded_head_change() {
             let text = String::from_utf8_lossy(&artifact.content);
             assert!(text.contains("repaired"), "{case}: {text}");
             if case == "protected" {
-                assert!(text.contains("ordinary safe line"), "{case}: {text}");
-                assert!(
-                    !text.contains(".env") && !text.contains("synthetic_env_file_canary"),
-                    "{case}: protected env file leaked into patch artifact: {text}"
-                );
-                assert!(
-                    !text.contains("synthetic_patch_api_canary")
-                        && !text.contains("synthetic_patch_bearer_canary")
-                        && !text.contains("sk-syntheticpatchcanary00000000"),
-                    "{case}: unredacted credential canary leaked into patch artifact: {text}"
-                );
-                assert!(
-                    text.contains("[REDACTED_AUTH]") && text.contains("[REDACTED_SECRET]"),
-                    "{case}: expected redaction markers in patch artifact: {text}"
-                );
-                let env_blob = git(&fixture, &["hash-object", ".env"]);
-                let exists = crate::git_test_support::command()
-                    .args(["cat-file", "-e", &env_blob])
-                    .current_dir(&fixture.repo)
-                    .output()
-                    .unwrap()
-                    .status
-                    .success();
-                assert!(
-                    !exists,
-                    "{case}: protected .env blob {env_blob} must not enter repository object store"
-                );
+                assert_redacted_patch(&fixture, case, &text);
                 assert!(
                     !blob_in_object_store(&fixture, "canary.txt"),
                     "{case}: original ordinary-file bytes must not enter repository object store"
@@ -1250,14 +1190,13 @@ fn final_recovery_does_not_authorize_an_unrecorded_head_change() {
 
 fn final_recovery_transition_evidence_excludes_protected_paths() {
     for case in ["transition", "scratch-transition"] {
-        let mut fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+        let mut fixture = failing_fixture();
         std::fs::write(fixture.repo.join("to-dir"), "old ordinary content\n").unwrap();
         std::fs::create_dir(fixture.repo.join("to-file")).unwrap();
         std::fs::write(fixture.repo.join("to-file/.env"), "old_protected_canary\n").unwrap();
         git(&fixture, &["add", "-f", "to-dir", "to-file/.env"]);
         git(&fixture, &["commit", "-m", "seed transition"]);
-        git(&fixture, &["branch", "-f", "main", "HEAD"]);
-        fixture.input["base_sha"] = json!(git(&fixture, &["rev-parse", "HEAD"]));
+        use_head_as_base(&mut fixture);
         let (_, outcome) = run_pipeline(&fixture, case);
         assert!(outcome.is_err(), "{case}: {outcome:?}");
         let run = fixture.input["job_run_id"].as_str().unwrap();
@@ -1289,7 +1228,7 @@ fn final_recovery_scratch_fallback_refuses_redirects() {
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     for redirect in [false, true] {
-        let fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+        let fixture = failing_fixture();
         let outside = tempfile::tempdir().unwrap();
         let scratch = fixture.repo.join(".orbit/tmp");
         if redirect {
@@ -1303,11 +1242,7 @@ fn final_recovery_scratch_fallback_refuses_redirects() {
         let (_, outcome) = run_pipeline(&fixture, case);
         assert!(outcome.is_err());
         let run = fixture.input["job_run_id"].as_str().unwrap();
-        let checkpoint = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-            .unwrap()
-            .unwrap()
-            .final_recovery
-            .unwrap();
+        let checkpoint = recovery_checkpoint(&fixture, run);
         let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) = checkpoint.decision else {
             panic!("expected escalation")
         };
@@ -1323,39 +1258,7 @@ fn final_recovery_scratch_fallback_refuses_redirects() {
             assert!(diagnosis.contains(&name), "{diagnosis}");
             let path = scratch.join(name);
             let scratch_text = std::fs::read_to_string(&path).unwrap();
-            assert!(scratch_text.contains("repaired"), "{scratch_text}");
-            assert!(
-                scratch_text.contains("ordinary safe line"),
-                "{scratch_text}"
-            );
-            assert!(
-                !scratch_text.contains(".env")
-                    && !scratch_text.contains("synthetic_env_file_canary"),
-                "protected env file leaked into scratch patch: {scratch_text}"
-            );
-            assert!(
-                !scratch_text.contains("synthetic_patch_api_canary")
-                    && !scratch_text.contains("synthetic_patch_bearer_canary")
-                    && !scratch_text.contains("sk-syntheticpatchcanary00000000"),
-                "unredacted credential canary leaked into scratch patch: {scratch_text}"
-            );
-            assert!(
-                scratch_text.contains("[REDACTED_AUTH]")
-                    && scratch_text.contains("[REDACTED_SECRET]"),
-                "expected redaction markers in scratch patch: {scratch_text}"
-            );
-            let env_blob = git(&fixture, &["hash-object", ".env"]);
-            let exists = crate::git_test_support::command()
-                .args(["cat-file", "-e", &env_blob])
-                .current_dir(&fixture.repo)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(
-                !exists,
-                "protected .env blob {env_blob} must not enter repository object store"
-            );
+            assert_redacted_patch(&fixture, case, &scratch_text);
             assert_eq!(
                 std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
                 0o600
@@ -1369,7 +1272,7 @@ fn final_recovery_scratch_fallback_refuses_redirects() {
 /// staged, not fall back to writing unredacted blobs into the repository.
 #[cfg(unix)]
 fn final_recovery_evidence_refuses_unisolatable_object_store() {
-    let fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let fixture = failing_fixture();
     let objects = fixture.repo.join(".git/objects");
     let relocated = fixture._root.path().join("objects:store");
     std::fs::rename(&objects, &relocated).unwrap();
@@ -1378,14 +1281,11 @@ fn final_recovery_evidence_refuses_unisolatable_object_store() {
     let (_, outcome) = run_pipeline(&fixture, "protected");
     assert!(outcome.is_err(), "{outcome:?}");
     let run = fixture.input["job_run_id"].as_str().unwrap();
-    let checkpoint = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-        .unwrap()
-        .unwrap()
-        .final_recovery
-        .unwrap();
-    let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) = checkpoint.decision else {
-        panic!("expected escalation")
-    };
+    let checkpoint = recovery_checkpoint(&fixture, run);
+    let diagnosis = escalation_diagnosis(
+        &checkpoint,
+        "final_recovery_evidence_refuses_unisolatable_object_store",
+    );
     assert!(
         diagnosis.contains("cannot isolate scratch diff objects"),
         "capture reports the isolation failure: {diagnosis}"
@@ -1644,8 +1544,89 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
     assert_head_refused(&fixture, Some(&resumed), "descendant of the repair");
 }
 
+// Recreate the validated candidate in isolation, then apply its captured patch.
+// Keeping the temporary root alive also keeps the checkout alive for assertions.
+fn patch_checkout(
+    fixture: &Fixture,
+    host: &RepairPipeline<'_>,
+    patch: &[u8],
+    case: &str,
+    before_apply: impl FnOnce(&std::path::Path),
+) -> (tempfile::TempDir, std::path::PathBuf) {
+    let head = host.validation_heads.lock().unwrap()[0].0.clone();
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("checkout");
+    let clone = crate::git_test_support::command()
+        .args([
+            "clone",
+            "-q",
+            fixture.repo.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(clone.status.success(), "{case}: {clone:?}");
+    let co = crate::git_test_support::command()
+        .args(["checkout", "-q", &head])
+        .current_dir(&checkout)
+        .output()
+        .unwrap();
+    assert!(co.status.success(), "{case}: {co:?}");
+    before_apply(&checkout);
+    let patch_file = root.path().join("recovery.patch");
+    std::fs::write(&patch_file, patch).unwrap();
+    let apply = crate::git_test_support::command()
+        .args(["apply", patch_file.to_str().unwrap()])
+        .current_dir(&checkout)
+        .output()
+        .unwrap();
+    assert!(
+        apply.status.success(),
+        "{case}: git apply failed ({}):\n{}",
+        apply.status,
+        String::from_utf8_lossy(&apply.stderr)
+    );
+    (root, checkout)
+}
+
+fn assert_text_files(checkout: &std::path::Path, case: &str, files: &[(&str, &str)]) {
+    for (path, expected) in files {
+        assert_eq!(
+            std::fs::read_to_string(checkout.join(path)).unwrap(),
+            *expected,
+            "{case}: {path}"
+        );
+    }
+}
+
+fn patch_artifact(fixture: &Fixture, name: &str, case: &str) -> orbit_types::task::TaskArtifact {
+    task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, name)
+        .unwrap_or_else(|error| panic!("{case}: cannot read {name}: {error}"))
+        .unwrap_or_else(|| panic!("{case}: missing patch artifact {name}"))
+}
+
+#[cfg(unix)]
+fn refused_non_utf8_patch<'a>(
+    fixture: &'a Fixture,
+    case: &'static str,
+) -> (RepairPipeline<'a>, orbit_types::task::TaskArtifact) {
+    let (host, outcome) = run_pipeline(fixture, case);
+    assert!(outcome.is_err(), "{case}: {outcome:?}");
+    let run = fixture.input["job_run_id"].as_str().unwrap();
+    let checkpoint = recovery_checkpoint(fixture, run);
+    let diagnosis = escalation_diagnosis(&checkpoint, case);
+    let name = format!("recovery-uncommitted-{run}.patch");
+    assert!(
+        diagnosis.contains("recovery_commit_refused:uncommittable:")
+            && diagnosis.contains("not valid UTF-8")
+            && diagnosis.contains(&name),
+        "{case}: refusal and saved patch artifact expected: {diagnosis}"
+    );
+    (host, patch_artifact(fixture, &name, case))
+}
+
 fn final_recovery_refused_patch_reproduces_binary_and_final_whitespace() {
-    let mut fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let mut fixture = failing_fixture();
     std::fs::write(fixture.repo.join("tracked.bin"), b"\x00\x01\x02\x03\xff\n").unwrap();
     std::fs::write(fixture.repo.join("raw.dat"), b"hdr\xfe\xfd\n").unwrap();
     std::fs::write(
@@ -1659,73 +1640,38 @@ fn final_recovery_refused_patch_reproduces_binary_and_final_whitespace() {
         &["add", "tracked.bin", "raw.dat", "trailing.txt", "no_nl.txt"],
     );
     git(&fixture, &["commit", "-m", "seed binary and text"]);
-    git(&fixture, &["branch", "-f", "main", "HEAD"]);
-    fixture.input["base_sha"] = json!(git(&fixture, &["rev-parse", "HEAD"]));
+    use_head_as_base(&mut fixture);
 
     let (host, outcome) = run_pipeline(&fixture, "reviewed-binary");
     assert!(outcome.is_err(), "{outcome:?}");
     let run = fixture.input["job_run_id"].as_str().unwrap();
     let name = format!("recovery-uncommitted-{run}.patch");
-    let artifact = task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &name)
-        .unwrap()
-        .expect("refused final recovery saves patch artifact");
-    let candidate_head = host.validation_heads.lock().unwrap()[0].0.clone();
-
-    let root = tempfile::tempdir().unwrap();
-    let checkout = root.path().join("checkout");
-    let clone = crate::git_test_support::command()
-        .args([
-            "clone",
-            "-q",
-            fixture.repo.to_str().unwrap(),
-            checkout.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(clone.status.success(), "{clone:?}");
-    let co = crate::git_test_support::command()
-        .args(["checkout", "-q", &candidate_head])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(co.status.success(), "{co:?}");
-    let patch_file = root.path().join("recovery.patch");
-    std::fs::write(&patch_file, &artifact.content).unwrap();
-    let apply = crate::git_test_support::command()
-        .args(["apply", patch_file.to_str().unwrap()])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(
-        apply.status.success(),
-        "git apply failed ({}):\n{}",
-        apply.status,
-        String::from_utf8_lossy(&apply.stderr)
+    let artifact = patch_artifact(
+        &fixture,
+        &name,
+        "refused final recovery saves patch artifact",
     );
-    assert_eq!(
-        std::fs::read(checkout.join("candidate.txt")).unwrap(),
-        b"repaired\n"
+    let (_root, checkout) = patch_checkout(
+        &fixture,
+        &host,
+        &artifact.content,
+        "final_recovery_refused_patch_reproduces_binary_and_final_whitespace",
+        |_| {},
     );
-    assert_eq!(
-        std::fs::read(checkout.join("tracked.bin")).unwrap(),
-        b"\x00\x89PNG\r\n\x1a\n\x00\xff\xfe\x04"
-    );
-    assert_eq!(
-        std::fs::read(checkout.join("raw.dat")).unwrap(),
-        b"hdr\x80\x81\xff\n"
-    );
-    assert_eq!(
-        std::fs::read(checkout.join("trailing.txt")).unwrap(),
-        b"first line\nfinal spaces   \n"
-    );
-    assert_eq!(
-        std::fs::read(checkout.join("no_nl.txt")).unwrap(),
-        b"no newline   "
-    );
-    assert_eq!(
-        std::fs::read(checkout.join("added.bin")).unwrap(),
-        b"\x7fELF\x00\x01\x02\xff"
-    );
+    for (path, expected) in [
+        ("candidate.txt", &b"repaired\n"[..]),
+        ("tracked.bin", &b"\x00\x89PNG\r\n\x1a\n\x00\xff\xfe\x04"[..]),
+        ("raw.dat", &b"hdr\x80\x81\xff\n"[..]),
+        ("trailing.txt", &b"first line\nfinal spaces   \n"[..]),
+        ("no_nl.txt", &b"no newline   "[..]),
+        ("added.bin", &b"\x7fELF\x00\x01\x02\xff"[..]),
+    ] {
+        assert_eq!(
+            std::fs::read(checkout.join(path)).unwrap(),
+            expected,
+            "{path}"
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -1733,7 +1679,7 @@ fn final_recovery_refused_patch_preserves_non_utf8_paths() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let mut fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let mut fixture = failing_fixture();
     let tracked_fffd = "mod-\u{FFFD}.pyc";
     std::fs::write(
         fixture.repo.join(tracked_fffd),
@@ -1742,30 +1688,9 @@ fn final_recovery_refused_patch_preserves_non_utf8_paths() {
     .unwrap();
     git(&fixture, &["add", tracked_fffd]);
     git(&fixture, &["commit", "-m", "seed replacement-char file"]);
-    git(&fixture, &["branch", "-f", "main", "HEAD"]);
-    fixture.input["base_sha"] = json!(git(&fixture, &["rev-parse", "HEAD"]));
+    use_head_as_base(&mut fixture);
 
-    let (host, outcome) = run_pipeline(&fixture, "non-utf8");
-    assert!(outcome.is_err(), "{outcome:?}");
-    let run = fixture.input["job_run_id"].as_str().unwrap();
-    let checkpoint = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-        .unwrap()
-        .unwrap()
-        .final_recovery
-        .unwrap();
-    let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) = checkpoint.decision else {
-        panic!("expected escalation")
-    };
-    let name = format!("recovery-uncommitted-{run}.patch");
-    assert!(
-        diagnosis.contains("recovery_commit_refused:uncommittable:")
-            && diagnosis.contains("not valid UTF-8")
-            && diagnosis.contains(&name),
-        "refusal and saved patch artifact expected: {diagnosis}"
-    );
-    let artifact = task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &name)
-        .unwrap()
-        .expect("refused non-UTF-8 candidate saves uncommitted diff artifact");
+    let (host, artifact) = refused_non_utf8_patch(&fixture, "non-utf8");
     let text = String::from_utf8_lossy(&artifact.content);
     assert!(
         !text.contains(".env")
@@ -1794,37 +1719,12 @@ fn final_recovery_refused_patch_preserves_non_utf8_paths() {
         );
     }
 
-    let candidate_head = host.validation_heads.lock().unwrap()[0].0.clone();
-    let root = tempfile::tempdir().unwrap();
-    let checkout = root.path().join("checkout");
-    let clone = crate::git_test_support::command()
-        .args([
-            "clone",
-            "-q",
-            fixture.repo.to_str().unwrap(),
-            checkout.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(clone.status.success(), "{clone:?}");
-    let co = crate::git_test_support::command()
-        .args(["checkout", "-q", &candidate_head])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(co.status.success(), "{co:?}");
-    let patch_file = root.path().join("recovery.patch");
-    std::fs::write(&patch_file, &artifact.content).unwrap();
-    let apply = crate::git_test_support::command()
-        .args(["apply", patch_file.to_str().unwrap()])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(
-        apply.status.success(),
-        "git apply failed ({}):\n{}",
-        apply.status,
-        String::from_utf8_lossy(&apply.stderr)
+    let (_root, checkout) = patch_checkout(
+        &fixture,
+        &host,
+        &artifact.content,
+        "final_recovery_refused_patch_preserves_non_utf8_paths",
+        |_| {},
     );
     assert_eq!(
         std::fs::read(checkout.join("candidate.txt")).unwrap(),
@@ -1851,7 +1751,7 @@ fn final_recovery_refused_patch_reproduces_worktree_rename() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let mut fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let mut fixture = failing_fixture();
     let native_source = OsStr::from_bytes(b"rename-src-\xfe.txt");
     std::fs::write(fixture.repo.join(native_source), b"moved native content\n").unwrap();
     let add = crate::git_test_support::command()
@@ -1861,81 +1761,36 @@ fn final_recovery_refused_patch_reproduces_worktree_rename() {
         .unwrap();
     assert!(add.status.success(), "{add:?}");
     git(&fixture, &["commit", "-m", "seed native rename source"]);
-    git(&fixture, &["branch", "-f", "main", "HEAD"]);
-    fixture.input["base_sha"] = json!(git(&fixture, &["rev-parse", "HEAD"]));
+    use_head_as_base(&mut fixture);
 
-    let (host, outcome) = run_pipeline(&fixture, "worktree-rename");
-    assert!(outcome.is_err(), "{outcome:?}");
-    let run = fixture.input["job_run_id"].as_str().unwrap();
-    let checkpoint = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-        .unwrap()
-        .unwrap()
-        .final_recovery
-        .unwrap();
-    let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) = checkpoint.decision else {
-        panic!("expected escalation")
-    };
-    let name = format!("recovery-uncommitted-{run}.patch");
-    assert!(
-        diagnosis.contains("recovery_commit_refused:uncommittable:")
-            && diagnosis.contains("not valid UTF-8")
-            && diagnosis.contains(&name),
-        "refusal and saved patch artifact expected: {diagnosis}"
-    );
-    let artifact = task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &name)
-        .unwrap()
-        .expect("refused rename candidate saves uncommitted diff artifact");
+    let (host, artifact) = refused_non_utf8_patch(&fixture, "worktree-rename");
 
-    let candidate_head = host.validation_heads.lock().unwrap()[0].0.clone();
-    let root = tempfile::tempdir().unwrap();
-    let checkout = root.path().join("checkout");
-    let clone = crate::git_test_support::command()
-        .args([
-            "clone",
-            "-q",
-            fixture.repo.to_str().unwrap(),
-            checkout.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(clone.status.success(), "{clone:?}");
-    let co = crate::git_test_support::command()
-        .args(["checkout", "-q", &candidate_head])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(co.status.success(), "{co:?}");
-    assert!(checkout.join(native_source).exists());
-    let patch_file = root.path().join("recovery.patch");
-    std::fs::write(&patch_file, &artifact.content).unwrap();
-    let apply = crate::git_test_support::command()
-        .args(["apply", patch_file.to_str().unwrap()])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(
-        apply.status.success(),
-        "git apply failed ({}):\n{}",
-        apply.status,
-        String::from_utf8_lossy(&apply.stderr)
+    let (_root, checkout) = patch_checkout(
+        &fixture,
+        &host,
+        &artifact.content,
+        "final_recovery_refused_patch_reproduces_worktree_rename",
+        |checkout| assert!(checkout.join(native_source).exists()),
     );
     assert!(
         !checkout.join(native_source).exists(),
         "the rename's native source must be deleted: {}",
         String::from_utf8_lossy(&artifact.content)
     );
-    assert_eq!(
-        std::fs::read(checkout.join("renamed.txt")).unwrap(),
-        b"moved native content\n"
-    );
-    assert_eq!(
-        std::fs::read(checkout.join("candidate.txt")).unwrap(),
-        b"repaired\n"
-    );
+    for (path, expected) in [
+        ("renamed.txt", &b"moved native content\n"[..]),
+        ("candidate.txt", &b"repaired\n"[..]),
+    ] {
+        assert_eq!(
+            std::fs::read(checkout.join(path)).unwrap(),
+            expected,
+            "{path}"
+        );
+    }
 }
 
 fn final_recovery_refused_patch_preserves_staged_ignored_addition() {
-    let mut fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let mut fixture = failing_fixture();
     std::fs::write(
         fixture.repo.join(".gitignore"),
         "*.ignored\nignored-dir/\n.env.*\n",
@@ -1943,21 +1798,17 @@ fn final_recovery_refused_patch_preserves_staged_ignored_addition() {
     .unwrap();
     git(&fixture, &["add", ".gitignore"]);
     git(&fixture, &["commit", "-m", "seed gitignore"]);
-    git(&fixture, &["branch", "-f", "main", "HEAD"]);
-    fixture.input["base_sha"] = json!(git(&fixture, &["rev-parse", "HEAD"]));
+    use_head_as_base(&mut fixture);
 
     let (host, outcome) = run_pipeline(&fixture, "staged-ignored");
     assert!(outcome.is_err(), "{outcome:?}");
     let run = fixture.input["job_run_id"].as_str().unwrap();
-    let checkpoint = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-        .unwrap()
-        .unwrap()
-        .final_recovery
-        .unwrap();
+    let checkpoint = recovery_checkpoint(&fixture, run);
     assert!(checkpoint.repair_commit.is_none());
-    let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) = checkpoint.decision else {
-        panic!("expected escalation")
-    };
+    let diagnosis = escalation_diagnosis(
+        &checkpoint,
+        "final_recovery_refused_patch_preserves_staged_ignored_addition",
+    );
     let name = format!("recovery-uncommitted-{run}.patch");
     assert!(
         diagnosis.contains("recovery_commit_refused:protected_path:")
@@ -1965,9 +1816,11 @@ fn final_recovery_refused_patch_preserves_staged_ignored_addition() {
             && !diagnosis.contains("failed to capture uncommitted diff"),
         "refusal and saved patch artifact expected: {diagnosis}"
     );
-    let artifact = task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &name)
-        .unwrap()
-        .expect("refused candidate with staged ignored addition saves patch artifact");
+    let artifact = patch_artifact(
+        &fixture,
+        &name,
+        "refused candidate with staged ignored addition saves patch artifact",
+    );
     let text = String::from_utf8_lossy(&artifact.content);
     assert!(
         text.contains("repaired")
@@ -2003,53 +1856,25 @@ fn final_recovery_refused_patch_preserves_staged_ignored_addition() {
         "live index must remain untouched"
     );
 
-    let candidate_head = host.validation_heads.lock().unwrap()[0].0.clone();
-    let root = tempfile::tempdir().unwrap();
-    let checkout = root.path().join("checkout");
-    let clone = crate::git_test_support::command()
-        .args([
-            "clone",
-            "-q",
-            fixture.repo.to_str().unwrap(),
-            checkout.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(clone.status.success(), "{clone:?}");
-    let co = crate::git_test_support::command()
-        .args(["checkout", "-q", &candidate_head])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(co.status.success(), "{co:?}");
-    let patch_file = root.path().join("recovery.patch");
-    std::fs::write(&patch_file, &artifact.content).unwrap();
-    let apply = crate::git_test_support::command()
-        .args(["apply", patch_file.to_str().unwrap()])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(
-        apply.status.success(),
-        "git apply failed ({}):\n{}",
-        apply.status,
-        String::from_utf8_lossy(&apply.stderr)
+    let (_root, checkout) = patch_checkout(
+        &fixture,
+        &host,
+        &artifact.content,
+        "final_recovery_refused_patch_preserves_staged_ignored_addition",
+        |_| {},
     );
-    assert_eq!(
-        std::fs::read_to_string(checkout.join("candidate.txt")).unwrap(),
-        "repaired\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(checkout.join("notes.ignored")).unwrap(),
-        "staged ignored content\n[REDACTED_SECRET]\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(checkout.join("ignored-dir/nested.txt")).unwrap(),
-        "nested ignored content\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(checkout.join("deleted.ignored")).unwrap(),
-        "gone before capture\n"
+    assert_text_files(
+        &checkout,
+        "staged-ignored",
+        &[
+            ("candidate.txt", "repaired\n"),
+            (
+                "notes.ignored",
+                "staged ignored content\n[REDACTED_SECRET]\n",
+            ),
+            ("ignored-dir/nested.txt", "nested ignored content\n"),
+            ("deleted.ignored", "gone before capture\n"),
+        ],
     );
     assert!(!checkout.join("ignored-dir/untracked.txt").exists());
     assert!(!checkout.join(".env").exists());
@@ -2059,26 +1884,25 @@ fn final_recovery_refused_patch_preserves_staged_ignored_addition() {
 fn final_recovery_refused_patch_preserves_staged_only_work() {
     // 1. Only staged-only safe work exists (`MM` reverted to HEAD on disk, plus
     // `AD` newly staged file removed from disk) alongside a protected `.env`.
-    let fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let fixture = failing_fixture();
     let (host, outcome) = run_pipeline(&fixture, "staged-only");
     assert!(outcome.is_err(), "{outcome:?}");
     let run = fixture.input["job_run_id"].as_str().unwrap();
-    let checkpoint = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-        .unwrap()
-        .unwrap()
-        .final_recovery
-        .unwrap();
-    let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) = checkpoint.decision else {
-        panic!("expected escalation")
-    };
+    let checkpoint = recovery_checkpoint(&fixture, run);
+    let diagnosis = escalation_diagnosis(
+        &checkpoint,
+        "final_recovery_refused_patch_preserves_staged_only_work",
+    );
     let name = format!("recovery-uncommitted-{run}.patch");
     assert!(
         diagnosis.contains("recovery_commit_refused:protected_path:") && diagnosis.contains(&name),
         "staged-only refused repair must attach uncommitted diff artifact: {diagnosis}"
     );
-    let artifact = task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &name)
-        .unwrap()
-        .expect("refused repair with only live-index work saves uncommitted diff artifact");
+    let artifact = patch_artifact(
+        &fixture,
+        &name,
+        "refused repair with only live-index work saves uncommitted diff artifact",
+    );
     let text = String::from_utf8_lossy(&artifact.content);
     assert!(
         text.contains("staged repair") && text.contains("staged new file"),
@@ -2099,57 +1923,31 @@ fn final_recovery_refused_patch_preserves_staged_only_work() {
         "live index must remain untouched"
     );
 
-    let candidate_head = host.validation_heads.lock().unwrap()[0].0.clone();
-    let root = tempfile::tempdir().unwrap();
-    let checkout = root.path().join("checkout");
-    let clone = crate::git_test_support::command()
-        .args([
-            "clone",
-            "-q",
-            fixture.repo.to_str().unwrap(),
-            checkout.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(clone.status.success(), "{clone:?}");
-    let co = crate::git_test_support::command()
-        .args(["checkout", "-q", &candidate_head])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(co.status.success(), "{co:?}");
-    let patch_file = root.path().join("staged_only.patch");
-    std::fs::write(&patch_file, &artifact.content).unwrap();
-    let apply = crate::git_test_support::command()
-        .args(["apply", patch_file.to_str().unwrap()])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(
-        apply.status.success(),
-        "git apply failed ({}):\n{}",
-        apply.status,
-        String::from_utf8_lossy(&apply.stderr)
+    let (_root, checkout) = patch_checkout(
+        &fixture,
+        &host,
+        &artifact.content,
+        "final_recovery_refused_patch_preserves_staged_only_work",
+        |_| {},
     );
-    assert_eq!(
-        std::fs::read_to_string(checkout.join("candidate.txt")).unwrap(),
-        "staged repair\n[REDACTED_SECRET]\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(checkout.join("staged_deleted.txt")).unwrap(),
-        "staged new file\n"
+    assert_text_files(
+        &checkout,
+        "staged-only",
+        &[
+            ("candidate.txt", "staged repair\n[REDACTED_SECRET]\n"),
+            ("staged_deleted.txt", "staged new file\n"),
+        ],
     );
     assert!(!checkout.join(".env").exists());
 
     // 2. Mixed case: worktree edit + staged-only edits + path with distinct
     // staged and worktree edits (`both_changed.txt`).
-    let mut mixed = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let mut mixed = failing_fixture();
     std::fs::write(mixed.repo.join("tracked_reverted.txt"), "base\n").unwrap();
     std::fs::write(mixed.repo.join("both_changed.txt"), "base\n").unwrap();
     git(&mixed, &["add", "tracked_reverted.txt", "both_changed.txt"]);
     git(&mixed, &["commit", "-m", "seed staged-mixed files"]);
-    git(&mixed, &["branch", "-f", "main", "HEAD"]);
-    mixed.input["base_sha"] = json!(git(&mixed, &["rev-parse", "HEAD"]));
+    use_head_as_base(&mut mixed);
 
     let (mixed_host, mixed_outcome) = run_pipeline(&mixed, "staged-mixed");
     assert!(mixed_outcome.is_err(), "{mixed_outcome:?}");
@@ -2176,52 +1974,22 @@ fn final_recovery_refused_patch_preserves_staged_only_work() {
         "protected env file must stay out of mixed patch: {mixed_text}"
     );
 
-    let mixed_head = mixed_host.validation_heads.lock().unwrap()[0].0.clone();
-    let mixed_checkout = root.path().join("mixed_checkout");
-    let clone2 = crate::git_test_support::command()
-        .args([
-            "clone",
-            "-q",
-            mixed.repo.to_str().unwrap(),
-            mixed_checkout.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(clone2.status.success(), "{clone2:?}");
-    let co2 = crate::git_test_support::command()
-        .args(["checkout", "-q", &mixed_head])
-        .current_dir(&mixed_checkout)
-        .output()
-        .unwrap();
-    assert!(co2.status.success(), "{co2:?}");
-    let mixed_patch = root.path().join("mixed.patch");
-    std::fs::write(&mixed_patch, &mixed_artifact.content).unwrap();
-    let apply2 = crate::git_test_support::command()
-        .args(["apply", mixed_patch.to_str().unwrap()])
-        .current_dir(&mixed_checkout)
-        .output()
-        .unwrap();
-    assert!(
-        apply2.status.success(),
-        "git apply failed on mixed patch ({}):\n{}",
-        apply2.status,
-        String::from_utf8_lossy(&apply2.stderr)
+    let (_mixed_root, mixed_checkout) = patch_checkout(
+        &mixed,
+        &mixed_host,
+        &mixed_artifact.content,
+        "staged-mixed",
+        |_| {},
     );
-    assert_eq!(
-        std::fs::read_to_string(mixed_checkout.join("candidate.txt")).unwrap(),
-        "repaired\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(mixed_checkout.join("tracked_reverted.txt")).unwrap(),
-        "staged reverted edit\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(mixed_checkout.join("staged_deleted.txt")).unwrap(),
-        "staged deleted new\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(mixed_checkout.join("both_changed.txt")).unwrap(),
-        "worktree final\n"
+    assert_text_files(
+        &mixed_checkout,
+        "staged-mixed",
+        &[
+            ("candidate.txt", "repaired\n"),
+            ("tracked_reverted.txt", "staged reverted edit\n"),
+            ("staged_deleted.txt", "staged deleted new\n"),
+            ("both_changed.txt", "worktree final\n"),
+        ],
     );
 }
 
@@ -2230,19 +1998,16 @@ fn final_recovery_refused_patch_omits_staged_path_under_replaced_dir() {
     // regular file (`AD replaced-dir/nested.txt` + `?? replaced-dir`) must
     // not abort the capture: the absent staged path is omitted while the
     // unrelated safe edit and the replacement file are preserved.
-    let fixture = fixture_with_command("test \"$(cat candidate.txt)\" != after");
+    let fixture = failing_fixture();
     let (host, outcome) = run_pipeline(&fixture, "staged-replaced-dir");
     assert!(outcome.is_err(), "{outcome:?}");
     let run = fixture.input["job_run_id"].as_str().unwrap();
-    let checkpoint = orbit_core::app::run::read_run_state(fixture.runtime.stored(), run)
-        .unwrap()
-        .unwrap()
-        .final_recovery
-        .unwrap();
+    let checkpoint = recovery_checkpoint(&fixture, run);
     assert!(checkpoint.repair_commit.is_none());
-    let Some(FinalRecoveryDecision::Escalate { diagnosis, .. }) = checkpoint.decision else {
-        panic!("expected escalation")
-    };
+    let diagnosis = escalation_diagnosis(
+        &checkpoint,
+        "final_recovery_refused_patch_omits_staged_path_under_replaced_dir",
+    );
     let name = format!("recovery-uncommitted-{run}.patch");
     assert!(
         diagnosis.contains("recovery_commit_refused:protected_path:")
@@ -2251,9 +2016,11 @@ fn final_recovery_refused_patch_omits_staged_path_under_replaced_dir() {
             && !diagnosis.contains("failed to inspect uncommitted path"),
         "refusal must name the saved patch, not an inspection failure: {diagnosis}"
     );
-    let artifact = task::get_task_artifact(fixture.runtime.stored(), &fixture.task_id, &name)
-        .unwrap()
-        .expect("refused repair with a replaced parent directory saves patch artifact");
+    let artifact = patch_artifact(
+        &fixture,
+        &name,
+        "refused repair with a replaced parent directory saves patch artifact",
+    );
     let text = String::from_utf8_lossy(&artifact.content);
     assert!(
         text.contains("repaired") && text.contains("replacement file content"),
@@ -2274,45 +2041,20 @@ fn final_recovery_refused_patch_omits_staged_path_under_replaced_dir() {
         "live index must remain untouched"
     );
 
-    let candidate_head = host.validation_heads.lock().unwrap()[0].0.clone();
-    let root = tempfile::tempdir().unwrap();
-    let checkout = root.path().join("checkout");
-    let clone = crate::git_test_support::command()
-        .args([
-            "clone",
-            "-q",
-            fixture.repo.to_str().unwrap(),
-            checkout.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(clone.status.success(), "{clone:?}");
-    let co = crate::git_test_support::command()
-        .args(["checkout", "-q", &candidate_head])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(co.status.success(), "{co:?}");
-    let patch_file = root.path().join("replaced_dir.patch");
-    std::fs::write(&patch_file, &artifact.content).unwrap();
-    let apply = crate::git_test_support::command()
-        .args(["apply", patch_file.to_str().unwrap()])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(
-        apply.status.success(),
-        "git apply failed ({}):\n{}",
-        apply.status,
-        String::from_utf8_lossy(&apply.stderr)
+    let (_root, checkout) = patch_checkout(
+        &fixture,
+        &host,
+        &artifact.content,
+        "final_recovery_refused_patch_omits_staged_path_under_replaced_dir",
+        |_| {},
     );
-    assert_eq!(
-        std::fs::read_to_string(checkout.join("candidate.txt")).unwrap(),
-        "repaired\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(checkout.join("replaced-dir")).unwrap(),
-        "replacement file content\n"
+    assert_text_files(
+        &checkout,
+        "staged-replaced-dir",
+        &[
+            ("candidate.txt", "repaired\n"),
+            ("replaced-dir", "replacement file content\n"),
+        ],
     );
     assert!(!checkout.join("replaced-dir/nested.txt").exists());
     assert!(!checkout.join(".env").exists());
