@@ -30,13 +30,9 @@ use crate::command::{CommandOut, Payload};
         is the supported way to finish a run that did not.\n\n\
         Only installations made by Orbit's own installer can be replaced in place. Where a \
         package manager owns the binary, orbit reports the command that upgrades it instead.\n\n\
-        --local-candidate installs an executable built from source instead of a release. It is \
-        identified by its SHA-256 and an operator-attested full source commit, never treated as \
-        a signed release, and replaces an installation at an equal version when its bytes \
-        differ. Describe the build once with --write-candidate-manifest, then run the update \
-        through the candidate itself with an explicit --install-target, so an installed binary \
-        that predates this option is still upgraded through generation admission. Re-running \
-        the same candidate converges a run that did not finish."
+        --local-candidate installs an operator-attested build instead of a signed release. Use \
+                  a candidate manifest and an explicit install target. Details: installed orbit \
+                  skill reference `cli-command-help-details.md`."
 )]
 pub struct UpdateCommand {
     /// Install this exact release (for example 0.19.0) instead of the newest published one

@@ -16,11 +16,9 @@ use crate::entry::resolved::Resolved;
 #[command(
     about = "Register and inspect the remote Orbit hosts this machine reaches over SSH",
     long_about = "Register and inspect the remote Orbit hosts this machine reaches over SSH\n\n\
-        Federated MCP, pull drains and replica worktree GC route to the hosts registered here. \
-        Each entry stores the host's name, SSH target, machine_id and task prefix, read from the \
-        host itself when it is added. Reachability, version, pull protocol and workspaces are \
-        read live from each host whenever a command asks. Use offline and online to acknowledge \
-        planned downtime while keeping the host registered."
+        Registered hosts route federated MCP, pull drains and replica worktree GC. Reachability \
+                  is read live; use offline and online to acknowledge downtime. Details: \
+                  installed orbit skill reference `cli-command-help-details.md`."
 )]
 pub struct HostCommand {
     #[command(subcommand)]

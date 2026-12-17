@@ -9,7 +9,9 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 #[derive(Args)]
 #[command(
     about = "Inspect or explicitly rebind a workspace source Git remote",
-    after_long_help = "Repository-move workflow:\n  1. Run `show --json` and save the old remote. Record any `workspace publication show --json` settings. Existing publication bindings must be removed explicitly before moving.\n  2. Run `rebind --remote <URL> --dry-run --json`.\n  3. Apply without `--dry-run`, update the checkout's Git origin separately, then run `show` again to verify. Rebind also reconciles the task-registry source pairing; repeat it to repair a transfer made with an older Orbit version. Equivalent SSH and HTTPS URLs identify the same repository.\n  4. Use `workspace publication rebind` with a new publication ID and an empty publication branch, then verify with `workspace publication show --json`. Orbit never rewrites old snapshots.\n  5. To roll back, remove any new publication binding and rebind to the saved old source remote."
+    after_long_help = "Save the old remote and publication settings, then dry-run rebind before \
+                  applying. Update Git origin separately and verify the new binding. Details: \
+                  installed orbit skill reference `cli-command-help-details.md`."
 )]
 pub struct WorkspaceSourceRemoteCommand {
     #[command(subcommand)]

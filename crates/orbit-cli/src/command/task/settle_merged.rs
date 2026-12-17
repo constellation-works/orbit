@@ -17,12 +17,9 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
                   orbit task settle-merged             # settle every task whose delivery merged recently\n  \
                   orbit task settle-merged <task-id>   # settle one task, reading each of its pull requests\n  \
                   orbit task settle-merged <task-id> --recovered-claim <claim-id> --pull-request <number> --published-head <commit>",
-    after_long_help = "A blocked, in-progress or review task settles when its Orbit delivery \
-                       pull request is merged into its target branch and no run or claim of its \
-                       own is live. The task records a landing note naming the pull request and \
-                       merge commit. No work starts, so another task's claim on the same files \
-                       does not refuse it. Each `orbit run auto` pass does the ordinary \
-                       settlement from the recently merged pull requests.\n\n\
+    after_long_help = "A task settles when its delivery pull request is merged and no run or \
+                  claim of its own is live. No work starts. Details: installed orbit skill \
+                  reference `cli-command-help-details.md`.\n\n\
                        A merged delivery can still be refused. An unmet, partial or unreadable \
                        newest handoff report can hold an otherwise eligible merged delivery; the \
                        command then refuses and names the reason. A later handoff that reports \

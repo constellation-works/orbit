@@ -24,11 +24,9 @@ use crate::output::inventory::payload;
         `dashboard` and `drain`. --all adds one-shot commands and scheduler ticks. IMAGE is `same` \
         when a process runs this executable, `other` when it runs another one, such as before an \
         update takes effect.\n\n\
-        Every field except the lock is what the process wrote about itself. A process that cannot \
-        write under its authority, such as a sandboxed one, is not listed. A partial list is never \
-        presented as the whole: when something could not be read, or when this command runs inside \
-        an Orbit-managed activity, where pids are not host pids, the result says it is incomplete \
-        and why (`complete` and `reasons` with --json)."
+        Processes that cannot register are absent. When the list may be incomplete, the result \
+                  explains why. Details: installed orbit skill reference \
+                  `cli-command-help-details.md`."
 )]
 pub struct PsCommand {
     /// Also list one-shot commands and clock ticks

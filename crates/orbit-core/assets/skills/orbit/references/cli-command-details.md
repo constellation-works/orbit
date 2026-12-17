@@ -157,3 +157,5 @@ rest of `.orbit/`; a plugin tree is never vendored into a checkout.
 
 Golden input and output strings may use {{workspace}} and {{plugin_root}};
 expect.error.code matches a backend's structured error code.
+
+More command details: [CLI command help details](cli-command-help-details.md).

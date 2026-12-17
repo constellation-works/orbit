@@ -51,7 +51,7 @@ const EXPLAIN: OperationSpec<AutomationVerb> = OperationSpec {
     cli_about: "Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps",
     cli_help: CliHelp {
         long_about: Some(
-            "Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps.\n\nExplain reads the task store, the drain's eligibility view, open runs and the condition's stored state, and writes nothing. A task-scope condition is matched against an aggregate sample of tasks selected by its status or tag prefilter, capped at 200 per explain. `--subject` separately evaluates the requested task's clause tree; that task may be outside the aggregate sample or the prefilter. Tracking shows arm states and holds, any stall, recent fires with their upstream chain, and `self`. job:<name> shows a job's auto-task steps as checked at load, with each named auto-task resolved; it evaluates no wait.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
+            "Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps.\n\nExplain reads live state without writing. `--subject` evaluates one task separately; `job:<name>` shows resolved auto-task steps without evaluating a wait.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
         ),
         after_help: Some(
             "Read-only; job:<name> evaluates no wait.\n\nExamples:\n  orbit automation explain release-prep\n  orbit automation explain routine:release-on-prep-done --subject <task-id> --json\n  orbit automation explain job:release-readiness",
