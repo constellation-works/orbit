@@ -172,7 +172,7 @@ make release-check
 ```
 
 - `make build` must be clean. `cargo update --workspace` should re-lock only Orbit crates. Investigate any third-party movement.
-- `make release-check` ([what it checks](docs/runbooks/RB-15-release.md#what-make-release-check-enforces)) fails on any local version drift. Before npm and the GitHub Release exist, drift against the previous remote version is expected.
+- `make release-check` ([what it checks](docs/runbooks/RB-15-release.md#what-make-release-check-enforces)) fails on any local version drift, and on a missing, empty, or oversized `CHANGELOG.md` section for the candidate version. The notes check uses the same extraction as `publish-release`: the section must exist, be non-empty, and stay under GitHub's 125,000-character release-body limit (125,000 characters or more fails), so a tag the release workflow would refuse is never pushed. Before npm and the GitHub Release exist, drift against the previous remote version is expected.
 - If this cycle changed a CLI the npm smoke drives (`orbit init`, `workspace init`, `mcp serve`), update `scripts/release/smoke-npm-install.sh` in the release commit. The tag-triggered smoke runs the tag's copy of the script, so a later fix can't turn it green.
 - Before publication, the local package check packs and inspects the candidate without lifecycle scripts; the local binary check exercises isolated init, credential-origin rejection, explicit `ORBIT_ROOT` discovery and agent authority refusals against `make build`'s output. Neither proves the published download/signature chain. Run the default smoke after npm publication for that proof.
 - If `install.sh` changed, test it locally. The release smoke fetches it from the tag.

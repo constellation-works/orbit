@@ -604,20 +604,12 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
           # Notes are the tagged CHANGELOG's own version section. Generated
           # notes list every PR since the last tag and can exceed GitHub's
-          # 125000-character body limit, which fails the release.
+          # 125000-character body limit, which fails the release. Extraction
+          # and limits live in changelog-release-notes.sh, shared with
+          # release-check so a tag the pre-tag check would refuse is never
+          # pushed.
           notes="$(mktemp)"
-          awk -v version="${GITHUB_REF_NAME#v}" '
-            /^## / { if (found) exit; if ($2 == version) { found = 1; next } }
-            found
-          ' ../CHANGELOG.md > "$notes"
-          if ! grep -q '[^[:space:]]' "$notes"; then
-            echo "CHANGELOG.md has no non-empty section for ${GITHUB_REF_NAME#v}" >&2
-            exit 1
-          fi
-          if [ "$(wc -m < "$notes")" -gt 125000 ]; then
-            echo "CHANGELOG section for ${GITHUB_REF_NAME#v} exceeds GitHub's 125000-character release body limit" >&2
-            exit 1
-          fi
+          ../scripts/release/changelog-release-notes.sh "${GITHUB_REF_NAME#v}" ../CHANGELOG.md "$notes"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "$notes" \
             --title "$GITHUB_REF_NAME" --prerelease="$PRERELEASE" \
             "${assets[@]}" orbit-checksums.txt orbit-checksums.txt.sig
