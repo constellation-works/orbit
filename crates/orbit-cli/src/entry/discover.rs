@@ -165,6 +165,11 @@ fn cli_command_with_width(
     crate::help::hang_wrap_footers(install_output_args(root, true), usize::from(term_width))
 }
 
+/// Assemble the static built-in command tree without discovering plugins.
+pub(crate) fn builtin_cli_command() -> Command {
+    cli_command_with_width(&[], 0)
+}
+
 /// Report a clap parse failure in the invocation's output mode and exit.
 fn exit_parse_error(err: clap::error::Error, args: &[std::ffi::OsString], env: &Env) -> ! {
     let (requested, legacy) = usage_error::pre_parse_format(args);
