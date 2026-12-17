@@ -27,6 +27,7 @@ use orbit_core::runtime::Run;
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_registry::workspace_registry::{registry_path_for, save_registry_to};
 use orbit_store::contract::{AuditEventFilter, KeyedJobRunAdmission};
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{TaskArtifact, TaskHistoryEntry};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{
@@ -2266,6 +2267,106 @@ fn deadline_stop_cause_and_legacy_fixture_classification() {
     assert_eq!(show(&runtime, "alpha")["state"], "stopped");
 }
 
+// Replace the blob with a directory so its read fails even when tests run as root.
+fn make_artifact_unreadable(runtime: &Run, id: &str, path: &str) {
+    let registry =
+        TaskRegistryStore::open(&task_registry_path(&runtime.base().global_root())).unwrap();
+    let bundle = registry
+        .canonical_task_bundle_path(&runtime.base().workspace_id().unwrap(), id)
+        .unwrap();
+    let entry = task::get_task_artifact_manifest(runtime.stored(), id)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.path == path)
+        .unwrap();
+    let blob = bundle.join("artifacts").join(entry.blob);
+    std::fs::rename(&blob, blob.with_extension("saved")).unwrap();
+    std::fs::create_dir(&blob).unwrap();
+    assert!(task::get_task_artifact(runtime.stored(), id, path).is_err());
+}
+
+fn missing_and_unreadable_mandates_fail_closed() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let core = core_of(&runtime);
+    let missing = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "No mandate".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    call(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": missing.id, "tags": [RESIDENT_TAG]}),
+    )
+    .expect("tagging a task with no mandate succeeds");
+    assert!(
+        task::get_task_artifact(runtime.stored(), &missing.id, RESIDENT_MANDATE_ARTIFACT)
+            .unwrap()
+            .is_none()
+    );
+    let live = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-02T07:30:00Z")
+        .expect("the missing mandate is skipped by the seat scan");
+
+    // Prepare an untagged task so its tag admission reads the stored artifact.
+    let candidate = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Unreadable stored mandate".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &candidate.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                RESIDENT_MANDATE_ARTIFACT,
+                mandate_draft(Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z").to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+    make_artifact_unreadable(&runtime, &candidate.id, RESIDENT_MANDATE_ARTIFACT);
+    assert!(
+        call(
+            &runtime,
+            "orbit.task.update",
+            json!({"id": candidate.id, "tags": [RESIDENT_TAG]})
+        )
+        .is_err()
+    );
+
+    make_artifact_unreadable(&runtime, &live, RESIDENT_MANDATE_ARTIFACT);
+    assert!(attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z").is_err());
+    assert!(run_resident_shift_keeper_tick_in_tz_for_test(&core, at(5, 7, 5), &utc()).is_err());
+}
+
+fn unreadable_keeper_opening_fails_closed() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let core = core_of(&runtime);
+    let live = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-02T07:30:00Z").unwrap();
+    let opening = "resident/keeper-opening.json";
+    task::update_task_as_human(
+        &runtime,
+        &live,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(opening, "{}")],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+    make_artifact_unreadable(&runtime, &live, opening);
+    assert!(run_resident_shift_keeper_tick_in_tz_for_test(&core, at(5, 7, 5), &utc()).is_err());
+    assert!(attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z").is_err());
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
@@ -2294,4 +2395,6 @@ crate::scenario_table!(
     guarded_start_checks_the_seat_before_publishing_a_mandate,
     seated_mandate_is_refused_outside_its_workspace,
     deadline_stop_cause_and_legacy_fixture_classification,
+    missing_and_unreadable_mandates_fail_closed,
+    unreadable_keeper_opening_fails_closed,
 );
