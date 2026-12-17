@@ -592,3 +592,84 @@ pub(super) fn claimed_resume_recovery_refuses_stale_authority_and_dirty_checkout
         );
     }
 }
+
+/// A newly applied encoding attribute must not prevent recording and replaying
+/// the claimed resume, and an unrelated edit must still prevent reuse.
+pub(super) fn claimed_resume_recovers_when_attributes_cannot_normalize_checkout() {
+    for dirty in [false, true] {
+        let owner = OwnerLocal::new();
+        std::fs::write(owner.pair.owner_repo.join("legacy.txt"), b"odd").unwrap();
+        git(&owner.pair.owner_repo, &["add", "legacy.txt"]);
+        git(&owner.pair.owner_repo, &["commit", "-qm", "legacy base"]);
+        let first = owner.handed_off_leaf(|checkout, _| {
+            std::fs::write(checkout.join(FILE), FIRST).unwrap();
+            std::fs::write(
+                checkout.join(".gitattributes"),
+                "legacy.txt working-tree-encoding=UTF-16LE\n",
+            )
+            .unwrap();
+            "Outcome: success\nImplemented the first change."
+        });
+        let task = owner.pair.claimed_task(&first);
+        let _ = owner.stop_landing(
+            &task,
+            orbit_engine::HandoffLandingStep::StopForRequeue,
+            &owner_landing_refusal(
+                "required check `CI / test` failed, classified `candidate`",
+                "encoding-recovery",
+            ),
+        );
+        let leaf = owner.pair.running_leaf(&owner.drain, 1);
+        let faulty = FaultyResumeOwner::new(
+            owner.pair.wire.owner.clone(),
+            Some(ResumeWriteFault::LostReplyAfterCommit),
+        );
+        let host = bound_with_coordinator(&owner, &leaf, faulty.clone());
+        let (_, input, checkout) = setup_claimed_resume_input(&owner, &leaf, &host);
+        let error = try_engine_action(&host, "candidate_resume", &input)
+            .expect_err("lost reply after owner commit");
+        assert!(
+            matches!(error, OrbitError::UnreachableDestination(_)),
+            "{error:?}"
+        );
+        // Reproduce the old pending snapshot independently of the real index.
+        let index_dir = tempfile::tempdir().unwrap();
+        let scratch_index = index_dir.path().join("index");
+        let read_tree = std::process::Command::new("git")
+            .current_dir(&checkout)
+            .env("GIT_INDEX_FILE", &scratch_index)
+            .args(["read-tree", "HEAD"])
+            .output()
+            .unwrap();
+        assert!(read_tree.status.success());
+        let add = std::process::Command::new("git")
+            .current_dir(&checkout)
+            .env("GIT_INDEX_FILE", &scratch_index)
+            .args(["add", "--all", "--", "."])
+            .output()
+            .unwrap();
+        assert!(!add.status.success(), "scratch normalization should fail");
+        assert!(String::from_utf8_lossy(&add.stderr).contains("failed to encode"));
+        assert_eq!(std::fs::read(checkout.join("legacy.txt")).unwrap(), b"odd");
+        assert_eq!(std::fs::read_to_string(checkout.join(FILE)).unwrap(), FIRST);
+        if dirty {
+            // Keep the same porcelain status while changing applied bytes.
+            std::fs::write(checkout.join(FILE), format!("{FIRST}// user edit\n")).unwrap();
+            let error = try_engine_action(&host, "candidate_resume", &input)
+                .expect_err("unrelated edit must refuse reuse");
+            assert!(
+                error.to_string().contains("not a clean checkout"),
+                "{error:?}"
+            );
+        } else {
+            let output =
+                try_engine_action(&host, "candidate_resume", &input).expect("recover lost reply");
+            assert_eq!(output["implement"], true);
+            assert_eq!(output["outcome"], "resumed_repaired");
+            assert_eq!(output["repair"]["trigger"], "landing");
+            assert_eq!(faulty.resume_write_count(), 2);
+        }
+        let (_, history) = show_history_via_tool(&owner.pair.wire.owner, &task);
+        assert_eq!(resume_events_for_run(&history, &leaf).len(), 1);
+    }
+}

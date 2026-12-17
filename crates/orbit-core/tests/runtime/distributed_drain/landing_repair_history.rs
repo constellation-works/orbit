@@ -23,6 +23,7 @@ use orbit_types::workflow::handoff::LANDING_REPAIR_REQUEUED_EVENT;
 use super::*;
 use recovery::{
     claimed_resume_recovers_after_transient_and_outcome_unknown_history_write_errors,
+    claimed_resume_recovers_when_attributes_cannot_normalize_checkout,
     claimed_resume_recovery_refuses_stale_authority_and_dirty_checkout,
 };
 
@@ -656,5 +657,6 @@ crate::scenario_table!(
     negative_cases_never_imply_completed_link,
     pre_change_serialized_history_fixture_reads_without_invented_identifiers,
     claimed_resume_recovers_after_transient_and_outcome_unknown_history_write_errors,
-    claimed_resume_recovery_refuses_stale_authority_and_dirty_checkout
+    claimed_resume_recovery_refuses_stale_authority_and_dirty_checkout,
+    claimed_resume_recovers_when_attributes_cannot_normalize_checkout
 );
