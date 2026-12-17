@@ -161,13 +161,14 @@ holds the channel changes; the archived
 [consumer spec](../_archived/decision-assistance/specs/precedent-decisions.md) holds the
 rest.
 
-Designed, not yet implemented (slices to be filed after review): plugin-raised decision
+Implemented in §12.11 slices 1–4, with slices 5–6 remaining: plugin-raised decision
 requests (initially sketched in [ORB-22824], re-anchored on [distributions](../distributions/1_overview.md)
 and Orbit-plane plugins). Any distribution or Orbit-plane plugin raises a closed question on
 a workspace task (or per-plugin holder task) and names an operator-allowlisted apply tool
 from its own manifest; the request flows automatically through `orbit attention`, the
-dashboard, CLI and `decision-mail`; a human answers and core runs that tool once with the
-answer, never through precedent, and only on the host that owns the task. §12 holds the
+dashboard, CLI and the request-identity `DecisionRequested` trigger; a human answers and core runs that tool once with the
+answer, never through precedent, and only on the host that owns the task. `decision-mail`
+rendering and first downstream adoption remain (§12.11 slices 5–6). §12 holds the
 contract, slices and compatibility notes; [4_decisions.md](./4_decisions.md) records the
 standing rules.
 
