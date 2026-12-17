@@ -599,7 +599,8 @@ once:
   with debounce 2 minutes, max-wait 10 minutes, at most 50 candidates and
   batches of 5 that share one stored crew, until it was retired.
 - **Pipeline.** `prepare_escalation_triage` pins the source revision,
-  re-checks each claimed member and draws one triager per task from
+  re-checks each claimed member (or, on a manual run with no claim, each
+  `task_ids` entry) and draws one triager per task from
   `workflow.purpose_crews.pilot_warning_triage` when it is set and holds an
   inspection-capable member (recorded as `purpose:pilot_warning_triage`),
   else from the hard tier, passing over
@@ -607,8 +608,12 @@ once:
   pool offers another, else the inspection-capable default crew. It
   partitions the tasks by crew, at most five per partition.
   `triage_escalation` then reads each hold at the pinned revision. There is
-  no apply step: a task settles from its marker, and one the run left
-  unmarked fails `no_triage_marker`.
+  no apply step: a task settles from its marker. The shipped job runs with
+  `state_automation` null, so no routine member settles it: a run that leaves
+  a hold unmarked records no outcome and is not retried automatically. Under
+  the retired routine, member settlement failed a stopped attempt's unmarked
+  member as `no_triage_marker` only while its assessment still qualified with
+  the same fingerprint; a changed or no-longer-held assessment superseded it.
 - **Decision.** The triager calls `orbit.task.block_triage` with
   `subject: "pilot_warning"`. `candidates` lists the qualifying holds and why
   each other held task is excluded. `propose` records two or three options with

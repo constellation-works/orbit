@@ -286,7 +286,7 @@ orbit task show <task-id>                # latest assessment and the triage comm
 
 To accept a disputed finding after reading the proposal, approve through the trusted path: `orbit task update <task-id> --approve --note "<evidence>"`. Otherwise edit the task as the chosen option says; the next pilot writes a fresh assessment, triaged afresh only if it still holds.
 
-A triage run ending without a marker records `no_triage_marker` and retries within the routine's budget. A triage marker is not a drain-approval decision, so it does not make an `--approve-proposed` drain re-pilot the task.
+A dashboard Triage run is one manual job with no routine member, so a run that ends without a marker records no outcome on the task and nothing retries it automatically; the hold stays unmarked until an operator starts another Triage run. (`no_triage_marker` belongs to the retired routine's member settlement: a stopped member whose assessment still qualifies with the same fingerprint.) A triage marker is not a drain-approval decision, so it does not make an `--approve-proposed` drain re-pilot the task.
 
 ### Native OS (`required_os`) and owner-machine (`required_machine`) holds
 
