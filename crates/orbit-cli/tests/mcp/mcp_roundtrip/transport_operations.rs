@@ -2327,3 +2327,64 @@ fn explicit_input_invoke_refuses_subroutine_jobs_like_the_cli() {
     );
     assert_eq!(unknown["code"], "not_found", "{unknown}");
 }
+
+/// With distinct workspace and global definitions of one name, an explicit
+/// top-level invoke judges the definition execution loads (global first),
+/// not the one the catalog display prefers (workspace first), in both
+/// kind orders.
+#[test]
+fn explicit_input_invoke_judges_the_definition_execution_loads() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::transport_operations::explicit_input_invoke_judges_the_definition_execution_loads",
+    ) {
+        return;
+    }
+    let job = |name: &str, kind: &str| {
+        format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {name}\nspec:\n  state: enabled\n  kind: {kind}\n  steps:\n    - id: first\n      spec:\n        type: deterministic\n        action: sleep\n        config: {{}}\n"
+        )
+    };
+    let workspace = McpWorkspace::init();
+    let global_jobs = workspace.home.join(".orbit/resources/jobs");
+    let workspace_jobs = workspace.work.join(".orbit/resources/jobs");
+    assert_ne!(global_jobs, workspace_jobs);
+    std::fs::create_dir_all(&global_jobs).unwrap();
+    std::fs::create_dir_all(&workspace_jobs).unwrap();
+    // Display prefers the workspace subroutine; execution loads the global
+    // workflow, so the invoke is admitted.
+    std::fs::write(global_jobs.join("probe.yaml"), job("probe", "workflow")).unwrap();
+    std::fs::write(
+        workspace_jobs.join("probe.yaml"),
+        job("probe", "subroutine"),
+    )
+    .unwrap();
+    // The swapped kinds: execution loads the global subroutine.
+    std::fs::write(global_jobs.join("swap.yaml"), job("swap", "subroutine")).unwrap();
+    std::fs::write(workspace_jobs.join("swap.yaml"), job("swap", "workflow")).unwrap();
+
+    let mut client = workspace.serve_with_args(&["--operator", "--toolset", "pipelines,runs"]);
+    let admitted = client.call_tool_ok(
+        "orbit_pipeline_invoke",
+        json!({"job_name": "probe", "input": {}, "priority": "high"}),
+    );
+    let run_id = admitted["run_id"].as_str().expect("run id").to_string();
+    wait_for_run(&mut client, &run_id);
+
+    let refused = client.call_tool_err(
+        "orbit_pipeline_invoke",
+        json!({"job_name": "swap", "input": {}, "priority": "high"}),
+    );
+    assert_eq!(refused["code"], "invalid_input", "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("declares `kind: subroutine` and cannot be run directly"),
+        "{refused}"
+    );
+    let unknown = client.call_tool_err(
+        "orbit_pipeline_invoke",
+        json!({"job_name": "no-such-job", "input": {}}),
+    );
+    assert_eq!(unknown["code"], "not_found", "{unknown}");
+}

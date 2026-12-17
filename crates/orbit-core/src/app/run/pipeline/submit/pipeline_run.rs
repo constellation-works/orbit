@@ -2,6 +2,7 @@ use crate::app::run::pipeline::admission::SubmissionAuditOutcome;
 use crate::app::run::pipeline::*;
 use crate::app::task::RetryKey;
 use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Run;
 
 /// One durable pipeline submission: what to run, with what input, and how the
@@ -131,18 +132,17 @@ pub(crate) fn submit_job_run_with_binding(
 ) -> Result<PipelineInvokeResult, OrbitError> {
     let direct_path = Path::new(job_ref);
     if !direct_path.is_file() {
-        let entry = crate::app::run::show_job_catalog_entry(rt.host(), job_ref)?;
-        refuse_subroutine(&entry)?;
+        refuse_subroutine(rt.host(), job_ref)?;
         let result = crate::app::run::pipeline::admission::submit_persisted_pipeline_run(
             rt,
             PipelineSubmission {
                 operator_binding,
-                ..PipelineSubmission::catalog(&entry.job_id, input.clone(), actor)
+                ..PipelineSubmission::catalog(job_ref, input.clone(), actor)
             },
         );
         crate::app::run::pipeline::admission::record_submission_audit(
             rt.stored(),
-            &entry.job_id,
+            job_ref,
             &input,
             None,
             actor,
@@ -216,18 +216,21 @@ pub(crate) fn submit_catalog_job_run_with_priority(
     actor: Option<&str>,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
-    let entry = crate::app::run::show_job_catalog_entry(rt.host(), job_id)?;
-    refuse_subroutine(&entry)?;
-    submit_pipeline_run_with_trigger(rt, &entry.job_id, input, priority, actor, trigger)
+    refuse_subroutine(rt.host(), job_id)?;
+    submit_pipeline_run_with_trigger(rt, job_id, input, priority, actor, trigger)
 }
 
-/// Refuse a catalog entry that declares `kind: subroutine`.
-fn refuse_subroutine(entry: &crate::app::run::JobCatalogEntry) -> Result<(), OrbitError> {
-    if entry.kind() == orbit_types::workflow::JobKind::Subroutine {
+/// Refuse a catalog job that declares `kind: subroutine`, judged on the
+/// definition named execution loads: the display catalog prefers the
+/// workspace layer, execution prefers the global one, so a display lookup
+/// could judge a definition that never runs. An unknown name is the
+/// catalog's not-found.
+fn refuse_subroutine(rt: &Host, job_id: &str) -> Result<(), OrbitError> {
+    let (path, spec) = crate::app::run::load_v2_job_asset_by_name(rt, job_id)?;
+    if spec.kind == orbit_types::workflow::JobKind::Subroutine {
         return Err(OrbitError::InvalidInput(format!(
-            "job '{}' declares `kind: subroutine` and cannot be run directly (asset: {}).",
-            entry.job_id,
-            entry.path.display()
+            "job '{job_id}' declares `kind: subroutine` and cannot be run directly (asset: {}).",
+            path.display()
         )));
     }
     Ok(())
