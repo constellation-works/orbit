@@ -18,7 +18,7 @@ const OUTCOMES = [
   { key: "outcome_missed", label: "Missed a regression" },
   { key: "outcome_unresolved", label: "Unresolved" },
 ];
-// Reviews younger than this can still be charged a `review_missed`
+// Reviews at or after this cutoff can still be charged a `review_missed`
 // regression (`roles/reviewers.rs`).
 const MISS_LOOKBACK_DAYS = 14;
 
@@ -73,8 +73,8 @@ function render({ rows }) {
   ];
 }
 
-// While any review in the window is younger than the miss lookback, a
-// regression filed later can still lower the reviewer who accepted.
+// While any review is in or exactly at the miss-lookback cutoff, a later
+// regression can still lower the reviewer who accepted.
 function banner({ scorecard }) {
   const provisional = scorecard && scorecard.provisional;
   if (typeof provisional !== "number" || provisional <= 0) return null;
@@ -82,7 +82,7 @@ function banner({ scorecard }) {
   return el("p", {}, [
     el("strong", { text: "Provisional" }),
     el("span", { text: ` · ${provisional} of ${plural(units, "gate review")}` }),
-    pinnedInfoHint(`${provisional === 1 ? "This review is" : "These reviews are"} younger than the ${MISS_LOOKBACK_DAYS}-day miss lookback. A review_missed regression filed later still lowers the reviewer who accepted, so these scores can fall.`),
+    pinnedInfoHint(`${provisional === 1 ? "This review is" : "These reviews are"} in the inclusive ${MISS_LOOKBACK_DAYS}-day miss lookback, including gate settlements exactly ${MISS_LOOKBACK_DAYS} days before this scan. A later review_missed regression can still lower the score of the reviewer who accepted the gate.`),
   ]);
 }
 
