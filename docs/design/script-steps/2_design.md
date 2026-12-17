@@ -296,21 +296,27 @@ is no unsandboxed fallback and no `unsandboxed` grant in v1.
 | Script snapshot (manifest and entry) | read | In the step's scratch directory; the `entry` argument |
 | Run worktree (when the job has one) | read, write | The cwd |
 | Workspace root (when the job has no worktree) | read only | The cwd; write only if the grant lists it in `write_roots` |
-| Git metadata for checkouts discovered within admitted roots | read only | Includes linked-worktree pointers, gitdirs and common directories; metadata writes are never granted |
+| Git metadata for checkouts discovered from the job cwd and eligible writable roots | read only | Includes linked-worktree pointers, gitdirs and common directories; metadata writes are never granted |
 | `.orbit/` of the workspace | none | Masked: no store, no config, no task bundles |
 | Step scratch: `home/`, `tmp/`, `in/`, `out/` | `in/` read, the rest read-write | `$HOME` and `$TMPDIR` point here; size-bounded |
-| Grant `read_roots` / `write_roots` | as granted | Absolute paths that must exist; probed at grant and again before every spawn (§9 item 5), and never created by Orbit |
+| Grant `read_roots` | read only | Absolute paths that must exist; probed at grant and again before every spawn (§9 item 5), and never created by Orbit. A read grant does not add a path to Git metadata discovery. |
+| Grant `write_roots` | read, write | Absolute paths that must exist; probed at grant and again before every spawn (§9 item 5), and never created by Orbit. Eligible writable roots are considered for Git metadata discovery. |
 | Credential paths (`~/.ssh`, `~/.config/gh`, …) and the global root | none | The credential denies win over every grant |
 
-On both Linux and macOS, profile compilation discovers Git metadata by walking
-from the job cwd and each writable root toward the outermost admitted root that
-contains that path. Discovery stops at that boundary. If only a subdirectory
-below a checkout is admitted, the checkout's `.git` metadata above the boundary
-is not mounted, so a script that needs Git may fail. When a checkout is found
-within the boundary, its `.git` directory or linked-worktree pointer is mounted
-read only. For a linked worktree, the pointer's per-worktree gitdir and shared
-common directory are also mounted read only, allowing reads such as `git
-describe` and `git archive` without allowing Git metadata writes.
+On both Linux and macOS, profile compilation searches for Git metadata starting
+from the job cwd and each eligible writable root. For each start, it walks
+parents only as far as the outermost of those starting paths that contains it,
+then stops. Read roots are not search starts or boundaries: a read grant can
+expose a checkout's paths without making the grant a discovery source. If the
+cwd and writable roots are below a checkout, its `.git` path above their
+boundary is not added by the automatic metadata mounts. When a checkout is
+discovered, its `.git` directory or linked-worktree pointer is mounted read
+only. A linked-worktree checkout may contain a readable `.git` pointer to an
+external per-worktree gitdir and shared common directory. A read grant covering
+only the checkout does not expose those external paths. Automatic Git metadata
+mounts include them only when found by the cwd or writable-root searches, so
+Git commands that need unavailable metadata may fail. Git metadata writes are
+never granted.
 
 **Network.** `none` by default. On Linux the network namespace is unshared. On macOS
 the profile uses `(deny network*)`.
