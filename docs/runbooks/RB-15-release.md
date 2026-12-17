@@ -75,12 +75,13 @@ For a major version bump, first follow [RELEASING.md's CHANGELOG archiving polic
 
 6. **Land the release preparation PR on `agent-main` (the integration branch).** Keep version bumps, lockfile refreshes and any smoke update together. Wait for all four required PR checks (`Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, `Test shard 3/3`). The ruleset blocks merge commits, so squash or rebase merge.
 
-7. **Tag the release commit on `agent-main`.** Squash or rebase writes a new commit, not the PR head or local `HEAD`. Read it with `gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid` and set `release`. Wait for all four required checks to pass on that exact merged commit before tagging. Never push a wrong tag: it starts the release workflow and needs a patch release.
+7. **Tag the release commit on `agent-main`.** Squash or rebase writes a new commit, not the PR head or local `HEAD`. Read it with `gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid` and set `release`. Wait for all four required checks to pass on that exact merged commit before tagging. The shared preflight reads the selected commit rather than the worktree and rejects missing or blank notes and sections of 125,000 characters or more; release preparation PR checks validate candidate notes too. Never push a wrong tag: it starts the release workflow and needs a patch release.
 
    ```bash
    git fetch origin &&
    release=<merged-commit-sha> &&
    git merge-base --is-ancestor "$release" origin/agent-main &&
+   ./scripts/release/changelog-release-notes.sh "X.Y.Z" --commit "$release" >/dev/null &&
    git tag -a vX.Y.Z -m "orbit vX.Y.Z" "$release" &&
    git push origin vX.Y.Z
    ```

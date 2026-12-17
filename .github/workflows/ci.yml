@@ -189,6 +189,18 @@ jobs:
           # The removed-dashboard-label and removed-code-identifier guards compare against the event base.
           fetch-depth: 0
 
+      - &release-notes-preflight
+        name: Validate release preparation notes
+        if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/v') }}
+        env:
+          RELEASE_BRANCH: ${{ github.head_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_BRANCH#release/v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]
+          ./scripts/release/changelog-release-notes.sh "$version" --commit HEAD >/dev/null
+
       # Orchestration follows the workflow revision; candidate checks stay at the PR head.
       - &workflow-ci
         name: Check out workflow CI helpers
@@ -318,6 +330,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - *release-notes-preflight
       - *workflow-ci
 
       # Capture trusted source before any candidate command can persist

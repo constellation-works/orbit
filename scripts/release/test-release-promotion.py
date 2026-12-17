@@ -101,7 +101,7 @@ def tag_script(text, version, release):
     if start < 0 or end < 0:
         raise AssertionError("runbook has no step 7 tag section")
     block = fenced_block(text[start:end], "git tag -a", "release tag")
-    return block.replace("vX.Y.Z", f"v{version}").replace("<merged-commit-sha>", release)
+    return block.replace("vX.Y.Z", f"v{version}").replace("<merged-commit-sha>", release).replace("X.Y.Z", version)
 
 
 def preparation_script(text, version):
@@ -290,6 +290,13 @@ class PromotionFixture(GitFixtureCase):
         seed.mkdir()
         self.git(seed, "init", "--initial-branch=main")
         self.commit_file(seed, "base.txt", "base\n", "base")
+        if getattr(self, "with_notes", False):
+            scripts = seed / "scripts/release"
+            scripts.mkdir(parents=True)
+            shutil.copy2(ROOT / "scripts/release/changelog-release-notes.sh", scripts)
+            (seed / "CHANGELOG.md").write_text(f"## {self.VERSION}\nvalid notes\n")
+            self.git(seed, "add", "scripts/release/changelog-release-notes.sh", "CHANGELOG.md")
+            self.git(seed, "commit", "-m", "release notes and preflight")
         self.base = self.rev(seed, "HEAD")
         self.git(seed, "branch", "agent-main")
         self.git(seed, "remote", "add", "origin", str(self.origin))
@@ -694,6 +701,8 @@ class ReleasePreparationTests(PromotionFixture):
 
 
 class ReleaseTagTests(PromotionFixture):
+    with_notes = True
+
     def land_squash_release(self):
         """Squash-merge a release branch into agent-main, leave the operator on the PR head.
 
@@ -743,6 +752,15 @@ class ReleaseTagTests(PromotionFixture):
         self.assertEqual(self.rev(self.operator, "HEAD"), head, "tagging must not move HEAD")
         self.assertTrue(self.is_ancestor(tag, "agent-main"), "tag must be on agent-main")
 
+    def test_runbook_refuses_invalid_selected_notes_before_tagging(self):
+        self.land_squash_release()
+        self.commit_file(self.other, "CHANGELOG.md", f"## {self.VERSION}\n" + "x" * 124999 + "\n", "oversized notes")
+        self.git(self.other, "push", "origin", "agent-main")
+        result = self.tag(self.rev(self.other, "HEAD"))
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.git(self.operator, "tag", "--list").stdout, "")
+        self.assertFalse(self.ref_exists(f"refs/tags/v{self.VERSION}"))
+
     def test_stops_before_pushing_a_tag_outside_agent_main(self):
         self.land_squash_release()
 
@@ -755,6 +773,8 @@ class ReleaseTagTests(PromotionFixture):
 
 
 class ChecklistTagTests(PromotionFixture):
+    with_notes = True
+
     def setUp(self):
         super().setUp()
         self.build()
@@ -786,6 +806,45 @@ class ChecklistTagTests(PromotionFixture):
         self.assertEqual(self.pushes_since_promote(f"refs/tags/{tag}"), [])
         self.assertFalse(self.ref_exists(f"refs/tags/{tag}"))
         self.assertEqual(self.git(self.operator, "tag", "--list").stdout, "")
+
+    def test_selected_commit_notes_gate_all_tag_recipes(self):
+        for hotfix in (False, True):
+            for body in ("", "  \n", "x" * 124999 + "\n"):
+                with self.subTest(hotfix=hotfix, length=len(body)):
+                    self.git(self.operator, "restore", "CHANGELOG.md")
+                    self.git(self.operator, "checkout", "-B", "candidate", "origin/main" if hotfix else "origin/agent-main")
+                    self.commit_file(self.operator, "CHANGELOG.md", f"## {self.VERSION}\n{body}", "invalid notes")
+                    if hotfix:
+                        with self.main_accepts_pull_requests():
+                            self.git(self.operator, "push", "origin", "HEAD:main")
+                    else:
+                        self.git(self.operator, "push", "origin", "HEAD:agent-main")
+                    release = self.rev(self.operator, "HEAD")
+                    (self.operator / "CHANGELOG.md").write_text(f"## {self.VERSION}\nvalid worktree notes\n")
+                    result = self.tag_checklist(release, hotfix)
+                    self.assertNotEqual(result.returncode, 0, self.describe(result))
+                    self.assert_no_tag()
+
+    def test_release_pr_check_reads_candidate_commit(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        block = workflow.split("      - &release-notes-preflight\n", 1)[1].split("\n      - ", 1)[0]
+        script = textwrap.dedent(block.split("        run: |\n", 1)[1])
+        self.env["RELEASE_BRANCH"] = f"release/v{self.VERSION}"
+        for body, expected in (("valid\n", 0), ("  \n", 1), ("x" * 124999 + "\n", 1)):
+            with self.subTest(length=len(body)):
+                self.commit_file(self.operator, "CHANGELOG.md", f"## {self.VERSION}\n{body}", "candidate notes")
+                (self.operator / "CHANGELOG.md").write_text(f"## {self.VERSION}\nvalid worktree notes\n")
+                result = self_test_hang.run(["bash", "-c", script], step="release PR notes", cwd=self.operator,
+                                            env=self.env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, expected, self.describe(result))
+
+    def test_boundary_below_limit_tags_successfully(self):
+        self.commit_file(self.operator, "CHANGELOG.md", f"## {self.VERSION}\n" + "x" * 124998 + "\n", "large valid notes")
+        release = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "agent-main")
+        result = self.tag_checklist(release, hotfix=False)
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assert_tagged(release)
 
     def test_hotfix_preparation_opens_pr_against_main(self):
         self.git(self.operator, "checkout", "-B", "main", "origin/main")

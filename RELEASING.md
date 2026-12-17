@@ -327,6 +327,7 @@ release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state 
 test -n "$release" &&
 git fetch origin &&
 git merge-base --is-ancestor "$release" origin/agent-main &&
+./scripts/release/changelog-release-notes.sh "<X.Y.Z>" --commit "$release" >/dev/null &&
 git tag -a v<X.Y.Z> "$release" -m "v<X.Y.Z>
 
 See CHANGELOG.md. Highlights:
@@ -335,7 +336,7 @@ See CHANGELOG.md. Highlights:
 git push origin v<X.Y.Z>      # the merged PR is already on origin, so CI resolves the tag
 ```
 
-Tags are always annotated. Keep the message short, because the CHANGELOG is the source of truth.
+The shared preflight reads the selected commit, independent of the worktree, and rejects missing or blank notes and sections of 125,000 characters or more. Release preparation PR checks also validate their candidate notes. Tags are always annotated. Keep the message short, because the CHANGELOG is the source of truth.
 
 1. Watch the [release workflow](#release-ci) in Actions.
 2. Once the GitHub Release exists, publish npm from the release commit:
@@ -517,7 +518,7 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`:
 | `build-bundled-bwrap` | Builds the static bundled Bubblewrap per architecture in a digest-pinned Alpine image and uploads it with its sources and recipe |
 | `prepare-release` | Requires all CLI archives, installer and Bubblewrap assets, then signs the checksum manifest |
 | `verify-install` | Installs the signed candidate on all four native targets, including running the x86_64 macOS candidate on `macos-15-intel`, and checks the packaged version against the tag |
-| `publish-release` | Rechecks the signature, checksums and tag commit, then creates the release with the tagged `CHANGELOG.md` section for its version as the notes. It refuses a missing or empty section, or one over GitHub's 125000-character body limit. Retries refuse an existing release. |
+| `publish-release` | Rechecks the signature, checksums and tag commit, then creates the release with the tagged `CHANGELOG.md` section for its version as the notes. It refuses a missing or empty section, or one of 125,000 characters or more. Retries refuse an existing release. |
 | `desktop-preflight` | Checks the six Apple secrets and plans the desktop build. Linux is always in the plan. macOS is added only when every secret is present; otherwise the run shows a warning naming the missing ones. Turns the desktop jobs off when `ORBIT_DESKTOP_RELEASE` is `false` |
 | `build-desktop` | Runs `cargo tauri build` in `desktop/` at the tag to make the `.deb` and `.AppImage` for Linux x86_64 and arm64, and, when the secrets are present, a signed, notarized universal macOS `.dmg` |
 | `publish-desktop` | Once `publish-release` has created the release and every planned desktop leg has succeeded, writes `orbit-desktop-version.txt`, signs `orbit-desktop-checksums.txt` over it and exactly the bundles built, and attaches them. A failed Linux leg stops it; a macOS leg the preflight left out does not. Tag pushes, manual backfills, and reruns for the same tag attach one at a time: the publisher already uploading finishes, and a different tag stays independent |
@@ -579,6 +580,7 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
    test -n "$release" &&
    git fetch origin &&
    git merge-base --is-ancestor "$release" origin/main &&
+   ./scripts/release/changelog-release-notes.sh "<X.Y.Z>" --commit "$release" >/dev/null &&
    git tag -a v<X.Y.Z> "$release" -m "v<X.Y.Z> hotfix release" &&
    git push origin v<X.Y.Z>
    ```
