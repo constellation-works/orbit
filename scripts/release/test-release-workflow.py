@@ -773,6 +773,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
 case "$1 $2" in
   "api --paginate") echo "$EXISTING"; exit "$LOOKUP_STATUS" ;;
   "api repos/owner/repo/commits/v1.2.3") echo abc ;;
+  "release create")
+    echo "$@" >> ../writes
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "--notes-file" ]; then cp "$2" ../published-notes; break; fi
+      shift
+    done ;;
   *) echo "$@" >> ../writes ;;
 esac
 """)
@@ -812,14 +818,26 @@ esac
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn("125000-character", result.stderr)
         self.assertFalse(writes.exists())
+        # The limit applies to the rendered body, including expanded links.
+        changelog.write_text("# Changelog\n\n## 1.2.3 - 2026-01-02\n\n"
+                             + "[ORB-123] " * 2000)
+        result = run("v1.2.2", 0)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("125000-character", result.stderr)
+        self.assertFalse(writes.exists())
         changelog.write_text("# Changelog\n\n## Unreleased\n\n## 1.2.3 - 2026-01-02\n\n"
-                             "- New thing.\n\n## 1.2.2 - 2026-01-01\n\n- Older.\n")
+                             "- New thing. ([ORB-123], [ABC-45])\n- Another thing.\n\n"
+                             "## 1.2.2 - 2026-01-01\n\n- Older.\n")
         result = run("v1.2.2", 0)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(writes.read_text().startswith("release create v1.2.3 "))
         self.assertNotIn("--generate-notes", writes.read_text())
         self.assertIn("--notes-file", writes.read_text())
         self.assertIn("install.sh orbit-checksums.txt orbit-checksums.txt.sig", writes.read_text())
+        url = "https://github.com/constellation-works/orbit/pulls?q=is%3Apr%20is%3Amerged%20%22"
+        self.assertEqual((self.root / "published-notes").read_text(),
+                         "\n- New thing. ([Pull request](" + url + "ORB-123%22), "
+                         "[Pull request](" + url + "ABC-45%22))\n- Another thing.\n\n")
 
     def test_metadata_accepts_release_and_prerelease_tags(self):
         for tag in ("v0.0.0", "v12.34.56", "v1.2.3-rc.1", "v1.2.3-alpha-beta.2"):
