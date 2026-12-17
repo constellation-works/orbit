@@ -579,14 +579,15 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
    gh pr create --base main --head "$release_branch"
    ```
 
-   Wait for the required checks and have a release operator merge the PR with **Create a merge commit**. Run [step 9a](#9a-verify-the-deployed-candidate) on the merged SHA. Only after it passes, check that the tested commit is on the fetched `main` and tag it:
+   Wait for the required checks and have a release operator merge the PR with **Create a merge commit**. Run [step 9a](#9a-verify-the-deployed-candidate) on the merged SHA. Only after it passes, check that the tested commit is on the fetched `main` and tag it. The preflight comes from fetched `agent-main`, which must contain the approved checker with `--commit`; the released `main` checkout may not have it yet. The checker reads notes from the merged commit, not from either checkout:
 
    ```sh
    release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
    test -n "$release" &&
    git fetch origin &&
    git merge-base --is-ancestor "$release" origin/main &&
-   ./scripts/release/changelog-release-notes.sh "<X.Y.Z>" --commit "$release" >/dev/null &&
+   checker=$(git show origin/agent-main:scripts/release/changelog-release-notes.sh) &&
+   bash -c "$checker" -- "<X.Y.Z>" --commit "$release" >/dev/null &&
    git tag -a v<X.Y.Z> "$release" -m "v<X.Y.Z> hotfix release" &&
    git push origin v<X.Y.Z>
    ```
