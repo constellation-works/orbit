@@ -185,22 +185,26 @@ fn oversized_lines_retain_safe_uncorrelated_context_without_replay() {
                 },
                 "the transport must not replay the dispatched call or add a version probe"
             );
-            let pid: i32 = fs::read_to_string(fixture.path().join("peer.pid"))
-                .unwrap()
-                .parse()
-                .unwrap();
-            // SAFETY: signal zero observes existence without signaling a process.
-            assert_eq!(
-                unsafe { libc::kill(pid, 0) },
-                -1,
-                "the SSH peer must be reaped"
-            );
-            assert_eq!(
-                std::io::Error::last_os_error().raw_os_error(),
-                Some(libc::ESRCH)
-            );
         }
     }
+}
+
+/// Asserts, from the process that spawned the SSH peer, that the peer has been
+/// waited on. Run it while this process is still alive: once the owner exits,
+/// init would reap a leaked peer and hide the leak.
+fn assert_peer_reaped() {
+    let dir = std::env::var("ORBIT_FIXTURE_DIR").unwrap();
+    let pid: i32 = fs::read_to_string(std::path::Path::new(&dir).join("peer.pid"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    // SAFETY: signal zero observes existence without signaling a process.
+    let result = unsafe { libc::kill(pid, 0) };
+    let errno = std::io::Error::last_os_error().raw_os_error();
+    assert!(
+        result == -1 && errno == Some(libc::ESRCH),
+        "the SSH peer must be reaped by its owner (kill result {result}, errno {errno:?})"
+    );
 }
 
 fn exercise(case: &str) {
@@ -236,8 +240,11 @@ fn exercise(case: &str) {
             }),
             ToolSessionContext::default(),
         );
+        drop(route);
         if case == "normal" {
             assert_eq!(result.unwrap(), json!({"ok": true}));
+            drop(probe);
+            assert_peer_reaped();
             return;
         }
         result.unwrap_err()
@@ -246,6 +253,8 @@ fn exercise(case: &str) {
         started.elapsed() < Duration::from_secs(3),
         "refusal and cleanup must not await the unterminated line or the deadline"
     );
+    drop(probe);
+    assert_peer_reaped();
     let rendered = error.to_string();
     for secret in [PAYLOAD_SECRET, ARGUMENT_SECRET, STDERR_SECRET] {
         assert!(
@@ -393,20 +402,6 @@ fn unknown_internal_drain_operation_preserves_the_legacy_rpc_refusal() {
         journal, "initialize\norbit/internal/drain/call\n",
         "the exported route must handshake, then deliver the drain call once"
     );
-    let pid: i32 = fs::read_to_string(fixture.path().join("peer.pid"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    // SAFETY: signal zero observes existence without signaling a process.
-    assert_eq!(
-        unsafe { libc::kill(pid, 0) },
-        -1,
-        "the SSH peer must be reaped"
-    );
-    assert_eq!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(libc::ESRCH)
-    );
 }
 
 fn exercise_legacy_rpc_refusal() {
@@ -457,6 +452,9 @@ fn exercise_legacy_rpc_refusal() {
     };
     assert!(preserved.is_unknown_internal_drain_operation());
     assert!(preserved.is_json_rpc_refusal());
+    drop(route);
+    drop(probe);
+    assert_peer_reaped();
 }
 
 fn error_rpc_code(payload: &Value) -> Option<i64> {
