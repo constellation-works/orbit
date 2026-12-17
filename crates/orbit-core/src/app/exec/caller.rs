@@ -27,7 +27,7 @@ impl Session {
     /// a `--no-operator` server on a pty (an SSH `-tt` tunnel, or a
     /// terminal-started `web serve`) stays read-only, and a granted write is
     /// audited as the session [ORB-23047].
-    pub(super) fn capabilities(self) -> CallerCapabilities {
+    pub(in crate::app) fn capabilities(self) -> CallerCapabilities {
         let mut session = ToolSessionContext::default();
         if self.operator {
             session.effective_capabilities.insert(McpCapability::Agent);

@@ -349,8 +349,9 @@ pub(crate) use pr_closure::{
     live_task_run, unsettled_task_claim_with_claims,
 };
 pub use projection::stamp_human_crew;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use proposed::create_proposed_task;
+pub(crate) use proposed::{
+    ProposalCaptureCaller, create_desktop_proposed_task, create_proposed_task, validate_request_id,
+};
 pub(crate) use provider_hold::AdmissionProviderPass;
 pub(crate) use provider_hold::{
     admission_provider_hold, held_claimed_leaf_crew_candidates, held_crew_candidates,
@@ -722,9 +723,6 @@ pub use pilot::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use post_deploy::record_post_deploy_as_human;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use proposed::create_proposed_task;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pull_request_links::PullRequestLinks;

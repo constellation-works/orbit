@@ -557,6 +557,7 @@ fn proposed_creation_refuses_invalid_selection_authority_and_input_without_write
                 ("complexity", json!("unassessed")),
                 ("complexity", json!("made-up")),
                 ("priority", json!("made-up")),
+                ("request_id", json!("")),
                 ("request_id", json!("/unsafe")),
                 ("request_id", json!("x".repeat(129))),
                 ("status", json!("backlog")),
@@ -603,13 +604,43 @@ fn proposed_creation_refuses_invalid_selection_authority_and_input_without_write
                 .unwrap();
             assert!(!malformed.status().is_success());
             let unprivileged = fixture.server(false);
+            let denied = unprivileged.send("POST", ACTION, body.clone());
+            assert_eq!(denied.status().as_u16(), 403);
+            let denied_body: Value = denied.json().unwrap();
+            assert_eq!(denied_body["code"], "authorization_denied", "{denied_body}");
             assert_eq!(
-                unprivileged
-                    .send("POST", ACTION, body.clone())
-                    .status()
-                    .as_u16(),
-                403
+                denied_body["operation"], "orbit.desktop.task.edit",
+                "{denied_body}"
             );
+            assert!(denied_body.get("id").is_none(), "{denied_body}");
+            // Early task-app session admission precedes body and workspace parsing.
+            let denied_malformed = unprivileged
+                .request("POST", "/api/tasks/create")
+                .header("origin", &unprivileged.origin)
+                .header("content-type", "application/json")
+                .body("{")
+                .send()
+                .unwrap();
+            assert_eq!(denied_malformed.status().as_u16(), 403);
+            assert_eq!(
+                denied_malformed.json::<Value>().unwrap()["code"],
+                "authorization_denied"
+            );
+            // A registered replica with a matching binding token still hits the
+            // shared owner-host rule in the task app and returns 403 `{error}`.
+            let replica = Fixture::replica_of("hm_remote_owner");
+            let replica_server = replica.server(true);
+            let replica_body = proposal(&replica_server);
+            let replica_refused = replica_server.send("POST", ACTION, replica_body);
+            assert_eq!(replica_refused.status().as_u16(), 403);
+            let replica_refused_body: Value = replica_refused.json().unwrap();
+            assert!(
+                replica_refused_body["error"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("hm_remote_owner")),
+                "{replica_refused_body}"
+            );
+            assert!(replica_refused_body.get("id").is_none());
             edit_registry(&fixture, |registry| {
                 registry.checkouts[0].repo_root = fixture.path("missing-checkout")
             });
@@ -750,7 +781,16 @@ fn replay_rechecks_live_permission_owner_role_binding_and_registry() {
             let changed_identity = config.replace(&fixture.machine_id(), "hm_bbbbbbbbbbbbbbbb");
             assert_ne!(changed_identity, config);
             std::fs::write(&config_path, changed_identity).unwrap();
-            assert_refused(&server);
+            let mismatched = server.send("POST", ACTION, body.clone());
+            assert_eq!(mismatched.status().as_u16(), 403);
+            let mismatched_body: Value = mismatched.json().unwrap();
+            assert!(
+                mismatched_body["error"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("owner host")),
+                "{mismatched_body}"
+            );
+            assert!(mismatched_body.get("id").is_none(), "{mismatched_body}");
             std::fs::write(&config_path, config).unwrap();
             assert_eq!(json_ok(server.send("POST", ACTION, body.clone())), receipt);
             let registry_path =

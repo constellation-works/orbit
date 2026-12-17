@@ -326,6 +326,8 @@ pub enum DashboardOperation {
     PostDeploy,
     /// Run a blocked task's next step as the operator.
     NextStepRun,
+    /// Capture a proposed task from a frozen submission.
+    Propose,
 }
 
 /// What one dashboard write does.

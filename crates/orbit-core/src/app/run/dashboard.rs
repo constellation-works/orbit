@@ -195,13 +195,6 @@ dashboard_reads! {
     /// Each workspace script's grant state.
     script_grant_overview() -> Vec<ScriptGrantOverview> = "script-grant-overview",
         |rt| super::script_grant_overview(rt);
-    /// Whether this checkout may write coordination tasks, and the machine
-    /// identity its automation writes under.
-    task_write_identity() -> Option<String> = "task-write-identity",
-        |rt| {
-            rt.stored().ensure_coordination_task_write_permitted()?;
-            Ok(rt.stored().automation_machine_identity().map(str::to_string))
-        };
 }
 
 dashboard_reads! {
