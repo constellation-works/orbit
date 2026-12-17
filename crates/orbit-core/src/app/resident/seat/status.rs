@@ -474,9 +474,16 @@ impl ResidentSeats<'_> {
             if mandate.seat.as_deref().map(str::trim) != Some(seat.trim()) {
                 continue;
             }
-            let keeper_opened = self.keeper_opened(&metadata.id, &artifact)?;
             let history = task::get_task_history(self.0.stored(), &metadata.id)?;
-            let view = crate::app::resident::read::resident_view(self.0, metadata, &history)?;
+            // Seat occupancy uses the mandate and control history, not decision
+            // requests (whose projection authenticates every task artifact).
+            let view = crate::app::resident::view::ResidentView {
+                task: metadata,
+                mandate: Ok(mandate.clone()),
+                authority: Ok(orbit_types::workflow::ResidentAuthority::default()),
+                open_requests: Vec::new(),
+                control: crate::app::resident::control::resident_control_from_history(&history),
+            };
             let state = view.state().0;
             let human_stop = view.control.as_ref().ok().and_then(|control| {
                 control.last.as_ref().and_then(|(entry, at)| {
@@ -493,7 +500,7 @@ impl ResidentSeats<'_> {
                 handoff_pending: state == ResidentMandateState::Ended
                     && !crate::app::resident::resident_mandate_ended(view.task.status)
                     && view.task.status != TaskStatus::Review,
-                keeper_opened,
+                keeper_opened: false,
             };
             if entry.state.is_live()
                 && live.as_ref().is_none_or(|current| {
@@ -507,6 +514,17 @@ impl ResidentSeats<'_> {
             }) {
                 latest = Some(entry);
             }
+        }
+        if let Some(entry) = live.as_mut() {
+            let artifact = task::get_task_artifact(
+                self.0.stored(),
+                &entry.task_id,
+                RESIDENT_MANDATE_ARTIFACT,
+            )?
+            .ok_or_else(|| {
+                OrbitError::Store("live resident mandate disappeared during seat scan".into())
+            })?;
+            entry.keeper_opened = self.keeper_opened(&entry.task_id, &artifact)?;
         }
         Ok(SeatMandateScan { live, latest })
     }
