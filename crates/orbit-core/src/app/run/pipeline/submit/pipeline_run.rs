@@ -203,9 +203,22 @@ pub fn submit_catalog_job_run(
     actor: Option<&str>,
     trigger: JobRunTrigger,
 ) -> Result<PipelineInvokeResult, OrbitError> {
+    submit_catalog_job_run_with_priority(rt, job_id, input, None, actor, trigger)
+}
+
+/// [`submit_catalog_job_run`] for a surface that records a `priority`
+/// in the submission audit (the pipeline invoke tool).
+pub(crate) fn submit_catalog_job_run_with_priority(
+    rt: &Run,
+    job_id: &str,
+    input: Value,
+    priority: Option<&str>,
+    actor: Option<&str>,
+    trigger: JobRunTrigger,
+) -> Result<PipelineInvokeResult, OrbitError> {
     let entry = crate::app::run::show_job_catalog_entry(rt.host(), job_id)?;
     refuse_subroutine(&entry)?;
-    submit_pipeline_run_with_trigger(rt, &entry.job_id, input, None, actor, trigger)
+    submit_pipeline_run_with_trigger(rt, &entry.job_id, input, priority, actor, trigger)
 }
 
 /// Refuse a catalog entry that declares `kind: subroutine`.

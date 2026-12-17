@@ -2172,3 +2172,51 @@ fn process_cwd(pid: u32) -> Option<PathBuf> {
                 .map(|path| PathBuf::from(path.trim()))
         })
 }
+
+/// A top-level `orbit_pipeline_invoke` with explicit input resolves the job
+/// through the catalog and refuses `kind: subroutine` with the message
+/// `orbit run job` gives; an unknown name fails with the catalog's not-found.
+#[test]
+fn explicit_input_invoke_refuses_subroutine_jobs_like_the_cli() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::transport_operations::explicit_input_invoke_refuses_subroutine_jobs_like_the_cli",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    let jobs = workspace.home.join(".orbit/resources/jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    std::fs::write(
+        jobs.join("sub-fixture.yaml"),
+        "schemaVersion: 2\nkind: Job\nmetadata:\n  name: sub-fixture\nspec:\n  state: enabled\n  kind: subroutine\n  steps:\n    - id: first\n      spec:\n        type: deterministic\n        action: sleep\n        config: {}\n",
+    )
+    .unwrap();
+
+    let cli = workspace.run(&["run", "job", "sub-fixture", "--json"]);
+    assert!(!cli.status.success(), "{cli:?}");
+    let cli_text =
+        String::from_utf8_lossy(&cli.stderr).to_string() + &String::from_utf8_lossy(&cli.stdout);
+    assert!(
+        cli_text.contains("declares `kind: subroutine` and cannot be run directly"),
+        "{cli_text}"
+    );
+
+    let mut client = workspace.serve_with_args(&["--operator", "--toolset", "pipelines"]);
+    let refused = client.call_tool_err(
+        "orbit_pipeline_invoke",
+        json!({"job_name": "sub-fixture", "input": {}, "priority": "high"}),
+    );
+    assert_eq!(refused["code"], "invalid_input", "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("declares `kind: subroutine` and cannot be run directly"),
+        "{refused}"
+    );
+    let unknown = client.call_tool_err(
+        "orbit_pipeline_invoke",
+        json!({"job_name": "no-such-job", "input": {}}),
+    );
+    assert_eq!(unknown["code"], "not_found", "{unknown}");
+}
