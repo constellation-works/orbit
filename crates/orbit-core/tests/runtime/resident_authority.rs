@@ -1429,6 +1429,303 @@ fn default_rights_enforces_widening_rule_and_grants_mandates() {
     );
 }
 
+fn widening_request_shows_all_newly_effective_combinations() {
+    use orbit_common::OrbitError;
+    use orbit_core::runtime::workspace::catalog::{
+        FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
+    };
+    use std::sync::Arc;
+
+    struct TwoWorkspaces {
+        targets: Vec<FederatedWorkspaceTarget>,
+        runtimes: Vec<Run>,
+    }
+
+    impl WorkspaceCatalog for TwoWorkspaces {
+        fn resolve_scope(
+            &self,
+            scope: &WorkspaceScope,
+        ) -> Result<Vec<FederatedWorkspaceTarget>, OrbitError> {
+            Ok(match scope {
+                WorkspaceScope::Selectors(selectors) => self
+                    .targets
+                    .iter()
+                    .filter(|target| {
+                        selectors.iter().any(|selector| {
+                            selector == &target.workspace_id || selector == &target.name
+                        })
+                    })
+                    .cloned()
+                    .collect(),
+                _ => self.targets.clone(),
+            })
+        }
+
+        fn open(
+            &self,
+            target: &FederatedWorkspaceTarget,
+        ) -> Result<orbit_runtime::Stored, OrbitError> {
+            let index = self
+                .targets
+                .iter()
+                .position(|known| known.workspace_id == target.workspace_id)
+                .unwrap();
+            Ok(self.runtimes[index].stored().clone())
+        }
+    }
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime_a = runtime_at(root.path());
+    let global_b = root.path().join("home-b/.orbit");
+    let orbit_b = root.path().join("repo-b/.orbit");
+    std::fs::create_dir_all(&global_b).unwrap();
+    std::fs::create_dir_all(&orbit_b).unwrap();
+    std::fs::write(orbit_b.join("config.toml"), CONFIG).unwrap();
+    let runtime_b = orbit_core::composition::from_roots(&global_b, &orbit_b).unwrap();
+    let ws_a = runtime_a.base().workspace_id().unwrap();
+    let ws_b = runtime_b.base().workspace_id().unwrap();
+    assert_ne!(ws_a, ws_b);
+
+    let catalog = Arc::new(TwoWorkspaces {
+        targets: vec![
+            FederatedWorkspaceTarget {
+                workspace_id: ws_a.clone(),
+                name: runtime_a.base().workspace_label(),
+                repo_root: root.path().join("repo"),
+            },
+            FederatedWorkspaceTarget {
+                workspace_id: ws_b.clone(),
+                name: "repo-b".into(),
+                repo_root: root.path().join("repo-b"),
+            },
+        ],
+        runtimes: vec![runtime_a.clone(), runtime_b],
+    });
+    let runtime = orbit_core::runtime::with_workspace_catalog(runtime_a, catalog);
+
+    let new_two_ws_mandate = |title: &str| {
+        let id = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: title.into(),
+                tags: vec!["resident".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string();
+        let body = json!({
+            "schema": "resident.mandate/v1",
+            "goal": "Cover both workspaces",
+            "exit_criteria": ["Done"],
+            "deadline": "2030-01-01T00:00:00Z",
+            "workspaces": [ws_a, ws_b],
+            "crew": "sol",
+            "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+        });
+        task::update_task_as_human(
+            &runtime,
+            &id,
+            TaskUpdateParams {
+                upsert_artifacts: vec![TaskArtifact::from_text(
+                    "resident/mandate.json",
+                    body.to_string(),
+                )],
+                ..Default::default()
+            },
+            "human:daniel".into(),
+        )
+        .unwrap();
+        id
+    };
+
+    // 1. Mixed widening of nonempty authority: holds `dispatch` in `ws_a`,
+    //    requests `promote` and `ws_b`. Approval grants `promote` in both
+    //    `ws_a` and `ws_b` AND existing `dispatch` in `ws_b`.
+    let mixed_id = new_two_ws_mandate("Mixed widening scope");
+    call(
+        &runtime,
+        "orbit.resident.grant",
+        json!({"task_id": mixed_id, "add": ["dispatch"], "workspaces": [ws_a]}),
+        &operator(),
+    )
+    .unwrap();
+    let raised = call(
+        &runtime,
+        "orbit.resident.grant",
+        json!({
+            "task_id": mixed_id,
+            "add": ["promote"],
+            "workspaces": [ws_b],
+            "quote": "allow promote and workspace B",
+            "model": "claude"
+        }),
+        &orchestrator(),
+    )
+    .unwrap();
+    assert_eq!(raised["outcome"], "requested");
+    let question = raised["request"]["summary"].as_str().unwrap();
+    assert_eq!(
+        question,
+        format!(
+            "Grant promote in {ws_a}, {ws_b} and existing dispatch in {ws_b} to the resident for {mixed_id}?"
+        )
+    );
+    let request_id = raised["request"]["id"].as_str().unwrap().to_string();
+    task::answer_decision_request_as_human(
+        &runtime,
+        &request_id,
+        "grant",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
+    let effective = &show(&runtime, &mixed_id)["effective_authority"];
+    assert_eq!(effective["rights"], json!(["dispatch", "promote"]));
+    assert_eq!(effective["workspaces"], json!([ws_a, ws_b]));
+
+    // 2. Rights-only widening: holds `dispatch`, `promote` in `ws_a`, `ws_b`,
+    //    requests `recover`. Approval grants `recover` across both workspaces.
+    let raised = call(
+        &runtime,
+        "orbit.resident.grant",
+        json!({
+            "task_id": mixed_id,
+            "add": ["recover"],
+            "quote": "allow recovery in covered workspaces",
+            "model": "claude"
+        }),
+        &orchestrator(),
+    )
+    .unwrap();
+    assert_eq!(
+        raised["request"]["summary"].as_str().unwrap(),
+        format!("Grant recover in {ws_a}, {ws_b} to the resident for {mixed_id}?")
+    );
+    let request_id = raised["request"]["id"].as_str().unwrap().to_string();
+    task::answer_decision_request_as_human(
+        &runtime,
+        &request_id,
+        "grant",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
+    let effective = &show(&runtime, &mixed_id)["effective_authority"];
+    assert_eq!(
+        effective["rights"],
+        json!(["dispatch", "promote", "recover"])
+    );
+    assert_eq!(effective["workspaces"], json!([ws_a, ws_b]));
+
+    // 3. Workspace-only widening of nonempty authority: holds `dispatch` in `ws_a`,
+    //    requests `ws_b` only. Approval gives existing `dispatch` in `ws_b`.
+    let ws_only_id = new_two_ws_mandate("Workspace-only widening scope");
+    call(
+        &runtime,
+        "orbit.resident.grant",
+        json!({"task_id": ws_only_id, "add": ["dispatch"], "workspaces": [ws_a]}),
+        &operator(),
+    )
+    .unwrap();
+    let raised = call(
+        &runtime,
+        "orbit.resident.grant",
+        json!({
+            "task_id": ws_only_id,
+            "workspaces": [ws_b],
+            "quote": "cover workspace B too",
+            "model": "claude"
+        }),
+        &orchestrator(),
+    )
+    .unwrap();
+    assert_eq!(
+        raised["request"]["summary"].as_str().unwrap(),
+        format!("Grant existing dispatch in {ws_b} to the resident for {ws_only_id}?")
+    );
+    let request_id = raised["request"]["id"].as_str().unwrap().to_string();
+    task::answer_decision_request_as_human(
+        &runtime,
+        &request_id,
+        "grant",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
+    let effective = &show(&runtime, &ws_only_id)["effective_authority"];
+    assert_eq!(effective["rights"], json!(["dispatch"]));
+    assert_eq!(effective["workspaces"], json!([ws_a, ws_b]));
+
+    // 4. Workspace-only widening with no rights yet, followed by mixed widening
+    //    adding a right and second workspace.
+    let empty_id = new_two_ws_mandate("Empty then mixed widening scope");
+    let raised = call(
+        &runtime,
+        "orbit.resident.grant",
+        json!({
+            "task_id": empty_id,
+            "workspaces": [ws_a],
+            "quote": "add workspace A first",
+            "model": "claude"
+        }),
+        &orchestrator(),
+    )
+    .unwrap();
+    assert_eq!(
+        raised["request"]["summary"].as_str().unwrap(),
+        format!("Grant no rights in {ws_a} to the resident for {empty_id}?")
+    );
+    let request_id = raised["request"]["id"].as_str().unwrap().to_string();
+    task::answer_decision_request_as_human(
+        &runtime,
+        &request_id,
+        "grant",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
+    let effective = &show(&runtime, &empty_id)["effective_authority"];
+    assert_eq!(effective["rights"], json!([]));
+    assert_eq!(effective["workspaces"], json!([ws_a]));
+
+    let raised = call(
+        &runtime,
+        "orbit.resident.grant",
+        json!({
+            "task_id": empty_id,
+            "add": ["dispatch"],
+            "workspaces": [ws_b],
+            "quote": "grant dispatch and workspace B",
+            "model": "claude"
+        }),
+        &orchestrator(),
+    )
+    .unwrap();
+    assert_eq!(
+        raised["request"]["summary"].as_str().unwrap(),
+        format!("Grant dispatch in {ws_a}, {ws_b} to the resident for {empty_id}?")
+    );
+    let request_id = raised["request"]["id"].as_str().unwrap().to_string();
+    task::answer_decision_request_as_human(
+        &runtime,
+        &request_id,
+        "grant",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
+    let effective = &show(&runtime, &empty_id)["effective_authority"];
+    assert_eq!(effective["rights"], json!(["dispatch"]));
+    assert_eq!(effective["workspaces"], json!([ws_a, ws_b]));
+}
+
 crate::scenario_table!(
     resident_authority,
     relay_returns_comment_and_answer_matching_the_advertised_output,
@@ -1444,4 +1741,5 @@ crate::scenario_table!(
     losing_the_resident_tag_clears_effective_authority_but_keeps_history,
     resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_lists,
     default_rights_enforces_widening_rule_and_grants_mandates,
+    widening_request_shows_all_newly_effective_combinations,
 );

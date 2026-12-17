@@ -242,11 +242,6 @@ impl super::seat::ResidentSeats<'_> {
             .tasks()
             .with_task_write_lock(&recorded.task_id, &mut || {
                 let history = task::get_task_history(rt.stored(), &recorded.task_id)?;
-                if let Some(existing) = control_entry_for_decision(&history, &recorded.decision_id)?
-                {
-                    entry_for_line = Some(existing);
-                    return Ok(());
-                }
                 let task = task::get_task(rt.stored(), &recorded.task_id)?;
                 let control =
                     resident_control_from_history(&history).map_err(OrbitError::Execution)?;
@@ -255,6 +250,19 @@ impl super::seat::ResidentSeats<'_> {
                 } else {
                     control.state
                 };
+                if let Some((index, existing)) =
+                    control_entry_for_decision(&history, &recorded.decision_id)?
+                {
+                    // A direct state control appended after this decision's
+                    // history entry overtakes it: settle the seat to the newer
+                    // mandate state without overwriting the newer status line.
+                    if has_state_control(&history[index + 1..])? {
+                        overtaken = Some(from);
+                    } else if !resident_mandate_ended(task.status) {
+                        entry_for_line = Some(existing);
+                    }
+                    return Ok(());
+                }
                 // A direct control written after the decision committed is
                 // newer, whatever state it left: appending the older entry
                 // would fold over it, even when the states happen to allow it
@@ -856,8 +864,28 @@ pub fn relay_to_resident(
 fn control_entry_for_decision(
     history: &[TaskHistoryEntry],
     decision_id: &str,
-) -> Result<Option<ResidentControlEntry>, OrbitError> {
-    for entry in history
+) -> Result<Option<(usize, ResidentControlEntry)>, OrbitError> {
+    for (index, entry) in history.iter().enumerate() {
+        if entry.event != RESIDENT_CONTROL_EVENT {
+            continue;
+        }
+        let note: ResidentControlEntry =
+            serde_json::from_str(entry.note.as_deref().unwrap_or_default()).map_err(|error| {
+                OrbitError::Execution(format!(
+                    "the resident control record is unreadable: {error}"
+                ))
+            })?;
+        if note.decision_id.as_deref() == Some(decision_id) {
+            return Ok(Some((index, note)));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `entries` contains a control that changes mandate state.
+/// A wake only makes an active mandate due, so it never overtakes a decision.
+fn has_state_control(entries: &[TaskHistoryEntry]) -> Result<bool, OrbitError> {
+    for entry in entries
         .iter()
         .filter(|entry| entry.event == RESIDENT_CONTROL_EVENT)
     {
@@ -867,11 +895,11 @@ fn control_entry_for_decision(
                     "the resident control record is unreadable: {error}"
                 ))
             })?;
-        if note.decision_id.as_deref() == Some(decision_id) {
-            return Ok(Some(note));
+        if note.action != ResidentControlAction::Wake {
+            return Ok(true);
         }
     }
-    Ok(None)
+    Ok(false)
 }
 
 /// Whether a control that changes mandate state was written after `at`.

@@ -221,11 +221,18 @@ fn try_skip_resident_cycle_before_start(
     {
         let mut worktree_removal_error = None;
         if let Some(dead) = &due.dead_cycle {
-            crate::app::resident::cycle::clear_resident_live_cycle(rt, task_id, &dead.cycle)?;
+            if !handoff.live_cycle_settled {
+                crate::app::resident::cycle::clear_resident_live_cycle(rt, task_id, &dead.cycle)?;
+            }
             worktree_removal_error = discard_other_cycle_worktree(rt.base(), dead, run_id);
         }
-        let mut result = skipped(task_id, "handoff_settled");
-        result["handoff"] = json!(handoff);
+        let skip_reason = if handoff.outcome == "cycle_live" {
+            "mandate_not_active"
+        } else {
+            "handoff_settled"
+        };
+        let mut result = skipped(task_id, skip_reason);
+        result["handoff"] = json!(handoff.outcome);
         return Ok(Some(with_worktree_removal_error(
             result,
             worktree_removal_error,

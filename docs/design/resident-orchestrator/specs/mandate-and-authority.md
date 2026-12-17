@@ -356,7 +356,9 @@ A binary older than this right refuses a mandate that holds it as an unknown rig
   Any MCP session, even one served `--operator`, is a relay and takes the next path.
 - **Any other caller.** Writes nothing to the authority. It raises one decision request on the
   `resident_authority` gate, bound to the authority's current revision (the stale guard), with:
-  - `question`: "Grant <rights> in <workspaces> to the resident for <task>?"
+  - `question`: "Grant <newly effective scope> to the resident for <task>?", naming every newly
+    effective right/workspace combination (added rights across all resulting covered workspaces,
+    plus existing rights in newly added workspaces)
   - the `quote`, verbatim (required, at most 2000 characters), and the relaying session (crew,
     model, session id);
   - answers `grant` and `reject`.

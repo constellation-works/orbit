@@ -47,6 +47,15 @@ pub(super) enum AssignmentHandoff {
     Archive,
 }
 
+/// Outcome of settling a resident handoff or past-deadline seated shift.
+pub(super) struct SettledResidentHandoff {
+    /// Settlement result (`archived`, `review`, `already`, `cycle_live` or `refused: ...`).
+    pub(super) outcome: String,
+    /// Whether settlement already closed and cleared any dead live cycle (or
+    /// observed a still-live/ended mandate), so callers must not clear it again.
+    pub(super) live_cycle_settled: bool,
+}
+
 /// Apply the effects of a stored mandate and report its workspace's
 /// cycle-routine status. Attachment remains successful when activation
 /// cannot run or the routine is disabled.
@@ -196,7 +205,7 @@ pub(super) fn settle_resident_handoff(
     rt: &Run,
     task_id: &str,
     now: DateTime<Utc>,
-) -> Result<Option<String>, OrbitError> {
+) -> Result<Option<SettledResidentHandoff>, OrbitError> {
     let history = task::get_task_history(rt.stored(), task_id)?;
     let deadline_stop = super::control::resident_control_from_history(&history)
         .ok()
@@ -213,7 +222,10 @@ pub(super) fn settle_resident_handoff(
         }
         let result = super::control::hand_off_stopped_resident_at(rt, task_id, now)?;
         if result != "not_stopped" {
-            return Ok(Some(result));
+            return Ok(Some(SettledResidentHandoff {
+                outcome: result,
+                live_cycle_settled: true,
+            }));
         }
     }
     let comments = task::get_task_comments(rt.stored(), task_id)?;
@@ -227,7 +239,12 @@ pub(super) fn settle_resident_handoff(
             checkpoint.cycle, checkpoint.notes
         )
     });
-    settle_resident_assignment(rt, task_id, AssignmentHandoff::Review, summary).map(Some)
+    settle_resident_assignment(rt, task_id, AssignmentHandoff::Review, summary).map(|outcome| {
+        Some(SettledResidentHandoff {
+            outcome,
+            live_cycle_settled: false,
+        })
+    })
 }
 
 /// The latest checkpoint if it asked for a handoff that has not reached

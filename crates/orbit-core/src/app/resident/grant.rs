@@ -312,8 +312,10 @@ pub fn grant_resident_authority(
                             deduplicated: false,
                         }
                     } else {
-                        raise_resident_grant_request(rt,
+                        raise_resident_grant_request(
+                            rt,
                             &task,
+                            &mandate,
                             authority,
                             ResidentGrantAsk {
                                 add,
@@ -477,6 +479,7 @@ pub(super) fn ensure_grantable_workspaces(
 fn raise_resident_grant_request(
     rt: &Run,
     task: &orbit_types::task::Task,
+    mandate: &ResidentMandate,
     authority: ResidentAuthority,
     ask: ResidentGrantAsk<'_>,
     caller: &ResidentGrantCaller,
@@ -518,25 +521,7 @@ fn raise_resident_grant_request(
             deduplicated: true,
         });
     }
-    let scope = if workspaces.is_empty() {
-        &authority.workspaces
-    } else {
-        &workspaces
-    };
-    let question = format!(
-        "Grant {} in {} to the resident for {}?",
-        if add.is_empty() {
-            "no new rights".to_string()
-        } else {
-            names(&add)
-        },
-        if scope.is_empty() {
-            "no workspace".to_string()
-        } else {
-            scope.join(", ")
-        },
-        task.id
-    );
+    let question = grant_request_question(&task.id, mandate, &authority, &add, &workspaces);
     let relay = ResidentRelay {
         by: writer.to_string(),
         crew: caller.orchestrator.clone(),
@@ -581,6 +566,70 @@ fn raise_resident_grant_request(
         request: Some(stored),
         deduplicated: false,
     })
+}
+
+/// Build the approval question naming every newly effective right/workspace
+/// combination that approving `add` and `workspaces` produces under `mandate`.
+fn grant_request_question(
+    task_id: &str,
+    mandate: &ResidentMandate,
+    authority: &ResidentAuthority,
+    add: &[ResidentRight],
+    workspaces: &[String],
+) -> String {
+    let existing_rights = &authority.rights;
+    let existing_workspaces: Vec<String> = authority
+        .workspaces
+        .iter()
+        .filter(|workspace| mandate.covers_workspace(workspace))
+        .cloned()
+        .collect();
+    let mut resulting_workspaces = existing_workspaces.clone();
+    for workspace in workspaces {
+        if !resulting_workspaces.contains(workspace) {
+            resulting_workspaces.push(workspace.clone());
+        }
+    }
+    let scope = match (!add.is_empty(), !workspaces.is_empty()) {
+        (true, true) => {
+            if existing_rights.is_empty() {
+                format!("{} in {}", names(add), resulting_workspaces.join(", "))
+            } else if existing_workspaces.is_empty() {
+                let mut combined = existing_rights.clone();
+                combined.extend(add.iter().copied());
+                let combined = canonical_rights(&combined);
+                format!("{} in {}", names(&combined), workspaces.join(", "))
+            } else {
+                format!(
+                    "{} in {} and existing {} in {}",
+                    names(add),
+                    resulting_workspaces.join(", "),
+                    names(existing_rights),
+                    workspaces.join(", ")
+                )
+            }
+        }
+        (true, false) => {
+            if existing_workspaces.is_empty() {
+                format!("{} in no workspace", names(add))
+            } else {
+                format!("{} in {}", names(add), existing_workspaces.join(", "))
+            }
+        }
+        (false, true) => {
+            if existing_rights.is_empty() {
+                format!("no rights in {}", workspaces.join(", "))
+            } else {
+                format!(
+                    "existing {} in {}",
+                    names(existing_rights),
+                    workspaces.join(", ")
+                )
+            }
+        }
+        (false, false) => "no new rights in no workspace".to_string(),
+    };
+    format!("Grant {scope} to the resident for {task_id}?")
 }
 
 fn narrow_resident_authority(
