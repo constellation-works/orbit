@@ -613,18 +613,83 @@ fn a_notification_run_that_does_not_complete_leaves_its_member_to_retry() {
     let run_id = fire(&fx, &task, now);
 
     stop_run(&fx, &run_id, JobRunState::Failed);
-    evaluate_routine(
-        &runtime,
-        &decision_routine(),
-        false,
-        now + Duration::minutes(5),
-    )
-    .unwrap();
+    let routine = decision_routine();
+    // The failed run spends one retry: the attempt stays claimed for its
+    // next try after the backoff, with no failure record.
+    let failed_at = now + Duration::minutes(5);
+    let backoff = evaluate_routine(&runtime, &routine, false, failed_at).unwrap();
+    assert_eq!(backoff.reason, "retry_backoff", "{backoff:?}");
     let members = fx.members();
     assert!(
         !members.assessed.contains_key(&task),
         "a failed notification is not recorded as sent: {members:?}"
     );
+    assert!(!members.failed.contains_key(&task), "{members:?}");
+    let active = members.active.clone().expect("the attempt retries");
+    assert_eq!(active.attempt, 2, "{active:?}");
+    assert!(active.action_id.is_none(), "{active:?}");
+    assert!(!active.exhausted, "{active:?}");
+    assert!(active.retry_after > failed_at, "{active:?}");
+
+    // Before retry_after the attempt waits; after it the member re-fires.
+    // The detached worker is substituted, so the retry run is only admitted.
+    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let early = evaluate_routine(
+        &runtime,
+        &routine,
+        false,
+        active.retry_after - Duration::seconds(1),
+    )
+    .unwrap();
+    assert_eq!(early.reason, "retry_backoff", "{early:?}");
+    assert!(fx.members().active.unwrap().action_id.is_none());
+    let refired = evaluate_routine(&runtime, &routine, false, active.retry_after).unwrap();
+    assert_eq!(refired.reason, "fired", "{refired:?}");
+    assert!(
+        refired.batch.iter().any(|member| member.key == task),
+        "{refired:?}"
+    );
+    let retry_run = fx
+        .members()
+        .active
+        .and_then(|active| active.action_id)
+        .expect("the retry is bound to a new run");
+    assert_ne!(retry_run, run_id);
+
+    // The last allowed attempt failing exhausts the budget: only then is
+    // the member recorded as failed at its fingerprint. The substitute
+    // worker exits without claiming the retry run, and its startup observer
+    // settles the run unsuccessfully; wait for that observer to finish.
+    let repo_root = fx.runtime.base().paths().repo_root.clone();
+    let worker = orbit_core::test_support::pipeline_workers_spawned(&repo_root)
+        .into_iter()
+        .find_map(|(run, pid)| (run == retry_run).then_some(pid))
+        .expect("the retry run launched a worker");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !orbit_core::test_support::pipeline_worker_observer_completed(
+        &repo_root, &retry_run, worker,
+    ) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the retry worker's observer never finished"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let settled = fx.jobs.get_job_run(&retry_run).unwrap().unwrap();
+    assert!(
+        settled.state.is_terminal() && settled.state != JobRunState::Success,
+        "{settled:?}"
+    );
+    evaluate_routine(
+        &runtime,
+        &routine,
+        false,
+        active.retry_after + Duration::minutes(1),
+    )
+    .unwrap();
+    let members = fx.members();
+    assert!(members.active.is_none(), "{members:?}");
+    assert!(!members.assessed.contains_key(&task), "{members:?}");
     assert!(members.failed.contains_key(&task), "{members:?}");
 }
 

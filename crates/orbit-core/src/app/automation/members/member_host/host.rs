@@ -485,7 +485,8 @@ impl Host<'_> {
     /// notification it was fired for, so its member is applied at the
     /// request's fingerprint and the same request never fires again. A run
     /// that stopped without completing has not notified anyone: its member
-    /// fails and retries under the routine's budget.
+    /// retries the batch under the routine's budget. On retry, admission
+    /// retires malformed members and requests that are no longer open.
     pub(super) fn decision_outcome(
         &self,
         attempt: &MemberAttempt,
@@ -535,8 +536,7 @@ impl Host<'_> {
                         return Ok(MemberOutcome::Pending);
                     }
                     if run_state != orbit_types::workflow::JobRunState::Success {
-                        failed.insert(member.key.clone(), "notification_not_completed".into());
-                        continue;
+                        return Ok(MemberOutcome::Failed("notification_not_completed".into()));
                     }
                     applied.push(MemberEvidence {
                         action_id: action_id.into(),
