@@ -329,8 +329,8 @@ When the source repository itself moves, do not edit the binding fingerprint or 
    ```sh
    orbit --workspace "$ORBIT_WORKSPACE" workspace publication bind \
      --remote "$ORBIT_PUBLICATION_REMOTE" \
-     --publication-id <new-publication-id> \
-     --branch <unused-publication-branch> --json
+     --publication-id "<new-publication-id>" \
+     --branch "<unused-publication-branch>" --json
    orbit --workspace "$ORBIT_WORKSPACE" workspace publication show --json
    ```
 
