@@ -99,7 +99,14 @@ template:
 | `security_policy` | No | Workspace extensions to the built-in path rules: `boundaries` (extra relative globs per trust boundary; `unmapped` is not configurable) and `low_risk_paths` (extra relative globs, used only when no trust boundary matched). Built-in boundaries always win. Accepted with either coverage; see [Ordinary coverage with a security policy](#ordinary-coverage-with-a-security-policy). Changing it leaves the existing consumer held with its debt retained. Settings adoption refuses with `security_policy_changed`. Restore the recorded definition to resume observation with its debt intact; see [recovery guidance](/how-to/recurring-work/#repair-a-delivery-triggered-definition) before moving to a new policy. |
 | `owner_machine` | No | A machine id from `orbit host list`. Default: the workspace's registered owner. |
 
-`orbit auto-task add --deliveries-landed '<JSON>'` takes the same fields and writes the file disabled. Before you enable it, `orbit auto-task show <name> --preview` reports the owner, the proposed baseline and any existing debt without creating a task.
+`orbit auto-task add --deliveries-landed '<JSON>'` takes the same fields and writes the
+file disabled. For a new disabled definition with no recorded state,
+`orbit auto-task show <name> --preview` lets you inspect the resolved owner, but
+returns `disabled` without reading the branch head, so it cannot show a proposed
+baseline. Resolve ownership before enabling. Once the owned definition is
+enabled and before its first real evaluation records state, preview projects the
+configured branch head as `would_baseline` without writing it. After a baseline
+is recorded, preview reports that baseline and any existing debt.
 
 - **Baseline.** The first evaluation records the current branch head and ignores older history.
 - **Source.** With an `origin` remote, Orbit observes `origin/<branch>`, and a failed fetch waits and retries. With no remote, it observes the local branch.
