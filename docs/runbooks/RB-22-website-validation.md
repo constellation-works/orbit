@@ -306,8 +306,12 @@ Run the capture in `command` mode so the same foreground Node process owns both 
 ROUTE=/reference/cli/  # the docs route this task changed
 EVIDENCE_DIR="$SANDBOX_ROOT/docs-theme-captures"
 mkdir -p "$EVIDENCE_DIR"
-run_foreground_preview_check command node --input-type=module - \
-  "$PLAYWRIGHT_MODULE" "$PREVIEW_URL" "$ROUTE" "$EVIDENCE_DIR" <<'NODE'
+# Write the capture script to a file: run_foreground_preview_check feeds its
+# own wrapper to `node --input-type=module -` via stdin and spawns the child
+# with inherited stdin, so a nested `node --input-type=module - <<'NODE'`
+# child would inherit an already-at-EOF stdin and exit 0 without running.
+CAPTURE_SCRIPT="$EVIDENCE_DIR/capture-docs-route.mjs"
+cat >"$CAPTURE_SCRIPT" <<'NODE'
 import assert from 'node:assert/strict';
 
 const [playwrightEntry, baseUrl, route, evidenceDir] = process.argv.slice(2);
@@ -332,6 +336,8 @@ try {
   await browser.close();
 }
 NODE
+run_foreground_preview_check command node "$CAPTURE_SCRIPT" \
+  "$PLAYWRIGHT_MODULE" "$PREVIEW_URL" "$ROUTE" "$EVIDENCE_DIR"
 ```
 
 The second pass writes `light` over the same origin, which resets the dark choice; the `data-theme` assertion before each screenshot proves which theme the pixels show. Save the PNGs under `SANDBOX_ROOT` and attach the retained captures with the route, both viewports, and the observed `data-theme` readings. Do not copy logs or images into the worktree.
