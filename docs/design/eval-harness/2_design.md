@@ -476,7 +476,7 @@ Two reads need a decision in task 2 of §13 because they are not exposed as tool
 
 ## 13. Build order
 
-Not filed. Each line is one implementation task: outcome, then what it depends on. Tasks 1 to 5 deliver a first replay; 6 to 8 deliver bake-off; the rest follow evidence.
+Filed: ORB-38124 is build-order task 1, the hand-run replay spike listed below. Each subsequent line is a separate implementation task: tasks 2 to 5 deliver a first replay; 6 to 8 deliver bake-off; the rest follow evidence.
 
 1. **Spike: one replay candidate end to end, by hand.** In a scratch workspace, a hand-written job runs one closed bug task's snapshot at its recorded landing base (§3.2) with an explicit crew and captures the diff, using the local-branch base workaround. Outcome: a written list of what failed, which settles whether core addition 1 is needed. Depends on: Q1.
 2. **Core: `base_sha` on `worktree_setup`, and read tools for the dispatched task scope and a task's landed diff.** Outcome: a job can start a worktree at a commit; a plugin can read both records without a store grant. Depends on: 1 (drop the first half if the workaround holds).
