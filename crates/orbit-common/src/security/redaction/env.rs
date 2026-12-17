@@ -19,14 +19,18 @@ static ISSUED: RwLock<IssuedSecrets> = RwLock::new(IssuedSecrets::new());
 
 static PROCESS_REDACTION: OnceLock<ProcessRedaction> = OnceLock::new();
 
+// Keep previous credentials through rotation: outstanding output can arrive
+// after a new child starts. Readers take a snapshot before formatting.
+static VALUES: std::sync::LazyLock<RwLock<Arc<Vec<String>>>> =
+    std::sync::LazyLock::new(|| RwLock::new(Arc::default()));
+
 struct ProcessRedaction {
-    sensitive_values: Vec<String>,
     home: Option<String>,
 }
 
 /// Sensitive values in match order (longest first), cheap to hold.
 enum SensitiveValues {
-    Borrowed(&'static [String]),
+    Process(Arc<Vec<String>>),
     Shared(Arc<[String]>),
     Owned(Vec<String>),
 }
@@ -36,7 +40,7 @@ impl Deref for SensitiveValues {
 
     fn deref(&self) -> &[String] {
         match self {
-            Self::Borrowed(values) => values,
+            Self::Process(values) => values,
             Self::Shared(values) => values,
             Self::Owned(values) => values,
         }
@@ -129,9 +133,11 @@ pub(crate) fn issued_secret_count() -> usize {
 
 /// Prepare the process redactor from the application's captured environment.
 pub fn init_process_redaction(env: &crate::Env) {
-    PROCESS_REDACTION.get_or_init(|| ProcessRedaction {
-        sensitive_values: collect_sensitive_env_values(env),
-        home: super::error::home_dir_string(env).map(str::to_owned),
+    PROCESS_REDACTION.get_or_init(|| {
+        extend_values(collect_sensitive_env_values(env));
+        ProcessRedaction {
+            home: super::error::home_dir_string(env).map(str::to_owned),
+        }
     });
 }
 
@@ -329,26 +335,65 @@ fn quoted_body(encoded: &str) -> Option<&str> {
     encoded.strip_prefix('"')?.strip_suffix('"')
 }
 
-/// Process values plus live registered secrets.
+/// Include late-bound sensitive child values in process output redaction.
+pub fn register_child_secrets(child: &[(String, String)]) {
+    let values = child
+        .iter()
+        .filter(|(key, value)| is_sensitive_env_name(key) && is_redactable_value(value))
+        .flat_map(|(_, value)| sensitive_value_forms(value.clone()))
+        .collect();
+    extend_values(values);
+}
+
+fn extend_values(values: Vec<String>) {
+    if values.is_empty() {
+        return;
+    }
+    let mut current = VALUES
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for value in values {
+        if !current.contains(&value) {
+            let entries = Arc::make_mut(&mut current);
+            let index = entries.partition_point(|entry| entry.len() >= value.len());
+            entries.insert(index, value);
+        }
+    }
+}
+
+/// Process and child values plus live registered secrets.
 ///
-/// Runs for every string field of every tracing event. With nothing
-/// registered, or once every registration has expired, the process values are
-/// borrowed untouched; otherwise the merged list is built once per change.
+/// Runs for every string field of every tracing event. With no issued secret
+/// live, the process values are shared untouched; otherwise the merged list is
+/// built once per change of either set.
 fn sensitive_env_values() -> SensitiveValues {
+    let process = process_values();
     if let Some(env) = fixture_env() {
         // ScopedEnv fixtures change variables between calls, so nothing is cached.
-        let base = collect_sensitive_env_values(&env);
+        let mut base = collect_sensitive_env_values(&env);
+        if !process.is_empty() {
+            base.extend(process.iter().cloned());
+            base.sort_by_key(|value| std::cmp::Reverse(value.len()));
+        }
         return match merge_issued(&base, false) {
             Some(values) => SensitiveValues::Shared(values),
             None => SensitiveValues::Owned(base),
         };
     }
-    let base =
-        process_redaction().map_or(&[][..], |redaction| redaction.sensitive_values.as_slice());
-    match merge_issued(base, true) {
+    // Values only grow, so a change always changes the cache key's length.
+    match merge_issued(&process, true) {
         Some(values) => SensitiveValues::Shared(values),
-        None => SensitiveValues::Borrowed(base),
+        None => SensitiveValues::Process(process),
     }
+}
+
+/// Startup values and registered child values, longest first. Never expire.
+fn process_values() -> Arc<Vec<String>> {
+    let _ = process_redaction();
+    VALUES
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// `base` plus the live registered secrets, longest first; `None` when none are

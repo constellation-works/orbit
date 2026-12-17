@@ -8,6 +8,8 @@ created_date: 2026-11-27
 
 # Execution configuration
 
+Orbit includes sensitive runtime defaults and crew credentials in output redaction. Previously registered values remain covered until the process exits so delayed output is still scrubbed after rotation. Avoid printing credentials even when redaction is enabled.
+
 This page lists the `[execution]` keys and says what environment and credentials an agent subprocess receives, for an operator.
 
 An agent subprocess is the provider CLI that does a crew's work. A crew is a named provider and model; see [Crews and crew selection](06-crews.md).

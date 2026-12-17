@@ -222,6 +222,7 @@ impl ExecutionEnvPolicy {
             parent.retain(|(key, _)| key != name);
             parent.push((name.clone(), value.clone()));
         }
+        orbit_common::security::redaction::register_child_secrets(&parent);
         self.parent = Arc::new(parent);
         self
     }
@@ -271,6 +272,7 @@ impl ExecutionEnvPolicy {
         let mut env = self.agent_subprocess_env(extras);
         if !crew_env.is_empty() {
             apply_crew_env_from(&self.env, &mut env, &self.parent, crew_env);
+            orbit_common::security::redaction::register_child_secrets(&env);
         }
         env
     }
