@@ -18,7 +18,8 @@ crate::scenario_table!(
     settlement_refusal,
     held_unmet_criteria_records_refusal_once_and_raises_clearable_attention,
     held_partial_shortfall_surfaces_accept_shortfall_next_step_and_dedupes_by_reason,
-    successful_settlement_and_unmerged_pr_record_no_refusal_or_attention
+    successful_settlement_and_unmerged_pr_record_no_refusal_or_attention,
+    retargeted_merged_delivery_records_one_refusal
 );
 
 fn query_attention(fx: &Fixture, fields: Value) -> Value {
@@ -299,4 +300,27 @@ fn successful_settlement_and_unmerged_pr_record_no_refusal_or_attention() {
             .is_empty(),
         "unmerged PR must raise no refusal attention item"
     );
+}
+
+fn retargeted_merged_delivery_records_one_refusal() {
+    let fx = Fixture::new();
+    let task = fx.add_task("Retargeted delivery", TaskStatus::Review, &[815]);
+    fx.merge(815, &task, BOT, "wrong-target");
+    assert!(fx.settle_all().is_empty());
+    fx.assert_status(&task, TaskStatus::Review, "wrong target stays in review");
+    let entries = refusal_entries(&fx, &task);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].pull_request, 815);
+    assert_eq!(entries[0].head_sha, LAND_HEAD);
+    assert!(entries[0].reason.contains("wrong-target"));
+    assert!(entries[0].reason.contains(&fx.base));
+    let attention = query_attention(&fx, json!({"kind":"merge_settlement_refused", "task":task}));
+    assert_eq!(attention["items"].as_array().unwrap().len(), 1);
+    assert!(fx.settle_all().is_empty());
+    assert_eq!(refusal_entries(&fx, &task).len(), 1);
+
+    let unrelated = fx.add_task("Unrelated delivery", TaskStatus::Review, &[816]);
+    fx.merge(816, "OTHER-1", BOT, "wrong-target");
+    assert!(fx.settle_all().is_empty());
+    assert!(refusal_entries(&fx, &unrelated).is_empty());
 }

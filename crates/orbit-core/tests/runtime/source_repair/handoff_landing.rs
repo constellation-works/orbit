@@ -1172,6 +1172,47 @@ fn an_unverified_merged_head_records_refusal_once_and_raises_clearable_attention
     );
 }
 
+fn retargeted_stopped_publication_records_refusal() {
+    use orbit_core::app::task::{MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal};
+    let (mut f, checkout, _) = escalated_completion_fixture();
+    f.source.state = JobRunState::Success;
+    super::published_owner::save_run(&f, &f.source);
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let head = f.head.clone();
+    let (forge, _) = squash_merged_at(&mut f, &checkout, &head);
+    forge.0.lock().unwrap().merged.as_mut().unwrap().base_branch = "wrong-target".into();
+    for _ in 0..2 {
+        assert!(
+            task::settle_externally_merged_tasks(&f.runtime)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Review
+    );
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let entries: Vec<_> = history
+        .iter()
+        .filter(|e| e.event == MERGE_SETTLEMENT_REFUSED_EVENT)
+        .collect();
+    assert_eq!(entries.len(), 1);
+    let refusal: MergeSettlementRefusal =
+        serde_json::from_str(entries[0].note.as_deref().unwrap()).unwrap();
+    assert_eq!(refusal.pull_request, 17);
+    assert_eq!(refusal.head_sha, head);
+    assert!(refusal.reason.contains("wrong-target") && refusal.reason.contains("main"));
+}
+
 fn hand_resolved_local_merge_has_an_explicit_operator_close() {
     use orbit_core::app::task::TaskUpdateParams;
     use orbit_types::tool::{McpCapability, ToolSessionContext};
@@ -1694,6 +1735,7 @@ crate::scenario_table!(
     a_merged_base_refresh_with_an_unavailable_origin_reports_verification_failure,
     a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle,
     an_unverified_merged_head_records_refusal_once_and_raises_clearable_attention,
+    retargeted_stopped_publication_records_refusal,
     hand_resolved_local_merge_has_an_explicit_operator_close,
     a_merged_delivery_whose_landing_push_was_when_skipped_settles,
     refreshed_handoff_head_lands_once_and_a_changed_head_is_refused,
