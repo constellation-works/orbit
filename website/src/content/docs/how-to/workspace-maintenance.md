@@ -322,9 +322,11 @@ or remote aliases. To update local paths after relocating a checkout on disk,
 see [Rebind a moved checkout](#rebind-a-moved-checkout) above.
 
 :::caution[Remove a publication binding first]
-If the workspace uses [task publication](/how-to/task-publication/), the
-rebind refuses, even with `--dry-run`, while a publication binding exists.
-Save the output of `orbit workspace publication show --json`, then run
+If the workspace uses [task publication](/how-to/task-publication/), a
+publication binding refuses repository-identity changes, including under
+`--dry-run`. Repeating the currently registered, equivalent source is allowed
+and can reconcile a stale pairing. For a changed source, save the output of
+`orbit workspace publication show --json`, then run
 `orbit workspace publication remove --confirm`. After the source rebind and
 Git-origin update, restore publication with the reviewed remote, a new
 publication ID and a branch absent from that publication repository:
@@ -356,7 +358,25 @@ git remote set-url origin git@github.com:example/new-repo.git
 orbit workspace source-remote show
 ```
 
-To roll back, rebind to the URL you saved in step 1.
+To roll back, run the same source-remote command with the URL you saved in
+step 1, then restore the checkout's `origin`. If you already recreated
+publication on the new source, remove that new binding first: rolling back is
+a changed source identity and is refused, including under `--dry-run`, while
+that binding exists. Only after the old source identity is back, recreate the
+captured publication binding if publication was configured before. Source
+rebinding never changes a publication binding automatically.
+
+```bash
+# Only if publication was recreated on the new source.
+orbit workspace publication remove --confirm
+orbit workspace source-remote rebind --remote <saved-old-url>
+git remote set-url origin <saved-old-url>
+orbit workspace source-remote show
+```
+
+If publication was configured before, recreate it from the captured settings
+only after the old source identity is back, with `publication bind` using the
+reviewed remote, a new publication ID and an unused branch.
 
 ## Remove or tear down a workspace
 
