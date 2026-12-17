@@ -1845,6 +1845,165 @@ fn widening_request_shows_all_newly_effective_combinations() {
     assert_eq!(effective["workspaces"], json!([ws_a, ws_b]));
 }
 
+fn grant_request_reuse_ignores_workspace_order() {
+    use orbit_common::OrbitError;
+    use orbit_core::runtime::workspace::catalog::{
+        FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
+    };
+    use std::sync::Arc;
+
+    struct TwoWorkspaces {
+        targets: Vec<FederatedWorkspaceTarget>,
+        runtimes: Vec<Run>,
+    }
+
+    impl WorkspaceCatalog for TwoWorkspaces {
+        fn resolve_scope(
+            &self,
+            scope: &WorkspaceScope,
+        ) -> Result<Vec<FederatedWorkspaceTarget>, OrbitError> {
+            Ok(match scope {
+                WorkspaceScope::Selectors(selectors) => self
+                    .targets
+                    .iter()
+                    .filter(|target| {
+                        selectors.iter().any(|selector| {
+                            selector == &target.workspace_id || selector == &target.name
+                        })
+                    })
+                    .cloned()
+                    .collect(),
+                _ => self.targets.clone(),
+            })
+        }
+
+        fn open(
+            &self,
+            target: &FederatedWorkspaceTarget,
+        ) -> Result<orbit_runtime::Stored, OrbitError> {
+            let index = self
+                .targets
+                .iter()
+                .position(|known| known.workspace_id == target.workspace_id)
+                .unwrap();
+            Ok(self.runtimes[index].stored().clone())
+        }
+    }
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime_a = runtime_at(root.path());
+    let global_b = root.path().join("home-b/.orbit");
+    let orbit_b = root.path().join("repo-b/.orbit");
+    std::fs::create_dir_all(&global_b).unwrap();
+    std::fs::create_dir_all(&orbit_b).unwrap();
+    std::fs::write(orbit_b.join("config.toml"), CONFIG).unwrap();
+    let runtime_b = orbit_core::composition::from_roots(&global_b, &orbit_b).unwrap();
+    let ws_a = runtime_a.base().workspace_id().unwrap();
+    let ws_b = runtime_b.base().workspace_id().unwrap();
+    assert_ne!(ws_a, ws_b);
+
+    let catalog = Arc::new(TwoWorkspaces {
+        targets: vec![
+            FederatedWorkspaceTarget {
+                workspace_id: ws_a.clone(),
+                name: runtime_a.base().workspace_label(),
+                repo_root: root.path().join("repo"),
+            },
+            FederatedWorkspaceTarget {
+                workspace_id: ws_b.clone(),
+                name: "repo-b".into(),
+                repo_root: root.path().join("repo-b"),
+            },
+        ],
+        runtimes: vec![runtime_a.clone(), runtime_b],
+    });
+    let runtime = orbit_core::runtime::with_workspace_catalog(runtime_a, catalog);
+
+    let id = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Order-insensitive grant reuse".into(),
+            tags: vec!["resident".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let body = json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Cover both workspaces",
+        "exit_criteria": ["Done"],
+        "deadline": "2030-01-01T00:00:00Z",
+        "workspaces": [ws_a, ws_b],
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+    });
+    task::update_task_as_human(
+        &runtime,
+        &id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+
+    let first = call(
+        &runtime,
+        "orbit.resident.grant",
+        json!({
+            "task_id": id, "add": ["dispatch"],
+            "workspaces": [ws_a, ws_b],
+            "quote": QUOTE, "model": "claude"
+        }),
+        &orchestrator(),
+    )
+    .unwrap();
+    assert_eq!(first["outcome"], "requested");
+    assert!(first.get("deduplicated").is_none());
+    let request_id = first["request"]["id"].as_str().unwrap().to_string();
+
+    let second = call(
+        &runtime,
+        "orbit.resident.grant",
+        json!({
+            "task_id": id, "add": ["dispatch"],
+            "workspaces": [ws_b, ws_a],
+            "quote": QUOTE, "model": "claude"
+        }),
+        &orchestrator(),
+    )
+    .unwrap();
+    assert_eq!(second["outcome"], "requested");
+    assert_eq!(second["deduplicated"], true);
+    assert_eq!(second["request"]["id"].as_str().unwrap(), request_id);
+    assert_eq!(
+        show(&runtime, &id)["open_requests"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    task::answer_decision_request_as_human(
+        &runtime,
+        &request_id,
+        "grant",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
+    let effective = &show(&runtime, &id)["effective_authority"];
+    assert_eq!(effective["rights"], json!(["dispatch"]));
+    assert_eq!(effective["workspaces"], json!([ws_a, ws_b]));
+}
+
 crate::scenario_table!(
     resident_authority,
     relay_returns_comment_and_answer_matching_the_advertised_output,
@@ -1861,4 +2020,5 @@ crate::scenario_table!(
     resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_lists,
     default_rights_enforces_widening_rule_and_grants_mandates,
     widening_request_shows_all_newly_effective_combinations,
+    grant_request_reuse_ignores_workspace_order,
 );

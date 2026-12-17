@@ -511,11 +511,19 @@ fn raise_resident_grant_request(
                     == (DecisionBinding::ResidentAuthority {
                         revision: authority.revision,
                     })
-                && request.summary.as_deref() == Some(question.as_str())
-                && request
-                    .resident_grant
-                    .as_ref()
-                    .is_some_and(|grant| grant.asks_for(&add, &workspaces))
+                && request.resident_grant.as_ref().is_some_and(|grant| {
+                    grant.asks_for(&add, &workspaces)
+                        && request.summary.as_deref()
+                            == Some(
+                                grant_request_question(
+                                    &task.id,
+                                    &authority,
+                                    &grant.rights,
+                                    &grant.workspaces,
+                                )
+                                .as_str(),
+                            )
+                })
         });
     if let Some(existing) = existing {
         return Ok(ResidentGrantOutcome {
