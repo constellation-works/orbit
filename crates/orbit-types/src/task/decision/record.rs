@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use super::{
     CiFailureIdentity, CodeScanningAlertEvidence, CodeScanningGroupEvidence,
-    DesktopMutationReceipt, PilotAdmissionVerdict, PublicationSettlingObservation,
-    RecordedCrewAssignment, RecordedFinalRecovery,
+    DesktopMutationReceipt, FindingVerification, PilotAdmissionVerdict,
+    PublicationSettlingObservation, RecordedCrewAssignment, RecordedFinalRecovery,
 };
 use crate::task::{
     ContextCreationGrant, ContextFilesWidening, RegressionRiskMarks, TagsChanged, TaskDocumentKind,
@@ -249,6 +249,12 @@ pub enum TaskDecision {
         /// still matches `owner_run_id`.
         resumed_run_id: String,
     },
+    /// A finding-verification verdict recorded on the
+    /// [`FINDING_VERIFIED_EVENT`](super::FINDING_VERIFIED_EVENT) history event.
+    /// Read it through [`FindingVerification::latest`] or
+    /// [`FindingVerification::from_entry`], which decode legacy notes only
+    /// when no decision is recorded.
+    FindingVerification(FindingVerification),
 }
 
 /// Creation receipt of a task an auto-task job step minted.
