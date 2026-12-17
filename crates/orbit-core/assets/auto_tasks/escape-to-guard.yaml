@@ -53,10 +53,10 @@ template:
 
     Pin the scan timestamp before reading evidence. Build a complete link
     ledger with
-    `orbit tool run orbit.task.list --full --input '{"fields":["id","created_at","relations","context_files","status"],"limit":200,"model":"<agent-family>"}'`.
-    Keep `--full`: the CLI's default compact output removes relations and
-    context files even when the tool input requests them. Direct MCP callers
-    request the same fields without this CLI flag. Verify every returned
+    `orbit tool run orbit.task.list --input '{"fields":["id","created_at","relations","context_files","status"],"limit":200,"model":"<agent-family>"}'`.
+    The fields projection returns the requested task fields with the CLI's
+    default profile; `--full` is not needed for this read. Direct MCP callers
+    request the same fields without a CLI flag. Verify every returned
     record has an ID, creation timestamp, status, and array-valued `relations`
     and `context_files`; a missing field is a read failure, never zero links.
     When `truncated` is true, repeat this same read with `limit` at least the
@@ -292,8 +292,9 @@ template:
     ## Follow up earlier remedies
 
     Enumerate all `escape-to-guard` tasks without a status filter via
-    `orbit.task.list` (complete, `--full` for CLI), inspecting their tags
-    and `remedy_metadata`. Include every rung marker above, excluding scan
+    `orbit.task.list` (complete; use `--full` for CLI because this read does
+    not project fields and needs `tags` and `description`), inspecting their
+    tags and `remedy_metadata`. Include every rung marker above, excluding scan
     chores and capability-gap tasks. Do not require `done`: a delivered
     task may still be in review. Resolve verified landing date and commit
     using `orbit.task.show` with `field: "delivery"`, and check with git;
