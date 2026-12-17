@@ -773,6 +773,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 case "$1 $2" in
   "api --paginate") echo "$EXISTING"; exit "$LOOKUP_STATUS" ;;
   "api repos/owner/repo/commits/v1.2.3") echo abc ;;
+  "api repos/owner/repo/commits/v1.2.3-rc.1") echo abc ;;
   "release create")
     echo "$@" >> ../writes
     while [ "$#" -gt 0 ]; do
@@ -785,8 +786,8 @@ esac
         publish = self.jobs["publish-release"]["steps"][-1]
         writes = self.root / "writes"
 
-        def run(existing, status):
-            return self.run_script(publish, GITHUB_REF_NAME="v1.2.3", GITHUB_SHA="abc",
+        def run(existing, status, tag="v1.2.3"):
+            return self.run_script(publish, GITHUB_REF_NAME=tag, GITHUB_SHA="abc",
                                    GITHUB_REPOSITORY="owner/repo", EXISTING=existing,
                                    LOOKUP_STATUS=str(status), PATH=f"{gh.parent}:{self.env['PATH']}")
 
@@ -838,6 +839,23 @@ esac
         self.assertEqual((self.root / "published-notes").read_text(),
                          "\n- New thing. ([Pull request](" + url + "ORB-123%22), "
                          "[Pull request](" + url + "ABC-45%22))\n- Another thing.\n\n")
+
+        # A prerelease tag looks up its complete version, not the stable section.
+        writes.unlink()
+        self.bindings["${{ steps.metadata.outputs.prerelease }}"] = "true"
+        changelog.write_text("# Changelog\n\n## 1.2.3 - 2026-01-02\n\n- Stable release.\n")
+        result = run("", 0, tag="v1.2.3-rc.1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no non-empty section for 1.2.3-rc.1", result.stderr)
+        self.assertFalse(writes.exists())
+
+        changelog.write_text("# Changelog\n\n## 1.2.3-rc.1 - 2026-01-01\n\n"
+                             "- Prerelease.\n\n## 1.2.3 - 2026-01-02\n\n- Stable release.\n")
+        result = run("", 0, tag="v1.2.3-rc.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(writes.read_text().startswith("release create v1.2.3-rc.1 "))
+        self.assertIn("--prerelease=true", writes.read_text())
+        self.assertIn("- Prerelease.\n", (self.root / "published-notes").read_text())
 
     def test_metadata_accepts_release_and_prerelease_tags(self):
         for tag in ("v0.0.0", "v12.34.56", "v1.2.3-rc.1", "v1.2.3-alpha-beta.2"):
