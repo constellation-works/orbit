@@ -1663,7 +1663,7 @@ Dashboard execution labels prefer the name; their tooltip includes the name and 
 | Job run | `executed_on` | the runtime that inserts the run | immutable; steps inherit; nullable |
 | Task | `job_run_machine` beside `job_run_id` | the pipeline that links the run, via the owner | a pulled task's run lives in the follower's store; run ids are unique per machine, so run-keyed task lookups match both fields; the legacy `job_run_host` name is still read |
 | Task history | `pulled_by` event | `orbit.task.pull` | request and claim identity |
-| Task history | `candidate_resume` event | owner admission; an owner-local run's `candidate_resume` step | a kept candidate the claim implements fresh instead, or an owner-local run's outcome for the candidate kept from the last claim: claim, machine, source candidate, typed reason |
+| Task history | `candidate_resume` event | owner admission; an owner-local run's or a bound claimed leaf's `candidate_resume` step | a kept candidate the claim implements fresh instead, or the in-run outcome for the candidate kept from the last claim (including `fresh`/`candidate_missing` when the bound leaf cannot fetch the offered candidate): claim, machine, source candidate, typed reason |
 | Task artifact | `origin` | the owner, at put time | from trusted invocation context; remote labels alone leave it unknown |
 
 Until federated run inspection ([3_vision.md](./3_vision.md#1-open-questions)) exists, these
