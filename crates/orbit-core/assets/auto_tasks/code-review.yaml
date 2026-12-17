@@ -42,18 +42,14 @@ template:
       `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown>","acceptance_criteria":["<observable outcome>"],"complexity":"medium","tags":["code-review"],"context_files":["symbol:<evidence source path>#<name>:<kind>","file:<matching test path>"],"priority":"<low|medium|high|critical>","type":"bug","relations":[{"type":"spawned_from","target":"<this task ID>"},{"type":"regression_from","target":"<culprit task ID>","regression":{"nature":"<nature>","escape":"<escape>","severity":"<severity>","sites":["<defect site selector>"]}}],"workspace":"<current workspace path>","model":"<agent-family>"}'`.
       File a module's grouped medium and low findings as its single cleanup task with
       `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown listing every grouped finding>","acceptance_criteria":["<observable outcome>"],"complexity":"medium","tags":["code-review"],"context_files":["symbol:<evidence source path>#<name>:<kind>","file:<matching test path>"],"priority":"<low|medium>","type":"bug","relations":[{"type":"spawned_from","target":"<this task ID>"},{"type":"regression_from","target":"<culprit task ID>","regression":{"nature":"<nature>","escape":"<escape>","severity":"<severity>","sites":["<defect site selector>"]}}],"workspace":"<current workspace path>","model":"<agent-family>"}'`.
-      In the grouped payload, `context_files` is the deduplicated union of every
-      grouped finding's selectors, and `relations` carries at most one
-      classified `regression_from` entry per distinct culprit task among the
-      attributable grouped findings (omit it for a finding no task can be held
-      responsible for, and say why in the description; keep every grouped
-      finding listed in the description, including findings that share a
-      culprit; when grouped findings sharing a culprit have conflicting nature
-      or escape classifications, state the differing classifications in the
-      description and classify the single `regression_from` link
-      `unclassified`). In either payload, omit
-      the `regression_from` relation only when no landed task can be held
-      responsible. Derive canonical selectors from every evidenced source
+      For either filing, inspect required tests and fixtures for native OS
+      dependencies. Name each required OS in the acceptance criterion and add
+      its matching `os:` tag when one OS is required. For example, a required
+      cancellation fixture using Linux procfs needs Linux in the criterion and
+      `os:linux`. A portable checker that only examines cfg strings needs no OS
+      tag. For multiple required OSes, split host-scoped validation tasks;
+      multiple `os:` tags admit any one host. Apply this to grouped filings too.
+      Derive canonical selectors from every evidenced source
       location, removing the line suffix: `symbol:<path>#<name>:<kind>` for
       the function, method or type that holds it (`<name>` qualified by its
       type for a member, e.g. `Store::claim:method`), or `file:<path>` when
