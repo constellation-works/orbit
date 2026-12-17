@@ -1393,7 +1393,7 @@ function radarNode(row, tooltipId = "agents-radar-tooltip") {
       : `${number(count(axis, row))} raw; ${number(units(axis, row))} ${termUnit(axis)}`;
     const contribLabel = usesExpected ? "contribution" : "contribution vs fleet median";
     const provisionalNote = axis.key === "missed_regressions" && row.provisional > 0
-      ? `; ${row.provisional} of ${plural(row.units, "review")} provisional`
+      ? `; ${row.provisional} of ${plural(statValue(row, "gate_reviews") ?? row.units, "gate review")} provisional`
       : "";
     const info = `${label}: agent ${ownText}; ${refBasis} ${refRateText}; weight ${weightText}; ${contribLabel} ${contributionText}; ${evidence}${provisionalNote}${reason ? `; gap: ${reason}` : ""}.`;
     evidenceSlot.append(el("p", { class: "agents-radar-tooltip is-evidence agents-radar-measure", "aria-hidden": "true", text: info }));

@@ -78,10 +78,10 @@ function render({ rows }) {
 function banner({ scorecard }) {
   const provisional = scorecard && scorecard.provisional;
   if (typeof provisional !== "number" || provisional <= 0) return null;
-  const units = (Array.isArray(scorecard.rows) ? scorecard.rows : []).reduce((sum, row) => sum + (row.units || 0), 0);
+  const units = (Array.isArray(scorecard.rows) ? scorecard.rows : []).reduce((sum, row) => sum + (statValue(row, "gate_reviews") ?? row.units ?? 0), 0);
   return el("p", {}, [
     el("strong", { text: "Provisional" }),
-    el("span", { text: ` · ${provisional} of ${plural(units, "review")}` }),
+    el("span", { text: ` · ${provisional} of ${plural(units, "gate review")}` }),
     pinnedInfoHint(`${provisional === 1 ? "This review is" : "These reviews are"} younger than the ${MISS_LOOKBACK_DAYS}-day miss lookback. A review_missed regression filed later still lowers the reviewer who accepted, so these scores can fall.`),
   ]);
 }
