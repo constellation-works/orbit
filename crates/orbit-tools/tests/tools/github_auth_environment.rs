@@ -538,10 +538,10 @@ BCHfmiJz+zMwgBzvMH4=\n\
             "{err:?}"
         );
         assert!(api.requests().is_empty());
-        assert!(
-            !std::fs::read_to_string(&calls)
-                .unwrap_or_default()
-                .contains("fresh-token")
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap_or_default(),
+            "",
+            "expired admission must not start even the stale-token child"
         );
 
         std::fs::write(&calls, "").unwrap();
@@ -624,6 +624,13 @@ BCHfmiJz+zMwgBzvMH4=\n\
         assert_eq!(
             std::fs::read_to_string(&calls).unwrap(),
             "stale-token\nfresh-token\n"
+        );
+        assert_eq!(
+            api.requests(),
+            vec![
+                "GET /app".to_string(),
+                "POST /app/installations/99/access_tokens".to_string()
+            ]
         );
     }
 
