@@ -16,12 +16,14 @@ use orbit_common::fs::io::atomic_write_private_bytes;
 use orbit_store::contract::InterruptedReview;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::path::Path;
 
 use super::{Candidate, Fresh, Outcome};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
-    git_output, git_output_raw, git_path, working_tree_snapshot,
+    git_output, git_output_bytes, git_output_raw, git_path, working_tree_snapshot,
 };
 
 const PENDING_CLAIMED_RESUME_FILE: &str = "orbit-claimed-resume-pending.json";
@@ -174,7 +176,11 @@ pub(super) fn load_verified(
     if status != record.applied_status {
         return Ok(None);
     }
-    let tree = working_tree_snapshot(process_env, workspace_path, None)?;
+    let tree = if record.applied_tree.starts_with("raw-sha256:") {
+        raw_checkout_snapshot(process_env, workspace_path)?
+    } else {
+        working_tree_snapshot(process_env, workspace_path, None)?
+    };
     if tree != record.applied_tree {
         return Ok(None);
     }
@@ -198,7 +204,10 @@ pub(super) fn save(
         workspace_path,
         &["status", "--porcelain=v1", "--untracked-files=all"],
     )?;
-    let applied_tree = working_tree_snapshot(process_env, workspace_path, None)?;
+    let applied_tree = match working_tree_snapshot(process_env, workspace_path, None) {
+        Ok(tree) => tree,
+        Err(_) => raw_checkout_snapshot(process_env, workspace_path)?,
+    };
     let record = PendingClaimedResume {
         schema_version: PENDING_CLAIMED_RESUME_SCHEMA_VERSION,
         identity,
@@ -235,4 +244,144 @@ pub(super) fn clear(process_env: &dyn VcsEnvironment, workspace_path: &Path) {
             "candidate_resume: failed to remove pending claimed resume record"
         );
     }
+}
+
+/// Hash the raw checkout and index without applying Git clean filters. This
+/// fallback covers checkouts whose newly applied attributes cannot encode an
+/// unchanged file. Include all tracked and untracked files, not just paths in
+/// status, so a later edit cannot reuse a stale pending outcome.
+fn raw_checkout_snapshot(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+) -> Result<String, OrbitError> {
+    let index = git_output_bytes(process_env, workspace, &["ls-files", "--stage", "-z"])?;
+    let paths = git_output_bytes(
+        process_env,
+        workspace,
+        &[
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
+    )?;
+    let mut paths: Vec<_> = paths
+        .split(|byte| *byte == 0)
+        .filter(|p| !p.is_empty())
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    let mut hash = Sha256::new();
+    hash.update(b"orbit-pending-raw-checkout-v1\0");
+    hash.update((index.len() as u64).to_be_bytes());
+    hash.update(index);
+    for path in paths {
+        hash.update((path.len() as u64).to_be_bytes());
+        hash.update(path);
+        #[cfg(unix)]
+        let relative = {
+            use std::os::unix::ffi::OsStrExt;
+            Path::new(std::ffi::OsStr::from_bytes(path))
+        };
+        #[cfg(not(unix))]
+        let relative = Path::new(std::str::from_utf8(path).map_err(|error| {
+            OrbitError::Execution(format!("candidate_resume: invalid checkout path: {error}"))
+        })?);
+        // Never follow an intermediate symlink outside the checkout.
+        for parent in relative
+            .ancestors()
+            .skip(1)
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            match std::fs::symlink_metadata(workspace.join(parent)) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(OrbitError::Execution(format!(
+                        "candidate_resume: symlink in checkout path '{}'",
+                        relative.display()
+                    )));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(OrbitError::Io(format!(
+                        "candidate_resume: inspect parent of '{}': {error}",
+                        relative.display()
+                    )));
+                }
+            }
+        }
+        let full = workspace.join(relative);
+        let metadata = match std::fs::symlink_metadata(&full) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                hash.update(b"missing\0");
+                continue;
+            }
+            Err(error) => {
+                return Err(OrbitError::Io(format!(
+                    "candidate_resume: inspect '{}': {error}",
+                    full.display()
+                )));
+            }
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            hash.update((metadata.permissions().mode() & 0o111).to_be_bytes());
+        }
+        if metadata.file_type().is_symlink() {
+            hash.update(b"symlink\0");
+            let target = std::fs::read_link(&full).map_err(|error| {
+                OrbitError::Io(format!(
+                    "candidate_resume: read link '{}': {error}",
+                    full.display()
+                ))
+            })?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                let bytes = target.as_os_str().as_bytes();
+                hash.update((bytes.len() as u64).to_be_bytes());
+                hash.update(bytes);
+            }
+            #[cfg(not(unix))]
+            {
+                let target = target.to_string_lossy();
+                hash.update((target.len() as u64).to_be_bytes());
+                hash.update(target.as_bytes());
+            }
+        } else if metadata.is_file() {
+            hash.update(b"file\0");
+            hash.update(metadata.len().to_be_bytes());
+            let mut file = std::fs::File::open(&full).map_err(|error| {
+                OrbitError::Io(format!(
+                    "candidate_resume: open '{}': {error}",
+                    full.display()
+                ))
+            })?;
+            let mut buffer = [0; 16384];
+            loop {
+                let count = file.read(&mut buffer).map_err(|error| {
+                    OrbitError::Io(format!(
+                        "candidate_resume: read '{}': {error}",
+                        full.display()
+                    ))
+                })?;
+                if count == 0 {
+                    break;
+                }
+                hash.update(&buffer[..count]);
+            }
+        } else {
+            return Err(OrbitError::Execution(format!(
+                "candidate_resume: cannot fingerprint non-file '{}'",
+                full.display()
+            )));
+        }
+    }
+    Ok(format!(
+        "raw-sha256:{}",
+        orbit_types::identity::lower_hex(hash.finalize())
+    ))
 }
