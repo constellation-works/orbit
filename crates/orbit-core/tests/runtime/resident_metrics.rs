@@ -136,6 +136,77 @@ fn mandate_with_watched(runtime: &Run) -> (String, String) {
     (id, watched)
 }
 
+fn recovery_repeats_respect_report_window_and_ledger_evidence() {
+    for (dead_has_action, result, expected) in
+        [(true, "ok", 1), (false, "ok", 1), (true, "already_done", 0)]
+    {
+        let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let runtime = runtime_at(root.path());
+        let (id, watched) = mandate_with_watched(&runtime);
+        let now = Utc::now();
+        let dead_at = now - Duration::hours(3);
+        let recovery_at = now - Duration::hours(2);
+        seed_cycle_grant(&runtime, &id, now - Duration::hours(4), "rcy-dead");
+        let action = |result| {
+            json!({
+                "key": format!("resident:{id}:rcy-dead:1"),
+                "kind": "promote", "subject": watched, "result": result, "ref": null
+            })
+        };
+        let checkpoint = |cycle, recovery_of: Option<&str>, actions: Vec<Value>, outcome| {
+            json!({
+                "kind": "resident.checkpoint", "schema": 1, "mandate": id,
+                "cycle": cycle, "run_id": format!("jrun-{cycle}"), "crew": "sol",
+                "recovery_of": recovery_of,
+                "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
+                "authority": {"rights": ["promote"], "observe_only": false, "narrowed_by": null},
+                "actions": actions, "decisions": [], "requests": [], "notes": "",
+                "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
+                "continuity": "off", "outcome": outcome, "error": "cycle stopped", "probe": false
+            })
+        };
+        let dead_actions = if dead_has_action {
+            vec![action("ok")]
+        } else {
+            vec![]
+        };
+        seed_comment(
+            &runtime,
+            &id,
+            dead_at,
+            "system",
+            &checkpoint("rcy-dead", None, dead_actions, "incomplete").to_string(),
+        );
+        seed_comment(
+            &runtime,
+            &id,
+            recovery_at,
+            "system",
+            &checkpoint(
+                "rcy-recovery",
+                Some("rcy-dead"),
+                vec![action(result)],
+                "progress",
+            )
+            .to_string(),
+        );
+
+        for (since, count) in [
+            (now - Duration::hours(4), expected),
+            (now - Duration::minutes(150), expected),
+            (now - Duration::hours(1), 0),
+        ] {
+            let report = metrics(&runtime, json!({"since": since.to_rfc3339()}));
+            for section in [&report["mandates"][0], &report["totals"]] {
+                assert_eq!(
+                    section["recovery"]["repeated_actions"], count,
+                    "dead_has_action={dead_has_action}, result={result}, since={since}: {report}"
+                );
+            }
+        }
+    }
+}
+
 fn human_write_undoes_checkpoint_action_once() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
@@ -2246,6 +2317,7 @@ crate::scenario_table!(
     invalid_and_day_windows_at_tool_boundary,
     since_plural_suffix_accepts_long_units_and_refuses_other_s_suffixes,
     notice_checkpoint_references_are_filtered_without_hiding_bad_task_ids,
+    recovery_repeats_respect_report_window_and_ledger_evidence,
     human_write_undoes_checkpoint_action_once,
     relay_reverses_an_action_and_a_decision_without_a_status_write,
     baseline_marks_underivable_measures_not_derivable,

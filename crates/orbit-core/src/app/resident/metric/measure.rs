@@ -633,26 +633,29 @@ fn measure_recovery(
     let mut repeated_actions = 0usize;
     let mut ok_keys: BTreeSet<String> = BTreeSet::new();
     for (at, checkpoint) in timed_checkpoints {
+        let in_span = *at >= span_start && *at <= span_end;
+        let dead_prefix = checkpoint
+            .recovery_of
+            .as_ref()
+            .map(|dead| format!("resident:{task_id}:{dead}:"));
         for action in &checkpoint.actions {
-            if action.result == "ok" && !ok_keys.insert(action.key.clone()) {
-                repeated_actions += 1;
+            if action.result == "ok" {
+                let seen_before = !ok_keys.insert(action.key.clone());
+                // Recovery keys also carry ledger evidence when the dead
+                // checkpoint omitted the completed action.
+                let recovered = dead_prefix
+                    .as_ref()
+                    .is_some_and(|prefix| action.key.starts_with(prefix));
+                if in_span && (seen_before || recovered) {
+                    repeated_actions += 1;
+                }
             }
         }
-        if *at < span_start || *at > span_end {
-            continue;
-        }
-        if let Some(dead) = &checkpoint.recovery_of {
-            if let Some(recovery_start) = cycle_start.get(&checkpoint.cycle) {
-                recovery_slot_minutes += (*at - *recovery_start).num_seconds().max(0) as f64 / 60.0;
-            }
-            // A completed dead-cycle action run again (instead of the
-            // ledger's `already_done`) is a repeat.
-            let dead_prefix = format!("resident:{task_id}:{dead}:");
-            repeated_actions += checkpoint
-                .actions
-                .iter()
-                .filter(|action| action.result == "ok" && action.key.starts_with(&dead_prefix))
-                .count();
+        if in_span
+            && checkpoint.recovery_of.is_some()
+            && let Some(recovery_start) = cycle_start.get(&checkpoint.cycle)
+        {
+            recovery_slot_minutes += (*at - *recovery_start).num_seconds().max(0) as f64 / 60.0;
         }
     }
 
