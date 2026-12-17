@@ -108,6 +108,8 @@ An activity uses the first of these that applies:
 2. The pool its `crew_config_key` names: a [purpose](16-crew-purposes.md#give-each-purpose-its-own-pool), complexity or final-recovery pool.
 3. The run's crew.
 
+An activity input that sets `required_provider` (for example `claude`) checks the resolved crew's provider before launch. A crew on another provider is refused with an error naming both providers. An empty `crew` alongside `required_provider` is refused too, rather than falling back to the run's crew. Without the key, selection is unchanged.
+
 Activity and job assets that declare `role` are rejected.
 
 ### Crew values over the activity's inline values
