@@ -22,6 +22,13 @@ option.
 These options work before or after a subcommand, unless that subcommand defines
 the same flag.
 
+## Shell completions
+
+`orbit completions <bash|zsh|fish>` prints a static completion script for
+Orbit's built-in commands to stdout. See the
+[installation guide](/getting-started/install/#shell-completions) for
+instructions to load the zsh script.
+
 ## Setup
 
 | Command | Purpose |

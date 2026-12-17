@@ -169,6 +169,7 @@ const TASK_BUNDLES: &[GroupedRow] = &[
 ];
 
 const ROOT_SETUP: &[GroupedRow] = &[
+    ("completions", "Generate static shell completion scripts"),
     ("init", "Initialize the global Orbit root (~/.orbit)"),
     ("workspace", "Manage workspaces"),
     ("config", "Show or update Orbit configuration"),

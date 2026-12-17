@@ -9,6 +9,7 @@ pub mod automation;
 pub mod browser_kit;
 pub mod clock;
 pub mod codebase;
+pub mod completion;
 pub mod config;
 pub(crate) mod confirmation;
 pub mod consensus_policy;
@@ -90,6 +91,7 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Commands {
     // ── Setup ──
+    Completions(completion::CompletionCommand),
     Init(init::InitCommand),
     Workspace(workspace::WorkspaceCommand),
     Config(config::ConfigCommand),
