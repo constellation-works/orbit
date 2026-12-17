@@ -123,6 +123,9 @@ pub(super) fn preserved_candidate_with_carry(
         carry_failure: None,
         interrupted_review: kept_interrupted_review(state),
         landing_stop: None,
+        source_claim_id: None,
+        source_machine_id: None,
+        landing_handoff_id: None,
     };
     let committed = text(step("commit"), "commit_sha");
     if run.job_id == workflow::TASK_CLAIMED_LOCAL_PIPELINE_JOB {

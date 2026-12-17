@@ -95,7 +95,7 @@ pub(super) fn continue_source<H: RunLifecycle + ReviewGate + HostEnvironment + ?
     // the certified local tip when the binding carries one, and the push step
     // publishes it under a lease on the published head (`reused_head_sha`).
     let candidate = Candidate {
-        run_id: binding.source_run_id.clone(),
+        run_id: Some(binding.source_run_id.clone()),
         branch: binding.branch.clone(),
         head_sha: binding.candidate_head().into(),
         durable_ref: binding.candidate_ref.clone(),
@@ -103,6 +103,9 @@ pub(super) fn continue_source<H: RunLifecycle + ReviewGate + HostEnvironment + ?
         needs_review_repair: false,
         held: false,
         claim: None,
+        source_claim_id: None,
+        source_machine_id: None,
+        landing_handoff_id: None,
         published: true,
         pull_request: Some(binding.pull_request.clone()),
         pull_request_head: Some(binding.branch.clone()),
@@ -313,7 +316,7 @@ pub(super) fn continue_published_owner<H: RunLifecycle + ReviewGate + HostEnviro
         ));
     }
     let candidate = Candidate {
-        run_id: binding.source_run_id.clone(),
+        run_id: Some(binding.source_run_id.clone()),
         branch: binding.branch.clone(),
         head_sha: binding.candidate_head().into(),
         durable_ref: binding.candidate_ref.clone(),
@@ -321,6 +324,9 @@ pub(super) fn continue_published_owner<H: RunLifecycle + ReviewGate + HostEnviro
         needs_review_repair: false,
         held: false,
         claim: None,
+        source_claim_id: None,
+        source_machine_id: None,
+        landing_handoff_id: None,
         published: true,
         pull_request: Some(binding.pull_request.clone()),
         pull_request_head: Some(binding.branch.clone()),

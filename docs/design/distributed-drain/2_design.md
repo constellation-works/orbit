@@ -1401,14 +1401,14 @@ A `candidate` failure stops for a requeue with the failed job, its signature and
 excerpt. An `inherited` failure that still fails after an update onto a passing base tip
 keeps the existing repairable stop [ORB-16322]. For a candidate-classified failure,
 the stop revokes the handoff's authority, settles the claim `revoked` with a kept candidate that
-carries the stop's reason (`landing_stop`), returns the task to `backlog` and records
-`landing_repair_requeued`. The landing run is held as `delivery_landing_repair_requeue`
-rather than failed, and that hold is not resumed. The task's next claim resumes that candidate as a `landing` repair whose
-prompt names the failed check and its signature, publishes its own pull request rather than adopting
+carries the stop's reason (`landing_stop`) plus source claim/machine/handoff provenance, returns the task to `backlog` and records
+`landing_repair_requeued` with additive typed `TaskDecision::LandingRepairRequeued` (`handoff_id`, `claim_id`, `machine_id`, `failed_head_sha`, `branch`, optional `producing_run_id`, optional `pull_request`, redacted bounded `cause`, `attempt`, `budget`) alongside `claim_candidate_kept` (`TaskDecision::ClaimCandidateKept`). The landing run is held as `delivery_landing_repair_requeue`
+rather than failed, and that hold is not resumed. The task's next claim or owner-local run resumes that candidate as a `landing` repair whose
+prompt names the failed check and its signature, records typed `TaskDecision::CandidateResume` on `candidate_resume` (bound claimed leaves write it through the host-only `_worker_update` channel verified against the owner's bound run and claim, never trusting forged identities; admission-time refusals record `outcome: fresh` with `run_id` omitted), publishes its own pull request rather than adopting
 the stopped one, and closes the stopped one once its own is open. After two requeues since the last
 `landing_repair_exhausted`, the next such stop settles the claim `failed`, still keeping the
 candidate, blocks the task with a comment carrying that stop and each counted requeue's note, and
-records `landing_repair_exhausted`. An inherited failure on a still-red or unproven base waits within the landing deadline
+records `landing_repair_exhausted` with `TaskDecision::LandingRepairExhausted`. Unknown optional fields stay absent rather than invented, repeated attempts stay separated by handoff/claim/attempt identity, pre-change history entries without `decision` remain readable without invented identifiers, and existing notes, workspace access checks, redaction and retry budgets remain unchanged. An inherited failure on a still-red or unproven base waits within the landing deadline
 [ORB-19393]. After the first update, the same job must pass on a newer base commit the
 head does not contain before another update is reserved; the cumulative limit is three
 inherited updates per handoff, each onto a distinct base. The wait records

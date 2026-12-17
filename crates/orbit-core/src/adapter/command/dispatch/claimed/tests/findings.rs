@@ -50,6 +50,9 @@ fn kept() -> ClaimCandidateRef {
         carry_failure: None,
         interrupted_review: None,
         landing_stop: None,
+        source_claim_id: None,
+        source_machine_id: None,
+        landing_handoff_id: None,
     }
 }
 

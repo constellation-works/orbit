@@ -215,6 +215,14 @@ That landing run is held as `delivery_landing_repair_requeue`, so it is not a fa
 
 A task returns to `backlog` at most twice this way. The next such stop blocks it (history event `landing_repair_exhausted`) with a comment carrying that stop and every counted earlier stop. The candidate is kept for the run after an operator unblocks the task, and that run starts with a fresh budget.
 
+**Typed history evidence and backward compatibility.** Alongside the existing prose notes, authorized task history reads (`orbit task show <task> --fields history --json` / `orbit.task.show`) expose additive typed `decision` objects so consumers do not need to parse notes:
+
+- `landing_repair_requeued` (`decision.kind = "landing_repair_requeued"`) and `landing_repair_exhausted` (`decision.kind = "landing_repair_exhausted"`): carry `handoff_id`, `claim_id`, `machine_id`, `failed_head_sha`, `branch`, optional `producing_run_id`, optional `pull_request`, redacted and bounded `cause` (at most 4,096 characters, never raw logs or refusal diagnostic JSON), `attempt`, and `budget`.
+- `claim_candidate_kept` (`decision.kind = "claim_candidate_kept"`): carries `claim_id`, `machine_id`, `head_sha`, `branch`, optional `source_run_id`, optional `handoff_id`, optional `pull_request`, optional `failed_step_id`, `published`, optional `durable_ref`, and optional redacted, bounded `landing_stop`.
+- `candidate_resume` (`decision.kind = "candidate_resume"`): written on both owner-local runs and bound claimed leaves (verified against the owner's bound claim and run) as well as admission-time `fresh` refusals. Carries `outcome` (`fresh`, `resumed_carried`, `resumed_held`, `resumed_repaired`), optional `run_id`, optional `machine_id`, optional `claim_id`, optional `repair_trigger`, optional `fresh_reason_code`, `source_head_sha`, optional `source_branch`, optional `source_run_id`, optional `source_claim_id`, optional `source_machine_id`, optional `source_handoff_id`, and `landing_repair`.
+
+Unknown optional identifiers (`producing_run_id`, `source_run_id`, `run_id`, `claim_id`, `pull_request`) are omitted rather than invented. A queued repair alone, an unrelated next run, a discarded candidate (`candidate_discarded` or `outcome = "fresh"`), or a missing producer never implies a completed producing-run-to-repair-run link; repeated attempts remain separated by `handoff_id`, `claim_id`, and `attempt`. Pre-change history entries omit `decision` and remain readable with their existing notes and without invented identifiers. Existing workspace access checks, secret redaction, and the two-requeue landing repair budget are unchanged.
+
 ## Rerun budgets, log cache, rate limits, and refusal diagnostics
 
 ### Shared durable rerun budget

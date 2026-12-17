@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    CiFailureIdentity, CodeScanningAlertEvidence, CodeScanningGroupEvidence,
-    DesktopMutationReceipt, FindingVerification, PilotAdmissionVerdict,
-    PublicationSettlingObservation, RecordedCrewAssignment, RecordedFinalRecovery,
+    CandidateResumeDecision, CiFailureIdentity, ClaimCandidateKept, CodeScanningAlertEvidence,
+    CodeScanningGroupEvidence, DesktopMutationReceipt, FindingVerification, LandingRepairEvidence,
+    PilotAdmissionVerdict, PublicationSettlingObservation, RecordedCrewAssignment,
+    RecordedFinalRecovery,
 };
 use crate::task::{
     ContextCreationGrant, ContextFilesWidening, RegressionRiskMarks, TagsChanged, TaskDocumentKind,
@@ -259,6 +260,20 @@ pub enum TaskDecision {
     /// [`FindingVerification::from_entry`], which decode legacy notes only
     /// when no decision is recorded.
     FindingVerification(FindingVerification),
+    /// Candidate-check landing stop that ended the claim, kept its candidate,
+    /// and returned the task to `backlog`, recorded on
+    /// `landing_repair_requeued`.
+    LandingRepairRequeued(LandingRepairEvidence),
+    /// Candidate-check landing stop that exhausted the task's landing repair
+    /// budget and blocked it, recorded on `landing_repair_exhausted`.
+    LandingRepairExhausted(LandingRepairEvidence),
+    /// Structured identity of the candidate preserved by a claim settlement,
+    /// recorded on `claim_candidate_kept`.
+    ClaimCandidateKept(ClaimCandidateKept),
+    /// Structured outcome and candidate association recorded on
+    /// `candidate_resume` when a run actually evaluates or resumes a kept
+    /// candidate, or when claim admission refuses one as `fresh`.
+    CandidateResume(CandidateResumeDecision),
 }
 
 /// Creation receipt of a task an auto-task job step minted.

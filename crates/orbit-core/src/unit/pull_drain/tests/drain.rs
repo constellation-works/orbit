@@ -530,6 +530,9 @@ fn pull_claimed_local_leaf_resumes_and_keeps_its_committed_candidate() {
         carry_failure: None,
         interrupted_review: None,
         landing_stop: None,
+        source_claim_id: None,
+        source_machine_id: None,
+        landing_handoff_id: None,
     };
     let peer = Peer {
         resume_candidate: RefCell::new(Some(kept.clone())),

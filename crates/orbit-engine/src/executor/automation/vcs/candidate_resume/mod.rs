@@ -182,7 +182,9 @@ const MAX_REPAIR_OUTPUT_BYTES: usize = 32 * 1024;
 
 /// The candidate the task's last run preserved.
 struct Candidate {
-    run_id: String,
+    /// The producing run id, when known. Absent when a kept claim candidate
+    /// carried no bound producing run (never substituted with a placeholder).
+    run_id: Option<String>,
     branch: String,
     head_sha: String,
     /// [ORB-14338] The ref on `origin` a claimed leaf carried the candidate
@@ -196,6 +198,12 @@ struct Candidate {
     /// [ORB-14603] The claim whose settlement the owner kept it from, and
     /// the machine that claim executed on, for an owner-local run's resume.
     claim: Option<ClaimSource>,
+    /// The claim that preserved this candidate, when known (owner or claimed path).
+    source_claim_id: Option<String>,
+    /// The machine that executed the source claim, when known.
+    source_machine_id: Option<String>,
+    /// The accepted handoff ID when kept by a candidate-check landing stop.
+    landing_handoff_id: Option<String>,
     /// [ORB-15308] Whether its branch reached `origin` at `head_sha`.
     published: bool,
     /// [ORB-15308] The pull request a claim's leaf opened for it.
@@ -221,12 +229,22 @@ impl Candidate {
         self.pull_request_head.as_deref().unwrap_or(&self.branch)
     }
 
+    /// Human-facing label for the producing run in prose notes and prompts.
+    /// Typed history decisions keep [`Self::run_id`] absent when unknown.
+    fn display_run_id(&self) -> &str {
+        self.run_id.as_deref().unwrap_or("an earlier claim")
+    }
+
     /// The run that produced it, with the machine that executed it when that
     /// was a claim's leaf: its id alone names no run on this machine.
     fn source(&self) -> String {
         match &self.claim {
-            Some(claim) => format!("Run '{}' on machine '{}'", self.run_id, claim.machine_id),
-            None => format!("Run '{}'", self.run_id),
+            Some(claim) => format!(
+                "Run '{}' on machine '{}'",
+                self.display_run_id(),
+                claim.machine_id
+            ),
+            None => format!("Run '{}'", self.display_run_id()),
         }
     }
 }
