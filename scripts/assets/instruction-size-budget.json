@@ -3,7 +3,7 @@
   "files": {
     "crates/orbit-core/assets/activities/agent_implement.yaml": 3012,
     "crates/orbit-core/assets/activities/agent_review_repair.yaml": 3215,
-    "crates/orbit-core/assets/activities/final_recovery.yaml": 2045,
+    "crates/orbit-core/assets/activities/final_recovery.yaml": 2248,
     "crates/orbit-core/assets/activities/image_input_probe.yaml": 60,
     "crates/orbit-core/assets/activities/pr_conflict_recovery.yaml": 1264,
     "crates/orbit-core/assets/activities/resident_cycle.yaml": 1388,
