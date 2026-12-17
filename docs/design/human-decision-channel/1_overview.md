@@ -10,7 +10,7 @@ next: "File notification and full-routing implementation slices."
 feature: human-decision-channel
 doc_role: overview
 type: design
-summary: "The shipped decision channel and plugin_request raise, allowlist and apply path; notifications, mail rendering and adoption remain"
+summary: "The shipped decision channel and plugin_request raise, allowlist, apply and request-identity notification path; mail rendering and adoption remain"
 tags: [human-decision-channel, plugins, distributions, routines, blocked-recovery, task-pilot]
 ---
 
@@ -18,9 +18,10 @@ tags: [human-decision-channel, plugins, distributions, routines, blocked-recover
 
 Status: the committed human decision channel has landed and stays off until an operator
 enables it. [ORB-17979] authored this design. The §12 `plugin_request` gate is also
-implemented through request raising, operator allowlisting and one-time apply. Its
-request-identity notification trigger, `decision-mail` rendering and first downstream
-plugin or distribution adopter remain to be delivered (§12.11). The folder pairs this
+implemented through request raising, operator allowlisting, one-time apply and the
+request-identity `DecisionRequested` notification trigger. Its `decision-mail`
+rendering and first downstream plugin or distribution adopter remain to be
+delivered (§12.11 slices 5–6). The folder pairs this
 overview with [2_design.md](./2_design.md), which carries the mechanisms, and with
 [4_decisions.md](./4_decisions.md).
 
@@ -125,7 +126,7 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 - **Decision request.** The core record raised when work parks on a human decision: it names the task, the gate and the closed set of allowed answers.
 - **Delegated-human authority.** The channel path that records an authenticated reply as the human, with the channel's provenance attached, without reclassifying a plugin as human.
 - **Transport plugin.** The plugin that owns SMTP, IMAP and message formatting; core owns the request record, the authority and the apply step.
-- **Plugin-raised request (`plugin_request`).** The implemented core gate lets a [distribution](../distributions/1_overview.md) or Orbit-plane plugin raise a closed human question and run its operator-allowlisted apply tool once answered. `orbit attention`, the dashboard and CLI surface requests; the per-request notification trigger, `decision-mail` rendering and first adopter remain in [2_design.md §12.11](./2_design.md#1211-implementation-slices).
+- **Plugin-raised request (`plugin_request`).** The implemented core gate lets a [distribution](../distributions/1_overview.md) or Orbit-plane plugin raise a closed human question and run its operator-allowlisted apply tool once answered. `orbit attention`, the dashboard, CLI and request-identity `DecisionRequested` trigger surface requests; `decision-mail` rendering and first adopter remain in [2_design.md §12.11](./2_design.md#1211-implementation-slices).
 - **Closed answer set.** The feature-level gates in this overview use their named choices: blocked propose/report choices, pilot-hold verdicts, proposed approve/reject by digest and review approve. Section 12 lets plugins declare the closed answers for a `plugin_request`.
 - **Stale guard.** The check that a reply is still about the same hold, so a reply for a superseded episode changes nothing.
 
