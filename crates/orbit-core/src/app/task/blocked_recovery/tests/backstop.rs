@@ -731,14 +731,32 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
         {
             orbit_exec::prepare_linux_bwrap_write_grants(&sandbox.fs_profile, &prepared.checkout)
                 .expect("prepare the same write anchors as the agent launcher");
-            let mut plan = orbit_exec::compile_linux_bwrap_argv(
-                &orbit_common::Env::capture(),
-                &sandbox.fs_profile,
-                "/bin/sh",
-                &args,
-                Some(&prepared.checkout),
-                sandbox.managed_worktree,
-            )
+            let probe = orbit_exec::probe_bwrap();
+            let env = orbit_common::Env::capture();
+            let mut plan = if probe.available {
+                orbit_exec::compile_linux_bwrap_argv(
+                    &env,
+                    &sandbox.fs_profile,
+                    "/bin/sh",
+                    &args,
+                    Some(&prepared.checkout),
+                    sandbox.managed_worktree,
+                )
+            } else {
+                orbit_exec::compile_linux_bwrap_golden_argv(
+                    &env,
+                    &sandbox.fs_profile,
+                    &orbit_exec::LinuxBwrapCommand {
+                        program: "/bin/sh",
+                        args: &args,
+                        cwd: Some(&prepared.checkout),
+                        managed_worktree: sandbox.managed_worktree,
+                    },
+                    Vec::new(),
+                    None,
+                    None,
+                )
+            }
             .expect(
                 "the effective recovery profile must reach the agent step without a deny refusal",
             );
@@ -747,7 +765,6 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
                 .expect("future filename denies need a post-run guard");
             // Dispatch exempts the checkout's run scratch, never source paths.
             let scratch = orbit_common::fs::path::orbit_scratch_dir(&prepared.checkout);
-            let probe = orbit_exec::probe_bwrap();
             if probe.available {
                 let child =
                     orbit_exec::spawn_under_linux_bwrap(orbit_exec::LinuxBwrapSpawnRequest {

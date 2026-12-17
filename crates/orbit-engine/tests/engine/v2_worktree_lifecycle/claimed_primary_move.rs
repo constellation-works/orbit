@@ -117,7 +117,11 @@ fn check_primary_move(confined: bool, task_selector: Option<&str>, primary_path:
     });
 
     assert_ne!(primary_before, primary_after);
-    assert_eq!(head(&fixture.repo), primary_after);
+    assert_eq!(
+        head(&fixture.repo),
+        primary_after,
+        "provider launch outcome: {outcome:?}"
+    );
     assert_eq!(head(&checkout.path), assigned_head);
     assert_eq!(branch(&checkout.path), assigned_branch);
     assert_eq!(status(&checkout.path), assigned_status);

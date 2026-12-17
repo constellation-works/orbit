@@ -1,6 +1,6 @@
 use orbit_exec::{
     LinuxBwrapCommand, bwrap_program_for_audit, claude_state_dir_from_env,
-    compile_linux_bwrap_scoped_argv, sandbox_exec_program_for_audit,
+    sandbox_exec_program_for_audit,
 };
 use orbit_types::workflow::ExecutorSandboxKind;
 use std::collections::HashMap;
@@ -76,7 +76,7 @@ pub(super) fn try_audit_argv_for_dispatch(
     match sandbox {
         Some(sb) if sb.kind == ExecutorSandboxKind::LinuxBwrap => {
             // The audited plan carries the same mask the launcher mounts.
-            let plan = compile_linux_bwrap_scoped_argv(
+            let plan = crate::sandbox_spawn::compile_dispatch_linux_plan(
                 process_env,
                 &sb.fs_profile,
                 &LinuxBwrapCommand {
