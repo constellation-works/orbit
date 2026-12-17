@@ -34,6 +34,14 @@ pub(crate) const LISTING_LIMIT: u64 = 256 * 1_048_576;
 /// Bytes of a child's stderr kept for a deferral reason.
 const FAILURE_TEXT_LIMIT: u64 = 4096;
 
+struct Admission {
+    request: Option<orbit_exec::ExecRequest>,
+    deadline: Option<std::time::Instant>,
+    effective_budget: Duration,
+    remaining_source_before: Duration,
+    frozen_clock: bool,
+}
+
 impl<'a> Source<'a> {
     /// `env` is the environment the runtime was composed with; a source never
     /// reads the ambient process environment itself.
@@ -185,6 +193,40 @@ impl<'a> Source<'a> {
             return Err(AutomationError::Deferred(DeferredReason::SourceDeadline));
         }
 
+        let admission = self.admit_command(program, args, env, budget)?;
+        let (file, mut diagnostics, outcome) =
+            self.launch_command(program, args, env, input, limit, &admission)?;
+        if let Some(left) = self.interpret_outcome(
+            (program, args),
+            (budget, started),
+            retry,
+            &admission,
+            &mut diagnostics,
+            &outcome,
+        )? {
+            return self.capture_attempt(program, args, env, input, (left, limit), false);
+        }
+
+        // A child that exits between the last check and here may have written
+        // past the limit.
+        if file
+            .metadata()
+            .map(|meta| meta.len() > limit)
+            .unwrap_or(true)
+        {
+            return Err(AutomationError::Deferred(DeferredReason::SourceBudget));
+        }
+
+        Ok(file)
+    }
+
+    fn admit_command(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+        budget: Duration,
+    ) -> Result<Admission, AutomationError> {
         let remaining_source_before = SOURCE_DEADLINE
             .checked_sub(self.elapsed())
             .filter(|remaining| !remaining.is_zero())
@@ -200,93 +242,114 @@ impl<'a> Source<'a> {
         // token acquisition, any rate-limit probe and any 401 refresh to what
         // remains of this command and source budget, and re-check both before
         // spawning the provider command.
-        let mut quota_request = gh_quota_request(program, args, self.root);
+        let request = gh_quota_request(program, args, self.root);
         // The instant the request's finite budget runs out, so token
         // acquisition, quota admission, post-child throttle recording and any
         // 401 refresh stay inside that budget.
-        let mut quota_deadline = None;
-        let effective_budget = if let Some(request) = quota_request.as_mut() {
-            if !frozen_clock {
-                let probe_budget = budget.min(remaining_source_before);
-                let probe_ms = u64::try_from(probe_budget.as_millis())
-                    .unwrap_or(u64::MAX)
-                    .max(1);
-                request.timeout_ms = Some(probe_ms);
-            }
-            let command_started = super::budget_now();
-            let wall_started = std::time::Instant::now();
-            quota_deadline = orbit_tools::github_quota::gh_request_deadline_now(request);
-            let admitted = orbit_tools::github_auth::bind_gh_environment_by_deadline(
-                &self.env,
-                request,
-                quota_deadline,
-            )
-            .and_then(|mut bound| {
-                apply_source_gh_env(&self.env, &mut bound, env);
-                orbit_tools::github_quota::admit_gh_request_by_deadline(
-                    &self.env,
-                    orbit_tools::github_quota::GithubCaller::Background,
-                    &bound,
-                    quota_deadline,
-                )?;
-                Ok(bound)
+        let Some(mut request) = request else {
+            return Ok(Admission {
+                request: None,
+                deadline: None,
+                effective_budget: budget,
+                remaining_source_before,
+                frozen_clock,
             });
-            let wall_elapsed = wall_started.elapsed();
-            let command_elapsed = super::budget_now()
-                .saturating_duration_since(command_started)
-                .max(wall_elapsed);
-            // A refusal the guard counted is delivered as decided, whatever
-            // the clocks read now; binding or a refusal that met a spent
-            // budget came back uncounted as the typed timeout, so the deferral
-            // is that budget's.
-            let timed_out = match admitted {
-                Ok(bound) => {
-                    *request = bound;
-                    false
-                }
-                Err(OrbitError::ProcessTimeout { .. }) => true,
-                Err(error) => {
-                    return Err(AutomationError::Deferred(
-                        DeferredReason::EvidenceUnavailable(format!(
-                            "{}: {error}",
-                            command_line(program, args)
-                        )),
-                    ));
-                }
-            };
-            if self.elapsed() >= SOURCE_DEADLINE
-                || (!frozen_clock && wall_elapsed >= remaining_source_before)
-            {
-                return Err(AutomationError::Deferred(DeferredReason::SourceDeadline));
+        };
+        if !frozen_clock {
+            let probe_budget = budget.min(remaining_source_before);
+            let probe_ms = u64::try_from(probe_budget.as_millis())
+                .unwrap_or(u64::MAX)
+                .max(1);
+            request.timeout_ms = Some(probe_ms);
+        }
+        let command_started = super::budget_now();
+        let wall_started = std::time::Instant::now();
+        let quota_deadline = orbit_tools::github_quota::gh_request_deadline_now(&request);
+        let admitted = orbit_tools::github_auth::bind_gh_environment_by_deadline(
+            &self.env,
+            &request,
+            quota_deadline,
+        )
+        .and_then(|mut bound| {
+            apply_source_gh_env(&self.env, &mut bound, env);
+            orbit_tools::github_quota::admit_gh_request_by_deadline(
+                &self.env,
+                orbit_tools::github_quota::GithubCaller::Background,
+                &bound,
+                quota_deadline,
+            )?;
+            Ok(bound)
+        });
+        let wall_elapsed = wall_started.elapsed();
+        let command_elapsed = super::budget_now()
+            .saturating_duration_since(command_started)
+            .max(wall_elapsed);
+        // A refusal the guard counted is delivered as decided, whatever
+        // the clocks read now; binding or a refusal that met a spent
+        // budget came back uncounted as the typed timeout, so the deferral
+        // is that budget's.
+        let timed_out = match admitted {
+            Ok(bound) => {
+                request = bound;
+                false
             }
-            if timed_out {
+            Err(OrbitError::ProcessTimeout { .. }) => true,
+            Err(error) => {
                 return Err(AutomationError::Deferred(
-                    if !frozen_clock && remaining_source_before <= budget {
-                        DeferredReason::SourceDeadline
-                    } else {
-                        DeferredReason::SourceBudget
-                    },
+                    DeferredReason::EvidenceUnavailable(format!(
+                        "{}: {error}",
+                        command_line(program, args)
+                    )),
                 ));
             }
-            let remaining_command_budget = budget.saturating_sub(command_elapsed);
-            if !frozen_clock && remaining_command_budget.is_zero() {
-                return Err(AutomationError::Deferred(DeferredReason::SourceBudget));
-            }
-            if frozen_clock {
-                budget
-            } else {
-                let remaining_source_after = SOURCE_DEADLINE
-                    .saturating_sub(self.elapsed())
-                    .min(remaining_source_before.saturating_sub(wall_elapsed));
-                if remaining_source_after.is_zero() {
-                    return Err(AutomationError::Deferred(DeferredReason::SourceDeadline));
-                }
-                remaining_command_budget.min(remaining_source_after)
-            }
-        } else {
-            budget
         };
+        if self.elapsed() >= SOURCE_DEADLINE
+            || (!frozen_clock && wall_elapsed >= remaining_source_before)
+        {
+            return Err(AutomationError::Deferred(DeferredReason::SourceDeadline));
+        }
+        if timed_out {
+            return Err(AutomationError::Deferred(
+                if !frozen_clock && remaining_source_before <= budget {
+                    DeferredReason::SourceDeadline
+                } else {
+                    DeferredReason::SourceBudget
+                },
+            ));
+        }
+        let remaining_command_budget = budget.saturating_sub(command_elapsed);
+        if !frozen_clock && remaining_command_budget.is_zero() {
+            return Err(AutomationError::Deferred(DeferredReason::SourceBudget));
+        }
+        let effective_budget = if frozen_clock {
+            budget
+        } else {
+            let remaining_source_after = SOURCE_DEADLINE
+                .saturating_sub(self.elapsed())
+                .min(remaining_source_before.saturating_sub(wall_elapsed));
+            if remaining_source_after.is_zero() {
+                return Err(AutomationError::Deferred(DeferredReason::SourceDeadline));
+            }
+            remaining_command_budget.min(remaining_source_after)
+        };
+        Ok(Admission {
+            request: Some(request),
+            deadline: quota_deadline,
+            effective_budget,
+            remaining_source_before,
+            frozen_clock,
+        })
+    }
 
+    fn launch_command(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+        input: Option<&[u8]>,
+        limit: u64,
+        admission: &Admission,
+    ) -> Result<(std::fs::File, std::fs::File, Outcome), AutomationError> {
         let stdin = match input {
             None => Stdio::null(),
             Some(bytes) => {
@@ -305,7 +368,7 @@ impl<'a> Source<'a> {
         let output = file
             .try_clone()
             .map_err(|e| AutomationError::Deferred(DeferredReason::SourceIo(e.into())))?;
-        let mut diagnostics = tempfile::tempfile()
+        let diagnostics = tempfile::tempfile()
             .map_err(|e| AutomationError::Deferred(DeferredReason::SourceIo(e.into())))?;
         let errors = diagnostics
             .try_clone()
@@ -317,7 +380,8 @@ impl<'a> Source<'a> {
         for arg in args {
             command.arg(arg);
         }
-        match quota_request
+        match admission
+            .request
             .as_ref()
             .map(|request| &request.environment_mode)
         {
@@ -366,7 +430,7 @@ impl<'a> Source<'a> {
                 stdin: Stdin::Null,
                 stdout: Stream::Redirected,
                 stderr: Stream::Redirected,
-                timeout: self.supervision_timeout(effective_budget),
+                timeout: self.supervision_timeout(admission.effective_budget),
                 // The source clock, so a frozen or injected test clock does
                 // not start spending the wall-clock budget.
                 clock: Some(&super::budget_now),
@@ -389,24 +453,36 @@ impl<'a> Source<'a> {
                 AutomationError::Deferred(DeferredReason::SourceSupervision(error.into()))
             })?;
 
-        if outcome.timed_out || stopped_periodically(&outcome) {
+        Ok((file, diagnostics, outcome))
+    }
+
+    fn interpret_outcome(
+        &self,
+        (program, args): (&str, &[&str]),
+        (budget, started): (Duration, Duration),
+        retry: bool,
+        admission: &Admission,
+        diagnostics: &mut std::fs::File,
+        outcome: &Outcome,
+    ) -> Result<Option<Duration>, AutomationError> {
+        if outcome.timed_out || stopped_periodically(outcome) {
             return Err(AutomationError::Deferred(DeferredReason::SourceBudget));
         }
         if !outcome.success {
-            let failure = failure_text(&mut diagnostics, &failure_fallback(&outcome));
-            if let Some(request) = &quota_request {
+            let failure = failure_text(diagnostics, &failure_fallback(outcome));
+            if let Some(request) = &admission.request {
                 orbit_tools::github_quota::observe_gh_failure_by_deadline(
                     &self.env,
                     request,
                     &failure,
-                    quota_deadline,
+                    admission.deadline,
                 );
                 if !retry {
                     orbit_tools::github_auth::invalidate_diagnostic_by_deadline(
                         &self.env,
                         request,
                         &failure,
-                        quota_deadline,
+                        admission.deadline,
                     )
                     .map_err(|e| {
                         AutomationError::Deferred(DeferredReason::EvidenceUnavailable(
@@ -419,7 +495,7 @@ impl<'a> Source<'a> {
                         &self.env,
                         request,
                         &failure,
-                        quota_deadline,
+                        admission.deadline,
                     ) {
                         Ok(Some(_)) => {
                             if self.elapsed() >= SOURCE_DEADLINE {
@@ -434,20 +510,14 @@ impl<'a> Source<'a> {
                                     DeferredReason::SourceBudget,
                                 ));
                             }
-                            return self.capture_attempt(
-                                program,
-                                args,
-                                env,
-                                input,
-                                (left, limit),
-                                false,
-                            );
+                            return Ok(Some(left));
                         }
                         Ok(None) => {}
                         Err(OrbitError::ProcessTimeout { .. }) => {
                             return Err(AutomationError::Deferred(
                                 if self.elapsed() >= SOURCE_DEADLINE
-                                    || (!frozen_clock && remaining_source_before <= budget)
+                                    || (!admission.frozen_clock
+                                        && admission.remaining_source_before <= budget)
                                 {
                                     DeferredReason::SourceDeadline
                                 } else {
@@ -471,17 +541,7 @@ impl<'a> Source<'a> {
             ));
         }
 
-        // A child that exits between the last check and here may have written
-        // past the limit.
-        if file
-            .metadata()
-            .map(|meta| meta.len() > limit)
-            .unwrap_or(true)
-        {
-            return Err(AutomationError::Deferred(DeferredReason::SourceBudget));
-        }
-
-        Ok(file)
+        Ok(None)
     }
 
     /// Deadline passed to the supervisor for one command.
