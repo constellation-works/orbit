@@ -30,11 +30,14 @@ template:
       `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown>","acceptance_criteria":["<observable outcome>"],"complexity":"low","type":"chore","tags":["qa-full-sweep","qa-full-sweep-rollup","no-diff-expected","auto-task:qa-full-sweep"],"required_tools":["orbit.task.show","orbit.task.artifact:get","orbit.task.artifact:put"],"relations":[{"type":"spawned_from","target":"<this task ID>"}],"priority":"medium","workspace":"<current workspace path>","model":"<agent-family>"}'`.
       Do not use direct lifecycle CLI subcommands; they skip agent provenance.
     - Area tasks carry exactly the tags `qa-full-sweep` and `no-diff-expected`,
-      complexity `hard` at most (never `xhard`), and no `crew`, so each is
-      routed by automatic selection. Give the roll-up no `crew` and no `os:`
-      tag either: machine routing is the owner-evidence contract in its
-      brief, not a tag or a crew. Area tasks stay portable. Do not copy that
-      contract or an `os:` tag onto an area task.
+      complexity `hard` at most (never `xhard`). The coordinator's filing
+      payload omits `crew`, so runtime policy may store a compatible,
+      automatically selected crew. The coordinator does not pin a crew or add
+      an `os:` tag to area tasks, so they stay portable. The roll-up filing
+      payload also omits `crew` and has no `os:` tag: its owner-local routing
+      comes from the owner-evidence contract in its brief, recorded as
+      `required_machine`, not from a crew or tag. Do not copy that contract or
+      an `os:` tag onto an area task.
     - The roll-up carries this definition's `auto-task:qa-full-sweep`
       provenance tag on purpose: the scheduler's open-instance dedupe then
       refuses to mint another sweep until the roll-up is done, and the roll-up
