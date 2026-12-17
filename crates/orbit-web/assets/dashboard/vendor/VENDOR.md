@@ -56,10 +56,12 @@ version bump that does not refresh the copies fails CI.
 
 ### Marked list patch
 
-The refresh script applies `marked-list-setext-tabs` to the pinned Marked 18.4.0
-bundle before computing its digest. The list continuation guard recognizes
-the same trailing spaces and tabs as the Setext heading rule, so an
-outdented underline stays literal and an indented underline forms a heading.
+The refresh script applies `marked-list-setext-tabs` to the pinned Marked 18.4.1
+bundle before computing its digest. Upstream recognizes tabs in the underline
+pattern, but excludes tab-containing lines from its lazy-continuation check:
+`- item\n===\t` consequently becomes a heading. The patch removes that
+exclusion so an outdented underline stays literal, while `- item\n  ===\t`
+forms a heading inside the list.
 This applies to both the dashboard and the embedded MCP task panel.
 When upgrading Marked, check both forms with real tabs, and remove the manifest
 patch entry and its refresh code once the upstream release handles them.
