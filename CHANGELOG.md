@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+## 0.61.0 - 2026-12-17
+
+### Breaking
+
+- **Script interpreters**: launcher lists, interpreter arguments and user-managed interpreters are refused at grant and run -> grant a protected system interpreter such as `[python3]`, move shell options into the script and grant again (GHSA-fcw5-w82g-24v9)
+- **Task store schema 108**: binaries before 0.61.0 cannot read the migrated `job_run_states` store -> upgrade every Orbit binary before opening it ([ORB-34062])
+- **Task store schema 113**: run bindings move the task store to schema 113 and add routine `binding` -> upgrade every Orbit binary before opening the migrated store ([ORB-35938])
+- **Workspace layout v12**: audit blobs are compressed (v11) and every record names its actor (v12), which older binaries cannot open -> upgrade owner and follower binaries together ([ORB-33362])
+- **Final recovery waits**: final-recovery decisions carry `after` and escalations carry `act` -> update custom recovery agents to emit `act`, and upgrade owners and followers before exchanging checkpoints ([ORB-33854])
+- **Resident continuity**: resident checkpoints carry `continuity_reason`, which older binaries refuse -> upgrade every host before residents run across versions ([ORB-34179])
+- **Handoff criteria**: delivery handoffs carry `unmet_criteria` and `owed_to`, which older owners refuse -> upgrade the owner and every follower together ([ORB-33921])
+- **Drain intent store**: drain intents record `last_started_at`, which older binaries cannot write -> upgrade Orbit before writing drain intents ([ORB-35113])
+- **Bubblewrap deferrals**: landing records carry Bubblewrap proof fields older readers refuse -> upgrade owner and follower runtimes first ([ORB-35424])
+- **Security review triggers**: coverage evidence, batches and delivery triggers carry `security` and `security_policy` fields older binaries refuse -> upgrade every host before running delivery automation across versions ([ORB-37207])
+- **Unknown MCP fields refused**: workflow, run, decision and nine other MCP tools refuse undeclared input fields instead of ignoring them -> pass only declared parameters ([ORB-34832])
+- **`candidate_read` removed**: `orbit_attention` no longer advertises `candidate_read` -> use the public attention filters ([ORB-37699])
+- **Browser kit command**: `orbit browser-kit` removed -> use `orbit config browser-kit` ([ORB-34633])
+- **`--ignore-schedule` removed**: `orbit run ship --ignore-schedule` removed -> omit the flag; explicit task IDs already override `not_before` ([ORB-37892])
+- **Routine `hosts:` key**: top-level routine `hosts:` removed -> delete the key from routine definitions ([ORB-31711])
+- **Retired crews**: built-in `argon` and `gemini-flash` crews removed -> use `neon`, `hydrogen` or `carbon`, or define a custom crew ([ORB-35977])
+- **Legacy notice refusal code**: `notice_agent_posting_disabled` removed -> refusals from pre-0.47.0 owners no longer parse as that code ([ORB-34703])
+- **Typed step failure**: `StepFailureCode::Other("inspection_crew_unavailable")` removed -> match `StepFailureCode::InspectionCrewUnavailable` ([ORB-35372])
+- **Typed resident refusals**: `ResidentCheckpointRefusal.code: String` and `ResidentCommentError::Invalid(String)` removed -> use `ResidentCheckpointRefusalCode` and `Invalid { field, message }` ([ORB-35373])
+- **Typed post-deploy records**: `TaskDecision` gains `PostDeployOwed` and `PostDeployResult`, and older readers refuse the new history entries -> handle both variants in exhaustive matches and upgrade every reader first ([ORB-37906])
+
+### Security
+
+- **Granted script interpreters**: Script grants and runs now require one root-owned system interpreter with a protected parent chain. Scripts granted with other interpreters refuse until granted again. Upgrade, then re-grant affected scripts. (GHSA-fcw5-w82g-24v9)
+- **Local plugin installs**: Orbit validates and installs a plugin from a private snapshot under the host plugin directory, and fetched sources use the same location. Upgrade, and install only from sources you trust. (GHSA-p355-56xx-hpqf)
+- **Credential redaction**: Retained provider output now redacts credential-named variables (names containing SECRET, TOKEN, PASSWORD and similar) from runtime defaults and crew environments, including values rotated during a run. Credentials under other names are not recognised. Upgrade, give credentials recognisable names, and review retained execution records for exposed credentials. (GHSA-xv36-wr2p-87wv)
+
+### Highlights
+
+- **Operator acts**: Residents and decisions can raise an act, a concrete command or script, that runs when the operator approves it with one press on the dashboard. Doctor remediations also run from the Doctor page. ([ORB-34921])
+- **Press binding for the operator dashboard**: A dashboard started with `--operator` refuses unsafe requests without a valid press token unless they arrive on the forward socket. Phones and the desktop app enrol once. ([ORB-34960])
+- **Residents act on more**: Resident cycles wake on attention they can act on, read forge state, complete a landed task on partly met criteria with recorded reasons, and archive queued tasks the base branch already resolved. ([ORB-32066])
+- **More honest forecasts and accounting**: Admission memory forecasts are recalibrated, forecast gaps name their real cause, and Antigravity usage counts in cost, task token and forecast views. ([ORB-37799])
+- **GitHub App authentication**: Host `gh` calls can authenticate as a GitHub App configured under `machine.github.app` instead of your personal login. ([ORB-37543])
+
+### Corrections
+
+- **0.58.0 resident default rights**: `resident.default_rights` supplies starting rights only for keeper-opened standing-seat shifts; a manually filed mandate starts with empty authority. ([ORB-33255])
+- **0.58.0 decision match arm**: the new Rust match arm is `TaskDecision::PilotAssessmentEdited { .. }`; `pilot_assessment_edited` is its serialized `kind`. ([ORB-33256])
+
 ## 0.60.0 — 2026-12-08
 
 ### Breaking Changes
