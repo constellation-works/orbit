@@ -49,6 +49,215 @@ fn starts_word_at(bytes: &[u8], at: usize, word: &[u8]) -> bool {
         && (at + word.len() == bytes.len() || !is_word_byte(bytes[at + word.len()]))
 }
 
+// A slash after a simple operand is division. Other contexts can begin a
+// regexp, including a slash after a control statement's closing parenthesis.
+fn follows_simple_operand(bytes: &[u8], at: usize) -> bool {
+    let mut end = at;
+    while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+        if matches!(bytes[end - 1], b'\n' | b'\r') {
+            return false;
+        }
+        end -= 1;
+    }
+    if end == 0 {
+        return false;
+    }
+    if bytes[end - 1] == b')' {
+        // A simple named call with one identifier argument is an operand.
+        let mut open = end - 1;
+        while open > 0 && is_word_byte(bytes[open - 1]) {
+            open -= 1;
+        }
+        if open == end - 1 || open <= 1 || bytes[open - 1] != b'(' {
+            return false;
+        }
+        end = open - 1;
+    }
+    if is_word_byte(bytes[end - 1]) {
+        let mut start = end;
+        while start > 0 && is_word_byte(bytes[start - 1]) {
+            start -= 1;
+        }
+        return !matches!(
+            &bytes[start..end],
+            b"return"
+                | b"throw"
+                | b"case"
+                | b"delete"
+                | b"void"
+                | b"typeof"
+                | b"new"
+                | b"in"
+                | b"instanceof"
+                | b"yield"
+                | b"await"
+                | b"else"
+                | b"do"
+                | b"if"
+                | b"while"
+                | b"for"
+                | b"switch"
+                | b"with"
+                | b"catch"
+                | b"break"
+                | b"continue"
+                | b"debugger"
+                | b"of"
+                | b"var"
+                | b"let"
+                | b"const"
+                | b"function"
+                | b"class"
+                | b"extends"
+                | b"export"
+                | b"import"
+                | b"default"
+                | b"try"
+                | b"finally"
+        );
+    }
+    false
+}
+
+/// Locate ordinary, closed JavaScript strings that are outside templates.
+/// Anything harder to classify stays visible to the raw-call scanner.
+fn inert_string_ranges(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    // Each entry is a template; Some(depth) means its ${...} expression.
+    let mut templates: Vec<Option<usize>> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if templates.last() == Some(&None) {
+            match bytes[i] {
+                b'\\' => i = (i + 2).min(bytes.len()),
+                b'`' => {
+                    templates.pop();
+                    i += 1;
+                }
+                b'$' if bytes.get(i + 1) == Some(&b'{') => {
+                    if let Some(template) = templates.last_mut() {
+                        *template = Some(1);
+                    }
+                    i += 2;
+                }
+                _ => i += 1,
+            }
+            continue;
+        }
+        match bytes[i] {
+            b'\'' | b'"' => {
+                let start = i;
+                let quote = bytes[i];
+                let mut escaped = false;
+                i += 1;
+                while i < bytes.len() && bytes[i] != quote && bytes[i] != b'\n' && bytes[i] != b'\r'
+                {
+                    if bytes[i] == b'\\' {
+                        escaped = true;
+                        i += 1;
+                        if i == bytes.len() || matches!(bytes[i], b'\n' | b'\r') {
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+                if i == bytes.len() || bytes[i] != quote {
+                    // An invalid string makes subsequent lexical context uncertain.
+                    break;
+                }
+                i += 1;
+                if templates.is_empty() && !escaped {
+                    ranges.push(start..i);
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                i += 2;
+                while i < bytes.len() && !matches!(bytes[i], b'\n' | b'\r') {
+                    i += 1;
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < bytes.len() && &bytes[i..i + 2] != b"*/" {
+                    i += 1;
+                }
+                if i + 1 >= bytes.len() {
+                    break;
+                }
+                i += 2;
+            }
+            b'/' => {
+                if follows_simple_operand(bytes, i) {
+                    i += 1;
+                    continue;
+                }
+                // Slash may start a regexp or be division. Do not use quotes on
+                // this line as evidence; a possible multiline delimiter makes
+                // all later context uncertain too.
+                let end = bytes[i..]
+                    .iter()
+                    .position(|b| matches!(b, b'\n' | b'\r'))
+                    .map_or(bytes.len(), |n| i + n);
+                let rest = &bytes[i + 1..end];
+                if rest.contains(&b'`')
+                    || rest.windows(2).any(|pair| pair == b"/*")
+                    || (!templates.is_empty() && (rest.contains(&b'{') || rest.contains(&b'}')))
+                {
+                    break;
+                }
+                // Without a closing regexp delimiter this could be malformed
+                // input; do not infer string boundaries on later lines.
+                let mut escaped = false;
+                let mut class = false;
+                let mut closed = false;
+                for &byte in rest {
+                    if escaped {
+                        escaped = false;
+                    } else {
+                        match byte {
+                            b'\\' => escaped = true,
+                            b'[' => class = true,
+                            b']' => class = false,
+                            b'/' if !class => {
+                                closed = true;
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if !closed || rest.last() == Some(&b'\\') {
+                    break;
+                }
+                i = end;
+            }
+            b'`' => {
+                templates.push(None);
+                i += 1;
+            }
+            b'{' if matches!(templates.last(), Some(Some(_))) => {
+                if let Some(Some(depth)) = templates.last_mut() {
+                    *depth += 1;
+                }
+                i += 1;
+            }
+            b'}' if matches!(templates.last(), Some(Some(_))) => {
+                if let Some(Some(depth)) = templates.last_mut() {
+                    *depth -= 1;
+                    if *depth == 0
+                        && let Some(template) = templates.last_mut()
+                    {
+                        *template = None;
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    ranges
+}
+
 /// True when `source` invokes the raw `marked` parser instead of the
 /// sanitizing wrapper: a direct `marked(…)` call or a method call
 /// `marked.parse(…)` / `marked.parseInline(…)`. Word-boundary matching keeps
@@ -56,8 +265,17 @@ fn starts_word_at(bytes: &[u8], at: usize, word: &[u8]) -> bool {
 /// `marked[methodName](…)` from matching.
 fn calls_raw_marked(source: &str) -> bool {
     let bytes = source.as_bytes();
+    let inert = inert_string_ranges(bytes);
+    let mut ranges = inert.iter().peekable();
     let mut i = 0;
     while i < bytes.len() {
+        if let Some(range) = ranges.peek()
+            && range.start == i
+        {
+            i = range.end;
+            ranges.next();
+            continue;
+        }
         if starts_word_at(bytes, i, b"marked") {
             let mut j = i + b"marked".len();
             while j < bytes.len() && bytes[j].is_ascii_whitespace() {
