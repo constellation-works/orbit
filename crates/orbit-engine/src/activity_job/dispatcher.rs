@@ -373,6 +373,16 @@ fn run_deterministic(
                             message: error.to_string(),
                         }
                     }
+                    error
+                        if action
+                            == orbit_types::workflow::EngineDeterministicAction::CandidateResume
+                            && is_non_retryable_candidate_resume_authority_error(&error) =>
+                    {
+                        DispatchError::DeterministicActionRefused {
+                            action: spec.action.clone(),
+                            message: error.to_string(),
+                        }
+                    }
                     error => DispatchError::DeterministicActionFailed {
                         action: spec.action.clone(),
                         message: error.to_string(),
@@ -394,6 +404,24 @@ fn run_deterministic(
         failure_code: None,
         invocation: None,
     })
+}
+
+fn is_non_retryable_candidate_resume_authority_error(error: &OrbitError) -> bool {
+    matches!(
+        error,
+        OrbitError::PolicyDenied(_)
+            | OrbitError::CapabilityDenied(_)
+            | OrbitError::CapabilityRefused(_)
+            | OrbitError::ClaimRefused { .. }
+            | OrbitError::InvalidInput(_)
+            | OrbitError::RemoteTool {
+                code: orbit_common::RemoteToolCode::PolicyDenied
+                    | orbit_common::RemoteToolCode::CapabilityDenied
+                    | orbit_common::RemoteToolCode::CapabilityRefused
+                    | orbit_common::RemoteToolCode::InvalidInput,
+                ..
+            }
+    )
 }
 
 fn run_agent_loop_activity(

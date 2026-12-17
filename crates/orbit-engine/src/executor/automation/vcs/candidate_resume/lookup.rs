@@ -12,6 +12,7 @@ use std::path::Path;
 
 use super::adopt::{Adoption, adopt_published_branch};
 use super::apply::{Applied, apply, outcome_name, output, record, record_for_task, resume, tail};
+use super::pending::{self, PendingClaimedResumeIdentity, PendingClaimedResumeKind};
 use super::{
     Candidate, ClaimSource, ForeignRun, Fresh, MAX_REPAIR_OUTPUT_BYTES, Outcome, Preserved,
     REVIEW_VERDICT_STEP,
@@ -180,6 +181,7 @@ fn claimed_resume<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     workspace_path: &Path,
     base_sha: &str,
 ) -> Result<Value, OrbitError> {
+    let bound_claim = validate_worker_claim(host, task_id, run_id)?;
     let process_env = &host.run_settings().execution.delivery;
     let Some(candidate) = input
         .get("candidate")
@@ -194,24 +196,47 @@ fn claimed_resume<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             base_sha,
         ));
     };
+    let pending_identity = bound_claim.then(|| {
+        PendingClaimedResumeIdentity::for_candidate(
+            PendingClaimedResumeKind::KeptCandidate,
+            run_id,
+            task_id,
+            base_sha,
+            &candidate,
+        )
+    });
     // The claim does not carry the earlier implementer's deferral record.
     // Run the implementer again so validation cannot silently omit it.
-    let outcome = resume(
-        process_env,
-        task_id,
-        &candidate,
-        workspace_path,
-        base_sha,
-        true,
-    )?;
-    if host
-        .worker_claim()
-        .is_some_and(|claim| claim.task_id == task_id)
+    let outcome = match pending_identity
+        .as_ref()
+        .map(|identity| pending::load_verified(process_env, workspace_path, identity))
+        .transpose()?
+        .flatten()
     {
+        Some(outcome) => outcome,
+        None => {
+            let outcome = resume(
+                process_env,
+                task_id,
+                &candidate,
+                workspace_path,
+                base_sha,
+                true,
+            )?;
+            if let Some(identity) = pending_identity {
+                pending::save(process_env, workspace_path, identity, &outcome)?;
+            }
+            outcome
+        }
+    };
+    if bound_claim {
         record_for_task(host, task_id, run_id, &candidate, &outcome)?;
     }
     let mut resumed = output(&outcome, Some(&candidate), base_sha);
     let Some(pull_request) = &candidate.pull_request else {
+        if bound_claim {
+            pending::clear(process_env, workspace_path);
+        }
         log_claimed_resume(task_id, &outcome, &candidate);
         return Ok(resumed);
     };
@@ -264,8 +289,36 @@ fn claimed_resume<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             resumed["branch_reuse_refused"] = json!(reason);
         }
     }
+    if bound_claim {
+        pending::clear(process_env, workspace_path);
+    }
     log_claimed_resume(task_id, &outcome, &candidate);
     Ok(resumed)
+}
+
+/// Verify that a bound worker's claim matches the `task_id` and `run_id`
+/// supplied to `candidate_resume`. Returns `Ok(true)` when a matching bound
+/// claim is present, `Ok(false)` for an unbound harness, and `PolicyDenied` on
+/// any mismatched binding.
+fn validate_worker_claim<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task_id: &str,
+    run_id: &str,
+) -> Result<bool, OrbitError> {
+    let Some(claim) = host.worker_claim() else {
+        return Ok(false);
+    };
+    if claim.task_id != task_id {
+        return Err(OrbitError::PolicyDenied(
+            "worker task binding mismatch".into(),
+        ));
+    }
+    if claim.run_id != run_id {
+        return Err(OrbitError::PolicyDenied(
+            "worker run binding mismatch".into(),
+        ));
+    }
+    Ok(true)
 }
 
 fn log_claimed_resume(task_id: &str, outcome: &Outcome, candidate: &Candidate) {
@@ -672,6 +725,7 @@ fn claim_repair_resume<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     workspace_path: &Path,
     base_sha: &str,
 ) -> Result<Value, OrbitError> {
+    let bound_claim = validate_worker_claim(host, task_id, run_id)?;
     let process_env = &host.run_settings().execution.delivery;
     let (Some(branch), Some(head_sha)) = (
         input_string_field(repair, "branch"),
@@ -703,48 +757,69 @@ fn claim_repair_resume<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         landing_stop: Some(stopped.clone()),
         evidence_findings: None,
     };
-    let outcome = match apply(
-        process_env,
-        &candidate,
-        &candidate.head_sha,
-        workspace_path,
-        base_sha,
-    )? {
-        Applied::Refused(reason) => {
-            return Err(OrbitError::Execution(format!(
-                "candidate_resume: repair candidate {} could not be restored: {reason}",
-                candidate.head_sha
-            )));
-        }
-        Applied::Conflict { paths, output } => Outcome::Repair(json!({
-            "trigger": "conflict",
-            "conflicting_paths": paths,
-            "output": tail(&format!(
-                "The owner's landing of this candidate stopped: {stopped}\n\n{output}"
-            )),
-        })),
-        Applied::Clean => Outcome::Repair(json!({
-            "trigger": "landing",
-            "output": tail(&format!(
-                "The owner's landing of this candidate stopped: {stopped}\n\nIt applied cleanly \
-                 onto the current base {base_sha}; confirm it still meets the acceptance \
-                 criteria there."
-            )),
-        })),
-        Applied::AlreadyPresent => Outcome::Repair(json!({
-            "trigger": "landing",
-            "output": tail(&format!(
-                "The owner's landing of this candidate stopped: {stopped}\n\nIts changes are \
-                 already present on the current base {base_sha}; confirm they still meet the \
-                 acceptance criteria there."
-            )),
-        })),
-    };
-    if host
-        .worker_claim()
-        .is_some_and(|claim| claim.task_id == task_id)
+    let pending_identity = bound_claim.then(|| {
+        PendingClaimedResumeIdentity::for_candidate(
+            PendingClaimedResumeKind::ClaimRepair,
+            run_id,
+            task_id,
+            base_sha,
+            &candidate,
+        )
+    });
+    let outcome = match pending_identity
+        .as_ref()
+        .map(|identity| pending::load_verified(process_env, workspace_path, identity))
+        .transpose()?
+        .flatten()
     {
+        Some(outcome) => outcome,
+        None => {
+            let outcome = match apply(
+                process_env,
+                &candidate,
+                &candidate.head_sha,
+                workspace_path,
+                base_sha,
+            )? {
+                Applied::Refused(reason) => {
+                    return Err(OrbitError::Execution(format!(
+                        "candidate_resume: repair candidate {} could not be restored: {reason}",
+                        candidate.head_sha
+                    )));
+                }
+                Applied::Conflict { paths, output } => Outcome::Repair(json!({
+                    "trigger": "conflict",
+                    "conflicting_paths": paths,
+                    "output": tail(&format!(
+                        "The owner's landing of this candidate stopped: {stopped}\n\n{output}"
+                    )),
+                })),
+                Applied::Clean => Outcome::Repair(json!({
+                    "trigger": "landing",
+                    "output": tail(&format!(
+                        "The owner's landing of this candidate stopped: {stopped}\n\nIt applied cleanly \
+                         onto the current base {base_sha}; confirm it still meets the acceptance \
+                         criteria there."
+                    )),
+                })),
+                Applied::AlreadyPresent => Outcome::Repair(json!({
+                    "trigger": "landing",
+                    "output": tail(&format!(
+                        "The owner's landing of this candidate stopped: {stopped}\n\nIts changes are \
+                         already present on the current base {base_sha}; confirm they still meet the \
+                         acceptance criteria there."
+                    )),
+                })),
+            };
+            if let Some(identity) = pending_identity {
+                pending::save(process_env, workspace_path, identity, &outcome)?;
+            }
+            outcome
+        }
+    };
+    if bound_claim {
         record_for_task(host, task_id, run_id, &candidate, &outcome)?;
+        pending::clear(process_env, workspace_path);
     }
     tracing::info!(target: "orbit_engine::executor::automation::vcs::candidate_resume",
         head_sha = %candidate.head_sha,

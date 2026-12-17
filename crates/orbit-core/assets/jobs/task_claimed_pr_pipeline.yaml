@@ -190,6 +190,11 @@ spec:
     # request.
     - id: resume_candidate
       target: activity:candidate_resume
+      retry:
+        max_attempts: 3
+        initial_backoff_ms: 200
+        backoff_cap_ms: 2000
+        backoff_strategy: exponential
       default_input:
         job_run_id: "{{ steps.worktree.output.job_run_id }}"
         task_ids: "{{ input.task_ids }}"
