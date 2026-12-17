@@ -53,10 +53,15 @@ fn owner_resume_redaction_and_workspace_checks() {
     let raw_reason = format!(
         "required check `CI / test` failed with token {SECRET}: {oversize_detail} tail-marker"
     );
+    let checked_sha = "abcdef0123456789abcdef0123456789abcdef01";
+    let mut refusal: Value =
+        serde_json::from_str(&owner_landing_refusal(&raw_reason, SENTINEL)).unwrap();
+    refusal["observation"]["pr"] =
+        json!({"state": "collected", "head": {"state": "collected", "value": checked_sha}});
     let requeued_handoff = owner.stop_landing(
         &task,
         HandoffLandingStep::StopForRequeue,
-        &owner_landing_refusal(&raw_reason, SENTINEL),
+        &refusal.to_string(),
     );
     assert_eq!(owner.pair.owner_status(&task), "backlog");
 
@@ -70,7 +75,11 @@ fn owner_resume_redaction_and_workspace_checks() {
         LandingRepairEvidence::requeued_from_entry(requeue_entry).expect("typed requeue decision");
     assert_eq!(requeue.handoff_id, requeued_handoff);
     assert_eq!(requeue.claim_id, first_claim);
-    assert_eq!(requeue.failed_head_sha, kept_sha);
+    assert_eq!(requeue.failed_head_sha, checked_sha);
+    assert_eq!(
+        requeue.preserved_head_sha.as_deref(),
+        Some(kept_sha.as_str())
+    );
     assert_eq!(requeue.producing_run_id.as_deref(), Some(first.as_str()));
     assert!(
         !requeue.cause.contains(SECRET),
