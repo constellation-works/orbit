@@ -60,9 +60,9 @@ pub struct ForecastGap {
 impl ForecastGap {
     /// Whether, for every `t` in `0 ..= H` of `profile`'s horizon,
     /// `F(t) + P.cpu(t) · alive(t)` and the memory forecast with the
-    /// candidate counted in its summed quantile stay at or under their
-    /// thresholds; otherwise the first minute that does not, CPU before
-    /// memory.
+    /// candidate included in its bounded normal-model estimate stay at or
+    /// under their thresholds; otherwise the first minute that does not, CPU
+    /// before memory.
     ///
     /// A candidate that does not fit is still admitted while the gap is
     /// idle: no running delivery or reservation would make room for it by
