@@ -163,10 +163,12 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
             merged.pull.number == number
                 && Some(merged.url.as_str()) == proof.url.as_deref()
                 && merged.pull.head_branch == proof.branch
-                && merged.base_branch == proof.base_branch
         }) else {
             return Ok(None);
         };
+        if merged.base_branch != proof.base_branch {
+            return Err(wrong_target_refusal(&task.id, merged, &proof.base_branch));
+        }
         if merged.head_sha == proof.head {
             return Ok(Some(DeliveryLanding::exact(merged.clone())));
         }
@@ -243,7 +245,7 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
             )),
         });
     }
-    Ok(matching
+    let identified: Vec<_> = matching
         .filter(|merged| {
             names_delivery(
                 &rt.base().settings().pr_settings().conventions.branch_name,
@@ -257,18 +259,63 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
             } else {
                 authors.get_or_init(|| settlement_authors(rt.host(), &rt.base().paths().repo_root))
             };
+            let expected = candidate
+                .follower_prs
+                .get(&merged.pull.number)
+                .cloned()
+                .unwrap_or_else(|| delivery_target_branch(rt.stored(), task));
             delivers_candidate(
                 rt.stored(),
                 candidate,
                 merged.pull.number,
                 &merged.pull.author,
-                &merged.base_branch,
+                &expected,
                 authors,
             )
         })
+        .collect();
+    let expected = |merged: &MergedPullRequest| {
+        candidate
+            .follower_prs
+            .get(&merged.pull.number)
+            .cloned()
+            .unwrap_or_else(|| delivery_target_branch(rt.stored(), task))
+    };
+    if let Some(merged) = identified
+        .iter()
+        .copied()
+        .filter(|merged| merged.base_branch == expected(merged))
         .max_by_key(|merged| merged.pull.number)
-        .cloned()
-        .map(DeliveryLanding::exact))
+    {
+        return Ok(Some(DeliveryLanding::exact(merged.clone())));
+    }
+    if let Some(merged) = identified
+        .into_iter()
+        .max_by_key(|merged| merged.pull.number)
+    {
+        return Err(wrong_target_refusal(&task.id, merged, &expected(merged)));
+    }
+    Ok(None)
+}
+
+fn wrong_target_refusal(
+    task_id: &str,
+    merged: &MergedPullRequest,
+    expected: &str,
+) -> SweepMergeError {
+    SweepMergeError::refused(
+        task_id,
+        MergeSettlementRefusal {
+            code: MergeSettlementRefusalCode::SettlementRefused,
+            pull_request: merged.pull.number,
+            head_sha: merged.head_sha.clone(),
+            merge_commit: Some(merged.merge_commit.clone()),
+            reason: format!(
+                "pull request #{} merged into {}, not its landing branch {}",
+                merged.pull.number, merged.base_branch, expected
+            ),
+        },
+    )
 }
 
 /// What differs between a stopped native run's authenticated publication
